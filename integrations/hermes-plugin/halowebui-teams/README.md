@@ -14,9 +14,9 @@ is the Hermes side. It adds no service, port or second task store:
 * **Runner members** (`reclaude`, `cchclaude`, `anyclaude`, `codex`, `agy`) are assigned to the
   runner's name, which the dispatcher leaves alone (not a profile). `reclaude.py` claims them
   and drives the runner script in `~/.hermes/scripts` (`<name>-run.sh`) directly — see its
-  docstring for launch / follow / quota wait / QUESTION / notes / stop. Only reclaude-run.sh
-  and its cchclaude/anyclaude wrappers park a run for a quota reset (`auto_resume`); codex and
-  agy runs that hit a limit end as failed (retry from the 协作台). agy's progress.log has no
+  docstring for launch / follow / quota / QUESTION / notes / stop. The scripts' own waiting for a
+  quota reset and reclaude's own change of model are switched off for a team's runs (`quota.run_env`,
+  environment of that run only); runs started elsewhere keep them. agy's progress.log has no
   tool lines, so agy members show no tool records. Runner runs it starts
   carry no `HERMES_SESSION_*`: no chat gets their completion notice and autopilot-supervisor
   does not resume them (it only resumes runs whose origin can get a report); only this
@@ -26,10 +26,20 @@ is the Hermes side. It adds no service, port or second task store:
   reclaude, research / writing → hermes), the fallback order reclaude → cchclaude → anyclaude →
   codex → agy → hermes, and layered availability checks (configured, installed, executable,
   account / quota, reachable, recent failure; cached 120 s). `fallback.py` moves a task forward
-  along its chain at approval, before launch, on a runtime failure of the runner itself (quota,
-  login, region, network, missing command; quota waits over 20 min) and on retry, and records
-  every move. `~/.hermes/halo-teams-runners.json` overrides order / kinds / disabled / marks a
+  along its chain at approval, before launch, on a runtime failure of the runner itself (login,
+  region, network, missing command) and on retry, and records every move. A spent quota moves
+  nothing: the task pauses and the user decides (next point). `~/.hermes/halo-teams-runners.json` overrides order / kinds / disabled / marks a
   runner down (`unavailable`), effective at once.
+* **Quota is the user's decision** (`quota.py` policy and what is left on each account, `quota_holds.py`
+  the pauses): a member (or the review / repair of a release, `release_quota.py`) that hits a limit
+  is `blocked` on the board with a record in `quota_holds`, takes no slot and stays there until the
+  user picks: wait for the reset, retry now, another runner (with a handover, `handoff.py`), keep it
+  paused, end it. The web, Telegram and QQ (`quota_notice.py`) decide the same record by its id, so a
+  second press starts nothing twice. Policy: `quota_policy` in `~/.hermes/halo-teams-runners.json`.
+  See `docs/quota-decisions.md`.
+* **One goal over several repositories** (`groups.py`): the lead's one plan for all of them and the
+  joint acceptance; each repository is an ordinary team, moved on by HaloWebUI
+  (`utils/team_groups.py`). `release_rollback.py` takes a team's release back out with a revert.
 * **Roles are HaloWebUI assistant templates** (`assistants.py`): the 「协作」 group of
   `src/lib/data/agents-zh.json` (with `team_kind`) is the lead's catalog; a member's template
   prompt is its role in the task body.
@@ -229,11 +239,16 @@ HaloWebUI sends `X-Halo-Owner: <user id>`; a team recorded for another owner is 
 | `GET /v1/halo-teams/{id}/changes/diff?path=` | one file's diff against the base |
 | `POST /v1/halo-teams/{id}/changes/{merge,push,discard}` | user actions once the team is completed or stopped; push `{what: branch|base}` |
 | `POST /v1/halo-teams/{id}/changes/deploy` `{cleanup?: bool}` | one-click merge → push → CI → deploy → cleanup pipeline (`deploy.py`, 202 async); project recipes in `~/.hermes/halo-teams-deploy.json` (plus built-in host recipes) |
+| `POST /v1/halo-teams/{id}/changes/rollback` | take what the team released back out: a revert on the base branch, push, CI, deploy, verify (202 async); a cut-off one goes on from there |
+| `POST /v1/halo-teams/{id}/quota/decide` `{action: wait|retry|switch|keep|terminate, holds?: [{task_id, hold_id}], runner?, scope?: task|round, model?, check_minutes?}` | what to do with tasks paused for quota; 409 when decided elsewhere |
+| `GET /v1/halo-teams/quota/holds`, `GET /v1/halo-teams/quota/runners` | every quota pause of the owner's teams; what is left on each runner's account |
+| `GET|PUT /v1/halo-teams/quota-policy` | what happens when quota runs out |
+| `POST /v1/halo-teams/groups/{plan,check,acceptance}` | one plan over several repositories, an edited one checked again, the plan of the joint acceptance |
 | `POST /v1/halo-teams/{id}/changes/auto-deploy` `{enabled: bool}` | toggle automatic push/deploy/cleanup after completion and acceptance |
 | `POST /v1/halo-teams/notify` `{event, team, origin}` | HaloWebUI hands over a finished plan (or why there is none) of a team started from Telegram; the plan card goes to that chat |
 
 `sub_status` values: `queued` (ready, waiting for a slot), `waiting_deps`, `running`,
-`quota_wait`, `waiting_user`, `failed`, `blocked`, `stopped`, `done`.
+`quota_ask`, `quota_wait`, `quota_paused`, `waiting_user`, `failed`, `blocked`, `stopped`, `done`.
 
 ## Install
 
@@ -324,7 +339,7 @@ Drop the name from `plugins.enabled` and restart the gateway. Team boards stay o
 (`~/.hermes/kanban/boards/halo-*`) and are skipped by nothing else; `hermes kanban boards rm`
 archives one.
 
-显式成员来源新增官方 Claude（officlaude）：官网订阅 OAuth、只读 auth status 探测、不自动等待额度；不进入默认或覆盖配置中的自动回退顺序。
+显式成员来源新增官方 Claude（officlaude）：官网订阅 OAuth、只读 auth status 探测；不进入默认或覆盖配置中的自动回退顺序。
 
 ### Automatic Obsidian archiving
 

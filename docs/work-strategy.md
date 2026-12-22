@@ -233,6 +233,7 @@ HaloWebUI 代理只校验形状（422），值由 Hermes 校验并返回中文 4
 
 ## 5. 失败、点名与切换
 
+- 额度用完不走下面的切换：默认停下等用户决定，和这一步的 `on_fail` 无关（插件 `quota_policy`，见 [quota-decisions.md](quota-decisions.md)）。备用链留给「换 Runner 接手」排序；`quota_policy.switch_runner` 打开时才按下面的规则自动切。
 - 首选不可用：`on_fail = fallback` 沿备用链切（计划时、启动前、运行中三个时机都一样）；`on_fail = pause` 不切，任务停下，原因「指定的执行来源不可用（codex；这一步设为不可用时暂停问你，备用可选 officlaude，请选择执行来源后重试）」。
 - 命令点名（`/work cchclaude 需求`）：同家族的环节锁定为点名的执行器，不自动切；锁定到别的执行器时，环节为原执行器设的模型 / 强度不带过去（用点名执行器自己的默认）。独立审查的审查者 / 修复者同理；自动修复者仍按旧规则尊重点名的 Claude 执行器。
 - 备用执行器、用户手动换的执行器都用它们自己的默认模型 / 强度（`runner_settings` 按执行器名存）。

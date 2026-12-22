@@ -15,7 +15,9 @@ HaloWebUI 里的多代理协作：一位负责人（team-lead）拆分工，几�
 - **发回对话的结果**：结论是一条完整回复，末尾一行「在协作台看：结果页 · 产出文件 · 过程记录」在页面上显示成按钮，**都在当前页打开**（不再新开标签页），浏览器后退回到对话；`#files`、`#process` 直接落到结论页的「产出文件」和展开的「过程记录」。对话里所有指向本站页面（/teams、/discuss、/answer、/c …）的链接都在当前页打开，外部网站和文件下载照旧新标签页。结论页右上角「← 回到对话」。
 - **发起**：写下目标 → 负责人做计划（一次模型调用，不启动任何成员）。
 - **在哪做**：输入框下的「在哪做」——「自动」（目标里点名了某个项目，比如「给 HaloWebUI 加…」，就在那个项目里做）、「新目录」、或直接选一个项目（本机的 git 仓库：HERMES_DISPATCH_PROJECTS 里的和最近 runner 干过活的目录）。在项目里做时，批准后团队从项目当前的提交开一个自己的分支 `halo/<看板>`，在独立的 worktree 里改，**不碰你正在用的工作区**；每个任务完成自动提交一次。审批页写明在哪做，可以「改在新目录重做计划」或「换到项目里重做」。
-- **变更**（项目团队才有，工作台「结论」旁边的标签）：团队分支、按任务的提交、改动的文件（+/−，点开看差异）、还没提交的文件。团队完成或停止后可以：「合并到 main」（要求你的工作区没有未提交的改动；能快进就快进，否则生成合并提交；冲突会撤回并告诉你）、「推送团队分支」、合并后「推送 main」（会触发这个仓库推送后的自动构建/部署）、「放弃分支」（删 worktree 和分支，结论保留）。都要你点，团队自己不会推送；成员被要求不 push、不切分支、不合并主分支。结论只列团队改过的文件，负责人写结论时拿到完整的改动清单。
+- **多个仓库**：「在哪做」选「多个仓库」，一个目标改 2 到 8 个仓库：统一计划、各自开发、联合验收、按依赖顺序发布，见 [quota-decisions.md](quota-decisions.md)。
+- **额度受限**：成员或发布审查用完额度时停下等你决定（等恢复后自动继续、立即重试、换 Runner 接手、保持暂停、终止），不再自动等待、换人或换模型。网页、对话卡片、Telegram、QQ 都能选，规则和设置见 [quota-decisions.md](quota-decisions.md)。
+- **变更**（项目团队才有，工作台「结论」旁边的标签）：团队分支、按任务的提交、改动的文件（+/−，点开看差异）、还没提交的文件。团队完成或停止后可以：「合并到 main」（要求你的工作区没有未提交的改动；能快进就快进，否则生成合并提交；冲突会撤回并告诉你）、「推送团队分支」、合并后「推送 main」（会触发这个仓库推送后的自动构建/部署）、「放弃分支」（删 worktree 和分支，结论保留）。发布过的可以「回滚这次发布」：在主分支加一个撤回提交，推送并重新部署，不改写历史；后来的提交改了同一处时停下来，不推送。都要你点，团队自己不会推送；成员被要求不 push、不切分支、不合并主分支。结论只列团队改过的文件，负责人写结论时拿到完整的改动清单。
 - **审批**：看成员分工、按依赖分层的任务、预计同时执行人数（本机上限 2）。负责人用的是 Hermes 当前的默认模型（`model.default`，现在是 gpt-chat，调用时实时读取；它不可用时按 Hermes 的备用模型兜底），页面会写明是哪个模型做的计划。
   - **角色 = 助手模板**：负责人优先从 HaloWebUI 的助手模板里给每个成员选角色（模板页「协作」分组里的那些，如 开发工程师、前端工程师、代码审查员、技术写作专家），成员执行时把模板当作角色设定；没有合适模板时写「自定义角色」。
   - **执行来源（runner）与角色无关**：每个成员有一个任务类型，按类型自动推荐 runner——后端 / 通用代码 → cchclaude，前端 / UI / UX / 视觉 → agy，复杂任务 → reclaude 起，调研 / 写作 → Hermes。推荐的 runner 不可用时沿 **reclaude → cchclaude → anyclaude → codex → agy → hermes** 从推荐的那个往后兜底，页面写「实际将由 X 执行 · 原因」。
@@ -56,14 +58,14 @@ HaloWebUI 里的多代理协作：一位负责人（team-lead）拆分工，几�
 - **归属与审批 = HaloWebUI `agent_team` 表**：谁发起、哪个对话、批准前的计划、对应的看板。所有接口按用户隔离（管理员也只看自己的）。
 - **Hermes 插件 `halowebui-teams`**（本仓库 `integrations/hermes-plugin/halowebui-teams/`，见其 README）：`/v1/halo-teams` 接口（计划、建看板、快照、事件、详情、补充说明、暂停/恢复/停止、重试），worker 内的钩子（成员工具调用、原生子代理、说明送达），reclaude 执行桥接。
 - **执行来源**：Hermes 成员由 Kanban 派发器以 `default` profile 启动（成员身份记在看板元数据里）；runner 成员（reclaude、cchclaude、anyclaude、officlaude〔官方 Claude〕、codex、agy）由插件桥接直接调用对应的 `<名字>-run.sh`（额度等待、提问、续跑、停止都按 runner 自己的语义映射），这些 run 不发聊天通知、不被 autopilot-supervisor 接管。runner 是一张数据表（插件 `runners.py`），角色是助手模板（`assistants.py` 读 `src/lib/data/agents-zh.json` 里「协作」分组和 `team_kind`），两者独立。
-- **可用性与兜底**：每个 runner 分层检测——已配置 → 已安装（脚本 + 命令）→ 可执行（`--version`）→ 账号 / 额度（reclaude 拼车额度预检、cch/any 中转的模型列表、`codex login status`、agy 登录令牌）→ 网络可达 → 最近运行没有因额度 / 登录 / 地区 / 网络 / 命令缺失失败（30 分钟内）。结果缓存 120 秒。改派发生在四个时机：批准时、启动前、运行中（runner 因上述原因失败，或额度等待超过 20 分钟）、重试时；任务本身做错了不改派。每次改派记在任务的 trail 上并写进通讯记录。
+- **可用性与兜底**：每个 runner 分层检测——已配置 → 已安装（脚本 + 命令）→ 可执行（`--version`）→ 账号 / 额度（reclaude 拼车额度预检、cch/any 中转的模型列表、`codex login status`、agy 登录令牌）→ 网络可达 → 最近运行没有因额度 / 登录 / 地区 / 网络 / 命令缺失失败（30 分钟内）。结果缓存 120 秒。改派发生在四个时机：批准时、启动前、运行中（runner 因上述原因失败）、重试时；**额度用完默认不改派，停下等你决定**（在「额度处理」里可以改回自动）；任务本身做错了不改派。每次改派记在任务的 trail 上并写进通讯记录。
 - **结论**：插件 `conclusion.py`，团队完成后后台生成，存 `<工作目录>/.halo/conclusion.md`；工作目录文件经 `/api/v1/teams/<id>/files/<路径>` 读取（只限该团队工作目录、按用户隔离，HTML 按纯文本返回）。
 - **实时**：页面可见时每 2.5 秒按游标增量拉事件，隐藏时 30 秒；断线自动退避重试、恢复后补齐；完成后停止轮询。事件带「事件后的任务状态」，回放就是按顺序折叠；历史与当前状态不一致时页面会明确说明。
 
 ## 开关与限制
 
 - 关闭：HaloWebUI 环境变量 `ENABLE_AGENT_TEAMS=false`（接口 404、入口隐藏）；Hermes 侧从 `plugins.enabled` 去掉 `halowebui-teams` 并重启网关。
-- runner 策略可选覆盖文件 `~/.hermes/halo-teams-runners.json`（改了立即生效，不用重启）：`{"order": [...], "kinds": {"code": "codex"}, "disabled": ["anyclaude"], "unavailable": {"cchclaude": "中转维护中"}, "quota_wait_max_seconds": 1200}`——`unavailable` 是手动维护开关，标记的 runner 会像真的不可用一样被兜底跳过。
+- runner 策略可选覆盖文件 `~/.hermes/halo-teams-runners.json`（改了立即生效，不用重启）：`{"order": [...], "kinds": {"code": "codex"}, "disabled": ["anyclaude"], "unavailable": {"cchclaude": "中转维护中"}, "quota_wait_max_seconds": 1200, "quota_policy": {…}}`——`unavailable` 是手动维护开关，标记的 runner 会像真的不可用一样被兜底跳过；`quota_policy` 是额度受限时怎么做（设置页「额度处理」写的就是它），`quota_wait_max_seconds` 只在它设成「按原有策略自动处理」时有用。
 - Telegram 联动：`~/.hermes/halo-teams.json`（`halowebui.url` 本机地址、`halowebui.public_url` 按钮里的网页地址、`telegram.owners` = {TG 用户 id: HaloWebUI 用户 id}、`telegram.notify_web_teams` 网页发起的团队是否也推送，默认开），改了立即生效；没有这个文件或没列出的 TG 用户，`/team` 等消息原样交给 Hermes。HaloWebUI 侧 `/api/v1/teams/hermes/*` 只认该用户 Hermes 连接里的同一把 API key。
 - 负责人模型默认跟随 Hermes `model.default`；要单独指定，在 Hermes `config.yaml` 加 `auxiliary.halo_team_lead: {provider: ..., model: ...}`。
 - 并发：`kanban.max_in_progress: 2`（全机，含 runner 成员）；同一种 runner 的成员同时最多 1 个（不同种类互不占用，比如一个 reclaude 加一个 codex 可以同时跑）。
@@ -72,7 +74,7 @@ HaloWebUI 里的多代理协作：一位负责人（team-lead）拆分工，几�
   - 一个团队的成员共用一个工作目录（`/root/work/agent-teams/<看板>`；项目团队是那里的 worktree），计划要求并行任务写不同文件。所以项目团队每个任务的提交是「它完成时工作区里的改动」：整体 diff 准确，按任务拆分是尽力而为。
   - 计划批准前只能调整成员的执行来源，其余改动请「按意见重新规划」。
   - 停止是终态；暂停派发可以恢复。
-  - 只有 reclaude / cchclaude / anyclaude 会在额度用完时自己等重置后续跑（页面显示「额度等待」）；codex、agy 撞上额度就是失败，等额度恢复后在协作台点重试。reclaude 的额度等待、自动续跑目前只用模拟 runner 验证过。
+  - 额度受限后的暂停、恢复后续跑和换人目前只用模拟 runner 验证过。
   - agy 的进度日志不记录工具调用，所以 agy 成员没有工具记录，只有开始/结束和结果。
   - agy 的账号 / 地区问题只能从它最近一次运行的失败里看出来（没有不花额度的探测），所以它出问题后的第一个任务会失败一次再兜底；之后 30 分钟内直接跳过它。
 
@@ -81,7 +83,7 @@ HaloWebUI 里的多代理协作：一位负责人（team-lead）拆分工，几�
 - HaloWebUI：`docker tag dylanha009/halowebui:rollback-pre-teams dylanha009/halowebui:custom && cd /root/halowebui && docker compose up -d`（`agent_team` 表留着无害）。
 - Hermes：`plugins.enabled` 去掉 `halowebui-teams`，删掉 `config.yaml` 末尾的 `kanban:` 段（备份 `/root/backups/halo-teams-20261002/config.yaml.before`），`hermes gateway restart`。团队看板留在磁盘上，不影响其他用途。
 
-成员执行来源可显式选择「官方 Claude」（officlaude，官网订阅 OAuth），角色不受限制。它不进入任何自动回退链，既不自动推荐也不自动接替其它来源；认证/订阅额度失败保留失败供用户处理后重试，不自动等待。
+成员执行来源可显式选择「官方 Claude」（officlaude，官网订阅 OAuth），角色不受限制。它不进入任何自动回退链，既不自动推荐也不自动接替其它来源；认证失败保留失败供用户处理后重试，订阅额度用完和其他执行器一样停下等你决定。
 
 ### 启动时的材料回执
 

@@ -72,6 +72,7 @@
 					const { type, data } = event;
 					if (type === 'prompt') {
 						insertTextHandler(data.content);
+						onSelect({ type: 'prompt', data });
 					}
 				}}
 			/>

@@ -9,7 +9,7 @@
 		if (owner)
 			saved('chat')
 				.then((rows) => {
-					if ($user?.id === owner) drafts = rows.slice(0, 3);
+					if ($user?.id === owner) drafts = rows.filter((row) => row.id !== 'new').slice(0, 3);
 				})
 				.catch(() => {});
 	});

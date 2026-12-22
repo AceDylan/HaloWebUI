@@ -225,8 +225,23 @@
 	import { getTools } from '$lib/apis/tools';
 	import { getSkills } from '$lib/apis/skills';
 	import ConversationDirectory from './ConversationDirectory.svelte';
-	import WorkShelf from '$lib/components/workspace/WorkShelf.svelte';
-	import { saved, type SavedWork } from '$lib/apis/personal';
+	import {
+		saved,
+		savedEntry,
+		saveWork,
+		removeWork,
+		resolveLegacyTemplate,
+		type SavedWork
+	} from '$lib/apis/personal';
+	import { getPromptById, type PromptRecord } from '$lib/apis/prompts';
+	import {
+		createCloudDraftController,
+		getDeviceId,
+		isCloudDraftDismissed,
+		markCloudDraftDismissed,
+		restoreFilesFromSaved,
+		type CloudDraftSnapshot
+	} from '$lib/utils/chat-cloud-draft';
 	import { normalizeHermesRunOptions } from '$lib/utils/hermes';
 	import DiscussionFollowup from './DiscussionFollowup.svelte';
 	import { HermesSteerError, steerHermesRun } from '$lib/apis/hermes';
@@ -452,43 +467,171 @@
 	// stays reachable for as long as the tab is open (the Hub hides its frame, never closes it).
 	let chatDestroyed = false;
 
-	let resumeChecked = false;
-	const snapshotWork = ():Partial<SavedWork> => ({
-		text:prompt, files:files.map(f=>f.status==='uploading'||isFailedUploadFile(f)?'':f.id||''),
-		models:selectedModels.filter(Boolean), dispatch:hermesOptions.dispatch
-	});
-	const restoreWork = (row:SavedWork) => {
-		if($temporaryChatEnabled || row.files.length!==row.attachments.length){
-			toast.error('无法恢复，请退出临时对话并检查附件'); return;
+	let cloudDraftOffer: SavedWork | null = null;
+	let cloudDraftOpenKey = '';
+	const cloudDraftDeviceId = getDeviceId();
+	const cloudDraft = createCloudDraftController({
+		deviceId: cloudDraftDeviceId,
+		load: (key) => savedEntry('chat', key),
+		save: (key, value, expected) => saveWork('chat', key, value, expected),
+		remove: (row) => removeWork('chat', row as SavedWork),
+		isDismissed: (key, rev) => isCloudDraftDismissed(key, rev),
+		markDismissed: (key, rev) => markCloudDraftDismissed(key, rev),
+		onOfferChange: (row) => {
+			cloudDraftOffer = row;
 		}
-		const resolved=resolveAvailableChatModelSelectionValues($models,row.models);
-		if(resolved.droppedUnavailable || (row.models.length && !resolved.values.length)){
-			toast.warning('原模型不可用，请重新选择后再发送'); selectedModels=[''];
-		} else if(resolved.values.length) selectedModels=resolved.values;
-		files=row.attachments.map(f=>({id:f.id,name:f.original,status:'uploaded',
-			type:f.mime.startsWith('image/')?'image':'file',
-			url:WEBUI_API_BASE_URL+'/files/'+encodeURIComponent(f.id)+(f.mime.startsWith('image/')?'/content':'')}));
-		hermesOptions=normalizeHermesRunOptions({dispatch:row.dispatch});
-		prompt=[row.directory?'工作目录：'+row.directory:'',row.text,row.delivery?'交付要求：'+row.delivery:''].filter(Boolean).join('\n');
+	});
+	let promptToInsert: { nonce: number; prompt: PromptRecord } | null = null;
+	let promptInsertNonce = 0;
+
+	const getCloudDraftSnapshot = (): CloudDraftSnapshot => ({
+		text: prompt,
+		files,
+		models: selectedModels.filter(Boolean),
+		dispatch: hermesOptions.dispatch ?? '',
+		origin: $chatId || '',
+		device: typeof window !== 'undefined' && window.innerWidth < 900 ? '移动设备' : '电脑'
+	});
+
+	const applyCloudDraftRow = (row: SavedWork) => {
+		if ($temporaryChatEnabled) {
+			toast.error('临时对话中无法载入账号草稿');
+			return;
+		}
+		const missingCount = Math.max(0, (row.files?.length ?? 0) - (row.attachments?.length ?? 0));
+		if (row.models?.length) {
+			const resolved = resolveAvailableChatModelSelectionValues($models, row.models);
+			if (resolved.droppedUnavailable || !resolved.values.length) {
+				toast.warning('原模型不可用，已保留当前模型');
+			} else {
+				selectedModels = resolved.values;
+			}
+		}
+		files = restoreFilesFromSaved(row.attachments ?? []);
+		const nextIsHermes = isHermesAgentModelId(
+			selectedModels?.[0],
+			$config?.hermes_agent_model_ids
+		);
+		const normalizedDispatch = normalizeHermesRunOptions({ dispatch: row.dispatch }).dispatch;
+		const usableDispatch = normalizedDispatch
+			? dispatchForModel(normalizedDispatch, nextIsHermes)
+			: '';
+		if (row.dispatch && !usableDispatch) {
+			toast.info('当前模型不支持该执行方式，已保留当前方式');
+		} else if (usableDispatch) {
+			hermesOptions = { ...hermesOptions, dispatch: usableDispatch };
+		} else {
+			hermesOptions = normalizeHermesRunOptions({ ...hermesOptions, dispatch: '' });
+		}
+		prompt = [
+			row.directory ? '工作目录：' + row.directory : '',
+			row.text,
+			row.delivery ? '交付要求：' + row.delivery : ''
+		]
+			.filter(Boolean)
+			.join('\n');
+		if (missingCount > 0) {
+			toast.warning(`有 ${missingCount} 个附件已失效，已跳过并恢复其余内容`);
+		}
+		cloudDraft.apply(row);
 	};
-	async function resumeWork(){
-		resumeChecked=true;
-		const url=new URL(location.href);
-		const category=url.searchParams.get('resume');
-		const key=url.searchParams.get('entry');
-		if(!key || (category!=='template'&&category!=='chat') || $temporaryChatEnabled)return;
-		const id=$chatId;
-		url.searchParams.delete('resume'); url.searchParams.delete('entry');
-		replaceState(url.pathname+url.search+url.hash,$page.state);
-		try{
-			const entry=(await saved(category)).find(row=>row.id===key);
-			if(chatDestroyed||id!==$chatId||$temporaryChatEnabled)return;
-			if(!entry || (category==='chat' && entry.origin!==id))return toast.error('未找到对应的账号草稿');
-			if((prompt||files.length)&&!confirm('替换当前输入和附件？'))return;
-			restoreWork(entry);
-		}catch{toast.error('草稿加载失败，可从「文件」中重新打开')}
+
+	const loadPromptToInsert = async (promptId: string) => {
+		const id = $chatId;
+		const token = activeChatLoadToken;
+		try {
+			const loaded = await getPromptById(localStorage.token, promptId);
+			if (chatDestroyed || id !== $chatId || token !== activeChatLoadToken) return;
+			if (!loaded) {
+				toast.error('未找到该提示词或无权访问');
+				return;
+			}
+			promptToInsert = { nonce: ++promptInsertNonce, prompt: loaded };
+		} catch {
+			if (!chatDestroyed) toast.error('未找到该提示词或无权访问');
+		}
+	};
+
+	async function checkLandingDraftAndPrompt() {
+		if (typeof window === 'undefined') return;
+		const url = new URL(window.location.href);
+		const usePromptId = url.searchParams.get('usePrompt');
+		if (usePromptId) {
+			url.searchParams.delete('usePrompt');
+			replaceState(url.pathname + url.search + url.hash, $page.state);
+			await loadPromptToInsert(usePromptId);
+			return;
+		}
+		const category = url.searchParams.get('resume');
+		const key = url.searchParams.get('entry');
+		if (!key || (category !== 'template' && category !== 'chat')) return;
+		url.searchParams.delete('resume');
+		url.searchParams.delete('entry');
+		replaceState(url.pathname + url.search + url.hash, $page.state);
+		if (category === 'template') {
+			try {
+				const resolved = await resolveLegacyTemplate(key);
+				if (chatDestroyed) return;
+				if (resolved?.prompt_id) {
+					await loadPromptToInsert(resolved.prompt_id);
+				} else {
+					toast.error('原模板已不存在或无权访问');
+				}
+			} catch {
+				if (!chatDestroyed) toast.error('原模板加载失败，请到提示词列表查看');
+			}
+			return;
+		}
+		if ($temporaryChatEnabled) return;
+		const id = $chatId;
+		const token = activeChatLoadToken;
+		try {
+			const entry = await savedEntry('chat', key);
+			if (chatDestroyed || id !== $chatId || token !== activeChatLoadToken || $temporaryChatEnabled)
+				return;
+			if (!entry || entry.origin !== id) {
+				toast.error('未找到对应的账号草稿');
+				return;
+			}
+			if (prompt.trim() || files.length > 0) {
+				cloudDraft.presentOffer(entry);
+			} else {
+				applyCloudDraftRow(entry);
+			}
+		} catch {
+			if (!chatDestroyed) toast.error('草稿加载失败，可从「文件」中重新打开');
+		}
 	}
-	$: if(!resumeChecked && composerStateSyncReady && !loading && $modelsStatus==='ready') void resumeWork();
+
+	$: if (
+		composerStateSyncReady &&
+		!loading &&
+		$modelsStatus === 'ready' &&
+		!$temporaryChatEnabled &&
+		$chatId !== 'local' &&
+		Boolean($user?.id)
+	) {
+		const nextOpenKey = `${activeChatLoadToken}:${$chatId || 'new'}:${$user?.id ?? ''}`;
+		if (nextOpenKey !== cloudDraftOpenKey) {
+			if (cloudDraftOpenKey) {
+				void cloudDraft.close({ flush: false });
+			}
+			cloudDraftOpenKey = nextOpenKey;
+			void cloudDraft.open($chatId || 'new', getCloudDraftSnapshot());
+		}
+	} else if (cloudDraftOpenKey) {
+		cloudDraftOpenKey = '';
+		void cloudDraft.close({ flush: false });
+	}
+
+	$: if (composerStateSyncReady && cloudDraftOpenKey && !$temporaryChatEnabled) {
+		void [prompt, files, selectedModels, hermesOptions.dispatch];
+		cloudDraft.edit(getCloudDraftSnapshot());
+	}
+
+	$: if (composerStateSyncReady && !loading && $modelsStatus === 'ready') {
+		void checkLandingDraftAndPrompt();
+	}
 	let selectedModels = [''];
 	// An unambiguous first visit, never an implicit replacement for an unavailable model.
 	$: if (!loading && !chatIdProp && !$chatId && !$selectedAssistantScene &&
@@ -941,6 +1084,7 @@
 	// J-3-01: Reactive flag to avoid calling createMessagesList just for emptiness check in template
 	let hasMessages = false;
 	$: hasMessages = hasRenderableChatHistory(history);
+	$: showDirectoryBar = !$temporaryChatEnabled && !loading && Boolean($chatId && hasMessages);
 	$: {
 		const messageIds = new Set(Object.keys(history?.messages ?? {}));
 		const nextItems = selectionThreads.items.filter((thread) =>
@@ -2118,6 +2262,7 @@
 	const flushStoredComposer = () => {
 		chatInputStore.flush();
 		chatSessionStore.flush();
+		void cloudDraft?.flush?.();
 	};
 	const flushStoredComposerWhenHidden = () => {
 		if (document.visibilityState === 'hidden') flushStoredComposer();
@@ -2665,6 +2810,8 @@
 	// (chatIdProp 值未变但发生了真实导航,如新对话后点回同一对话)共用此函数,
 	// 保证 token 去重、失败回退、loading 复位等保障逻辑只有一份。
 	const requestChatLoad = (targetChatId: string) => {
+		cloudDraftOpenKey = '';
+		void cloudDraft?.close?.({ flush: true });
 		lastRequestedChatIdProp = targetChatId;
 		const loadToken = ++activeChatLoadToken;
 		const failed = async () => {
@@ -2783,6 +2930,8 @@
 		// !loading 避免与响应式块/进行中的加载重复触发。
 		if (chatIdProp && lastRequestedChatIdProp === chatIdProp && $chatId !== chatIdProp && !loading) {
 			requestChatLoad(chatIdProp);
+		} else if (composerStateSyncReady && !loading && $modelsStatus === 'ready') {
+			void checkLandingDraftAndPrompt();
 		}
 	});
 
@@ -3644,6 +3793,8 @@
 
 	onDestroy(() => {
 		chatDestroyed = true;
+		cloudDraftOpenKey = '';
+		void cloudDraft?.close?.({ flush: true });
 		flushHistoryCommits();
 		activeChatLoadToken++;
 		composerStateSyncReady = false;
@@ -3933,6 +4084,8 @@
 	//////////////////////////
 
 	const initNewChat = async (options: { fresh?: boolean; folderId?: string | null } = {}) => {
+		cloudDraftOpenKey = '';
+		void cloudDraft?.close?.({ flush: true });
 		flushHistoryCommits();
 		const fresh = options.fresh ?? false;
 		const inheritNewChatState = !fresh && getNewChatStateInheritanceEnabled();
@@ -5813,6 +5966,9 @@
 				files.every((file, i) => file === draftFiles[i])
 			) {
 				prompt = '';
+				if (!files.some((file) => !isFailedUploadFile(file))) {
+					void cloudDraft?.clear?.();
+				}
 			}
 			toast.success($i18n.t('Guidance sent to the running task'));
 		} catch (error) {
@@ -5918,6 +6074,9 @@
 			if (fromQueue || !sameVisit()) return;
 			if (belongsToDraft && textRevision === composerTextRevision && prompt === draft) prompt = '';
 			files = files.filter((item) => !validFiles.includes(item));
+			if (!prompt.trim() && !files.some((file) => !isFailedUploadFile(file))) {
+				void cloudDraft?.clear?.();
+			}
 		};
 
 		if (userPrompt === '' && validFiles.length === 0 && referenceFiles.length === 0) {
@@ -7478,18 +7637,12 @@
 					shareEnabled={!!history.currentId}
 				/>
 
-				{#if !$temporaryChatEnabled && !loading}
+				{#if showDirectoryBar}
 					<!-- Navbar overlaps its next sibling by 2rem. Put the clearance before
-					     the controls instead of inside the messages below them. -->
+					     the directory control instead of inside the messages below it. -->
 					<div class="mt-8 flex shrink-0 items-start justify-end gap-2 px-3 text-xs text-gray-500">
-						{#if $chatId && hasMessages}
-							{#key $chatId}
-								<ConversationDirectory {history} chatId={$chatId} />
-							{/key}
-						{/if}
 						{#key $chatId}
-							<WorkShelf snapshot={snapshotWork} restore={restoreWork} origin={$chatId||''} hasContent={!!prompt||!!files.length}
-								blocked={waitingForUploads||files.some(f=>f.status==='uploading')}/>
+							<ConversationDirectory {history} chatId={$chatId} />
 						{/key}
 					</div>
 				{/if}
@@ -7507,7 +7660,7 @@
 						>
 							<div class=" h-full w-full flex flex-col">
 								<Messages
-									className={$temporaryChatEnabled || loading ? 'h-full flex pt-8' : 'h-full flex'}
+									className={showDirectoryBar ? 'h-full flex' : 'h-full flex pt-8'}
 									chatId={$chatId}
 									bind:history
 									bind:autoScroll
@@ -7602,6 +7755,15 @@
 								bind:hermesOptions
 								{modeBlockedReason}
 								{hermesContinuation}
+								cloudDraft={cloudDraftOffer}
+								{cloudDraftDeviceId}
+								cloudDraftHasLocal={Boolean(prompt.trim() || files.length > 0)}
+								onApplyCloudDraft={applyCloudDraftRow}
+								onDismissCloudDraft={(row) => cloudDraft.dismiss(row)}
+								{promptToInsert}
+								onPromptInserted={() => {
+									promptToInsert = null;
+								}}
 								stopConfirmAfterSeconds={hermesRunActive ? 30 : null}
 								runStartedAt={history?.currentId
 									? (history.messages?.[history.currentId]?.timestamp ?? null)
@@ -7641,9 +7803,17 @@
 							</div>
 						</div>
 					{:else}
-						<div class="relative overflow-auto w-full h-full flex items-center">
+						<div
+							class="relative overflow-auto w-full h-full flex items-center {showDirectoryBar
+								? ''
+								: 'pt-8'}"
+						>
 							{#if pendingFolder}
-								<div class="absolute inset-x-0 top-3 z-20 flex justify-center px-4">
+								<div
+									class="absolute inset-x-0 {showDirectoryBar
+										? 'top-3'
+										: 'top-11'} z-20 flex justify-center px-4"
+								>
 									<div
 										class="flex max-w-full items-center gap-1.5 rounded-full border border-gray-200/70 bg-white/90 py-1 pl-3 pr-1 text-xs text-gray-600 shadow-sm dark:border-gray-700/50 dark:bg-gray-900/90 dark:text-gray-300"
 									>
@@ -7684,6 +7854,15 @@
 								bind:hermesOptions
 								{modeBlockedReason}
 								{activeAssistant}
+								cloudDraft={cloudDraftOffer}
+								{cloudDraftDeviceId}
+								cloudDraftHasLocal={Boolean(prompt.trim() || files.length > 0)}
+								onApplyCloudDraft={applyCloudDraftRow}
+								onDismissCloudDraft={(row) => cloudDraft.dismiss(row)}
+								{promptToInsert}
+								onPromptInserted={() => {
+									promptToInsert = null;
+								}}
 								onSelectModel={(selectionId) => (selectedModels = [selectionId])}
 								onActivateAssistant={activateAssistant}
 								onDeactivateAssistant={deactivateAssistant}

@@ -7,6 +7,15 @@ export type FamilyNews = { id: string; title: string; items: string[] };
 
 export const FAMILY_NEWS: FamilyNews[] = [
 	{
+		id: '2026-12-22-drafts-prompts',
+		title: '草稿自动同步，任务模板并入提示词',
+		items: [
+			'较长的未发送内容会自动存到账号，换设备打开会提示载入，发完自动清理。',
+			'旧任务模板已并入「提示词」，支持预设附件、执行方式和变量，不再记住模型。',
+			'聊天顶部不再常驻草稿栏；个人提示词仅本人和管理员可见，附件仅本人可见。'
+		]
+	},
+	{
 		id: '2026-12-12-excerpts',
 		title: '把对话整理成笔记或模板',
 		items: [

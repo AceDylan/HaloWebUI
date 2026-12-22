@@ -6,20 +6,17 @@
 	import { formatError } from '$lib/utils/format-error';
 
 	export let row: SavedWork | null;
-	export let category: 'template' | 'chat';
 	export let close: (saved: boolean) => void;
 
 	let title = row?.title ?? '';
 	let text = row?.text ?? '';
-	let directory = row?.directory ?? '';
-	let delivery = row?.delivery ?? '';
 	let attachments = row?.attachments ?? [];
 	let picking = false;
 	let busy = false;
 	let committed = false;
 	let error = '';
-	const initial = JSON.stringify([title, text, directory, delivery, attachments]);
-	$: dirty = JSON.stringify([title, text, directory, delivery, attachments]) !== initial;
+	const initial = JSON.stringify([title, text, attachments]);
+	$: dirty = JSON.stringify([title, text, attachments]) !== initial;
 	guardUnsavedChanges(() => !committed && (dirty || busy));
 
 	async function save(copy = false) {
@@ -37,18 +34,19 @@
 		try {
 			const existing = copy ? null : row;
 			await saveWork(
-				category,
+				'chat',
 				existing?.id ?? crypto.randomUUID(),
 				{
 					title: title.trim(),
 					text,
-					directory,
-					delivery,
+					directory: row?.directory ?? '',
+					delivery: row?.delivery ?? '',
 					files: attachments.map((f) => f.id),
 					models: row?.models ?? [],
 					dispatch: row?.dispatch ?? '',
 					origin: row?.origin ?? '',
-					device: window.innerWidth < 900 ? '移动设备' : '电脑'
+					device: window.innerWidth < 900 ? '移动设备' : '电脑',
+					auto: copy ? false : (row?.auto ?? false)
 				},
 				existing?.revision ?? null
 			);
@@ -64,9 +62,7 @@
 </script>
 
 <fieldset disabled={busy} class="space-y-3 min-w-0 text-sm">
-	<legend class="font-medium"
-		>{!row ? '新建任务模板' : category === 'chat' ? '编辑对话草稿' : '编辑任务模板'}</legend
-	>
+	<legend class="font-medium">{row ? '编辑对话草稿' : '新建对话草稿'}</legend>
 	<label
 		>名称<input
 			class="workspace-field"
@@ -81,25 +77,9 @@
 			rows="6"
 			bind:value={text}
 			maxlength="64000"
-			placeholder="写下任务要求，带入对话后仍可调整"
+			placeholder="写下草稿内容，带入对话后仍可调整"
 		></textarea></label
 	>
-	{#if category === 'template'}
-		<label
-			>工作目录（可选）<input
-				class="workspace-field"
-				bind:value={directory}
-				maxlength="500"
-			/></label
-		>
-		<label
-			>交付要求（可选）<input
-				class="workspace-field"
-				bind:value={delivery}
-				maxlength="500"
-			/></label
-		>
-	{/if}
 	{#if row && row.files.length !== row.attachments.length}
 		<p role="status">
 			有 {row.files.length - row.attachments.length} 个附件已失效。可从「我的文件」重新选择，保存后移除失效附件。

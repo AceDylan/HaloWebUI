@@ -33,6 +33,7 @@
 	import { flyAndScale } from '$lib/utils/transitions';
 	import ArrowUpTray from '$lib/components/icons/ArrowUpTray.svelte';
 	import ArrowDownTray from '$lib/components/icons/ArrowDownTray.svelte';
+	import { dispatchLabel } from '$lib/utils/hermes';
 
 	const i18n = getContext('i18n');
 	let promptsImportInputElement: HTMLInputElement;
@@ -77,6 +78,12 @@
 		toast.success($i18n.t('Redirecting you to Open WebUI Community'));
 
 		const url = 'https://openwebui.com';
+		const sharePayload = {
+			name: prompt.name,
+			command: prompt.command,
+			content: prompt.content,
+			tags: prompt.tags ?? []
+		};
 
 		const tab = await window.open(`${url}/prompts/create`, '_blank');
 		window.addEventListener(
@@ -84,7 +91,7 @@
 			(event) => {
 				if (event.origin !== url) return;
 				if (event.data === 'loaded') {
-					tab.postMessage(JSON.stringify(prompt), '*');
+					tab.postMessage(JSON.stringify(sharePayload), '*');
 				}
 			},
 			false
@@ -92,9 +99,22 @@
 	};
 
 	const cloneHandler = async (prompt) => {
+		const cloneData: Record<string, unknown> = {};
+		if (typeof prompt.data?.dispatch === 'string' && prompt.data.dispatch.trim()) {
+			cloneData.dispatch = prompt.data.dispatch.trim();
+		}
+		const ownAttachments =
+			prompt.user_id === $user?.id && Array.isArray(prompt.attachments) ? prompt.attachments : [];
+		if (ownAttachments.length > 0) {
+			cloneData.files = ownAttachments.map((file) => file.id);
+		}
 		sessionStorage.prompt = JSON.stringify({
-			...prompt,
-			name: `${prompt.name || prompt.command} (Clone)`
+			name: `${prompt.name || prompt.command} (Clone)`,
+			command: '',
+			content: prompt.content,
+			tags: prompt.tags ?? [],
+			data: Object.keys(cloneData).length > 0 ? cloneData : null,
+			attachments: ownAttachments
 		});
 		goto('/workspace/prompts/create');
 	};
@@ -289,6 +309,34 @@
 										>{tag}</span
 									>
 								{/each}
+							</div>
+						{/if}
+
+						{#if (prompt.attachments?.length ?? 0) > 0 || (prompt.missing_file_count ?? 0) > 0 || prompt.data?.dispatch}
+							<div class="flex gap-1 mt-1 flex-wrap">
+								{#if (prompt.attachments?.length ?? 0) > 0}
+									<span
+										class="text-2xs px-1.5 py-0.5 rounded-full bg-gray-100 dark:bg-gray-800 text-gray-600 dark:text-gray-300"
+									>
+										📎 {prompt.attachments.length} 个附件
+									</span>
+								{/if}
+								{#if (prompt.missing_file_count ?? 0) > 0}
+									<span
+										class="text-2xs px-1.5 py-0.5 rounded-full bg-amber-100/80 dark:bg-amber-950/60 text-amber-700 dark:text-amber-300"
+									>
+										{prompt.missing_file_count} 个附件失效
+									</span>
+								{/if}
+								{#if prompt.data?.dispatch}
+									<span
+										class="text-2xs px-1.5 py-0.5 rounded-full bg-sky-100/80 dark:bg-sky-950/60 text-sky-700 dark:text-sky-300"
+									>
+										执行器：{prompt.data.dispatch === 'hermes'
+											? 'Hermes 自己'
+											: dispatchLabel(prompt.data.dispatch)}
+									</span>
+								{/if}
 							</div>
 						{/if}
 

@@ -28,7 +28,7 @@ vi.mock('$lib/apis/bookmarks', () => bookmarksApi);
 
 vi.mock('$lib/apis/personal',()=>({
 	searchWork: async (q: string) => q === '日程'
-		? ['projects', 'template', 'chat'].map(kind => ({ kind, title: '日程', id: 'a b' }))
+		? ['projects', 'prompt', 'chat'].map(kind => ({ kind, title: '日程', id: 'a b' }))
 		: [],
 	library:async(q:string)=>({items:q==='报告'?[{id:'file123',name:'报告.pdf'}]:[]})}));
 vi.mock('$lib/apis/teams',()=>({listTeams:async()=>({teams:[]})}));
@@ -362,17 +362,29 @@ it('retains Telegram hits when QQ is unavailable and can recover without redoing
 	expect(chatsApi.getChatListBySearchText).toHaveBeenCalledTimes(1);
 });
 
-it('opens the matching project, template or draft for review without starting a chat', async () => {
-	for (const kind of ['projects', 'template', 'chat']) {
+it('opens the matching project, prompt or draft with permission-aware prompt destination', async () => {
+	for (const [kind, expected] of [
+		['projects', '/workspace/files?tab=projects&folder=a%20b'],
+		['prompt', '/workspace/prompts/edit?id=a%20b'],
+		['chat', '/workspace/files?tab=chat&entry=a%20b']
+	]) {
 		stores.showCommandPalette.set(true);
 		await until(() => !!input());
 		await type('日程');
 		const row = () => target.querySelector(`[data-command-palette-item="work:${kind}:a b"]`);
 		await until(() => !!row());
 		row().click();
-		expect(nav.goto).toHaveBeenCalledWith('/workspace/files?tab=' + kind +
-			(kind === 'projects' ? '&folder=' : '&entry=') + 'a%20b');
+		expect(nav.goto).toHaveBeenCalledWith(expected);
 	}
+
+	stores.user.set({ id: 'u2', role: 'user', permissions: {} });
+	stores.showCommandPalette.set(true);
+	await until(() => !!input());
+	await type('日程');
+	const promptRow = () => target.querySelector('[data-command-palette-item="work:prompt:a b"]');
+	await until(() => !!promptRow());
+	promptRow().click();
+	expect(nav.goto).toHaveBeenCalledWith('/?usePrompt=a%20b');
 });
 
 it('shows an empty selected scope even if an unrelated source failed', async () => {
@@ -380,7 +392,7 @@ it('shows an empty selected scope even if an unrelated source failed', async () 
 	await type('unmatched');
 	await until(() => !!target.querySelector('[data-search-retry="chats"]'));
 	const tab = Array.from(target.querySelectorAll('button') as NodeListOf<HTMLButtonElement>)
-		.find(b => b.textContent === '项目、模板与草稿')!;
+		.find(b => b.textContent === '项目、提示词与草稿')!;
 	tab.click();
 	await until(() => target.textContent.includes('没有找到'));
 	expect(target.querySelector('[data-search-retry="chats"]')).toBeFalsy();

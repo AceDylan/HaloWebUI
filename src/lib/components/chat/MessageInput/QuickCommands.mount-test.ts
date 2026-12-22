@@ -244,6 +244,43 @@ describe('chat prompt picker', () => {
 		await settle();
 		expect(document.querySelector('a[href="/workspace/prompts"]')).toBeFalsy();
 	});
+
+	it('displays badges and emits attachments/dispatch extras when present', async () => {
+		await mount(false);
+		const attachment = {
+			id: 'f1',
+			name: '模板.md',
+			original: '模板.md',
+			size: 128,
+			mime: 'text/markdown'
+		};
+		prompts.set([
+			{
+				id: 'rich-1',
+				command: 'tpl-rich',
+				name: '周报模板',
+				content: '请整理 {{周期}} 周报',
+				data: { files: ['f1', 'f2'], dispatch: 'codex' },
+				attachments: [attachment],
+				missing_file_count: 1
+			}
+		] as never);
+		await settle();
+		await open();
+		const card = button('周报模板');
+		expect(card.textContent).toContain('📎 1 个附件');
+		expect(card.textContent).toContain('1 个附件失效');
+		expect(card.textContent).toContain('执行器：codex');
+		card.click();
+		await settle();
+		expect(selected).toHaveBeenCalledWith({
+			name: '周报模板',
+			content: '请整理 {{周期}} 周报',
+			attachments: [attachment],
+			missingFileCount: 1,
+			dispatch: 'codex'
+		});
+	});
 });
 
 describe.each([true, false])('persistent prompt sorting (imageMode=%s)', (imageMode) => {

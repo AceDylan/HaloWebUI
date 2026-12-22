@@ -44,9 +44,12 @@
 						name: _prompt.name,
 						command: _prompt.command,
 						content: _prompt.content,
-					tags: _prompt.tags ?? [],
-					access_control: _prompt?.access_control ?? null
-				};
+						tags: _prompt.tags ?? [],
+						access_control: _prompt?.access_control ?? null,
+						data: _prompt?.data ?? null,
+						attachments: Array.isArray(_prompt?.attachments) ? _prompt.attachments : [],
+						missing_file_count: Number(_prompt?.missing_file_count ?? 0) || 0
+					};
 			} else {
 				goto('/workspace/prompts');
 			}

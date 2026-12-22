@@ -1,11 +1,43 @@
 import { WEBUI_API_BASE_URL } from '$lib/constants';
 import { parseJsonResponse } from '../response';
 
-type PromptItem = {
-	command: string;
+export type PromptAttachment = {
+	id: string;
+	name: string;
+	original: string;
+	size?: number | null;
+	mime?: string;
+};
+
+export type PromptExtraData = {
+	files?: string[];
+	dispatch?: string;
+	source?: { chat_id?: string; message_id?: string };
+	migrated_from?: string;
+	[key: string]: unknown;
+};
+
+export type PromptRecord = {
+	id?: string;
+	user_id?: string;
+	command?: string;
+	name?: string;
+	title?: string;
+	content?: string;
+	tags?: string[] | null;
+	is_active?: boolean | null;
+	access_control?: Record<string, unknown> | null;
+	data?: PromptExtraData | Record<string, unknown> | null;
+	meta?: Record<string, unknown> | null;
+	attachments?: PromptAttachment[];
+	missing_file_count?: number;
+};
+
+export type PromptItem = {
+	command?: string;
 	name: string;
 	content: string;
-	data?: object | null;
+	data?: PromptExtraData | Record<string, unknown> | null;
 	meta?: object | null;
 	tags?: string[] | null;
 	is_active?: boolean | null;
@@ -18,8 +50,10 @@ type PromptListResponse = {
 	total: number;
 };
 
-const normalizePromptCommand = (command: string) =>
-	(command || '').startsWith('/') ? command.slice(1) : command;
+const normalizePromptCommand = (command?: string | null) => {
+	const value = (command ?? '').trim();
+	return value.startsWith('/') ? value.slice(1) : value;
+};
 
 const normalizePromptItem = (item) =>
 	item

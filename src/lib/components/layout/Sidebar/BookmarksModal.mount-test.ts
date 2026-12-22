@@ -155,11 +155,28 @@ describe('收藏', () => {
 	});
 });
 
-it('previews the full current reply and saves it as an independent template without navigating', async () => {
-	stores.user.set({ id: 'me' });
+it('previews the full current reply and saves it as a private prompt without navigating', async () => {
+	stores.user.set({ id: 'me', role: 'admin' });
 	const body = 'long text '.repeat(50) + 'end';
 	api.getBookmarkContent.mockResolvedValue({ chat_id: 'chat-1', message_id: 'm1', content: body });
-	const fetch = vi.fn(async () => new Response(JSON.stringify({ revision: 'rev' })));
+	const createdPrompt = {
+		id: 'p-1',
+		command: 'tpl-12345678',
+		user_id: 'me',
+		name: 'Server ports',
+		content: body,
+		access_control: {}
+	};
+	const fetch = vi.fn(async (input: RequestInfo | URL) => {
+		const url = String(input);
+		if (url.includes('/prompts/create')) {
+			return new Response(JSON.stringify(createdPrompt));
+		}
+		if (url.endsWith('/prompts/')) {
+			return new Response(JSON.stringify([createdPrompt]));
+		}
+		return new Response(JSON.stringify(null));
+	});
 	vi.stubGlobal('fetch', fetch);
 	try {
 		await openDialog();
@@ -172,17 +189,21 @@ it('previews the full current reply and saves it as an independent template with
 		expect(field.value).toBe(body);
 		expect(api.getBookmarkContent).toHaveBeenCalledWith('tok', 'b1');
 		const save = Array.from(document.querySelectorAll('button')).find(
-			(el) => el.textContent?.trim() === '存为任务模板'
+			(el) => el.textContent?.trim() === '存为提示词'
 		)!;
 		save.click();
 		save.click();
-		await waitFor(() => document.querySelector('a[href*="tab=template"]'), '查看模板');
-		expect(fetch).toHaveBeenCalledTimes(1);
-		const [url, init] = fetch.mock.calls[0] as unknown as [string, RequestInit];
-		expect(url).toContain('/personal/saved/template/');
+		await waitFor(
+			() => document.querySelector('a[href="/workspace/prompts/edit?id=p-1"]'),
+			'查看提示词'
+		);
+		const createCalls = fetch.mock.calls.filter(([url]) => String(url).includes('/prompts/create'));
+		expect(createCalls).toHaveLength(1);
+		const [, init] = createCalls[0] as unknown as [string, RequestInit];
 		expect(JSON.parse(String(init.body))).toMatchObject({
-			value: { text: body, origin: 'chat-1', files: [] },
-			expected: null
+			content: body,
+			access_control: {},
+			data: { source: { chat_id: 'chat-1', message_id: 'm1' } }
 		});
 	} finally {
 		vi.unstubAllGlobals();

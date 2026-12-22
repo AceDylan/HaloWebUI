@@ -481,6 +481,22 @@ type Prompt = {
 	title: string;
 	content: string;
 	timestamp: number;
+	data?: {
+		files?: string[];
+		dispatch?: string;
+		source?: { chat_id?: string; message_id?: string };
+		migrated_from?: string;
+		[key: string]: unknown;
+	} | null;
+	attachments?: {
+		id: string;
+		name: string;
+		original: string;
+		size?: number | null;
+		mime?: string;
+	}[];
+	missing_file_count?: number;
+	access_control?: Record<string, unknown> | null;
 };
 
 type Document = {

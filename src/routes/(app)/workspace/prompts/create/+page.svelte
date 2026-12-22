@@ -69,10 +69,13 @@
 
 				prompt = {
 					name: _prompt.name || _prompt.title || '',
-					command: _prompt.command,
-					content: _prompt.content,
+					command: _prompt.command ?? '',
+					content: _prompt.content ?? '',
 					tags: _prompt.tags ?? [],
-					access_control: defaultAccessControl
+					access_control: defaultAccessControl,
+					data: _prompt.data ?? null,
+					attachments: Array.isArray(_prompt.attachments) ? _prompt.attachments : [],
+					missing_file_count: Number(_prompt.missing_file_count ?? 0) || 0
 				};
 			sessionStorage.removeItem('prompt');
 		}

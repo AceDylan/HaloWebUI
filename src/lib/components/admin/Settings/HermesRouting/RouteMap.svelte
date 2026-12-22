@@ -124,8 +124,8 @@
 					chain: ui.slice(1),
 					empty: '—',
 					label: (id: string) =>
-						id === 'offiagy' && a.offiagy_model
-							? `${runnerLabel(id)} · ${a.offiagy_model}`
+						id === 'offiagy' && prefs?.teams.offiagy_model
+							? `${runnerLabel(id)} · ${prefs.teams.offiagy_model}`
 							: runnerLabel(id)
 				}
 			);

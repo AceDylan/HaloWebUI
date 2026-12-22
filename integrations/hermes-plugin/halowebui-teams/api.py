@@ -45,6 +45,8 @@ or drive another user's team through this API either.
   GET  /v1/halo-teams/studio-ask/{job_id}           its status and text;  POST …/{job_id}/cancel stops it
   POST /v1/halo-teams/notify                        {event: plan_ready|plan_failed, team, origin} → the plan card
                                                     for a team started from Telegram (see notify.py)
+  GET|PUT /v1/halo-teams/runner-settings            every runner's default model and thinking effort, and what
+                                                    can be picked (see runner_settings.py)
   GET  /v1/halo-teams/gateway                       Hermes' own message gateway: state, active work, each platform
   POST /v1/halo-teams/gateway/platforms/{name}/enable|disable   switch a platform (kept in config.yaml)
   POST /v1/halo-teams/gateway/restart               drain and restart the gateway, like /restart (see gateway_ctl.py)
@@ -436,6 +438,20 @@ async def _agy_prefs_put(request):
     result = await asyncio.to_thread(
         runners.save_agy_prefs, data.get("ui_runner"), data.get("offiagy_model"))
     return _json_response(result)
+
+
+async def _runner_settings_get(request):
+    from . import runner_settings
+
+    refresh = request.query.get("refresh") in ("1", "true", "yes")
+    return _json_response(await asyncio.to_thread(runner_settings.get, refresh=refresh))
+
+
+async def _runner_settings_put(request):
+    from . import runner_settings
+
+    data = await _body(request)
+    return _json_response(await asyncio.to_thread(runner_settings.save, data.get("changes")))
 
 
 async def _gateway_get(request):
@@ -894,6 +910,8 @@ def install(app: Any, adapter: Any) -> None:
     router.add_post(base + "/runners/check", _wrap(adapter, _runners_check))
     router.add_get(base + "/agy-prefs", _wrap(adapter, _agy_prefs_get))
     router.add_put(base + "/agy-prefs", _wrap(adapter, _agy_prefs_put))
+    router.add_get(base + "/runner-settings", _wrap(adapter, _runner_settings_get))
+    router.add_put(base + "/runner-settings", _wrap(adapter, _runner_settings_put))
     router.add_get(base + "/gateway", _wrap(adapter, _gateway_get))
     router.add_post(base + "/gateway/platforms/{name:[a-z][a-z0-9_]{0,31}}/{action:enable|disable}",
                     _wrap(adapter, _gateway_switch))

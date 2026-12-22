@@ -148,6 +148,8 @@ const api = vi.hoisted(() => ({
 	saveHermesAgyPrefs: vi.fn(),
 	getHermesRouting: vi.fn(),
 	saveHermesRouting: vi.fn(),
+	getHermesRunnerSettings: vi.fn(),
+	saveHermesRunnerSettings: vi.fn(),
 	getHermesWorkConfig: vi.fn(),
 	saveHermesWorkConfig: vi.fn(),
 	rollbackHermesRouting: vi.fn(),
@@ -629,7 +631,7 @@ describe('Hermes 模型 settings', () => {
 		);
 		await sleep(20);
 		// New model appears in dropdown and unsaved ui_runner edit is preserved
-		expect(text(root.querySelector('[aria-label="offiagy 模型"]'))).toContain('Gemini 5 New');
+		expect(text(root.querySelector('[aria-label="回答卡片的 offiagy 模型"]'))).toContain('Gemini 5 New');
 		expect(text(root.querySelector('[data-lane="ui"]'))).toBe(
 			'界面任务 agy（网关 gemini-chat） Hermes'
 		);
@@ -728,14 +730,14 @@ describe('Hermes 网关状态（页头）', () => {
 		expect(text(row)).toContain('Hermes 0.21.2');
 		expect(row.querySelector('[data-platform="telegram"]')!.getAttribute('data-tone')).toBe('ok');
 		expect(text(row.querySelector('[data-platform="qqbot"]'))).toBe('QQ 已断开');
-		// the web's own gateway is not a chip; the only tabs are the four settings groups (no
+		// the web's own gateway is not a chip; the only tabs are the five settings groups (no
 		// read-only status or capability panels), and no shortcut links
 		expect(row.querySelector('[data-platform="api_server"]')).toBeFalsy();
 		expect(row.querySelector('[data-hermes-errors-link]')).toBeFalsy();
 		expect(root.querySelectorAll('[role="tablist"]')).toHaveLength(1);
 		expect(
 			Array.from(root.querySelectorAll('[role="tab"]')).map((tab) => text(tab))
-		).toEqual(['对话路由', '后台任务', '/work 策略', '模型库']);
+		).toEqual(['对话路由', '后台任务', 'Runner', '/work 策略', '模型库']);
 		expect(text(root)).not.toContain('运行态');
 		expect(root.querySelectorAll('a[href="/teams"]')).toHaveLength(0);
 		expect(text(root)).not.toContain('去检测执行器');

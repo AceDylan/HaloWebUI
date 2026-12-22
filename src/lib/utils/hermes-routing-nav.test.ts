@@ -7,12 +7,13 @@ import {
 	foldPlatforms,
 	hermesChangeItems,
 	laneSpot,
-	routingSpot
+	routingSpot,
+	runnerSpot
 } from './hermes-routing-nav';
 
 describe('hermes page places', () => {
-	it('has four tabs, 对话路由 first (the address stays clean on it)', () => {
-		expect(HERMES_TAB_IDS).toEqual(['chat', 'background', 'work', 'models']);
+	it('has five tabs, 对话路由 first (the address stays clean on it)', () => {
+		expect(HERMES_TAB_IDS).toEqual(['chat', 'background', 'runners', 'work', 'models']);
 	});
 
 	it('puts every routing change under the tab and block that edits it', () => {
@@ -41,6 +42,7 @@ describe('hermes page places', () => {
 		expect(laneSpot('ui')).toMatchObject({ tab: 'background', jump: 'agy-ui' });
 		expect(laneSpot('work-deep')).toMatchObject({ tab: 'work', jump: 'work', preset: 'deep' });
 		expect(laneSpot('work')).toMatchObject({ preset: 'default' });
+		expect(runnerSpot('codex')).toEqual({ tab: 'runners', jump: 'runner-codex' });
 	});
 
 	it('counts the unsaved changes per tab and per lane, and groups them for the save bar', () => {
@@ -49,20 +51,29 @@ describe('hermes page places', () => {
 				{ path: 'main', before: 'a', after: 'b' },
 				{ path: 'auxiliary.compression.model', before: '', after: 'gpt-chat' }
 			],
-			[{ key: 'offiagy_model', line: 'offiagy 模型：AGY 默认 → x' }],
-			[{ preset: 'fast', line: '快速 /work · 规划后审阅：关闭 → 开启' }]
+			[{ key: 'ui_runner', line: '界面任务起点：offiagy → agy' }],
+			[{ preset: 'fast', line: '快速 /work · 规划后审阅：关闭 → 开启' }],
+			[{ name: 'codex', line: 'codex：a → b' }]
 		);
 		expect(items.map((item) => item.line)).toEqual([
 			'主模型：a → b',
 			'上下文压缩：跟随主模型 → gpt-chat',
-			'offiagy 模型：AGY 默认 → x',
-			'快速 /work · 规划后审阅：关闭 → 开启'
+			'界面任务起点：offiagy → agy',
+			'快速 /work · 规划后审阅：关闭 → 开启',
+			'codex：a → b'
 		]);
-		expect(changeCountsByTab(items)).toEqual({ chat: 1, background: 2, work: 1, models: 0 });
+		expect(changeCountsByTab(items)).toEqual({
+			chat: 1,
+			background: 2,
+			runners: 1,
+			work: 1,
+			models: 0
+		});
 		expect([...changedLanes(items)].sort()).toEqual(['chat', 'ui', 'work-fast']);
 		expect(changesByTab(items).map((group) => [group.label, group.items.length])).toEqual([
 			['对话路由', 1],
 			['后台任务', 2],
+			['Runner', 1],
 			['/work 策略', 1]
 		]);
 	});

@@ -18,6 +18,9 @@ GET/PUT /api/v1/hermes/routing, POST /api/v1/hermes/routing/rollback|probe — h
 admin only: hermes validates, keeps the history and writes its config.yaml.
 GET/PUT /api/v1/hermes/agy-prefs — the page's 「AGY 优先」: the HTML card's offiagy model, where
 team UI tasks start and offiagy's model (admin only).
+GET/PUT /api/v1/hermes/runner-settings — the page's 「Runner」 tab: the default model and thinking
+effort of officlaude, reclaude, cchclaude, anyclaude, codex, offiagy and agy, kept in each runner's
+own configuration on the Hermes host (admin only).
 
 GET /api/v1/hermes/runner-stats?days= — background runner runs with cost / time / turns
 (admin only), for the usage page's 后台任务 tab.
@@ -924,6 +927,45 @@ async def save_hermes_agy_prefs(
     try:
         return await hermes_routing.save_agy_prefs(
             request, user, form_data.model_dump(exclude_unset=True)
+        )
+    except HermesSessionsError as e:
+        raise _job_error(e)
+
+
+class HermesRunnerChangeForm(BaseModel):
+    """One runner's new default; ``was`` is what the page showed (Hermes answers 409 when it changed since)."""
+
+    model: str = Field(default="", max_length=128)
+    effort: str = Field(default="", max_length=16)
+    long_context: Optional[StrictBool] = None
+    follow: Optional[StrictBool] = None
+    was: Optional[dict[str, str | bool]] = Field(default=None, max_length=4)
+
+
+class HermesRunnerSettingsForm(BaseModel):
+    changes: dict[
+        Literal["officlaude", "reclaude", "cchclaude", "anyclaude", "codex", "offiagy", "agy"],
+        HermesRunnerChangeForm,
+    ] = Field(min_length=1)
+
+
+@router.get("/runner-settings")
+async def get_hermes_runner_settings(
+    request: Request, refresh: bool = False, user=Depends(get_admin_user)
+):
+    try:
+        return await hermes_routing.get_runner_settings(request, user, refresh=refresh)
+    except HermesSessionsError as e:
+        raise _job_error(e)
+
+
+@router.put("/runner-settings")
+async def save_hermes_runner_settings(
+    request: Request, form_data: HermesRunnerSettingsForm, user=Depends(get_admin_user)
+):
+    try:
+        return await hermes_routing.save_runner_settings(
+            request, user, form_data.model_dump(exclude_none=True)["changes"]
         )
     except HermesSessionsError as e:
         raise _job_error(e)

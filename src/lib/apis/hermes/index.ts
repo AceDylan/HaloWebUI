@@ -1133,7 +1133,7 @@ export const applyHermesModelSync = (token: string) =>
 	modelSyncCall<HermesModelSyncResult>(token, 'POST', '/apply');
 
 // 「AGY 优先」 on the same page: the HTML card's first try on the Google account sign-in
-// (offiagy), where team UI tasks start, and offiagy's model.
+// (offiagy) and where team UI tasks start. offiagy's own model is set on the 「Runner」 tab.
 export type HermesAgyRunnerChoice = { name: string; label: string; note: string; chain: string[] };
 
 export type HermesAgyPrefs = {
@@ -1154,7 +1154,6 @@ export type HermesAgyPrefs = {
 export type HermesAgyPrefsUpdate = {
 	card_model?: string;
 	ui_runner?: string;
-	offiagy_model?: string;
 };
 
 const agyPrefsCall = async (
@@ -1179,6 +1178,69 @@ export const getHermesAgyPrefs = (token: string, opts?: { refresh?: boolean }) =
 
 export const saveHermesAgyPrefs = (token: string, update: HermesAgyPrefsUpdate) =>
 	agyPrefsCall(token, 'PUT', update);
+
+// 「Runner」 on the same page: each background runner's default model and thinking effort, read from
+// and written to its own configuration on the Hermes host (plugin runner_settings.py).
+export type HermesRunnerModel = {
+	id: string;
+	name?: string;
+	/** the efforts this model takes; absent = the runner's */
+	efforts?: string[];
+	default_effort?: string;
+	/** shown without searching */
+	common?: boolean;
+	/** the id also exists without an effort (offiagy) */
+	bare?: boolean;
+};
+export type HermesRunnerRow = {
+	name: string;
+	label: string;
+	engine: string;
+	scope: string;
+	editable: boolean;
+	reason: string;
+	model: string;
+	effort: string;
+	/** cchclaude / anyclaude: the model is used with its 1M window */
+	long_context?: boolean;
+	/** reclaude: it takes officlaude's settings */
+	follow?: boolean;
+	/** what an empty model means; null = a model has to be named */
+	default_model: string | null;
+	effort_optional: boolean;
+	models: HermesRunnerModel[];
+	efforts: string[];
+	models_at: number;
+	error: string;
+};
+export type HermesRunnerSettings = { runners: HermesRunnerRow[] };
+type HermesRunnerValue = {
+	model: string;
+	effort: string;
+	long_context?: boolean;
+	follow?: boolean;
+};
+export type HermesRunnerChange = HermesRunnerValue & { was: HermesRunnerValue };
+
+const runnerSettingsCall = async (token: string, method: string, query = '', body?: unknown) => {
+	const res = await fetch(`${WEBUI_API_BASE_URL}/hermes/runner-settings${query}`, {
+		method,
+		headers: jsonHeaders(token),
+		...(body === undefined ? {} : { body: JSON.stringify(body) })
+	});
+	if (!res.ok) {
+		throw Object.assign(new Error(String(await detailOf(res))), { status: res.status });
+	}
+	return (await res.json()) as HermesRunnerSettings;
+};
+
+export const getHermesRunnerSettings = (token: string, opts?: { refresh?: boolean }) =>
+	runnerSettingsCall(token, 'GET', opts?.refresh ? '?refresh=1' : '');
+
+export const saveHermesRunnerSettings = (
+	token: string,
+	changes: Record<string, HermesRunnerChange>
+) => runnerSettingsCall(token, 'PUT', '', { changes });
 
 export type WorkStepKey = 'plan' | 'plan_review' | 'dev' | 'frontend' | 'review';
 export type WorkPresetKey = 'default' | 'deep' | 'fast';

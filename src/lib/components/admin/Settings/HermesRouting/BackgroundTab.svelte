@@ -1,6 +1,6 @@
 <script lang="ts">
 	// 「后台任务」: the models that work behind a conversation — sub-agents, media recognition,
-	// 「AGY 优先」 (the HTML card's offiagy model, where team UI tasks start, offiagy's model) and
+	// 「AGY 优先」 (the HTML card's offiagy model, where team UI tasks start) and
 	// the auxiliary tasks. The auxiliary tasks read as one line each (what runs it, what it falls
 	// back to) and open to edit. The drafts belong to HermesRouting.svelte (`bind:`).
 	import type { HermesAgyPrefs, HermesRouting } from '$lib/apis/hermes';
@@ -39,6 +39,8 @@
 	export let setAux: (task: string, id: string) => void;
 	export let loadAgy: () => void;
 	export let refreshAgyModels: () => void;
+	/** offiagy's own model is set on the 「Runner」 tab */
+	export let openRunners: () => void;
 
 	$: delegationPrimary = draft.delegation.model || draft.main;
 	$: auxTasks = orderedAuxTasks(Object.keys(draft.auxiliary));
@@ -251,21 +253,11 @@
 						<p class="hr-note">依次尝试：{uiChain.map(runnerLabel).join(' › ')}</p>
 					</div>
 				</div>
-				<div class="hr-field" data-agy="offiagy-model" data-jump="agy-offiagy">
-					<div class="hr-field-label">
-						offiagy 模型<small>协作台、/offiagy 跑 AGY 时用</small>
-					</div>
-					<div class="hr-field-ctl">
-						<select
-							class="glass-input hr-select"
-							aria-label="offiagy 模型"
-							bind:value={agyDraft.offiagy_model}
-						>
-							<option value="">AGY 默认（agy 自己的设置）</option>
-							{#each modelOptions(agyModels, agyDraft.offiagy_model) as m (m.id)}
-								<option value={m.id}>{m.name === m.id ? m.id : `${m.name} · ${m.id}`}</option>
-							{/each}
-						</select>
+				<div class="hr-field" data-agy="offiagy-model">
+					<div class="hr-field-label">offiagy 模型</div>
+					<div class="hr-field-ctl hr-inline">
+						<span class="hr-note">{agyPrefs.teams.offiagy_model || 'AGY 默认'}</span>
+						<button type="button" class="hr-mini-btn" on:click={openRunners}>在 Runner 里改</button>
 					</div>
 				</div>
 			{/if}

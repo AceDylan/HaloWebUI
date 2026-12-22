@@ -250,7 +250,7 @@ export const historySourceLabel = (source: string) =>
 
 // ---- AGY 优先 ----
 
-export type AgyDraft = { card_model: string; ui_runner: string; offiagy_model: string };
+export type AgyDraft = { card_model: string; ui_runner: string };
 
 export const RUNNER_LABELS: Record<string, string> = {
 	officlaude: 'officlaude（官方 Claude）',
@@ -267,16 +267,14 @@ export const runnerLabel = (name: string) => RUNNER_LABELS[name] ?? name;
 
 export const agyDraftFrom = (prefs: HermesAgyPrefs): AgyDraft => ({
 	card_model: prefs.card.model,
-	ui_runner: prefs.teams.ui_runner ?? '',
-	offiagy_model: prefs.teams.offiagy_model ?? ''
+	ui_runner: prefs.teams.ui_runner ?? ''
 });
 
 /** The fields that changed (what the save sends) and one plain line for each. */
 export const agyChanges = (before: AgyDraft, rawAfter: AgyDraft) => {
 	const after: AgyDraft = {
 		card_model: rawAfter.card_model ?? '',
-		ui_runner: rawAfter.ui_runner ?? '',
-		offiagy_model: rawAfter.offiagy_model ?? ''
+		ui_runner: rawAfter.ui_runner ?? ''
 	};
 	const update: Partial<AgyDraft> = {};
 	// each line with the field it is about (the page jumps there from the save bar)
@@ -294,14 +292,6 @@ export const agyChanges = (before: AgyDraft, rawAfter: AgyDraft) => {
 		items.push({
 			key: 'ui_runner',
 			line: `界面任务起点：${runnerLabel(before.ui_runner)} → ${runnerLabel(after.ui_runner)}`
-		});
-	}
-	if (before.offiagy_model !== after.offiagy_model) {
-		update.offiagy_model = after.offiagy_model;
-		const label = (v: string) => v || 'AGY 默认';
-		items.push({
-			key: 'offiagy_model',
-			line: `offiagy 模型：${label(before.offiagy_model)} → ${label(after.offiagy_model)}`
 		});
 	}
 	return { update, lines: items.map((item) => item.line), items };

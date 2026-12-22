@@ -616,3 +616,35 @@ def test_checked_strategy_conflict_is_forwarded_without_retrying_unconditional_p
         asyncio.run(hermes_routing.save_checked_work_config(None, USER, data))
     assert error.value.status_code == 409
     assert calls == [("PUT", "http://hermes.test/v1/halo-teams/work-config/checked", data)]
+
+
+def test_runner_settings_pass_through_with_the_values_the_page_showed(monkeypatch):
+    from open_webui.routers.hermes import HermesRunnerSettingsForm
+
+    calls = _world(monkeypatch, (200, {"runners": []}))
+    assert asyncio.run(hermes_routing.get_runner_settings(None, USER, refresh=True)) == {"runners": []}
+    form = HermesRunnerSettingsForm(changes={
+        "codex": {"model": "gpt-6-luna", "effort": "low", "was": {"model": "gpt-6.3-astra", "effort": "high"}},
+        "reclaude": {"follow": False, "model": "opus", "effort": "", "was": {"follow": True}},
+    })
+    changes = form.model_dump(exclude_none=True)["changes"]
+    asyncio.run(hermes_routing.save_runner_settings(None, USER, changes))
+    url = "http://hermes.test/v1/halo-teams/runner-settings"
+    assert calls == [("GET", url + "?refresh=1", None), ("PUT", url, {"changes": {
+        "codex": {"model": "gpt-6-luna", "effort": "low", "was": {"model": "gpt-6.3-astra", "effort": "high"}},
+        "reclaude": {"model": "opus", "effort": "", "follow": False, "was": {"follow": True}},
+    }})]
+    for bad in ({}, {"hermes": {"model": "x"}}):
+        with pytest.raises(ValueError):
+            HermesRunnerSettingsForm(changes=bad)
+
+
+def test_runner_settings_conflict_and_old_hermes_are_told_apart(monkeypatch):
+    _world(monkeypatch, (409, {"error": {"message": "codex 的设置刚在别处改过"}}))
+    with pytest.raises(HermesSessionsError) as e:
+        asyncio.run(hermes_routing.save_runner_settings(None, USER, {}))
+    assert e.value.status_code == 409 and "别处改过" in e.value.detail
+    _world(monkeypatch, (404, {}))
+    with pytest.raises(HermesSessionsError) as e:
+        asyncio.run(hermes_routing.get_runner_settings(None, USER))
+    assert e.value.status_code == 501 and "runner" in e.value.detail

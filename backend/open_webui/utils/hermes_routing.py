@@ -40,12 +40,14 @@ TEAMS_WORK_CONFIG_PATH = "/v1/halo-teams/work-config"
 TEAMS_GATEWAY_PATH = "/v1/halo-teams/gateway"
 TEAMS_MODEL_SYNC_PATH = "/v1/halo-teams/model-sync"
 TEAMS_CRON_PATH = "/v1/halo-teams/cron"
+TEAMS_RUNNER_SETTINGS_PATH = "/v1/halo-teams/runner-settings"
 # What an older Hermes (no such route yet) says it cannot do, by route.
 _FEATURES = {
     TEAMS_WORK_CONFIG_PATH: "网页配置 /work",
     TEAMS_GATEWAY_PATH: "在网页管理消息网关",
     TEAMS_MODEL_SYNC_PATH: "从 HaloWebUI 同步模型",
     TEAMS_CRON_PATH: "查看定时任务执行记录",
+    TEAMS_RUNNER_SETTINGS_PATH: "在网页设置 runner 的模型",
 }
 
 
@@ -234,6 +236,17 @@ async def save_agy_prefs(request, user, fields: dict) -> dict:
             request, user, "PUT", base=TEAMS_AGY_PREFS_PATH, json=teams_fields, timeout=60
         )
     return await get_agy_prefs(request, user)
+
+
+async def get_runner_settings(request, user, *, refresh: bool = False) -> dict:
+    """Every background runner's default model and effort, and what can be picked (plugin runner_settings.py)."""
+    return await _routing_call(request, user, "GET", "?refresh=1" if refresh else "",
+                               base=TEAMS_RUNNER_SETTINGS_PATH, timeout=60)
+
+
+async def save_runner_settings(request, user, changes: dict) -> dict:
+    return await _routing_call(request, user, "PUT", base=TEAMS_RUNNER_SETTINGS_PATH,
+                               json={"changes": changes}, timeout=90)
 
 
 async def get_work_config(request, user) -> dict:

@@ -4,11 +4,12 @@
 import type { HermesRoutingChange, WorkPresetKey } from '$lib/apis/hermes';
 import { describeChange, type AgyDraft } from './hermes-routing';
 
-export type HermesTab = 'chat' | 'background' | 'work' | 'models';
+export type HermesTab = 'chat' | 'background' | 'runners' | 'work' | 'models';
 
 export const HERMES_TABS: { id: HermesTab; label: string }[] = [
 	{ id: 'chat', label: '对话路由' },
 	{ id: 'background', label: '后台任务' },
+	{ id: 'runners', label: 'Runner' },
 	{ id: 'work', label: '/work 策略' },
 	{ id: 'models', label: '模型库' }
 ];
@@ -43,9 +44,15 @@ export const routingSpot = (path: string): HermesSpot => {
 
 export const AGY_SPOTS: Record<keyof AgyDraft, HermesSpot> = {
 	card_model: { tab: 'background', jump: 'agy-card', lane: 'card' },
-	ui_runner: { tab: 'background', jump: 'agy-ui', lane: 'ui' },
-	offiagy_model: { tab: 'background', jump: 'agy-offiagy', lane: 'ui' }
+	ui_runner: { tab: 'background', jump: 'agy-ui', lane: 'ui' }
 };
+
+/** A runner's card on the 「Runner」 tab. */
+export const runnerSpot = (name: string): HermesSpot => ({
+	tab: 'runners',
+	jump: `runner-${name}`,
+	...(name === 'offiagy' ? { lane: 'ui' } : {})
+});
 
 const WORK_LANES: Record<WorkPresetKey, string> = {
 	default: 'work',
@@ -73,19 +80,27 @@ export const laneSpot = (lane: string): HermesSpot => {
 
 export type HermesChangeItem = HermesSpot & { line: string };
 
-/** Every unsaved change as one line with its place: routing first, then AGY, then /work. */
+/** Every unsaved change as one line with its place: routing, AGY, /work, then the runners. */
 export const hermesChangeItems = (
 	routing: HermesRoutingChange[],
 	agy: { key: keyof AgyDraft; line: string }[],
-	work: { preset?: WorkPresetKey; jump?: string; line: string }[]
+	work: { preset?: WorkPresetKey; jump?: string; line: string }[],
+	runners: { name: string; line: string }[] = []
 ): HermesChangeItem[] => [
 	...routing.map((change) => ({ ...routingSpot(change.path), line: describeChange(change) })),
 	...agy.map((item) => ({ ...AGY_SPOTS[item.key], line: item.line })),
-	...work.map((item) => ({ ...workSpot(item.preset, item.jump), line: item.line }))
+	...work.map((item) => ({ ...workSpot(item.preset, item.jump), line: item.line })),
+	...runners.map((item) => ({ ...runnerSpot(item.name), line: item.line }))
 ];
 
 export const changeCountsByTab = (items: HermesChangeItem[]) => {
-	const counts: Record<HermesTab, number> = { chat: 0, background: 0, work: 0, models: 0 };
+	const counts: Record<HermesTab, number> = {
+		chat: 0,
+		background: 0,
+		runners: 0,
+		work: 0,
+		models: 0
+	};
 	for (const item of items) counts[item.tab] += 1;
 	return counts;
 };

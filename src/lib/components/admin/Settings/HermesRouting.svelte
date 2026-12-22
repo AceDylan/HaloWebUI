@@ -18,12 +18,12 @@
 	// models for sub-agents, auxiliary tasks and media. Hermes owns the write and the history
 	// (hermes_cli/routing_admin.py); config.yaml stays the one source, so Telegram and the CLI
 	// follow the same routing. A save applies from the next message, no restart.
-	// 「AGY 优先」 rides along: the HTML card's offiagy model (a HaloWebUI setting), where team UI
-	// tasks start and offiagy's model (hermes' halo-teams-runners.json); so does the /work
-	// workflow. One save bar for all.
+	// 「AGY 优先」 rides along: the HTML card's offiagy model (a HaloWebUI setting) and where team UI
+	// tasks start (hermes' halo-teams-runners.json); so do the background runners' own models and
+	// the /work workflow. One save bar for all.
 	//
-	// Layout: the head (title, the gateway's chips, the route map of every lane), then four tabs
-	// kept in the address (?tab=, HaloSegTabs): 对话路由, 后台任务, /work 策略, 模型库. Every
+	// Layout: the head (title, the gateway's chips, the route map of every lane), then five tabs
+	// kept in the address (?tab=, HaloSegTabs): 对话路由, 后台任务, Runner, /work 策略, 模型库. Every
 	// draft lives here; the tabs (HermesRouting/*Tab.svelte) edit them through `bind:` and the
 	// setters below, and stay mounted while hidden, so switching tabs keeps everything. The
 	// save bar lists the unsaved changes by tab and jumps back to each (hermes-routing-nav.ts).
@@ -39,6 +39,7 @@
 		type HermesStatusSnapshot,
 		getHermesAgyPrefs,
 		getHermesRouting,
+		getHermesRunnerSettings,
 		getHermesWorkConfig,
 		previewHermesModelSync,
 		probeHermesRoutingModel,
@@ -47,12 +48,15 @@
 		workHistory,
 		saveHermesAgyPrefs,
 		saveHermesRouting,
+		saveHermesRunnerSettings,
 		saveHermesWorkConfig,
 		saveHermesWorkStrategy,
 		type HermesAgyPrefs,
 		type HermesRouting,
 		type HermesRoutingModel,
 		type HermesRoutingSnapshot,
+		type HermesRunnerRow,
+		type HermesRunnerSettings,
 		type HermesWorkConfigResponse,
 		type WorkPresetKey,
 		type WorkStrategy,
@@ -77,6 +81,12 @@
 		type AgyDraft
 	} from '$lib/utils/hermes-routing';
 	import {
+		rebaseRunnerDrafts,
+		runnerChanges,
+		runnerDraftsFrom,
+		type RunnerDrafts
+	} from '$lib/utils/runner-settings';
+	import {
 		hasStrategy,
 		locateStrategyError,
 		strategyChanges,
@@ -90,6 +100,7 @@
 		changedLanes,
 		hermesChangeItems,
 		laneSpot,
+		runnerSpot,
 		type HermesSpot,
 		type HermesTab,
 		workSpot
@@ -98,6 +109,7 @@
 	import RouteMap from './HermesRouting/RouteMap.svelte';
 	import ChatRoutingTab from './HermesRouting/ChatRoutingTab.svelte';
 	import BackgroundTab from './HermesRouting/BackgroundTab.svelte';
+	import RunnersTab from './HermesRouting/RunnersTab.svelte';
 	import WorkStrategyTab from './HermesRouting/WorkStrategyTab.svelte';
 	import ModelLibraryTab from './HermesRouting/ModelLibraryTab.svelte';
 	import SaveBar from './HermesRouting/SaveBar.svelte';
@@ -140,6 +152,11 @@
 	let agyDraft: AgyDraft | null = null;
 	let agyError = '';
 	let agyRefreshing = false;
+	// the runners' settings, read when their tab is first opened (Hermes asks every CLI)
+	let runnerRows: HermesRunnerRow[] | null = null;
+	let runnerDrafts: RunnerDrafts = {};
+	let runnerError = '';
+	let runnerLoading = false;
 	let workRes: HermesWorkConfigResponse | null = null;
 	let workDraft: WorkWorkflowConfig | null = null;
 	let workError = '';
@@ -212,6 +229,31 @@
 		} catch (e) {
 			agyError = `${(e as Error)?.message ?? e}`;
 		}
+	};
+
+	/** Values just read or saved; edits not saved yet stay unless *fresh*. */
+	const adoptRunners = (next: HermesRunnerSettings, fresh = false) => {
+		runnerDrafts =
+			runnerRows && !fresh
+				? rebaseRunnerDrafts(runnerRows, runnerDrafts, next.runners)
+				: runnerDraftsFrom(next.runners);
+		runnerRows = next.runners;
+		const offiagy = next.runners.find((row) => row.name === 'offiagy');
+		if (offiagy && agyPrefs) {
+			const saved = [offiagy.model, offiagy.effort].filter(Boolean).join('-');
+			agyPrefs = { ...agyPrefs, teams: { ...agyPrefs.teams, offiagy_model: saved } };
+		}
+	};
+	const loadRunners = async (opts?: { refresh?: boolean }) => {
+		if (runnerLoading) return;
+		runnerLoading = true;
+		runnerError = '';
+		try {
+			adoptRunners(await getHermesRunnerSettings(localStorage.token, opts));
+		} catch (e) {
+			runnerError = `${(e as Error)?.message ?? e}`;
+		}
+		runnerLoading = false;
 	};
 
 	const strategyOf = (res: HermesWorkConfigResponse) =>
@@ -337,7 +379,13 @@
 	const reloadAll = async () => {
 		if (refreshing) return;
 		refreshing = true;
-		await Promise.all([load({ refresh: true }), loadAgy(), loadWork(), loadStatus()]);
+		await Promise.all([
+			load({ refresh: true }),
+			loadAgy(),
+			loadWork(),
+			loadStatus(),
+			...(runnerRows ? [loadRunners({ refresh: true })] : [])
+		]);
 		refreshing = false;
 	};
 
@@ -469,13 +517,18 @@
 		adoptWork(workConflict);
 		if (keep) strategyDraft = nextDraft; // still needs a new explicit, revision-checked save
 	};
-	$: dirty = routingDirty || agyDirty || workDirty || strategyDirty;
+	$: runnerDiff = runnerChanges(runnerRows ?? [], runnerDrafts);
+	$: runnersDirty = runnerDiff.items.length > 0;
+	$: runnersChanged = new Set(runnerDiff.items.map((item) => item.name));
+	$: dirty = routingDirty || agyDirty || workDirty || strategyDirty || runnersDirty;
 	// every unsaved change with its tab and block: the save bar's list, the tabs' marks, the
 	// route map's changed lanes, the auxiliary rows' marks
-	$: changeItems = hermesChangeItems(changes, agy.items, [
-		...workDiff.items,
-		...strategyDiff.items
-	]);
+	$: changeItems = hermesChangeItems(
+		changes,
+		agy.items,
+		[...workDiff.items, ...strategyDiff.items],
+		runnerDiff.items
+	);
 	$: tabCounts = changeCountsByTab(changeItems);
 	$: lanesChanged = changedLanes(changeItems);
 	$: auxChanged = new Set(changeItems.map((item) => item.task).filter(Boolean) as string[]);
@@ -534,6 +587,7 @@
 	const discard = () => {
 		if (baseline) draft = clone(baseline);
 		if (agyPrefs) agyDraft = agyDraftFrom(agyPrefs);
+		if (runnerRows) runnerDrafts = runnerDraftsFrom(runnerRows);
 		if (workConflict || workRes) adoptWork((workConflict ?? workRes)!);
 	};
 
@@ -571,6 +625,13 @@
 				saved += n;
 				savedSections.push(savingSection);
 			}
+			if (runnersDirty) {
+				savingSection = 'Runner';
+				const n = runnerDiff.items.length;
+				adoptRunners(await saveHermesRunnerSettings(localStorage.token, runnerDiff.changes), true);
+				saved += n;
+				savedSections.push(savingSection);
+			}
 			if (workDirty && workDraft) {
 				savingSection = '/work 工作流';
 				const n = workDiff.lines.length;
@@ -598,6 +659,8 @@
 		} catch (e) {
 			if (savingSection === 'Hermes 路由' && errorStatus(e) === 409) conflict = true;
 			const msg = `${(e as Error)?.message ?? e}`;
+			// changed on the server meanwhile: show the new values, with this page's edits kept
+			if (savingSection === 'Runner' && errorStatus(e) === 409) void loadRunners();
 			if (savingSection === '/work 策略' && strategyDraft) {
 				// Hermes says which profile and step: show it there
 				workSaveError = errorStatus(e) === 409 ? '' : msg;
@@ -689,6 +752,8 @@
 	// The tab is the address's (?tab=, the first tab leaves it clean): reload, Back and a shared
 	// link land on the same tab.
 	$: tab = tabFromUrl($page.url, HERMES_TAB_IDS) as HermesTab;
+
+	$: if (tab === 'runners' && !runnerRows && !runnerError) void loadRunners();
 
 	let scroller: HTMLElement;
 	// where the tab strip sits before it sticks (a stuck element's own offsetTop moves with it)
@@ -912,6 +977,25 @@
 					{setAux}
 					loadAgy={() => loadAgy()}
 					{refreshAgyModels}
+					openRunners={() => jumpTo(runnerSpot('offiagy'))}
+				/>
+			</div>
+			<div
+				class="hr-panel"
+				role="tabpanel"
+				aria-label="Runner"
+				data-tab-panel="runners"
+				hidden={tab !== 'runners'}
+			>
+				<RunnersTab
+					rows={runnerRows}
+					bind:drafts={runnerDrafts}
+					error={runnerError}
+					refreshing={runnerLoading}
+					disabled={saving}
+					changed={runnersChanged}
+					load={() => loadRunners()}
+					refresh={() => loadRunners({ refresh: true })}
 				/>
 			</div>
 			<div

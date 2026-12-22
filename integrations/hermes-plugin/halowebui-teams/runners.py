@@ -27,7 +27,8 @@ Results are cached for ``CACHE_SECONDS``; ``check(force=True)`` re-runs them.
 "unavailable" marks a runner down by hand (maintenance) — it then falls back like any other
 unavailable runner, with that reason. "kinds" may also start a kind on offiagy (it then falls back
 to agy, see ``AUTO_THEN``); "offiagy_model" is the model offiagy runs with (agy_runner.py reads it;
-empty = AGY's own default). HaloWebUI's 「Hermes 模型」 page edits "kinds.ui" and "offiagy_model"
+empty = AGY's own default); "agy_model" / "agy_effort" are agy's (agy_gateway.py reads them; empty = the
+gateway's gemini-chat). HaloWebUI's 「Hermes 模型」 page edits "kinds.ui" and these (runner_settings.py)
 (``agy_prefs`` / ``save_agy_prefs``).
 """
 
@@ -757,6 +758,15 @@ def _claude_effort(spec: RunnerSpec) -> str:
     return str(_json_file(Path(settings)).get("effortLevel") or "") if settings else ""
 
 
+def _saved_effort(name: str, model: str) -> str:
+    """officlaude / reclaude keep their effort per model in settings.json, not in the wrapper."""
+    if name not in ("officlaude", "reclaude") or not model:
+        return ""
+    from .runner_settings import claude_effort
+
+    return claude_effort(name, model)
+
+
 def _codex_config() -> tuple[str, str]:
     import tomllib
 
@@ -798,7 +808,7 @@ def model_label(name: str, run_dir: Optional[Path] = None, *, model: str = "", e
     reported = _run_model(run_dir)
     if spec.family == "claude":
         shown = reported or model
-        return with_effort(shown, effort or _claude_effort(spec)), bool(reported)
+        return with_effort(shown, effort or _claude_effort(spec) or _saved_effort(name, shown)), bool(reported)
     # AGY: the model it was started with, else the one AGY itself has selected (its label carries the effort)
     configured = str(_json_file(OVERRIDE_FILE).get("offiagy_model") or "") if name == "offiagy" else ""
     shown = reported or (model if name == "offiagy" else "") or configured or str(_json_file(AGY_SETTINGS).get("model") or "")
@@ -973,7 +983,9 @@ def default_label(name: str) -> str:
     if spec.native:
         return "Hermes 成员模型（按负责人推荐或 Hermes 默认）"
     try:
-        return model_label(name)[0]
+        from .runner_settings import label
+
+        return label(name) or model_label(name)[0]
     except Exception:  # noqa: BLE001
         return ""
 

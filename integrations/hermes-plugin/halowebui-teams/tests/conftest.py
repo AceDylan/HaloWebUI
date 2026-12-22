@@ -23,6 +23,10 @@ os.environ["HALO_TEAMS_RUNS_HOME"] = _TMP  # <runner>-runs for every runner memb
 os.environ["HALO_TEAMS_RECLAUDE_RUNS_ROOT"] = os.path.join(_TMP, "reclaude-runs")
 os.environ["HALO_TEAMS_TASK_DIR"] = os.path.join(_TMP, "tasks")
 os.environ["HALO_TEAMS_RUNNERS_FILE"] = os.path.join(_TMP, "halo-teams-runners.json")
+# The runners' own settings files (runner_settings.py writes them): never this machine's.
+os.environ["HALO_TEAMS_OFFICLAUDE_SETTINGS"] = os.path.join(_TMP, "officlaude-settings.json")
+os.environ["HALO_TEAMS_RECLAUDE_OVERLAY"] = os.path.join(_TMP, "reclaude-settings.json")
+os.environ["HALO_TEAMS_CLAUDE_ENSURE"] = "/bin/true"
 os.environ["HALO_TEAMS_CONCLUSION_SYNC"] = "1"
 os.environ["HALO_TEAMS_LEAD_SYNC"] = "1"
 os.environ["HALO_TEAMS_AUTO_ILLUSTRATE"] = "0"  # tests that want it turn it on (no real gpt-image)

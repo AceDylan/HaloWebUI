@@ -52,6 +52,14 @@ _INLINE_FIX_END = "，,；;。.！!（( \t"
 _INLINE_PASS_END = "。.！! \t"
 
 _inflight: set[str] = set()
+
+
+class _Record(threading.local):
+    """Which record the steps of this thread report into: the release, or its rollback (release_rollback)."""
+    key = "deploy"
+
+
+_record = _Record()
 _lock = threading.Lock()
 
 
@@ -263,6 +271,10 @@ def _initial_steps(profile: dict, cleanup: bool, *, codex_review: bool = False, 
 
 
 def _update_deploy(slug: str, fn: Callable[[dict], None], *, defer_archive: bool = False) -> Optional[dict]:
+    if _record.key != "deploy":
+        updated = update_team(slug, lambda rec: fn(rec.setdefault("project", {}).setdefault(_record.key, {})))
+        return ((updated or {}).get("project") or {}).get(_record.key)
+
     def apply(rec: dict) -> None:
         entry = rec.setdefault("project", {}).setdefault("deploy", {})
         previous = (entry.get("status"), entry.get("finished_at"))
@@ -1299,6 +1311,8 @@ def start(slug: str, *, by: str = "user", cleanup: Optional[bool] = None, auto_k
     with _lock:
         current = ((read_team(slug) or {}).get("project") or {}).get("deploy") or {}
         if slug in _inflight:
+            if ((read_team(slug) or {}).get("project") or {}).get("rollback", {}).get("status") == "running":
+                raise projects.ProjectError(409, "这个项目正在回滚，等它结束再发布")
             return dict(current)
         resume = current.get("status") in ("running", "interrupted")
         fresh_round = int((read_team(slug) or team).get("round") or 0)

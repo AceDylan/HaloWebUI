@@ -982,6 +982,7 @@ def snapshot(team_id: str, owner: Optional[str] = None) -> dict:
             **({"strategy": strategy_brief(team["strategy"])} if isinstance(team.get("strategy"), dict) else {}),
             "runner_prefs": team.get("runner_prefs") or {},
             "deploy": _deploy_brief(team),
+            **_rollback_brief(team),
             # everything of this team that waits for a quota decision or for a reset
             "quota_holds": quota_holds.public_holds(team),
             **_lead_state(team),
@@ -1208,6 +1209,12 @@ def _deploy_brief(team: dict) -> Optional[dict]:
     from . import deploy
 
     return deploy.public_state(team)
+
+
+def _rollback_brief(team: dict) -> dict:
+    from . import release_rollback
+
+    return {"rollback": release_rollback.public_state(team), "can_rollback": release_rollback.can(team)}
 
 
 def set_auto_deploy(team_id: str, enabled: bool, *, owner: Optional[str] = None) -> dict:
@@ -1595,6 +1602,9 @@ def _team_text(payload: dict) -> str:
         "release_quota_hold": str(payload.get("text") or "发布因额度受限暂停，等你决定"),
         "release_quota_decided": str(payload.get("text") or "已处理发布的额度暂停"),
         "deploy_resumed": "从停下的地方继续推送部署",
+        "rollback_started": "开始回滚这次发布：在主分支上撤回这个团队的改动，再重新部署",
+        "rollback_succeeded": f"已回滚并重新部署（{payload.get('sha') or ''}）",
+        "rollback_failed": f"回滚没有完成：{payload.get('error') or '见变更页'}",
         "deploy_auto_retry": f"发布失败（{payload.get('step') or 'deploy'}）与代码无关，自动重试推送部署",
         "deploy_auto_repair": f"发布失败（{payload.get('step') or 'deploy'}），自动加修复任务 {payload.get('task') or ''}"
                               f"（{payload.get('member') or ''}，第 {payload.get('attempt') or 1}/{payload.get('max') or 3} 次），"

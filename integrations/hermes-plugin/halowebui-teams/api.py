@@ -33,6 +33,10 @@ or drive another user's team through this API either.
   POST /v1/halo-teams/work-config/preview           {config?, preset?, scenario?, named?} → who does each step (no save)
   POST /v1/halo-teams/work-config/rollback          back to the config before the last save
   POST /v1/halo-teams/runners/check                 re-run the runner availability checks now
+  POST /v1/halo-teams/groups/plan                   {goal, projects: [path], feedback?, previous?} → one plan over several
+                                                    repositories (跨项目协作; nothing is created)
+  POST /v1/halo-teams/groups/check                  {plan} → an edited group plan, checked again
+  POST /v1/halo-teams/groups/acceptance             the plan of the joint acceptance over the finished branches
   POST /v1/halo-teams/plan/resolve                  {plan} → the plan with every member's runner worked out again
   POST /v1/halo-teams/plan/decide                   {plan, picks, library?, decider?} → the 辅助决策模型's picks
                                                     (executor / model / assistant per member) applied, validated again
@@ -47,6 +51,7 @@ or drive another user's team through this API either.
   POST /v1/halo-teams/{team_id}/changes/merge     merge the team branch into the base branch (user action)
   POST /v1/halo-teams/{team_id}/changes/push      {what: branch|base} push to origin (user action)
   POST /v1/halo-teams/{team_id}/changes/discard   remove the worktree and branch (user action)
+  POST /v1/halo-teams/{team_id}/changes/rollback  take what the team released back out and redeploy (user action, 202)
   POST /v1/halo-teams/studio-ask                    {via: hermes|runner, name, messages, timeout?, studio?: video|image}
                                                     → one text answer for a studio flow (studio_ask.py), polled
   GET  /v1/halo-teams/studio-ask/{job_id}           its status and text;  POST …/{job_id}/cancel stops it
@@ -178,6 +183,36 @@ async def _plan(request):
         if data.get("decision_options"):  # HaloWebUI's 辅助决策模型 picks from these (plan/decide)
             result["options"] = await asyncio.to_thread(plan_mod.decision_options)
     return _json_response(result, status=200 if result.get("ok") else 502)
+
+
+async def _group_plan(request):
+    """One plan over several repositories (groups.propose); nothing is created."""
+    from . import groups
+
+    data = await _body(request)
+    goal = str(data.get("goal") or "").strip()
+    if not goal or len(goal) > 8000:
+        return _error(400, "目标不能为空，最多 8000 字")
+    result = await asyncio.to_thread(
+        groups.propose, goal, data.get("projects"), feedback=str(data.get("feedback") or ""),
+        previous=data.get("previous") if isinstance(data.get("previous"), dict) else None,
+        lead_model=str(data.get("lead_model") or "").strip()[:120])
+    return _json_response(result, status=200 if result.get("ok") else 502)
+
+
+async def _group_check(request):
+    from . import groups
+
+    data = await _body(request)
+    result = await asyncio.to_thread(groups.check, data.get("plan"))
+    return _json_response(result, status=200 if result.get("ok") else 400)
+
+
+async def _group_acceptance(request):
+    from . import groups
+
+    result = await asyncio.to_thread(groups.acceptance_plan, await _body(request))
+    return _json_response(result, status=200 if result.get("ok") else 400)
 
 
 async def _plan_progress(request):
@@ -809,9 +844,13 @@ async def _changes_post(request):
                 cleanup=None if cleanup is None else bool(cleanup),
                 codex_review=None if codex_review is None else bool(codex_review),
             )})
+        if action == "rollback":
+            from . import release_rollback
+
+            return _project_call(lambda: {"rollback": release_rollback.start(slug)})
         return {"error": "unknown action"}
 
-    status = 202 if action == "deploy" else 200
+    status = 202 if action in ("deploy", "rollback") else 200
     return _json_response(await asyncio.to_thread(run), status=status)
 
 
@@ -991,6 +1030,9 @@ def install(app: Any, adapter: Any) -> None:
     router.add_put(base + "/quota-policy", _wrap(adapter, _quota_policy_put))
     router.add_get(base + "/quota/runners", _wrap(adapter, _quota_runners))
     router.add_get(base + "/quota/holds", _wrap(adapter, _quota_owned))
+    router.add_post(base + "/groups/plan", _wrap(adapter, _group_plan))
+    router.add_post(base + "/groups/check", _wrap(adapter, _group_check))
+    router.add_post(base + "/groups/acceptance", _wrap(adapter, _group_acceptance))
     router.add_post(base + "/plan/resolve", _wrap(adapter, _plan_resolve))
     router.add_post(base + "/plan/decide", _wrap(adapter, _plan_decide))
     router.add_get(base + "/plan/progress", _wrap(adapter, _plan_progress))
@@ -1022,7 +1064,7 @@ def install(app: Any, adapter: Any) -> None:
     router.add_get(base + "/{team_id}/files", _wrap(adapter, _files))
     router.add_get(base + "/{team_id}/changes", _wrap(adapter, _changes))
     router.add_get(base + "/{team_id}/changes/diff", _wrap(adapter, _changes_diff))
-    router.add_post(base + "/{team_id}/changes/{action:merge|push|discard|deploy}", _wrap(adapter, _changes_post))
+    router.add_post(base + "/{team_id}/changes/{action:merge|push|discard|deploy|rollback}", _wrap(adapter, _changes_post))
     router.add_post(base + "/{team_id}/changes/auto-deploy", _wrap(adapter, _changes_auto_deploy))
     router.add_get(base + "/{team_id}/files/{path:.+}", _wrap(adapter, _file))
     if not _installed["done"]:

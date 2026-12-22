@@ -354,7 +354,7 @@ def _numstat(cwd: str, *spec: str) -> list[dict]:
 def changes(team: dict) -> dict:
     """The 变更 view: branch, commits since the base, files (+/-), what is not committed yet,
     and the delivery/deploy status."""
-    from . import deploy
+    from . import deploy, release_rollback
     from .workflow import skips_codex_review
 
     project = team.get("project") or {}
@@ -364,6 +364,7 @@ def changes(team: dict) -> dict:
     info = {k: project.get(k) for k in ("path", "name", "base_branch", "base_sha", "branch", "merged_at",
                                          "merged_sha", "pushed", "discarded_at", "auto_cleaned", "shipped_cleaned")}
     deploy_state = project.get("deploy") if isinstance(project.get("deploy"), dict) else None
+    undo = {"rollback": release_rollback.public_state(team), "can_rollback": release_rollback.can(team)}
     raw_profile = deploy.public_profile(project.get("path"))
     profile = {
         **raw_profile,
@@ -372,7 +373,7 @@ def changes(team: dict) -> dict:
     auto_deploy = bool(team.get("auto_deploy"))
     if project.get("discarded_at") or not os.path.isdir(workspace):
         return {"project": info, "commits": [], "files": [], "pending": [], "available": False,
-                "merged": bool(project.get("merged_at")), "deploy": deploy_state,
+                "merged": bool(project.get("merged_at")), "deploy": deploy_state, **undo,
                 "deploy_profile": profile, "auto_deploy": auto_deploy}
     base = project["base_sha"]
     log = git(workspace, "log", "--format=%H%x1f%s%x1f%an%x1f%at", f"{base}..HEAD", "-n", "200").stdout
@@ -398,7 +399,7 @@ def changes(team: dict) -> dict:
         repo, "merge-base", "--is-ancestor", project["branch"], base_branch, timeout=20).returncode == 0
     return {"project": info, "commits": commits, "files": files, "pending": pending[:200], "available": True,
             "added": sum(f["added"] or 0 for f in files), "removed": sum(f["removed"] or 0 for f in files),
-            "base_moved": behind, "merged": merged, "deploy": deploy_state,
+            "base_moved": behind, "merged": merged, "deploy": deploy_state, **undo,
             "deploy_profile": profile, "auto_deploy": auto_deploy}
 
 
@@ -474,6 +475,7 @@ def merge(slug: str, team: dict, expect: Optional[str] = None) -> dict:
             raise ProjectError(409, "审查之后团队分支又有了新内容（并行分支合入或收尾提交），这次发布不再合并；"
                                     "请重新推送部署让新改动经过审查")
         target = expect  # the reviewed commit itself, not whatever the branch name points at by then
+    before = git(repo, "rev-parse", f"refs/heads/{base_branch}", timeout=10).stdout.strip()
     current = git(repo, "rev-parse", "--abbrev-ref", "HEAD", timeout=10).stdout.strip()
     if current == base_branch:
         if git(repo, "status", "--porcelain", "--untracked-files=no", timeout=20).stdout.strip():
@@ -511,6 +513,8 @@ def merge(slug: str, team: dict, expect: Optional[str] = None) -> dict:
         entry = rec.setdefault("project", {})
         pushed = {k: v for k, v in (entry.get("pushed") or {}).items() if k != "base"}  # this merge is not pushed yet
         entry.update({"merged_at": now(), "merged_sha": sha, "pushed": pushed or None})
+        if before and sha and before != sha:  # what a rollback takes back out (release_rollback)
+            entry["releases"] = [*(entry.get("releases") or []), {"from": before, "to": sha, "at": now()}][-20:]
 
     update_team(slug, apply)
     return {"merged": True, "how": how, "sha": sha, "base_branch": base_branch}
@@ -548,18 +552,7 @@ def push(slug: str, team: dict, what: str, sha: Optional[str] = None) -> dict:
     if sha is not None and (what != "base" or not re.fullmatch("[0-9a-f]{40}", sha)):
         raise ProjectError(409, "发布目标不是有效的完整合并 SHA")
     source = sha or f"refs/heads/{ref}"
-    refspec = f"{source}:refs/heads/{ref}"
-    result = git(repo, "push", "origin", refspec, timeout=PUSH_TIMEOUT)
-    if result.returncode != 0 and WORKFLOW_SCOPE_REJECTED in (result.stderr or result.stdout):
-        # 2026-12-03 a change to .github/workflows was refused twice and waited for a person.
-        logger.info("halowebui-teams: push of %s needs the workflow scope; retrying with gh's login", ref)
-        result = git(repo, *GH_CREDENTIAL, "push", "origin", refspec, timeout=PUSH_TIMEOUT)
-    if result.returncode != 0:
-        error = (result.stderr or result.stdout).strip()
-        # Only a person can grant gh the scope (browser authorisation); a fix team cannot.
-        hint = ("（改了 .github/workflows，gh 登录也缺 workflow 权限：需在本机执行一次 "
-                "gh auth refresh -h github.com -s workflow 后再发布）") if WORKFLOW_SCOPE_REJECTED in error else ""
-        raise ProjectError(502, "推送失败" + hint + "：" + error[-300:])
+    push_ref(repo, f"{source}:refs/heads/{ref}")
     from .common import update_team
 
     def apply(rec: dict) -> None:
@@ -568,6 +561,21 @@ def push(slug: str, team: dict, what: str, sha: Optional[str] = None) -> dict:
 
     update_team(slug, apply)
     return {"pushed": True, "ref": ref}
+
+
+def push_ref(repo: str, refspec: str) -> None:
+    """``git push origin <refspec>`` (never forced), with gh's own login when the stored token may not change workflows."""
+    result = git(repo, "push", "origin", refspec, timeout=PUSH_TIMEOUT)
+    if result.returncode != 0 and WORKFLOW_SCOPE_REJECTED in (result.stderr or result.stdout):
+        # 2026-12-03 a change to .github/workflows was refused twice and waited for a person.
+        logger.info("halowebui-teams: push of %s needs the workflow scope; retrying with gh's login", refspec.split(":")[-1])
+        result = git(repo, *GH_CREDENTIAL, "push", "origin", refspec, timeout=PUSH_TIMEOUT)
+    if result.returncode != 0:
+        error = (result.stderr or result.stdout).strip()
+        # Only a person can grant gh the scope (browser authorisation); a fix team cannot.
+        hint = ("（改了 .github/workflows，gh 登录也缺 workflow 权限：需在本机执行一次 "
+                "gh auth refresh -h github.com -s workflow 后再发布）") if WORKFLOW_SCOPE_REJECTED in error else ""
+        raise ProjectError(502, "推送失败" + hint + "：" + error[-300:])
 
 
 def clean_shipped(slug: str, team: dict, branch: str, sha: str) -> str:

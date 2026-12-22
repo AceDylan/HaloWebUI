@@ -913,6 +913,11 @@ def audit_note(spec: RunnerSpec) -> str:
 _peek_refresh = {"running": False}
 
 
+def never_checked() -> bool:
+    with _cache_lock:
+        return any(n not in _cache for n in NAMES if not BY_NAME[n].native)
+
+
 def peek(names: Optional[list[str]] = None) -> dict[str, dict]:
     """The last known availability of *names* without waiting for a probe: cached results (even a
     little stale), ``{"state": "unknown"}`` for runners never checked. A stale or missing entry starts

@@ -114,6 +114,16 @@ def test_the_policy_over_http(monkeypatch):
     import halowebui_teams.api as api
 
     monkeypatch.setitem(api._installed, "done", True)  # no bridge
+    monkeypatch.setattr(runners, "_cache", {})
+    looked = []
+
+    def check(names=None, *, force=False):
+        looked.append(force)
+        for name in runners.NAMES:
+            runners._cache[name] = {"name": name, "available": True, "state": "ok", "reason": "可用", "checked_at": 9e9}
+        return dict(runners._cache)
+
+    monkeypatch.setattr(runners, "check", check)
 
     class Adapter:
         def _check_auth(self, request):
@@ -133,5 +143,10 @@ def test_the_policy_over_http(monkeypatch):
             assert bad.status == 400 and "额度耗尽" in (await bad.json())["error"]["message"]
             rows = (await (await client.get("/v1/halo-teams/quota/runners")).json())["runners"]
             assert {"codex", "officlaude", "hermes"} <= {r["name"] for r in rows}
+            assert looked == [False] and all(r["available"] for r in rows)  # just started: looked first
+            await client.get("/v1/halo-teams/quota/runners")
+            assert looked == [False]
+            await client.get("/v1/halo-teams/quota/runners?refresh=1")
+            assert looked == [False, True]
 
     asyncio.run(run())

@@ -383,7 +383,9 @@ async def _quota_runners(request):
     from . import quota, runners
 
     refresh = request.query.get("refresh") in ("1", "true")
-    avail = await asyncio.to_thread(runners.check, None, force=True) if refresh else None
+    # not looked at yet (the gateway just started): every one would read as unavailable, so look first
+    look = refresh or runners.never_checked()
+    avail = await asyncio.to_thread(runners.check, None, force=refresh) if look else None
     return _json_response({"runners": await asyncio.to_thread(quota.runner_table, avail)})
 
 

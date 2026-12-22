@@ -399,6 +399,12 @@ async def create_team(request: Request, form: CreateTeamForm, user=Depends(get_v
                                     assistants=preferred_refs(form.assistants), access=AssistantAccess(request, user)))
 
 
+def clean_runner_prefs(prefs) -> dict[str, str]:
+    """The runner picked by hand per engine family, for the families a plan knows."""
+    return {str(k).strip().lower(): str(v).strip().lower() for k, v in (prefs if isinstance(prefs, dict) else {}).items()
+            if str(k).strip().lower() in ("claude", "agy", "codex") and str(v or "").strip()}
+
+
 async def _start(request: Request, user, goal: str, target, *, chat_id: Optional[str] = None,
                  lead_model: Optional[str] = None, origin: Optional[dict] = None, project: Optional[str] = None,
                  auto_start: bool = False, auto_deploy: bool = False, delivery_policy: str = "", workflow: str = "auto",
@@ -424,12 +430,9 @@ async def _start(request: Request, user, goal: str, target, *, chat_id: Optional
         meta["workflow"] = workflow
     if workflow == "work" and work_preset in ("deep", "fast"):
         meta["work_preset"] = work_preset
-    if isinstance(runner_prefs, dict):
-        cleaned = {str(k).strip().lower(): str(v).strip().lower()
-                   for k, v in runner_prefs.items()
-                   if str(k).strip().lower() in ("claude", "agy", "codex") and str(v or "").strip()}
-        if cleaned:
-            meta["runner_prefs"] = cleaned
+    cleaned = clean_runner_prefs(runner_prefs)
+    if cleaned:
+        meta["runner_prefs"] = cleaned
     if (lead_model or "").strip():
         meta["lead_model"] = lead_model.strip()
     if (project or "").strip():

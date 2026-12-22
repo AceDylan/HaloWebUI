@@ -26,7 +26,8 @@ from open_webui.utils.team_groups import (
     public_group,
     release_order,
 )
-from open_webui.routers.teams import _enabled, _raise
+from open_webui.utils.vault_notes import TeamVaultMode
+from open_webui.routers.teams import _enabled, _raise, clean_runner_prefs
 from pydantic import BaseModel, Field
 
 log = logging.getLogger(__name__)
@@ -45,6 +46,8 @@ class CreateGroupForm(BaseModel):
     workflow: Literal["auto", "work"] = "work"
     work_preset: Literal["", "deep", "fast"] = ""
     lead_model: Optional[str] = Field(default=None, max_length=120)
+    runner_prefs: dict[str, str] = Field(default_factory=dict)
+    vault_mode: TeamVaultMode = "legacy"
 
 
 class GroupProject(BaseModel):
@@ -177,7 +180,9 @@ async def create_group(request: Request, form: CreateGroupForm, user=Depends(get
     target = await _target(request, user)
     settings = {"projects": projects, "max_parallel": form.max_parallel, "auto_release": form.auto_release,
                 "workflow": form.workflow, "work_preset": form.work_preset if form.workflow == "work" else "",
-                "lead_model": (form.lead_model or "").strip()}
+                "lead_model": (form.lead_model or "").strip(), "runner_prefs": clean_runner_prefs(form.runner_prefs)}
+    if form.vault_mode != "legacy":
+        settings["vault_mode"] = form.vault_mode if user.role == "admin" else "off"
     group = AgentTeamGroups.insert(user.id, goal, new_title(goal), settings)
     keep(plan_job(group, target))
     return public_group(group)

@@ -694,6 +694,8 @@
 			workflowText={team?.status === 'running' || team?.plan ? workflowText : ''}
 			telegram={team?.origin === 'telegram'}
 			tone={headerTone}
+			backHref={team?.group?.id ? `/teams/group/${team.group.id}` : '/teams'}
+			backLabel={team?.group?.id ? '跨项目协作' : '协作台'}
 		>
 			<svelte:fragment slot="lead">
 				{#if $mobile}

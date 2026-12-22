@@ -28,7 +28,11 @@
 	import ModeHero from '$lib/components/starcore/ModeHero.svelte';
 	import { clearModeDraft, setModeDraft } from '$lib/components/scifi/mode-relay';
 	import { warp } from '$lib/components/scifi/scifi';
+	import { createGroup, listGroups, type TeamGroup } from '$lib/apis/team-groups';
 	import RunnerStatus from './RunnerStatus.svelte';
+	import GroupList from './group/GroupList.svelte';
+	import GroupPicker from './group/GroupPicker.svelte';
+	import { isOver } from './group/group';
 	import QuotaDecision from './QuotaDecision.svelte';
 	import StatusChip from './StatusChip.svelte';
 	import TeamAvatar from './TeamAvatar.svelte';
@@ -103,6 +107,20 @@
 	// Where the team works: "" = the project the goal names (if any), "none" = a fresh directory,
 	// a path = that git repository (the team gets its own branch there).
 	let project = '';
+	// 「多个仓库」: one goal over the picked repositories (跨项目协作), each a team of its own
+	const MANY = 'many';
+	$: many = project === MANY;
+	let repos: string[] = [];
+	let maxParallel = 3;
+	let autoRelease = false;
+	let groups: TeamGroup[] = [];
+	const loadGroups = async () => {
+		try {
+			groups = (await listGroups(localStorage.token)).groups;
+		} catch {
+			// their repositories are in the list below as well
+		}
+	};
 	let deliveryPolicy:'analysis'|'manual'|'auto'='auto';
 	// Collaboration workflow preset: free-form lead planning vs unified /work.
 	let workflow: TeamWorkflow = 'auto';
@@ -381,6 +399,7 @@
 		const q = searched;
 		const f = filtered;
 		void loadChatTeams();
+		void loadGroups();
 		try {
 			const page = await listTeams(localStorage.token, { limit: PAGE, q, bucket: bucketParam(f) });
 			if (q !== searched || f !== filtered) return;
@@ -514,9 +533,34 @@
 		}
 	};
 
+	const createMany = async (text: string) => {
+		if (repos.length < 2) return void toast.error('跨项目协作至少选两个仓库');
+		if (attached.length) return void toast.error('跨项目协作还不能带附件：先去掉附件，或把内容写进目标');
+		creating = true;
+		try {
+			const group = await createGroup(localStorage.token, {
+				goal: text,
+				projects: repos,
+				max_parallel: maxParallel,
+				auto_release: autoRelease,
+				workflow: workflow === 'work' ? 'work' : 'auto',
+				work_preset: workflow === 'work' ? workPreset : '',
+				lead_model: leadModel || null,
+				runner_prefs: runnerPrefs,
+				vault_mode: vaultMode
+			});
+			await goto(`/teams/group/${group.id}`);
+		} catch (e) {
+			toast.error(`${(e as Error)?.message ?? e}`);
+		} finally {
+			creating = false;
+		}
+	};
+
 	const create = async () => {
 		const text = goal.trim() ? goalWithBackground(goal, background, origin) : '';
 		if (!text || creating || uploading || noHermes) return;
+		if (many) return createMany(text);
 		creating = true;
 		try {
 			const team = await createTeam(
@@ -580,7 +624,7 @@
 	const startRefresh = () => {
 		if (refreshTimer) return;
 		refreshTimer = setInterval(() => {
-			if (document.visibilityState === 'visible' && (activeCount > 0 || settling)) load();
+			if (document.visibilityState === 'visible' && (activeCount > 0 || settling || groups.some((g) => !isOver(g.status)))) load();
 		}, 15000);
 	};
 
@@ -808,6 +852,13 @@
 							{WORK_PRESET_OPTIONS.find((item) => item.id === workPreset)?.hint}
 						</p>
 					{/if}
+					{#if many}
+						<p class="mt-3 text-xs leading-relaxed text-gray-600 dark:text-gray-300" data-home-deploy-note="many">
+							每个仓库按上面的流程各自做，做完先不发布；全部做好后联合验收，{autoRelease
+								? '通过就按依赖顺序自动发布。'
+								: '再由你决定发布。'}
+						</p>
+					{:else}
 					<div class="flex gap-2 items-center flex-wrap mt-3 text-xs">
 						<label>交付方式
 							<select class="pill px-2 py-2" bind:value={deliveryPolicy} aria-label="交付方式"
@@ -842,6 +893,7 @@
 				{/if}
 				{/if}
 			</p>
+					{/if}
 				</div>
 			</section>
 
@@ -1035,6 +1087,7 @@
 						>
 							<option value="" title="目标里点名了项目就在项目里，否则用新目录">自动</option>
 							<option value="none">新目录</option>
+							{#if (meta?.projects?.length ?? 0) > 1}<option value={MANY} title="一个目标改几个仓库：统一计划、各自开发、联合验收、按顺序发布">多个仓库…</option>{/if}
 							{#each meta?.projects ?? [] as p (p.path)}
 								<option value={p.path}>项目 · {p.name}</option>
 							{/each}
@@ -1147,7 +1200,7 @@
 						<button
 							type="submit"
 							class="tm-btn-primary max-sm:!px-3"
-							disabled={creating || uploading || !goal.trim() || noHermes}
+							disabled={creating || uploading || !goal.trim() || noHermes || (many && repos.length < 2)}
 							title={noHermes ? ($user?.role === 'admin' ? '还没有可用的 Hermes 连接' : '需要管理员开通 Hermes') : undefined}
 							aria-label="让负责人做计划"
 							data-create-team
@@ -1173,6 +1226,11 @@
 					</div>
 				</div>
 			</form>
+			{#if many}
+				<div class="mt-2" transition:slide={{ duration: 160 }}>
+					<GroupPicker projects={meta?.projects ?? []} bind:picked={repos} bind:maxParallel bind:autoRelease />
+				</div>
+			{/if}
 			{#if workflow !== 'auto' || showEnginePrefs || claudePref || agyPref}
 				<div
 					class="tm-card-quiet mt-2 flex flex-wrap items-center gap-x-3 gap-y-2 px-3.5 py-2.5 text-xs"
@@ -1313,6 +1371,8 @@
 					<QuotaDecision holds={quotaHolds} on:changed={() => load()} />
 				</section>
 			{/if}
+
+			<GroupList {groups} />
 
 			<!-- the list -->
 			<section class="mt-8" aria-label="我的协作任务">
@@ -1471,6 +1531,7 @@
 																>{f.tag}</span
 															>{/if}
 														{#each f.facts as fact, k}<span class="mx-fact" data-prio={k}>{fact}</span>{/each}
+														{#if team.group}<span class="mx-origin" title={team.group.title ?? ''} data-team-group-tag>跨项目</span>{/if}
 														{#if f.origin}<span class="mx-origin" data-team-origin={team.origin}>{f.origin}</span>{/if}
 													</span>
 											{/if}

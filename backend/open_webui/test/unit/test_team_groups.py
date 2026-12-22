@@ -183,6 +183,13 @@ def states(world, group_id):
     return got["status"], {p["key"]: p["state"] for p in got["projects"]}
 
 
+def test_what_was_picked_for_the_group_holds_for_each_repository(world):
+    approved(world, work_preset="deep", runner_prefs={"Claude": " reclaude ", "other": "x"}, vault_mode="off", lead_model="glm")
+    for key in ("hub", "monitor"):
+        meta = next(t.meta for t in map(lambda i: AgentTeams.get(i, "u1"), world.hermes.teams) if t.meta["group"]["key"] == key)
+        assert (meta["work_preset"], meta["runner_prefs"], meta["vault_mode"], meta["lead_model"]) == ("deep", {"claude": "reclaude"}, "off", "glm")
+
+
 def test_one_goal_over_three_repositories_from_the_plan_to_the_last_release(world):
     hermes, client = world.hermes, world.client
     gid = approved(world)
@@ -412,3 +419,32 @@ def test_two_writers_only_one_wins(world):
     assert AgentTeamGroups.update(group, status="running") is not None
     assert AgentTeamGroups.update(group, status="stopped") is None
     assert AgentTeamGroups.get(group.id, "u1").status == "running"
+
+
+def test_a_repository_released_from_its_own_page_is_not_released_again(world):
+    hermes = world.hermes
+    gid = approved(world)
+    hermes.finish("hub")
+    tick()
+    hermes.finish("web", deploy={"status": "succeeded", "finished_at": int(time.time()), "sha": "c" * 40})
+    hermes.finish("monitor")
+    tick()
+    assert states(world, gid)[1]["web"] == "released"
+    hermes.finish(groups.ACCEPTANCE)
+    tick(2)
+    ok(world.client.post(f"/g/{gid}/release", json={"action": "start"}))
+    tick()
+    hermes.of("hub")["deploy"] = {"status": "succeeded", "finished_at": int(time.time()) + 1}
+    tick(2)
+    assert hermes.released() == ["hub", "monitor"]
+
+
+@pytest.mark.parametrize("live, item, state", [
+    ({"deploy": {"status": "succeeded", "finished_at": 50}}, {"rework": {"status": "done", "done_at": 60}}, "ready"),  # changed since
+    ({"deploy": {"status": "succeeded", "finished_at": 50}, "rollback": {"status": "succeeded", "finished_at": 70}}, {}, "ready"),
+    ({"deploy": {"status": "succeeded", "finished_at": 90}, "rollback": {"status": "succeeded", "finished_at": 70}}, {}, "released"),
+])
+def test_an_old_release_does_not_count_for_newer_work(live, item, state):
+    team = SimpleNamespace(status="running", phase="completed", error=None)
+    snap = {"team": {"phase": "completed", "conclusion": {"status": "ready"}, **live}}
+    assert groups.view_of({"key": "a"}, {"team_id": "t", **item}, team, snap, None)["state"] == state

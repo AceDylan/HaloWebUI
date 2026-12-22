@@ -156,6 +156,10 @@ def view_of(project: dict, item: dict, team: Optional[AgentTeamModel], snap: Opt
             return out("release_failed", deploy.get("error") or "发布没有开始，请重试")
         return out("releasing")
     if phase == "completed":
+        # released from its own page: later than its last rework, and not taken back out since
+        since = max(int(rework.get("done_at") or 0), int(undo.get("finished_at") or 0) if undo.get("status") == "succeeded" else 0)
+        if deploy.get("status") == "succeeded" and int(deploy.get("finished_at") or 0) > since:
+            return out("released", "已在它自己的协作里发布", sha=deploy.get("sha") or "")
         if live.get("project_cleaned"):
             return out("ready", "这个仓库最后没有改动", unchanged=True)
         if not result_settled(live):

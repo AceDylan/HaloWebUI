@@ -11,12 +11,14 @@
 	import { toast } from 'svelte-sonner';
 
 	import { listTeams, type Team } from '$lib/apis/teams';
+	import { listGroups, type GroupStatus, type TeamGroup } from '$lib/apis/team-groups';
 	import { APP_NAME, WEBUI_BASE_URL } from '$lib/constants';
 	import { isLastActiveTab, settings } from '$lib/stores';
 	import NotificationToast from '$lib/components/NotificationToast.svelte';
 	import { notify } from '$lib/utils/notify';
 	import { setModeLive } from '$lib/components/scifi/mode-relay';
 	import { chatStatesOf, teamChatStates } from './live';
+	import { asksUser } from './group/group';
 
 	/**
 	 * Sidebar hint for the 协作台 entry: how many of your teams are at work right now (a live
@@ -29,7 +31,9 @@
 	const ACTIVE_MS = 30000;
 	const IDLE_MS = 60000;
 	let active = 0;
-	let review = 0;
+	let reviewTeams = 0;
+	let reviewGroups = 0;
+	$: review = reviewTeams + reviewGroups;
 	let timer: ReturnType<typeof setTimeout> | null = null;
 	let stopped = false;
 	let destroyed = false;
@@ -59,15 +63,31 @@
 		if (!quota && state.replace(QUOTA, '') === before.replace(QUOTA, '')) return;
 		const text = quota ? '额度受限，已暂停，等你决定下一步' : NEWS[state.replace(QUOTA, '')];
 		if (!text) return;
-		if (location.pathname.startsWith(`/teams/${team.id}`)) return;
-		const title = `协作 · ${team.title}`;
-		const href =
-			state === 'running:completed' ? `/teams/${team.id}/conclusion` : `/teams/${team.id}`;
+		// one repository of several is done: the 跨项目协作 goes on by itself and says what matters
+		if (team.group && state === 'running:completed') return;
+		say(`协作 · ${team.title}`, text, `team:${team.id}`,
+			state === 'running:completed' ? `/teams/${team.id}/conclusion` : `/teams/${team.id}`, `/teams/${team.id}`);
+	};
+	const GROUP_NEWS: Partial<Record<GroupStatus, string>> = {
+		plan_ready: '统一计划好了，等你批准',
+		plan_failed: '统一计划没做出来',
+		accepted: '联合验收通过，等你开始发布',
+		rejected: '联合验收没有通过，等你决定',
+		release_failed: '发布停在没成功的仓库，等你决定',
+		done: '全部完成',
+		rolled_back: '已发布的改动都撤回了'
+	};
+	const announceGroup = (group: TeamGroup) => {
+		const text = group.status === 'accepted' && group.settings.auto_release ? '' : GROUP_NEWS[group.status];
+		if (text) say(`跨项目协作 · ${group.title}`, text, `group:${group.id}`, `/teams/group/${group.id}`, `/teams/group/${group.id}`);
+	};
+	const say = (title: string, text: string, tag: string, href: string, here: string) => {
+		if (location.pathname.startsWith(here)) return;
 		if ($isLastActiveTab && ($settings?.notificationEnabled ?? false)) {
 			void notify(`${title} | ${APP_NAME}`, {
 				body: text,
 				icon: `${WEBUI_BASE_URL}/static/favicon.png`,
-				tag: `team:${team.id}`,
+				tag,
 				url: href
 			});
 		}
@@ -78,6 +98,20 @@
 		});
 	};
 
+	// 跨项目协作: what waits for the user there (their repositories are teams, counted as such)
+	const loadGroups = async () => {
+		try {
+			const { groups } = await listGroups(localStorage.token);
+			reviewGroups = groups.filter(asksUser).length;
+			for (const g of groups) {
+				const before = seen.get(`group:${g.id}`);
+				if (primed && before !== undefined && before !== g.status) announceGroup(g);
+				seen.set(`group:${g.id}`, g.status);
+			}
+		} catch {
+			// their page has it
+		}
+	};
 	const load = async () => {
 		if (stopped || destroyed || typeof localStorage === 'undefined' || !localStorage.token) return;
 		if (document.visibilityState === 'hidden') return schedule();
@@ -85,7 +119,7 @@
 			// teams at work, waiting, or changed lately: never the whole history
 			const { teams } = await listTeams(localStorage.token, { scope: 'current' });
 			active = teams.filter(isActive).length;
-			review = teams.filter((t) => t.status === 'plan_ready').length;
+			reviewTeams = teams.filter((t) => t.status === 'plan_ready').length;
 			// each team's chat in the history shows what the team is doing
 			teamChatStates.set(chatStatesOf(teams));
 			for (const t of teams) {
@@ -94,6 +128,7 @@
 				if (primed && before !== undefined && before !== state) announce(t, state, before);
 				seen.set(t.id, state);
 			}
+			await loadGroups();
 			primed = true;
 		} catch (e) {
 			// 404 = feature off, 403 = no Hermes connection: nothing to show, stop asking.
@@ -126,7 +161,7 @@
 			class="absolute right-1 top-1 size-2 rounded-full ring-2 ring-white dark:ring-gray-900 {active
 				? 'teams-badge-live bg-sky-500'
 				: 'bg-violet-500'}"
-			aria-label={active ? `${active} 个协作进行中` : `${review} 个计划等你批准`}
+			aria-label={active ? `${active} 个协作进行中` : `${review} 个等你决定`}
 			data-teams-badge
 		/>
 	{/if}
@@ -135,8 +170,8 @@
 		{#if review}
 			<span
 				class="size-1.5 rounded-full bg-violet-500"
-				title="{review} 个计划等你批准"
-				aria-label="{review} 个计划等你批准"
+				title="{review} 个等你决定"
+				aria-label="{review} 个等你决定"
 			/>
 		{/if}
 		{#if active}

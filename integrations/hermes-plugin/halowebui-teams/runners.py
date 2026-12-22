@@ -1018,6 +1018,20 @@ def capabilities(remembered: Optional[dict] = None, availability: Optional[dict]
     return out
 
 
+def _usage_state(spec: RunnerSpec, signed_in: str) -> tuple[str, str, Optional[str]]:
+    """A signed-in account with what its read-only usage query says: a used-up window means it cannot
+    start anything now. No answer = as before, the run itself will tell."""
+    from . import quota
+
+    entry = quota.read_usage(spec.name)
+    if entry is None:
+        return "ok", signed_in, None
+    if entry["state"] == "exhausted":
+        reset = quota.spent_reset(entry)
+        return "quota", entry["text"], quota.stamp(reset) or None
+    return "ok", entry["text"] or signed_in, None
+
+
 def _probe_account(spec: RunnerSpec) -> tuple[str, str, Optional[str]]:
     """(state, detail, resume_at): state ∈ ok | account | quota | unreachable."""
     if spec.probe == "hermes":
@@ -1031,10 +1045,21 @@ def _probe_account(spec: RunnerSpec) -> tuple[str, str, Optional[str]]:
             verdict = json.loads(out.strip().splitlines()[-1])
         except (ValueError, IndexError):
             return "ok", "额度预检没有结果，按可用处理", None
+        from . import quota
+
+        windows = quota.parse_usage(verdict.get("headline") or "")
         if verdict.get("ok"):
+            if windows:
+                quota.remember_usage(spec.name, windows, verdict.get("headline") or "")
             return "ok", redact(verdict.get("headline") or "额度充足", 160), None
         reason = verdict.get("reason")
         state = "account" if reason == "account_inactive" else "quota"
+        if state == "quota":  # 「reclaude 5 小时额度已用完（…），预计北京时间 … 重置」
+            reset = quota.parse_reset(verdict.get("resume_at")) or quota.parse_reset(verdict.get("headline"))
+            key = quota.window_of(verdict.get("headline") or "")
+            quota.remember_usage(spec.name, [{"key": key if key in ("five_hour", "weekly") else "daily",
+                                              "label": quota.WINDOW_LABELS.get(key, "额度"), "remaining": 0,
+                                              "reset_at": reset}], verdict.get("headline") or "")
         return state, redact(verdict.get("headline") or "额度不足", 200), verdict.get("resume_at") or None
     if spec.probe == "claude_settings":
         settings = _settings_file(spec)
@@ -1067,6 +1092,10 @@ def _probe_account(spec: RunnerSpec) -> tuple[str, str, Optional[str]]:
             qline = (qout or "").strip().splitlines()[-1] if (qout or "").strip() else ""
             if qrc == 0 and qline and "⚠️" not in qline:
                 clean = qline.replace("**", "").strip()
+                from . import quota
+
+                if windows := quota.parse_usage(clean):
+                    quota.remember_usage(spec.name, windows, clean)
                 # Flag quota exhausted when either 5h or weekly window shows 0% remaining.
                 # Several windows used up: the last one listed (weekly) resets last.
                 used_up = re.findall(r"剩余\s*0%(?:（([^）]+?)\s*重置）)?", clean)
@@ -1077,7 +1106,7 @@ def _probe_account(spec: RunnerSpec) -> tuple[str, str, Optional[str]]:
     if spec.probe == "codex_login":
         rc, out = _run([_which("codex") or "codex", "login", "status"])
         if rc == 0:
-            return "ok", "已登录", None
+            return _usage_state(spec, "已登录")
         return "account", "codex 没有登录（codex login status 失败）", None
     if spec.probe == "agy_token":
         explicit_token = os.environ.get("HALO_TEAMS_AGY_TOKEN")
@@ -1119,7 +1148,7 @@ def _probe_account(spec: RunnerSpec) -> tuple[str, str, Optional[str]]:
         token = Path(os.environ.get("HALO_TEAMS_AGY_TOKEN", "/root/.gemini/antigravity-cli/antigravity-oauth-token"))
         try:
             if token.stat().st_size > 0:
-                return "ok", "Google 账号已登录（有 OAuth 令牌）；实际请求以 runner 结果为准", None
+                return _usage_state(spec, "Google 账号已登录（有 OAuth 令牌）；实际请求以 runner 结果为准")
         except OSError:
             pass
         return "account", "offiagy 没有登录：在服务器终端运行 offiagy，按提示在浏览器授权", None
@@ -1130,7 +1159,8 @@ def _iso_or_text_ts(value: Any) -> Optional[float]:
     text = str(value or "").strip()
     if not text:
         return None
-    for fmt in ("%Y-%m-%d %H:%M:%S %z", "%Y-%m-%dT%H:%M:%S.%f%z", "%Y-%m-%dT%H:%M:%S%z"):
+    # (a runner's auto_resume_at has no seconds)
+    for fmt in ("%Y-%m-%d %H:%M:%S %z", "%Y-%m-%d %H:%M %z", "%Y-%m-%dT%H:%M:%S.%f%z", "%Y-%m-%dT%H:%M:%S%z"):
         try:
             from datetime import datetime
 
@@ -1220,8 +1250,12 @@ def _check_one(spec: RunnerSpec, now: float) -> dict:
            "native": spec.native, "quota_wait": spec.quota_wait, "available": False, "state": "ok",
            "reason": "", "resume_at": None, "checked_at": int(now), "layers": layers}
 
-    def down(state: str, reason: str, resume_at: Optional[str] = None) -> dict:
-        out.update(available=False, state=state, reason=reason, resume_at=resume_at)
+    from . import quota
+
+    def down(state: str, reason: str, resume_at: Optional[str] = None, fail_kind: str = "") -> dict:
+        usage = quota.usage(spec.name)
+        out.update(available=False, state=state, reason=reason, resume_at=resume_at,
+                   **({"fail_kind": fail_kind} if fail_kind else {}), **({"usage": usage} if usage else {}))
         return out
 
     over = overrides()
@@ -1258,17 +1292,22 @@ def _check_one(spec: RunnerSpec, now: float) -> dict:
         return down("unreachable", f"{spec.label} 连不上：{detail}")
     if state in ("account", "quota"):
         layers.append(_layer("account", False, detail))
-        return down(state, f"{spec.label} {'额度不足' if state == 'quota' else '账号不可用'}：{detail}", resume_at)
+        return down(state, f"{spec.label} {'额度不足' if state == 'quota' else '账号不可用'}：{detail}", resume_at,
+                    "quota" if state == "quota" else "")
     layers.append(_layer("account", True, detail))
     layers.append(_layer("reachable", True))
     if not spec.native:
         recent = _recent_failure(spec, now)
+        usage = quota.usage(spec.name) or {}
+        if recent and recent[0] == "quota" and usage.get("state") in ("ok", "low") and usage.get("checked_at", 0) >= int(now) - 5:
+            recent = None  # the account itself just said there is quota again
         if recent:
             kind, text = recent
             layers.append(_layer("recent", False, text))
-            return down("recent_failure", f"{spec.label} {text}")
+            return down("recent_failure", f"{spec.label} {text}", fail_kind=kind)
         layers.append(_layer("recent", True))
-    out.update(available=True, state="ok", reason=detail or "可用")
+    usage = quota.usage(spec.name)
+    out.update(available=True, state="ok", reason=detail or "可用", **({"usage": usage} if usage else {}))
     return out
 
 
@@ -1316,7 +1355,7 @@ def check_live(names: Optional[list[str]] = None, *, force: bool = False) -> dic
 check = check_live  # the name everything calls (tests replace it with a fake)
 
 
-def mark_down(name: str, state: str, reason: str) -> None:
+def mark_down(name: str, state: str, reason: str, *, fail_kind: str = "", resume_at: Optional[str] = None) -> None:
     """Record a runtime failure in the cache so the next selection skips *name* right away."""
     if name not in BY_NAME or BY_NAME[name].native:
         return
@@ -1324,7 +1363,8 @@ def mark_down(name: str, state: str, reason: str) -> None:
         _cache_overrides[name] = _override_mtime()
         _cache[name] = {"name": name, "label": BY_NAME[name].label, "engine": BY_NAME[name].engine,
                         "note": BY_NAME[name].note, "native": False, "available": False, "state": state,
-                        "reason": reason, "resume_at": None, "checked_at": int(time.time()), "layers": []}
+                        "reason": reason, "resume_at": resume_at, "checked_at": int(time.time()), "layers": [],
+                        **({"fail_kind": fail_kind} if fail_kind else {})}
 
 
 def forget(name: Optional[str] = None) -> None:

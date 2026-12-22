@@ -12,16 +12,6 @@ from test_deploy import _completed, _settle, repo  # noqa: F401 — the repo fix
 from test_reclaude import FakeRunner, _kb
 
 
-class EnvRunner(FakeRunner):
-    def __init__(self, runners):
-        super().__init__(runners)
-        self.envs = []
-
-    def __call__(self, unit, argv, env=None):
-        self.envs.append(env or {})
-        return super().__call__(unit, argv)
-
-
 def _member(name, runner, **extra):
     return {"name": name, "role": name, "executor": runner, **extra}
 
@@ -44,7 +34,7 @@ PLAN = {
 
 @pytest.fixture
 def board(pkg, monkeypatch):
-    fake = EnvRunner(pkg.reclaude.RUNNERS)
+    fake = FakeRunner(pkg.reclaude.RUNNERS)
     monkeypatch.setitem(pkg.reclaude._launcher, "fn", fake)
     monkeypatch.setattr(pkg.reclaude, "MAX_CONCURRENT", 9)
     monkeypatch.setattr(pkg.reclaude, "_host_cap", lambda: None)  # other tests' boards still have running tasks
@@ -87,11 +77,13 @@ def test_each_runner_gets_the_steps_model_and_effort_its_own_way(pkg, board, mon
     b.tick()
     fake = board.fake
     claude, env = _call(fake, "cchclaude-run.sh")
-    assert claude[-6:] == ["--no-vault-archive", "--", "--model", "opus", "--effort", "high"] and env == {}
+    assert claude[-6:] == ["--no-vault-archive", "--", "--model", "opus", "--effort", "high"]
+    assert env == {"RECLAUDE_QUOTA_WAIT_MAX": "0"}  # a team's run never parks itself for a reset (quota.py)
     codex, env = _call(fake, "codex-run.sh")
     assert codex[codex.index("--model") + 1] == "gpt-6.2-astra"
-    assert codex[codex.index("--reasoning-effort") + 1] == "xhigh" and "--" not in codex and env == {}
+    assert codex[codex.index("--reasoning-effort") + 1] == "xhigh" and "--" not in codex and env == {"CODEX_AUTO_CONTINUE": "0"}
     offi, env = _call(fake, "offiagy-run.sh")
+    assert env["OFFIAGY_AUTO_CONTINUE"] == "0"
     assert "--model" not in offi and json.load(open(env["HALO_TEAMS_RUNNERS_FILE"])) == {"offiagy_model": "gemini-4-neon"}
     plain, env = _call(fake, "/agy-run.sh")
     assert "--model" not in plain and "--" not in plain and env == {}

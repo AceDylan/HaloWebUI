@@ -54,6 +54,7 @@ class FakeAvailability:
 
     def __init__(self):
         self.down = {}
+        self.quota = {}  # name → what its account says: out of quota
         self.calls = 0
 
     def __call__(self, names=None, *, force=False):
@@ -66,6 +67,8 @@ class FakeAvailability:
             out[name] = {"name": name, "label": name, "available": reason is None,
                          "state": "ok" if reason is None else "unreachable", "reason": reason or "可用",
                          "checked_at": 0, "layers": []}
+            if name in self.quota:
+                out[name].update(available=False, state="quota", fail_kind="quota", reason=self.quota[name], checked_at=runners.time.time())
         return out
 
 
@@ -76,6 +79,15 @@ def availability(monkeypatch):
     fake = FakeAvailability()
     monkeypatch.setattr(runners, "check", fake)
     return fake
+
+
+@pytest.fixture
+def quota_auto(monkeypatch):
+    """The user chose 「按原有策略自动处理」 for limits: short waits go on by themselves, long ones move to a backup."""
+    from halowebui_teams import quota
+
+    monkeypatch.setattr(quota, "policy", lambda: {**quota.DEFAULT_POLICY, "exhausted": "auto", "model_exhausted": "auto",
+                                                  "switch_model": True, "switch_runner": True, "resume": "auto"})
 
 
 REAL = {}

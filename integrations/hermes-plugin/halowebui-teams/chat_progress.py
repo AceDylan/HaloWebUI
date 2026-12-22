@@ -29,7 +29,8 @@ _STAGE_LABELS = {**progress.STAGE_LABELS, "plan_failed": "计划没做成", "sta
 _STAGE_STEPS = {"plan": "计划", "approve": "批准", "run": "执行", "conclude": "结论", "check": "验收",
                 "deploy": "发布"}
 _STATE_WORDS = {"done": "", "archived": "", "running": "执行中", "review": "审查中", "queued": "排队中",
-                "waiting_deps": "待执行", "waiting_user": "等你回复", "quota_wait": "等待额度", "failed": "失败",
+                "waiting_deps": "待执行", "waiting_user": "等你回复", "quota_wait": "等待额度恢复",
+                "quota_ask": "额度受限，等你决定", "quota_paused": "额度受限，保持暂停", "failed": "失败",
                 "blocked": "受阻", "triage": "需处理", "stopped": "已停止"}
 _TASK_STATES = {key: (card_text.LAMPS[key], word) for key, word in _STATE_WORDS.items()}
 _DEPLOY_LABELS = {"interrupted": "发布已中断，等待恢复", "succeeded": "发布完成", "failed": "发布失败", "skipped": "已跳过发布"}
@@ -37,7 +38,8 @@ _SELECTOR = re.compile(r"([\w]+)(?:[\s:：]+([0-9a-f][0-9a-f-]*))?", re.IGNORECA
 _TAG = re.compile(r"</?[A-Za-z][\w-]*(?:\s+[^<>]*)?/?>")
 _DONE = ("done", "archived")
 # tasks a card always shows first: at work, or waiting on the user, a quota or a fix
-_WATCH = ("running", "quota_wait", "review", "waiting_user", "failed", "blocked", "triage")
+_QUOTA = ("quota_wait", "quota_ask", "quota_paused")
+_WATCH = ("running", *_QUOTA, "review", "waiting_user", "failed", "blocked", "triage")
 
 
 def parse_progress_query(args: str) -> Optional[str]:
@@ -156,6 +158,7 @@ def _task_view(task: dict, ids_to_keys: dict, activity: dict) -> dict:
             "completed_at": task.get("completed_at"), "activity": activity.get(task.get("key"), ""),
             "resume_at": run.get("resume_at"), "trail_len": len(task.get("trail") or []),
             "block_reason": task.get("block_reason") or "",
+            "quota": {k: (task.get("quota") or {}).get(k) for k in ("reason", "status")} if task.get("quota") else None,
             "wait_keys": [ids_to_keys[parent] for parent in task.get("parents") or [] if parent in ids_to_keys]}
 
 
@@ -335,6 +338,8 @@ def _task_name(task: dict) -> str:
 
 
 def _resume_text(task: dict) -> str:
+    if quota := task.get("quota"):  # paused for quota: why, and what was picked so far
+        return "；".join(filter(None, (quota.get("reason"), quota.get("status") if task["sub_status"] != "quota_ask" else "")))
     stamp = task.get("resume_at")
     return f"约 {time.strftime('%m-%d %H:%M', time.localtime(stamp))} 自动继续" if stamp else "额度恢复后自动继续"
 
@@ -362,7 +367,7 @@ def _task_lines(task: dict, *, telegram: bool = False) -> list[str]:
                     f"{_text(switch.get('reason'), 100)}")
     elif task["trail_len"] and not switch:
         handover = "↪ 已兜底切换"
-    detail = (_resume_text(task) if sub == "quota_wait" else task["block_reason"]
+    detail = (_resume_text(task) if sub in _QUOTA else task["block_reason"]
               if sub in ("failed", "blocked", "triage", "waiting_user") else task["activity"])
     detail = _text(detail, 140)
     if telegram:
@@ -395,7 +400,7 @@ def _card_lines(view: dict, *, telegram: bool) -> tuple[list[str], list[str]]:
     deploy = view["deploy"] or {}
     release = []
     if deploy:
-        label = _DEPLOY_LABELS.get(deploy.get("status"), "发布")
+        label = "发布因额度受限暂停" if deploy.get("quota_hold") else _DEPLOY_LABELS.get(deploy.get("status"), "发布")
         steps = card_text.rail((_text(step.get("label") or step.get("key"), 34), step.get("status"))
                                for step in (deploy.get("steps") or [])[:8])
         release.append(line(f"🚀 {label} {steps}" if steps else f"🚀 {label}"))

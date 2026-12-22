@@ -13,7 +13,7 @@ from contextlib import contextmanager
 from pathlib import Path
 from typing import Any, Optional
 
-from . import assistants, runners
+from . import assistants, quota_holds, runners
 from .common import (
     ASSIGNEE_EXECUTOR,
     EXECUTOR_ASSIGNEE,
@@ -147,7 +147,8 @@ def add_board_task(conn: Any, slug: str, team: dict, task: dict, member: dict, *
     (the caller saves both; *keys* gets the new key)."""
     from .plan import task_model
 
-    executor = member.get("runner") or member.get("executor") or "hermes"
+    # (the runner the user moved this round to, when one ran out of quota)
+    executor = quota_holds.swapped(team, member.get("runner") or member.get("executor") or "hermes")
     task_id = kb().create_task(
         conn, title=f"{task['key']} {task['title']}", body=_task_body(team, task, member),
         assignee=EXECUTOR_ASSIGNEE[executor], created_by=f"halowebui:{team.get('owner')}",
@@ -160,8 +161,10 @@ def add_board_task(conn: Any, slug: str, team: dict, task: dict, member: dict, *
     entry = {"key": task["key"], "member": member["name"], "seq": seq, "executor": executor,
              "chosen": member.get("executor") or executor, "chosen_by": member.get("executor_source") or "auto",
              "trail": [], "depends_on": list(task["depends_on"])}
+    if executor != (member.get("runner") or member.get("executor") or "hermes"):
+        entry.update(chosen=executor, chosen_by="user")
     chain = member.get("fallback_chain")
-    if chain and runners.is_auto(member.get("executor_source")):
+    if chain and runners.is_auto(entry["chosen_by"]):
         entry["chain"] = list(chain)  # the member's /work chain, like the tasks it started with
     if task.get("step"):
         entry["step"] = task["step"]
@@ -675,9 +678,10 @@ def nudge_dispatch(slug: str) -> None:
         return
     try:
         from hermes_cli import kanban_db_dispatch as kbd
-        from .fallback import reroute_native_work
+        from .fallback import hold_native_quota, reroute_native_work
 
-        reroute_native_work(slug, team)
+        hold_native_quota(slug, team)
+        reroute_native_work(slug, read_team(slug) or team)
         from . import capacity
 
         # One nudge of a board at a time, the next one waits holding nothing. A pause takes this lock
@@ -789,7 +793,7 @@ def _step_fields(team: dict, entry: dict, executor: str) -> dict:
 
 def _runner_meta(run_meta: dict) -> dict:
     keep = ("runner", "runner_run_id", "runner_status", "runner_phase", "resume_at", "parent_runner_run_id",
-            "question", "runner_model", "runner_args")
+            "question", "runner_model", "runner_args", "resumed_run")
     return {k: run_meta[k] for k in keep if run_meta.get(k) not in (None, "")}
 
 
@@ -800,6 +804,13 @@ def _sub_status(task: Any, team: dict, last_event: Optional[dict], run_meta: dic
             return "waiting_user" if run_meta.get("runner_phase") == "question" else "failed"
         if team.get("state") == "stopped" or (task.last_failure_error or "") == STOP_REASON:
             return "stopped"
+        if paused := quota_holds.sub_status(team, task.id):
+            return paused
+        entry = (team.get("tasks") or {}).get(task.id) or {}
+        if entry.get("terminated"):
+            return "stopped"
+        if entry.get("quota_resume") or run_meta.get("runner_phase") == "quota_hold":
+            return "queued" if entry.get("quota_resume") else "quota_ask"  # between the board and the record
         reason = str(((last_event or {}).get("payload") or {}).get("reason") or "")
         if run_meta.get("runner_phase") == "failed" or reason.startswith(RUNNER_FAIL_PREFIX):
             return "failed"
@@ -886,6 +897,11 @@ def snapshot(team_id: str, owner: Optional[str] = None) -> dict:
                 "chosen_by": entry.get("chosen_by") or "auto",
                 "trail": entry.get("trail") or [],
                 "pending_fallback": (entry.get("pending_fallback") or {}).get("step"),
+                # paused because an account ran out of quota: what the decision card shows
+                **({"quota": quota_holds.public(team, paused)} if (paused := quota_holds.held(team, task.id)) and
+                   sub in quota_holds.SUB_STATUSES else {}),
+                **({"handoff": entry["handoff"]} if isinstance(entry.get("handoff"), dict) else {}),
+                **({"terminated": entry["terminated"]} if sub == "stopped" and entry.get("terminated") else {}),
                 "status": task.status,
                 "sub_status": sub,
                 "parents": parents.get(task.id, []),
@@ -966,6 +982,8 @@ def snapshot(team_id: str, owner: Optional[str] = None) -> dict:
             **({"strategy": strategy_brief(team["strategy"])} if isinstance(team.get("strategy"), dict) else {}),
             "runner_prefs": team.get("runner_prefs") or {},
             "deploy": _deploy_brief(team),
+            # everything of this team that waits for a quota decision or for a reset
+            "quota_holds": quota_holds.public_holds(team),
             **_lead_state(team),
         },
         "members": members,
@@ -1228,8 +1246,12 @@ def team_phase(team: dict, tasks: list[dict]) -> str:
         return "completed"
     if state == "paused":
         return "paused"
-    if any(t["sub_status"] in ("failed", "blocked", "waiting_user") or t["status"] == "triage" for t in tasks):
+    if any(t["sub_status"] in ("failed", "blocked", "waiting_user", "quota_ask", "quota_paused") or t["status"] == "triage"
+           for t in tasks):
         return "attention"
+    if any(t["sub_status"] == "stopped" for t in tasks) and not any(
+            t["sub_status"] in ("running", "queued", "review", "quota_wait", "scheduled") for t in tasks):
+        return "attention"  # a task the user ended, and nothing else can go on without it
     return "running"
 
 
@@ -1237,7 +1259,8 @@ def lead_status(phase: str) -> str:
     return {"completed": "done", "stopped": "stopped", "paused": "paused", "attention": "waiting_user"}.get(phase, "coordinating")
 
 
-MEMBER_PRIORITY = ("running", "quota_wait", "waiting_user", "failed", "stopped", "blocked", "queued", "waiting_deps")
+MEMBER_PRIORITY = ("running", "quota_ask", "quota_paused", "quota_wait", "waiting_user", "failed", "stopped", "blocked", "queued",
+                   "waiting_deps")
 
 
 def member_status(tasks: list[dict]) -> str:
@@ -1360,8 +1383,15 @@ def timeline(team_id: str, owner: Optional[str] = None, after: int = 0, limit: i
             phase = payload.get("phase")
             ev = {**base, "type": "runner", "text": redact(payload.get("text"), 600, one_line=False),
                   "data": {k: payload.get(k) for k in ("phase", "runner", "runner_run_id", "resume_at", "status", "to",
-                                                       "reason", "fail_kind")}}
-            if phase in ("quota_wait", "question"):
+                                                       "reason", "fail_kind", "hold", "decision", "by", "via")}}
+            if phase in ("quota_hold", "quota_decided"):
+                state = {"ask": "quota_ask", "waiting": "quota_wait", "paused": "quota_paused"}.get(str(payload.get("status")),
+                                                                                                    str(payload.get("status") or ""))
+                if state in quota_holds.SUB_STATUSES or state == "stopped":
+                    sub[task_id] = state
+                    ev["status"] = status.get(task_id)
+                    ev["sub_status"] = state
+            elif phase in ("quota_wait", "question"):
                 sub[task_id] = "quota_wait" if phase == "quota_wait" else "waiting_user"
                 ev["status"] = status.get(task_id)
                 ev["sub_status"] = sub[task_id]
@@ -1452,6 +1482,8 @@ def _fold_sub(kind: str, status: str, payload: dict) -> str:
             return "waiting_user"
         if payload.get("reason") == STOP_REASON:
             return "stopped"
+        if str(payload.get("reason") or "").startswith(quota_holds.BLOCK_PREFIX):
+            return "quota_ask"
         if str(payload.get("reason") or "").startswith(RUNNER_FAIL_PREFIX):
             return "failed"
         return "blocked"
@@ -1560,6 +1592,9 @@ def _team_text(payload: dict) -> str:
         "deploy_succeeded": f"推送与部署完成（{payload.get('sha') or '已发布'}）"
                             + ("，已清理团队分支" if payload.get("cleanup") else ""),
         "deploy_failed": f"推送/部署失败（{payload.get('step') or 'deploy'}）：{payload.get('error') or '见变更页日志'}",
+        "release_quota_hold": str(payload.get("text") or "发布因额度受限暂停，等你决定"),
+        "release_quota_decided": str(payload.get("text") or "已处理发布的额度暂停"),
+        "deploy_resumed": "从停下的地方继续推送部署",
         "deploy_auto_retry": f"发布失败（{payload.get('step') or 'deploy'}）与代码无关，自动重试推送部署",
         "deploy_auto_repair": f"发布失败（{payload.get('step') or 'deploy'}），自动加修复任务 {payload.get('task') or ''}"
                               f"（{payload.get('member') or ''}，第 {payload.get('attempt') or 1}/{payload.get('max') or 3} 次），"
@@ -1679,7 +1714,7 @@ def check_notice(conn, task, team: dict, expected: dict) -> None:
     runs = kb().list_runs(conn, task.id)
     last = runs[-1] if runs else None
     actual = _sub_status(task, team, None, _json(last.metadata) if last else {})
-    allowed = {"ask": {"waiting_user"}, "fail": {"blocked", "failed", "triage"}}
+    allowed = {"ask": {"waiting_user"}, "fail": {"blocked", "failed", "triage"}, "quota": set(quota_holds.SUB_STATUSES)}
     if (not isinstance(expected, dict) or expected.get("task") != task.id
             or type(expected.get("attempt")) is not int or expected["attempt"] != len(runs)
             or expected.get("run_id") != (last.id if last else None)
@@ -1896,6 +1931,12 @@ def _retry(team_id, task_id, *, owner, actor, executor, expected):
     picked_exec = str(executor or "").strip().lower() or None
     if picked_exec is not None and picked_exec not in EXECUTOR_ASSIGNEE:
         raise TeamError(400, f"不支持的执行来源：{picked_exec}")
+    if paused := quota_holds.held(team, task_id):
+        # A task paused for quota: the same as the card's 「立即重试」 / 「换 Runner」 (never another runner by itself).
+        moves = picked_exec is not None and picked_exec != paused["runner"]
+        done = quota_holds.decide(team_id, "switch" if moves else "retry", [{"task_id": task_id, "hold_id": paused["id"]}],
+                                  owner=owner, runner=picked_exec if moves else "", actor=actor)
+        return {"retried": True, "message": done["results"][0]["message"], **({"executor": picked_exec} if picked_exec else {})}
     with board_conn(slug) as conn:
         task = kb().get_task(conn, task_id)
         if task is None:
@@ -1909,6 +1950,8 @@ def _retry(team_id, task_id, *, owner, actor, executor, expected):
             conn.commit()
         from .fallback import reselect_for_retry
 
+        if ((team.get("tasks") or {}).get(task_id) or {}).get("terminated"):
+            update_team(slug, lambda rec: rec["tasks"][task_id].pop("terminated", None))
         try:
             reselect_for_retry(slug, conn, task_id, executor=picked_exec)
         except Exception as exc:

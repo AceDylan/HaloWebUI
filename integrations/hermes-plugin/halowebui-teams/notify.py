@@ -422,6 +422,10 @@ def _deploy_section(team: dict) -> tuple[str, str, list[str], list]:
         return (card_text.YOURS, "已跳过自动推送部署",
                 [f"📁 {proj}", "└ " + esc(clip(dep.get("error") or "未满足自动部署条件", 500))],
                 [("🚀 仍要推送部署", f"cb:dp:{team['team_id']}")])
+    if dep.get("ended_by_user"):
+        return (card_text.STOPPED, "你终止了推送部署",
+                [f"📁 {proj}", "💡 " + esc(clip(dep.get("note") or "团队分支和已有提交都保留", 300))],
+                [("🚀 重新推送部署", f"cb:dp:{team['team_id']}")])
     steps = card_text.rail((esc(clip(step.get("label") or step.get("key"), 34)), step.get("status"))
                            for step in (dep.get("steps") or [])[:8] if isinstance(step, dict))
     lines = [f"📁 {proj}" + (f" ({sha})" if sha else "") + (f" · 用时 {took}" if took else ""),

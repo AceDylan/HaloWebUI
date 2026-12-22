@@ -76,7 +76,8 @@ def test_a_task_capsule_has_four_lines_at_most(monkeypatch):
 
 @pytest.mark.parametrize(("sub", "lamp", "word"), [
     ("review", "🔵", "审查中"), ("queued", "🟡", "排队中"), ("waiting_deps", "🟡", "待执行"), ("waiting_user", "🟣", "等你回复"),
-    ("quota_wait", "🟠", "等待额度"), ("failed", "🔴", "失败"), ("blocked", "🔴", "受阻"), ("triage", "🔴", "需处理"),
+    ("quota_wait", "🟠", "等待额度恢复"), ("quota_ask", "🟣", "额度受限，等你决定"),
+    ("quota_paused", "🟠", "额度受限，保持暂停"), ("failed", "🔴", "失败"), ("blocked", "🔴", "受阻"), ("triage", "🔴", "需处理"),
     ("stopped", "⚫", "已停止"),
 ])
 def test_one_set_of_lamps_for_every_state(sub, lamp, word):

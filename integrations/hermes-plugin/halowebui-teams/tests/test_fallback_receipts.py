@@ -167,7 +167,7 @@ def test_claimed_destination_never_restarted_on_recovery(board):
 
 
 @pytest.fixture
-def quota_board(tmp_path, monkeypatch):
+def quota_board(tmp_path, monkeypatch, quota_auto):
     """Fresh board and run-file reads each tick, real stop/follow/reroute; no live runner or Kanban."""
     from halowebui_teams import common, review_loop
 

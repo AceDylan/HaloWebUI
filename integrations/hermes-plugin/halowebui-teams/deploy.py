@@ -27,7 +27,7 @@ from pathlib import Path
 from typing import Any, Callable, Optional
 from urllib.parse import urlencode
 
-from . import gateway_release, projects, release_repair, vault_archive
+from . import gateway_release, projects, quota, release_quota, release_repair, vault_archive
 from .common import TEAM_EVENT_TASK, append_event, board_conn, logger, now, read_team, redact, update_team
 
 CI_POLL_INTERVAL = 15
@@ -227,7 +227,7 @@ def public_state(team: dict) -> Optional[dict]:
         return None
     keep = ("status", "by", "step", "steps", "started_at", "finished_at", "seconds",
             "sha", "base_branch", "ci_url", "ci_run_id", "cleanup", "codex_review", "error", "note", "profile_label",
-            "audit", "audit_switches", "auto_recover")
+            "audit", "audit_switches", "auto_recover", "quota_hold", "ended_by_user")
     return {k: entry[k] for k in keep if entry.get(k) not in (None, "")}
 
 
@@ -501,13 +501,14 @@ def _go_on(slug: str) -> dict:
 
 
 def _run_runner(spec: Any, argv: list[str], workspace: str, timeout: int,
-                extra_env: Optional[dict] = None, on_slot: Optional[Callable[[], None]] = None
-                ) -> subprocess.CompletedProcess:
+                extra_env: Optional[dict] = None, on_slot: Optional[Callable[[], None]] = None,
+                model: str = "") -> subprocess.CompletedProcess:
     """One foreground runner run inside the pipeline: bounded by its own ``--timeout`` (so it never
     goes on editing after we gave up), no automatic continuation, no notice of its own. Options the
     Claude CLI gets after ``--`` (a step's own model / effort) stay last. ``on_slot()``: once the slot
     is there, instead of the plain _go_on (a fix registers itself with it)."""
-    env = {**os.environ, "RUNNER_SUPPRESS_NOTIFY": "1", "RECLAUDE_AUTO_CONTINUE": "0", **(extra_env or {})}
+    env = {**os.environ, "RUNNER_SUPPRESS_NOTIFY": "1", "RECLAUDE_AUTO_CONTINUE": "0",
+           **quota.run_env(getattr(spec, "name", ""), model), **(extra_env or {})}
     cut = argv.index("--") if "--" in argv else len(argv)
     full = [*argv[:cut], "--timeout", str(timeout), "--no-vault-archive", *argv[cut:]]
     from . import capacity
@@ -585,6 +586,7 @@ def _run_codex_once(workspace: str, base_branch: str, round_num: int, max_rounds
     args = runners.run_args("codex", (settings or {}).get("model"), (settings or {}).get("effort"))
     proc = _run_runner(spec, args.command([spec.script_path, "run", "--audit", "--cwd", workspace, "--task-file",
                                            str(task_file), "--run-id", run_id]), workspace, DEFAULT_REVIEW_TIMEOUT)
+    release_quota.check_run(spec, run_id, proc.returncode)
     data, text = _runner_files(spec, run_id)
     verdict = str(data.get("review_verdict") or "").upper()
     if verdict not in ("PASS", "FAIL"):
@@ -634,7 +636,8 @@ def _run_review_once(runner_name: str, workspace: str, base_branch: str, round_n
                             scratch=reclaude.TASK_DIR, tag=run_id)
     base = [spec.script_path, "run", "--cwd", workspace, "--task-file", str(task_file), "--run-id", run_id,
             *(["--max-turns", str(REVIEW_MAX_TURNS)] if spec.max_turns else [])]
-    proc = _run_runner(spec, args.command(base), workspace, DEFAULT_REVIEW_TIMEOUT, args.env)
+    proc = _run_runner(spec, args.command(base), workspace, DEFAULT_REVIEW_TIMEOUT, args.env, model=args.model)
+    release_quota.check_run(spec, run_id, proc.returncode)
     data, text = _runner_files(spec, run_id)
     text = text or str(data.get("result") or "") or f"{proc.stdout or ''}\n{proc.stderr or ''}"
     verdict = verdict_line(text)
@@ -651,6 +654,7 @@ def _pick_claude_fixer(team: dict) -> tuple[Optional[str], str]:
 
     prefs = team.get("runner_prefs") if isinstance(team.get("runner_prefs"), dict) else {}
     explicit = str(prefs.get("claude") or "").strip().lower()
+    release_quota.ask_if_limited(explicit if explicit in runners.BY_NAME else runners.kind_default("code"))
     if explicit and explicit in runners.BY_NAME:
         picked = runners.select(explicit, auto=False)
         if picked["executor"]:
@@ -670,6 +674,7 @@ def _pick(actor: dict) -> tuple[Optional[str], dict, str, str]:
 
     locked = str(actor.get("locked") or "")
     start = locked or actor["runner"]
+    release_quota.ask_if_limited(start)
     if locked:
         picked = runners.select(locked, auto=False)
     else:
@@ -767,7 +772,8 @@ def _run_claude_fix(runner_name: str, workspace: str, review_text: str, round_nu
         # the release still eligible and the team marked under teams._lock, so no plan change reopens
         # it meanwhile (a reopen before this point stops the fix here instead).
         on_slot = (lambda: fixing.enter_context(teams.release_fix(slug, lambda: _go_on(slug)))) if slug else None
-        proc = _run_runner(spec, args.command(base), workspace, FIX_TIMEOUT, args.env, on_slot=on_slot)
+        proc = _run_runner(spec, args.command(base), workspace, FIX_TIMEOUT, args.env, on_slot=on_slot, model=args.model)
+        release_quota.check_run(spec, run_id, proc.returncode)  # what it changed so far stays in the worktree
         _data, text = _runner_files(spec, run_id)
         if proc.returncode != 0:
             why = "它有问题要你回答" if proc.returncode == 2 else f"exit {proc.returncode}"
@@ -791,11 +797,25 @@ def _note_switch(slug: str, what: str, note: str) -> None:
                                                            {"what": what, "text": redact(note, 240), "at": now()}][-10:]))
 
 
-def _fix_round(slug: str, team: dict, audit: dict, workspace: str, text: str, round_num: int, max_rounds: int) -> None:
+def _fix_round(slug: str, team: dict, audit: dict, workspace: str, text: str, round_num: int, max_rounds: int,
+               fixed: tuple = ()) -> None:
+    """``fixed``: the sides already done before the release paused for quota in the middle of this fix."""
+    done = [*fixed]
+    try:
+        _fix_sides(slug, team, audit, workspace, text, round_num, max_rounds, done)
+    except release_quota.QuotaStop as stop:
+        role = "fixer_frontend" if "backend" in done and audit["split"] == "separate" else "fixer"
+        raise stop.at(role, stage="fix", round=round_num, text=text, fixed=done) from None
+
+
+def _fix_sides(slug: str, team: dict, audit: dict, workspace: str, text: str, round_num: int, max_rounds: int,
+               done: list) -> None:
     jobs = [("", audit["fixer"])]
     if audit["split"] == "separate":
         jobs = [("backend", audit["fixer"]), ("frontend", audit["fixer_frontend"])]
     for side, actor in jobs:
+        if side in done:
+            continue
         what = {"backend": "后端修复者", "frontend": "前端修复者"}.get(side, "修复者")
         if actor is None or actor.get("auto"):
             fixer, err = _pick_claude_fixer(team)
@@ -810,6 +830,7 @@ def _fix_round(slug: str, team: dict, audit: dict, workspace: str, text: str, ro
         kwargs = {k: v for k, v in (("settings", settings), ("side", side)) if v}
         fix_out = _run_claude_fix(fixer, workspace, text, round_num, **kwargs)
         _append_log(slug, f"=== {fixer} 自动修复{('（' + side + '）') if side else ''}（第 {round_num} 轮）===\n{fix_out}")
+        done.append(side)
 
 
 def _run_codex_review(slug: str, team: dict, workspace: str, base_branch: str, profile: dict) -> tuple[str, str]:
@@ -818,9 +839,17 @@ def _run_codex_review(slug: str, team: dict, workspace: str, base_branch: str, p
     the passing round reviewed)``."""
     from .workflow import user_goal
 
-    audit = audit_config(team, profile)
+    audit = release_quota.apply_choices(team, audit_config(team, profile))
     max_rounds = audit["rounds"]
-    reviewer, settings, note, err = _pick(audit["reviewer"])
+    point = release_quota.resume_point(team)
+    if point.get("stage") == "fix":
+        planned = audit["reviewer"]  # the fix goes on first; the reviewer is picked after it
+        reviewer, settings, note, err = str(planned.get("locked") or planned["runner"]), {}, "", ""
+    else:
+        try:
+            reviewer, settings, note, err = _pick(audit["reviewer"])
+        except release_quota.QuotaStop as stop:
+            raise stop.at("reviewer", stage="review", round=int(point.get("round") or 1), text=point.get("text") or "") from None
     if not reviewer:
         raise projects.ProjectError(409, f"{err}；已暂停合并等待你处理" if "不可用" in err else err)
     _note_switch(slug, "审查者", f"{note} 审查" if note else "")
@@ -842,7 +871,7 @@ def _run_codex_review(slug: str, team: dict, workspace: str, base_branch: str, p
     sides = audit["split"] == "separate"
     _releasing.slug, _releasing.detail = slug, ""
     try:
-        return _review_rounds(slug, team, audit, workspace, base_branch, reviewer, settings, label, goal, sides)
+        return _review_rounds(slug, team, audit, workspace, base_branch, reviewer, settings, label, goal, sides, point)
     finally:
         _releasing.slug = ""
 
@@ -852,19 +881,35 @@ def _head(workspace: str) -> str:
 
 
 def _review_rounds(slug: str, team: dict, audit: dict, workspace: str, base_branch: str, reviewer: str,
-                   settings: dict, label: str, goal: str, sides: bool) -> tuple[str, str]:
+                   settings: dict, label: str, goal: str, sides: bool, point: Optional[dict] = None) -> tuple[str, str]:
+    """``point``: where a release that paused for quota goes on (release_quota.resume_point)."""
     max_rounds = audit["rounds"]
-    text = ""
-    for round_num in range(1, max_rounds + 1):
+    point = point or {}
+    text, first = str(point.get("text") or ""), min(int(point.get("round") or 1), max_rounds)
+    if point.get("stage") == "fix" and first < max_rounds:
+        _fix_round(slug, team, audit, workspace, text, first, max_rounds, tuple(point.get("fixed") or ()))
+        first += 1
+        try:
+            reviewer, settings, note, err = _pick(audit["reviewer"])
+        except release_quota.QuotaStop as stop:
+            raise stop.at("reviewer", stage="review", round=first, text=text) from None
+        if not reviewer:
+            raise projects.ProjectError(409, err)
+        _note_switch(slug, "审查者", f"{note} 审查" if note else "")
+        label = "Codex" if reviewer == "codex" else reviewer
+    for round_num in range(first, max_rounds + 1):
         _set_step(slug, "review", "running", f"第 {round_num}/{max_rounds} 轮 {label} 审查中")
         kwargs = {k: v for k, v in (("settings", settings), ("sides", sides)) if v}
         reviewed = _head(workspace)  # what this round reviews; a pass vouches for this commit only
-        if reviewer == "codex":
-            verdict, text = _run_codex_once(workspace, base_branch, round_num, max_rounds, goal=goal, previous=text,
-                                            **kwargs)
-        else:
-            verdict, text = _run_review_once(reviewer, workspace, base_branch, round_num, max_rounds, goal=goal,
-                                             previous=text, **kwargs)
+        try:
+            if reviewer == "codex":
+                verdict, text = _run_codex_once(workspace, base_branch, round_num, max_rounds, goal=goal, previous=text,
+                                                **kwargs)
+            else:
+                verdict, text = _run_review_once(reviewer, workspace, base_branch, round_num, max_rounds, goal=goal,
+                                                 previous=text, **kwargs)
+        except release_quota.QuotaStop as stop:
+            raise stop.at("reviewer", stage="review", round=round_num, text=text) from None
         _append_log(slug, f"=== {label} 审查第 {round_num} 轮（{verdict}）===\n{text}")
         if _head(workspace) != reviewed:
             raise projects.ProjectError(
@@ -1026,6 +1071,7 @@ def _run_ship(slug: str, profile: dict, by: str, cleanup: bool, codex_review: bo
     gateway_state = ""
     defer_archive = False
     cleanup_note = ""
+    paused = False
     try:
         team = read_team(slug)
         if not team:
@@ -1142,6 +1188,10 @@ def _run_ship(slug: str, profile: dict, by: str, cleanup: bool, codex_review: bo
         _append_team_event(slug, "deploy_succeeded", sha=sha[:10], by=by, cleanup=cleaned)
         update_team(slug, release_repair.reset)
         logger.info("halowebui-teams: %s shipped %s (%s)", slug, sha[:10], profile["label"])
+    except release_quota.QuotaStop as stop:
+        # Not over: it goes on from here once the user decided (or the quota is back, if they chose that).
+        release_quota.pause(slug, stop, by)
+        paused = True
     except projects.ProjectError as exc:
         # A resume that cannot finish fails like any release, so 重试推送部署 can start over.
         _fail_ship(slug, started, exc.message, by, defer_archive=defer_archive)
@@ -1151,7 +1201,8 @@ def _run_ship(slug: str, profile: dict, by: str, cleanup: bool, codex_review: bo
     finally:
         try:
             _mark_attempt(slug)
-            _notify_finished(slug, defer_archive=defer_archive)
+            if not paused:
+                _notify_finished(slug, defer_archive=defer_archive)
             if need_gateway_restart:
                 if host_gateway:
                     gateway_state = host_gateway(dispatch=True)
@@ -1289,9 +1340,14 @@ def start(slug: str, *, by: str = "user", cleanup: Optional[bool] = None, auto_k
     }
     if resume:
         entry = {**current, "status": "running", "error": ""}
+        entry.pop("quota_hold", None)
     try:
         if by != "auto":
             update_team(slug, release_repair.reset)  # a person ships: automatic repairs count again
+        if resume and current.get("quota_hold"):  # 「恢复发布」 on a release paused for quota = retry now
+            from . import quota_holds
+
+            quota_holds.went_on(slug, quota_holds.RELEASE, str(current["quota_hold"]))
         _update_deploy(slug, lambda d: (d.clear(), d.update(entry)))
         _append_team_event(slug, "deploy_resumed" if resume else "deploy_started", by=by, profile=profile["label"])
         thread = threading.Thread(

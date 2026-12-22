@@ -58,6 +58,9 @@ _jobs_lock = threading.Lock()
 
 NOT_STARTED = ("queued", "waiting_deps")
 FAILED = ("failed", "blocked")
+# Paused because an account ran out of quota (quota_holds): the user decides with the hold's own
+# choices. The lead neither diagnoses such a task nor sends it back to work; it may take it out.
+QUOTA_HELD = ("quota_ask", "quota_paused")
 
 
 def diagnosable(task: dict) -> bool:
@@ -66,6 +69,14 @@ def diagnosable(task: dict) -> bool:
     answer goes to that run."""
     sub = task.get("sub_status")
     return sub in FAILED or (sub == "waiting_user" and task.get("status") in ("blocked", "triage"))
+
+
+def _can_cancel(task: dict) -> bool:
+    """Not at work: not started, stopped, or paused for quota (nothing of it runs)."""
+    sub = task.get("sub_status")
+    return sub in NOT_STARTED + FAILED + QUOTA_HELD or (sub == "quota_wait" and task.get("status") == "blocked")
+
+
 ACTIONS = ("retry", "retry_with_note", "switch_runner", "skip", "ask_user")
 ACTION_LABEL = {"retry": "原样重试", "retry_with_note": "带说明重试", "switch_runner": "换执行器重试",
                 "skip": "跳过这个任务", "ask_user": "需要你决定"}
@@ -127,7 +138,8 @@ def _call(team: dict, messages: list, *, max_tokens: int = 3000, timeout: int = 
 
 # --- where the team stands (shared by the prompts) ------------------------------------------------
 
-STATE_WORD = {"done": "已完成", "archived": "已移除", "running": "执行中", "review": "执行中", "quota_wait": "执行中（等额度）",
+STATE_WORD = {"done": "已完成", "archived": "已移除", "running": "执行中", "review": "执行中", "quota_wait": "等额度恢复后继续",
+              "quota_ask": "额度受限，等用户决定", "quota_paused": "额度受限，用户选了保持暂停",
               "waiting_user": "等用户回答", "queued": "未开始（排队）", "waiting_deps": "未开始（等前置任务）",
               "failed": "失败", "blocked": "受阻", "stopped": "已停止"}
 
@@ -525,7 +537,7 @@ def validate_change(team: dict, snap: dict, raw: Any) -> tuple[Optional[dict], l
             errors.append(f"要取消的任务 {key} 不存在")
             continue
         sub = task.get("sub_status")
-        if sub not in NOT_STARTED + FAILED:
+        if not _can_cancel(task):
             errors.append(f"{key} {STATE_WORD.get(sub, sub)}，不能取消")
             continue
         if not any(c["key"] == key for c in cancels):
@@ -630,7 +642,8 @@ def apply_change(team_id: str, change_id: str, *, owner: Optional[str] = None, a
         skipped: list[str] = []
         for item in (proposal.get("cancel_tasks") or []) + (proposal.get("edit_tasks") or []):
             sub = (current.get(item["task_id"]) or {}).get("sub_status")
-            if sub not in NOT_STARTED + FAILED:
+            cancel = item in (proposal.get("cancel_tasks") or [])
+            if not (_can_cancel(current.get(item["task_id"]) or {}) if cancel else sub in NOT_STARTED + FAILED):
                 skipped.append(f"{item['key']} 已经{STATE_WORD.get(sub, sub or '变了')}")
         if skipped:
             raise TeamError(409, "计划在这期间变了：" + "；".join(skipped) + "。再对负责人说一次，让它按现在的状态重新提")

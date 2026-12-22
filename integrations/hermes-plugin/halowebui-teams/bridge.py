@@ -89,7 +89,8 @@ def _cold(team: dict) -> bool:
             and entry.get("status") != "generating"
             and (entry.get("acceptance") or {}).get("status") != "checking"
             and (entry.get("illustration") or {}).get("status") != "generating"
-            and ((team.get("project") or {}).get("deploy") or {}).get("status") != "running")
+            and ((team.get("project") or {}).get("deploy") or {}).get("status") != "running"
+            and not team.get("quota_holds"))  # a release waiting for its account's reset
 
 
 def tick() -> None:
@@ -123,6 +124,12 @@ def tick() -> None:
                 reclaude.tick_board(slug, team)
             except Exception:
                 logger.warning("halowebui-teams: runner tick failed for %s", slug, exc_info=True)
+            try:
+                from . import quota_holds
+
+                quota_holds.tick(slug, read_team(slug) or team)  # resets that are due
+            except Exception:
+                logger.warning("halowebui-teams: quota tick failed for %s", slug, exc_info=True)
             if _active(slug) and _has_ready_native(slug):
                 nudge_dispatch(slug)
             _catch_up_conclusion(slug, team)

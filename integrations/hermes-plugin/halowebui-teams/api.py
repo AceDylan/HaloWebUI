@@ -15,6 +15,12 @@ or drive another user's team through this API either.
   POST /v1/halo-teams/{team_id}/tasks/{task_id}/messages {body, author_name}
   POST /v1/halo-teams/{team_id}/tasks/{task_id}/retry
   POST /v1/halo-teams/{team_id}/control           {action: pause|resume|stop}
+  POST /v1/halo-teams/{team_id}/quota/decide      {action: wait|retry|switch|keep|terminate, holds?: [{task_id, hold_id}],
+                                                    runner?, scope?: task|round, model?, check_minutes?, actor}
+                                                    what to do with tasks paused because an account ran out of quota
+                                                    (quota_holds.py); 409 when a hold was decided elsewhere
+  GET  /v1/halo-teams/quota/runners?refresh=1       every runner with what is left on its account (「换 Runner」)
+  GET|PUT /v1/halo-teams/quota-policy               额度受限时怎么做 (quota.py); PUT {policy, revision}
   POST /v1/halo-teams/{team_id}/adjust            {text, actor} → the lead proposes a plan change (202, async)
   POST /v1/halo-teams/{team_id}/adjust/gaps       the acceptance gaps as a change request
   POST /v1/halo-teams/{team_id}/change/{id}/apply|discard   the user decides on the proposal
@@ -320,6 +326,42 @@ async def _control(request):
         control, request.match_info["team_id"], str(data.get("action") or ""), owner=_owner(request),
         actor=str(data.get("actor") or ""),
     ))
+
+
+async def _quota_decide(request):
+    from .quota_holds import decide
+
+    data = await _body(request)
+    minutes = data.get("check_minutes")
+    return _json_response(await asyncio.to_thread(
+        decide, request.match_info["team_id"], str(data.get("action") or ""),
+        data["holds"] if isinstance(data.get("holds"), list) else None, owner=_owner(request),
+        runner=str(data.get("runner") or ""), scope=str(data.get("scope") or "task"), model=str(data.get("model") or ""),
+        check_minutes=minutes if type(minutes) is int else None, actor=str(data.get("actor") or "")))
+
+
+async def _quota_runners(request):
+    from . import quota, runners
+
+    refresh = request.query.get("refresh") in ("1", "true")
+    avail = await asyncio.to_thread(runners.check, None, force=True) if refresh else None
+    return _json_response({"runners": await asyncio.to_thread(quota.runner_table, avail)})
+
+
+async def _quota_policy_get(request):
+    from . import quota
+
+    return _json_response(await asyncio.to_thread(quota.public_policy))
+
+
+async def _quota_policy_put(request):
+    from . import quota
+
+    body = await _body(request)
+    try:
+        return _json_response(await asyncio.to_thread(quota.save_policy, body.get("policy"), body.get("revision")))
+    except quota.StalePolicy as exc:
+        return _error(409, str(exc))
 
 
 async def _adjust(request):
@@ -935,6 +977,9 @@ def install(app: Any, adapter: Any) -> None:
     router.add_post(base + "/work-config/preview", _wrap(adapter, _work_config_preview))
     router.add_post(base + "/work-config/history", _wrap(adapter, _work_config_history))
     router.add_post(base + "/work-config/rollback", _wrap(adapter, _work_config_rollback))
+    router.add_get(base + "/quota-policy", _wrap(adapter, _quota_policy_get))
+    router.add_put(base + "/quota-policy", _wrap(adapter, _quota_policy_put))
+    router.add_get(base + "/quota/runners", _wrap(adapter, _quota_runners))
     router.add_post(base + "/plan/resolve", _wrap(adapter, _plan_resolve))
     router.add_post(base + "/plan/decide", _wrap(adapter, _plan_decide))
     router.add_get(base + "/plan/progress", _wrap(adapter, _plan_progress))
@@ -955,6 +1000,7 @@ def install(app: Any, adapter: Any) -> None:
     router.add_post(base + "/{team_id}/tasks/{task_id}/messages", _wrap(adapter, _message))
     router.add_post(base + "/{team_id}/tasks/{task_id}/retry", _wrap(adapter, _retry))
     router.add_post(base + "/{team_id}/control", _wrap(adapter, _control))
+    router.add_post(base + "/{team_id}/quota/decide", _wrap(adapter, _quota_decide))
     router.add_post(base + "/{team_id}/adjust", _wrap(adapter, _adjust))
     router.add_post(base + "/{team_id}/adjust/gaps", _wrap(adapter, _fill_gaps))
     router.add_post(base + "/{team_id}/change/{change_id:[0-9a-f]{8}}/{action:apply|discard}", _wrap(adapter, _change_post))

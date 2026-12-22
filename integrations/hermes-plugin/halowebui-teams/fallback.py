@@ -12,6 +12,9 @@ event with phase ``fallback``, so the board, the feed and a replay all show "默
 A fallback only moves forward along the chain that starts at the task's chosen runner, and never
 replaces an ordinary failure of the task itself (that stays failed; the user retries). When no
 runner after the current one is available the task is blocked with every reason listed.
+
+Quota is not one of these reasons unless the user says so (``quota.policy``): a runner out of quota
+pauses its task and asks (``quota_holds``); the backups are then what the user is offered first.
 """
 
 from __future__ import annotations
@@ -19,7 +22,7 @@ from __future__ import annotations
 from contextlib import nullcontext
 from typing import Any, Optional
 
-from . import runners
+from . import quota, runners
 from .common import (
     EXECUTOR_ASSIGNEE,
     append_event,
@@ -69,8 +72,9 @@ def _record(slug: str, task_id: str, step: dict, executor: Optional[str]) -> Non
     update_team(slug, mutate)
 
 
-# Not running and not finished. ``triage`` is where Kanban puts a task that kept getting blocked.
-SWITCHABLE = ("ready", "blocked", "triage")
+# Not running and not finished. ``triage`` is where Kanban puts a task that kept getting blocked;
+# ``todo`` waits for its parents (the user moves the rest of a round to another runner).
+SWITCHABLE = ("todo", "ready", "blocked", "triage")
 
 
 def _attempt(conn: Any, task_id: str) -> Optional[int]:
@@ -105,7 +109,7 @@ def _confirm_switch(slug: str, conn: Any, task_id: str, pending: dict) -> Option
 
         with kbc().write_txn(conn, allow_nested=True):
             conn.execute("UPDATE tasks SET max_runtime_seconds = ?, block_kind = NULL, block_recurrences = 0 "
-                         "WHERE id = ? AND assignee = ? AND claim_lock IS NULL AND status IN ('ready', 'blocked', 'triage')",
+                         "WHERE id = ? AND assignee = ? AND claim_lock IS NULL AND status IN ('todo', 'ready', 'blocked', 'triage')",
                          (NATIVE_MAX_RUNTIME if target == "hermes" else None, task_id, dest))
         if pending["unblock"] and task.status == "blocked":
             kb().unblock_task(conn, task_id)
@@ -166,6 +170,14 @@ def switch_by_lead(slug: str, conn: Any, task_id: str, current: str, executor: s
                     "text": f"负责人建议换执行器：{current} → {executor}"}, manual=True, by="lead") is not None
 
 
+def switch_by_user(slug: str, conn: Any, task_id: str, current: str, executor: str, reason: str) -> Optional[str]:
+    """The user gave the task to another runner (a quota decision, or the rest of the round): it goes back to
+    the queue there. None: not confirmed, nothing started."""
+    return _switch(slug, conn, task_id, {"from": current, "to": executor, "reason": redact(reason, 300), "at": now(), "phase": "user"},
+                   {"phase": "fallback", "runner": current, "to": executor, "reason": redact(reason, 300),
+                    "text": f"你手动换执行来源：{current} → {executor}"}, unblock=True, manual=True)
+
+
 def reconcile_pending(slug: str, team: dict) -> set[str]:
     """Finish interrupted handoffs before dispatch. Unconfirmed tasks are not launchable."""
     held = set()
@@ -189,10 +201,18 @@ def reconcile_pending(slug: str, team: dict) -> set[str]:
 
 
 def reroute(slug: str, conn: Any, task_id: str, current: str, reason: str, *, phase: str,
-            fail_kind: str = "", run_row: Optional[int] = None) -> Optional[str]:
+            fail_kind: str = "", run_row: Optional[int] = None, info: Optional[dict] = None) -> Optional[str]:
     """Give *task_id* (ready or blocked, not claimed) to the next available runner after
     *current*. When *chosen* was named explicitly (see ``runners.is_auto``), never auto-fallback:
-    block the task and let the user pick another runner."""
+    block the task and let the user pick another runner. Out of quota (``fail_kind``; *info*: the check
+    that said so): the task pauses for the user instead, see ``quota_holds``."""
+    from . import quota, quota_holds
+
+    if limit := quota_holds.limit_if_held(slug, conn, task_id, current, reason, fail_kind=fail_kind, run_row=run_row, info=info):
+        if phase == "runtime":
+            runners.mark_down(current, "quota", reason, fail_kind="quota", resume_at=quota.stamp(limit.get("reset_at")) or None)
+        quota_holds.hold(slug, conn, task_id, current, limit, phase=phase, run_row=run_row)
+        return None
     team = read_team(slug) or {}
     entry = (team.get("tasks") or {}).get(task_id) or {}
     chosen = entry.get("chosen") or current
@@ -200,7 +220,7 @@ def reroute(slug: str, conn: Any, task_id: str, current: str, reason: str, *, ph
     chain = entry.get("chain")
     chain = chain if isinstance(chain, list) and chain else None
     if fail_kind and phase == "runtime":
-        runners.mark_down(current, "recent_failure", reason)
+        runners.mark_down(current, "recent_failure", reason, fail_kind=fail_kind)
     picked = runners.select_after(chosen, current, auto=is_auto, chain=chain)
     target = picked["executor"]
     stamp = now()
@@ -241,12 +261,46 @@ def reroute(slug: str, conn: Any, task_id: str, current: str, reason: str, *, ph
         return None
 
 
+def hold_native_quota(slug: str, team: dict) -> None:
+    """A native Hermes member stopped by its provider's quota goes back to the board's queue, which starts
+    it again every few minutes: it pauses for the user instead, whatever the workflow."""
+    if team.get("archived") or team.get("state") != "running":
+        return
+    from . import quota_holds
+
+    tasks = [tid for tid, entry in (team.get("tasks") or {}).items()
+             if entry.get("executor") == "hermes" and not entry.get("pending_fallback")]
+    if not tasks:
+        return
+    with board_conn(slug) as conn:
+        marks = ",".join("?" * len(tasks))
+        limited = [row[0] for row in conn.execute(
+            f"SELECT t.id FROM tasks t WHERE t.id IN ({marks}) AND t.status = 'ready' AND t.claim_lock IS NULL AND "
+            "(SELECT r.outcome FROM task_runs r WHERE r.task_id = t.id ORDER BY r.id DESC LIMIT 1) = 'rate_limited'", tasks)]
+    if not limited:
+        return
+    with kbc()._dispatch_tick_lock(kb().kanban_db_path(board=slug)) as held:
+        if not held:
+            return
+        with board_conn(slug) as conn:
+            for tid in limited:
+                task, run = kb().get_task(conn, tid), kb().latest_run(conn, tid)
+                if task is None or task.status != "ready" or task.claim_lock or not run or run.outcome != "rate_limited":
+                    continue
+                reason = task.last_failure_error or "模型服务限流或额度用完"
+                if limit := quota_holds.limit_if_held(slug, conn, tid, "hermes", reason, run_row=run.id):
+                    quota_holds.hold(slug, conn, tid, "hermes", limit, phase="runtime")
+
+
 def reroute_native_work(slug: str, team: dict) -> None:
     """Apply a /work chain when the current runner is a native Hermes worker."""
     if team.get("workflow") != "work" or team.get("archived") or team.get("state") != "running":
         return
+    from . import quota_holds
+
     tasks = {tid: entry for tid, entry in (team.get("tasks") or {}).items()
-             if entry.get("chain") and entry.get("executor") == "hermes" and not entry.get("pending_fallback")}
+             if entry.get("chain") and entry.get("executor") == "hermes" and not entry.get("pending_fallback")
+             and not quota_holds.held(team, tid) and not entry.get("terminated") and not entry.get("quota_resume")}
     if not tasks:
         return
     # The native dispatcher also uses this lock. Don't take a task it is about to claim.
@@ -301,6 +355,8 @@ def reselect_for_retry(slug: str, conn: Any, task_id: str, *, executor: Optional
         return target
     chosen = entry.get("chosen") or current
     chain = entry.get("chain")
+    if any(quota.stays(info) for info in runners.check(list(dict.fromkeys([current, chosen]))).values()):
+        return current  # out of quota: the task asks when it is about to start, it does not change hands
     picked = runners.select(chosen, auto=runners.is_auto(entry.get("chosen_by")),
                             chain=chain if isinstance(chain, list) and chain else None)
     target = picked["executor"]

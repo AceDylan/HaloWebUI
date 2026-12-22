@@ -42,9 +42,11 @@ class FakeRunner:
         for root in self.roots.values():
             os.makedirs(root, exist_ok=True)
         self.calls = []
+        self.envs = []
 
-    def __call__(self, unit, argv):
+    def __call__(self, unit, argv, env=None):
         self.calls.append(argv)
+        self.envs.append(env or {})
         root = self.roots[argv[0]]
         if argv[1] == "run":
             run_id = argv[argv.index("--run-id") + 1]
@@ -107,7 +109,7 @@ def setup(pkg, monkeypatch):
                               task=staticmethod(task), run_meta=staticmethod(run_meta), snap=staticmethod(snap)))
 
 
-def test_launch_follow_quota_wait_continuation_and_success(pkg, setup):
+def test_launch_follow_quota_wait_continuation_and_success(pkg, setup, quota_auto):
     s = setup
     s.tick()
     assert s.task("T1").status == "running" and s.task("T1").claim_lock == pkg.reclaude.CLAIMER

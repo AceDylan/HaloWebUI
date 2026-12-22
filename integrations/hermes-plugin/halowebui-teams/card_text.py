@@ -23,7 +23,7 @@ from typing import Any, Iterable, Optional
 # Status lamps (a dashboard's indicator lights): the same dot for a task, a member and a team.
 DONE, RUNNING, WAITING, YOURS, QUOTA, TROUBLE, STOPPED = "🟢", "🔵", "🟡", "🟣", "🟠", "🔴", "⚫"
 LAMPS = {"done": DONE, "archived": DONE, "running": RUNNING, "review": RUNNING, "queued": WAITING,
-         "waiting_deps": WAITING, "waiting_user": YOURS, "quota_wait": QUOTA, "failed": TROUBLE,
+         "waiting_deps": WAITING, "waiting_user": YOURS, "quota_wait": QUOTA, "quota_paused": QUOTA, "quota_ask": YOURS, "failed": TROUBLE,
          "blocked": TROUBLE, "triage": TROUBLE, "stopped": STOPPED}
 STEP_GLYPHS = {"done": "✓", "active": "●", "running": "●", "pending": "○", "failed": "✗", "skipped": "—"}
 RAIL_JOIN = " ─ "

@@ -66,7 +66,7 @@ def test_snapshot_cards_show_tasks_timing_waits_and_deploy(linked, monkeypatch):
     assert "<blockquote>🟢 <b>T1 任务 1</b> · 用时 2 分 10 秒\ncodex · 开发者\n\n" in text
     assert "🔵 <b>T2 任务 2</b> · 已跑 2 分钟\ncodex · 开发者\n↪ 已兜底切换\n└ 改文件 · stage.py\n\n" in text
     assert "🟡 <b>T3 任务 3</b> · 等 T2\ncodex · 开发者\n\n" in text
-    assert "🟠 <b>T4 任务 4</b> · 等待额度\ncodex · 开发者\n└ 约 " in text and "自动继续</blockquote>" in text
+    assert "🟠 <b>T4 任务 4</b> · 等待额度恢复\ncodex · 开发者\n└ 约 " in text and "自动继续</blockquote>" in text
     assert text.count("<blockquote>") == 1 and "expandable" not in text
     assert buttons[0] == [("🔄 刷新进度", f"cb:pr:{TEAM_ID}"),
                           ("🌐 打开工作台", f"url:https://halo.example/teams/{TEAM_ID}")]

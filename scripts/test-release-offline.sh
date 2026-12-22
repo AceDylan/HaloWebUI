@@ -13,6 +13,7 @@ exec python -m pytest -q -p no:cacheprovider \
     tests/test_delivery_receipts.py \
     tests/test_stop_receipts.py \
     tests/test_fallback_receipts.py \
+    tests/test_quota.py \
     tests/test_studio_ask.py \
     tests/test_vault_save.py \
     tests/test_voice_offline.py \

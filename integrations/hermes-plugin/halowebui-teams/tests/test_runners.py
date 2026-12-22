@@ -467,7 +467,7 @@ def test_runtime_failure_on_user_chosen_runner_blocks_and_lets_user_switch(pkg, 
     assert t.snap()["trail"][-1]["phase"] == "user" and t.snap()["trail"][-1]["to"] == "cchclaude"
 
 
-def test_long_quota_wait_moves_on_short_one_waits(pkg, availability, bridge):
+def test_long_quota_wait_moves_on_short_one_waits(pkg, availability, bridge, quota_auto):
     availability.down["officlaude"] = "官方 Claude 额度不足"
     cch = pkg.reclaude.RUNNERS["cchclaude"]
     t = bridge.team([{"name": "backend-dev", "role": "后端开发", "kind": "code"}])
@@ -485,7 +485,7 @@ def test_long_quota_wait_moves_on_short_one_waits(pkg, availability, bridge):
     assert t.snap()["trail"][-1]["fail_kind"] == "quota"
 
 
-def test_quota_blocked_start_moves_on(pkg, availability, bridge):
+def test_quota_blocked_start_moves_on(pkg, availability, bridge, quota_auto):
     offi = pkg.reclaude.RUNNERS["officlaude"]
     t = bridge.team([{"name": "architect", "role": "架构", "kind": "complex"}])
     t.tick()

@@ -23,7 +23,7 @@ import time
 from pathlib import Path
 from typing import Any, Optional
 
-from . import vault_archive
+from . import quota_holds, vault_archive
 from .common import RUNNER_EXECUTORS, board_conn, logger, now, read_team, redact, team_boards
 
 STATS_TTL = 600
@@ -262,8 +262,9 @@ def _remaining(task: dict, t: dict, field: str, at: int) -> tuple[float, bool]:
     whole = float(t[field])
     sub = task.get("sub_status")
     run = task.get("current_run") or {}
-    if sub == "quota_wait" and run.get("resume_at"):
-        return max(0.0, float(run["resume_at"]) - at) + whole, False
+    resume_at = run.get("resume_at") or ((task.get("quota") or {}).get("reset_at") if sub == "quota_wait" else None)
+    if sub == "quota_wait" and resume_at:
+        return max(0.0, float(resume_at) - at) + whole, False
     if task.get("status") == "running" and run.get("started_at"):
         spent = max(0.0, at - float(run["started_at"]))
         left = whole - spent
@@ -347,6 +348,8 @@ def _event_text(kind: str, payload: dict) -> str:
             at = payload.get("resume_at")
             when = time.strftime("%H:%M", time.localtime(int(at))) if at else "重置后"
             return f"{runner} 额度用完，约 {when} 自动继续"
+        if phase in ("quota_hold", "quota_decided"):
+            return redact(payload.get("text") or f"{runner} 额度受限", 120)
         if phase == "question":
             return f"{runner} 停下来问你：{redact(payload.get('text') or '', 80)}"
         if phase == "fallback":
@@ -437,6 +440,10 @@ def stage(slug: str, team: dict, tasks: list[dict], phase: str, stats: Optional[
             out.update(key="checking", started_at=started, now="结果已经写好，负责人在对照目标逐项验收",
                        eta={"seconds": int(max(5, left)), "high": int(max(left, 0) + a["p75"]), "overtime": left <= 0,
                             "basis": f"按{a['basis']}验收的用时估算"})
+        elif held := quota_holds.held(team, quota_holds.RELEASE):
+            out.update(key="deploying", label="发布等额度恢复" if held.get("state") == quota_holds.WAITING else "发布等你决定",
+                       started_at=held.get("created_at"),
+                       now=f"发布因额度受限暂停：{quota_holds.reason_line(held)}；{quota_holds.state_line(held)}")
         elif ((team.get("project") or {}).get("deploy") or {}).get("status") == "running":
             dep = (team.get("project") or {})["deploy"]
             steps = dep.get("steps") or []
@@ -455,7 +462,14 @@ def stage(slug: str, team: dict, tasks: list[dict], phase: str, stats: Optional[
     elif phase == "attention":
         stuck = next((t for t in tasks if t.get("sub_status") in ("waiting_user", "failed", "blocked")
                       or t.get("status") == "triage"), None)
-        if stuck:
+        held = next((t for t in tasks if t.get("sub_status") in ("quota_ask", "quota_paused")), None)
+        if held and (stuck is None or held["sub_status"] == "quota_ask"):
+            quota = held.get("quota") or {}
+            more = sum(t.get("sub_status") in ("quota_ask", "quota_paused") for t in tasks) - 1
+            out.update(key="attention", task=held.get("key"),
+                       now=f"#{held.get('key')} {held.get('member')} {quota.get('status') or '额度受限，等你决定'}"
+                           + (f"：{quota['reason']}" if quota.get("reason") else "") + (f"（另有 {more} 个任务也在等）" if more > 0 else ""))
+        elif stuck:
             why = {"waiting_user": "停下来问你", "failed": "失败了", "blocked": "受阻"}.get(stuck.get("sub_status"), "需要处理")
             reason = redact(stuck.get("block_reason") or "", 80)
             out.update(key="attention", task=stuck.get("key"),
@@ -493,12 +507,14 @@ def stage(slug: str, team: dict, tasks: list[dict], phase: str, stats: Optional[
                 out["now"] = f"#{first['key']} {first['member']}：{first['text']}{more}"
             elif queued:
                 out["now"] = f"#{queued[0].get('key')} 排队等空位（同时最多 {HOST_PARALLEL} 个成员）"
+            elif waiting := next((t for t in tasks if t.get("sub_status") == "quota_wait" and t.get("quota")), None):
+                out["now"] = f"#{waiting.get('key')} {waiting.get('executor')} {waiting['quota'].get('status')}"
             else:
                 out["now"] = "派发器马上会开始下一个任务"
             starts = [t.get("started_at") for t in tasks if t.get("started_at")]
             out["started_at"] = team.get("approved_at") or (min(starts) if starts else None)
             out["eta"] = estimate(tasks, cap=int(team.get("max_parallel") or HOST_PARALLEL), stats=stats, at=at)
-    out["label"] = STAGE_LABELS.get(out["key"], out["key"])
+    out["label"] = out.get("label") or STAGE_LABELS.get(out["key"], out["key"])
     out["steps"] = _step_states(out["key"])
     return out
 

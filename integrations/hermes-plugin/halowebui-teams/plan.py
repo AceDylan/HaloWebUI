@@ -16,7 +16,7 @@ import re
 import time
 from typing import Any, Callable, Optional
 
-from . import assistants, library as library_mod, runners
+from . import assistants, library as library_mod, quota, runners
 from .common import EXECUTORS, LEAD_NAME, logger, redact
 
 LEAD_TASK = "halo_team_lead"  # auxiliary.halo_team_lead in config.yaml overrides the lead's model
@@ -473,6 +473,10 @@ def assign_runners(members: list[dict], availability: Optional[dict] = None) -> 
         )})
         availability = runners.check(needed)
     for m in members:
+        limited = availability.get(m["executor"])
+        if quota.stays(limited):  # the user decides about quota: it is not handed to a backup here either
+            m.update(runner=m["executor"], runner_note=f"{redact(limited.get('reason') or '额度用完', 160)}；轮到它时会先停下来等你决定")
+            continue
         picked = runners.select(m["executor"], availability, auto=runners.is_auto(m["executor_source"]),
                                 chain=m.get("fallback_chain"))
         m["runner"] = picked["executor"]

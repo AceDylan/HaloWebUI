@@ -3,6 +3,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { installDominoDom } from '$lib/test-support/domino-dom';
 import { toast } from 'svelte-sonner';
+import type { SvelteComponent } from 'svelte';
 import type { Writable } from 'svelte/store';
 
 installDominoDom('http://localhost/');
@@ -60,7 +61,7 @@ const base = {
 	models_at: 0,
 	error: ''
 };
-const settings = (over: Record<string, any> = {}) => ({
+const settings = (over: Record<string, Record<string, unknown>> = {}) => ({
 	runners: [
 		{ ...base, name: 'officlaude', model: 'opus', effort: 'high', models: claude },
 		{ ...base, name: 'reclaude', model: 'opus', effort: 'high', follow: true, models: claude },
@@ -80,17 +81,20 @@ const settings = (over: Record<string, any> = {}) => ({
 });
 
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
-let app: any;
-let root: any;
-const text = (el: any) => (el?.textContent ?? '').replace(/\s+/g, ' ').trim();
-const card = (name: string) => root.querySelector(`[data-runner-row="${name}"]`);
+let app: SvelteComponent | undefined;
+let root: HTMLElement;
+const text = (el?: Element | null) => (el?.textContent ?? '').replace(/\s+/g, ' ').trim();
+const card = (name: string) => root.querySelector(`[data-runner-row="${name}"]`) as HTMLElement;
+const bar = () => root.querySelector('.hr-bar') as HTMLElement;
 const effort = (name: string, value: string) =>
-	card(name).querySelector(`[data-effort="${value}"]`);
-const button = (scope: any, label: string) =>
-	Array.from(scope.querySelectorAll('button')).find((b: any) => text(b).includes(label)) as any;
+	card(name).querySelector(`[data-effort="${value}"]`) as HTMLElement;
+const button = (scope: Element, label: string) =>
+	Array.from(scope.querySelectorAll('button')).find((b) =>
+		text(b).includes(label)
+	) as HTMLButtonElement;
 const pickModel = (name: string, value: string) => {
-	const select = card(name).querySelector('select');
-	for (const option of Array.from(select.querySelectorAll('option')) as any[]) {
+	const select = card(name).querySelector('select') as HTMLSelectElement;
+	for (const option of Array.from(select.querySelectorAll('option'))) {
 		option.selected = option.value === value;
 	}
 	select.value = value;
@@ -98,7 +102,7 @@ const pickModel = (name: string, value: string) => {
 };
 
 beforeEach(async () => {
-	(globalThis as any).localStorage.token = 'tok';
+	localStorage.token = 'tok';
 	const { default: Page, forgetLastHermesRouting } = await import('./HermesRouting.svelte');
 	forgetLastHermesRouting();
 	api.getHermesRunnerSettings.mockResolvedValue(settings());
@@ -122,41 +126,39 @@ describe('Runner tab', () => {
 		await sleep(20);
 		effort('officlaude', 'xhigh').click();
 		await sleep(20);
-		expect(text(root.querySelector('.hr-bar'))).toContain('officlaude：opus · 高 → fable · 超高');
+		expect(text(bar())).toContain('officlaude：opus · 高 → fable · 超高');
 		// reclaude follows and says so before the save
 		expect(text(card('reclaude').querySelector('[data-runner-follows]'))).toContain('fable');
 		api.saveHermesRunnerSettings.mockResolvedValue(
 			settings({ officlaude: { model: 'fable', effort: 'xhigh' } })
 		);
-		button(root.querySelector('.hr-bar'), '保存并生效').click();
+		button(bar(), '保存并生效').click();
 		await sleep(30);
 		expect(api.saveHermesRunnerSettings).toHaveBeenCalledWith('tok', {
 			officlaude: { model: 'fable', effort: 'xhigh', was: { model: 'opus', effort: 'high' } }
 		});
-		expect(text(root.querySelector('.hr-bar'))).toContain('没有未保存的改动');
+		expect(text(bar())).toContain('没有未保存的改动');
 	});
 
 	it('sets reclaude apart, searches a long list, and explains a runner that cannot be set', async () => {
 		expect(card('reclaude').querySelector('select')).toBeFalsy();
-		card('reclaude').querySelector('[data-follow="no"]').click();
+		card('reclaude').querySelector<HTMLElement>('[data-follow="no"]')!.click();
 		await sleep(20);
 		expect(card('reclaude').querySelector('select')).toBeTruthy();
 		button(card('cchclaude'), '从全部 51 个里搜').click();
 		await sleep(20);
-		const input = card('cchclaude').querySelector('input[type="search"]');
+		const input = card('cchclaude').querySelector<HTMLInputElement>('input[type="search"]')!;
 		input.value = 'model-4';
 		input.dispatchEvent(new Event('input'));
 		await sleep(20);
-		const found = card('cchclaude').querySelectorAll('[data-runner-found] button');
+		const found = card('cchclaude').querySelectorAll<HTMLElement>('[data-runner-found] button');
 		expect(found).toHaveLength(11);
 		found[1].click();
 		await sleep(20);
-		expect(text(root.querySelector('.hr-bar'))).toContain(
-			'cchclaude：claude-chat（1M） · 高 → vendor/model-40（1M） · 高'
-		);
+		expect(text(bar())).toContain('cchclaude：claude-chat（1M） · 高 → vendor/model-40（1M） · 高');
 		expect(card('cchclaude').querySelector('input[type="search"]')).toBeFalsy();
 		expect(text(card('agy'))).toContain('账号登录');
-		button(root.querySelector('.hr-bar'), '放弃').click();
+		button(bar(), '放弃').click();
 		await sleep(20);
 		expect(card('reclaude').querySelector('select')).toBeFalsy();
 	});
@@ -168,9 +170,9 @@ describe('Runner tab', () => {
 			Object.assign(new Error('官方 Claude 的设置刚在别处改过'), { status: 409 })
 		);
 		api.getHermesRunnerSettings.mockResolvedValue(settings({ officlaude: { effort: 'xhigh' } }));
-		button(root.querySelector('.hr-bar'), '保存并生效').click();
+		button(bar(), '保存并生效').click();
 		await sleep(40);
 		expect(toast.error).toHaveBeenCalledWith('官方 Claude 的设置刚在别处改过');
-		expect(text(root.querySelector('.hr-bar'))).toContain('officlaude：opus · 超高 → opus · 低');
+		expect(text(bar())).toContain('officlaude：opus · 超高 → opus · 低');
 	});
 });

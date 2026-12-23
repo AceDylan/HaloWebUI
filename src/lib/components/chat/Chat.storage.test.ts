@@ -24,7 +24,5 @@ describe('Chat storage', () => {
 		expect(script).toContain("document.addEventListener('visibilitychange', flushStoredComposerWhenHidden)");
 		const destroy = script.slice(script.indexOf('onDestroy(() => {'));
 		expect(destroy.slice(0, 1500)).toContain('flushStoredComposer();');
-		// a draft is flushed before it is read back
-		expect(script).toMatch(/const readChatInputState = [^]*?chatInputStore\.flush\(\);/);
 	});
 });

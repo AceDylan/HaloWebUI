@@ -11,6 +11,7 @@ import {
 } from '$lib/utils/auto-tools';
 import { resolveAvailableChatModelSelectionValues } from '$lib/utils/chat-model-recovery';
 import type { HermesRunOptions } from '$lib/utils/hermes';
+import { readSavedComposer } from './chat-composer-state';
 import { getTemporaryChatNavigationPath } from '$lib/utils/temporary-chat';
 
 // Runs the real setToolIds / initNewChat / requestChatLoad / loadChat functions from Chat.svelte
@@ -250,6 +251,8 @@ const createChatHarness = (overrides: Partial<ChatHarnessState> = {}) => {
 		resolveAutoToolIds,
 		composerStatePersister: { cancel: vi.fn(), schedule: vi.fn(), markPersisted: vi.fn() },
 		buildComposerStatePayload: () => ({}),
+		composerStorage: { readInput: () => null, readSession: () => null },
+		readSavedComposer,
 		liveChatSync: { requestMissed: vi.fn() },
 		chatTitle: { set: vi.fn() },
 		showControls: { set: vi.fn() },

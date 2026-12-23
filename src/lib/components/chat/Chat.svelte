@@ -4,6 +4,13 @@
 	import type { StopNotice } from './chat-stop';
 	import { createReplyStop, isResponseStopped } from './chat-reply-stop';
 	import { createSteer } from './chat-steer';
+	import { createComposerStorage, safeParseStoredJson } from './chat-composer-storage';
+	import {
+		readSavedComposer,
+		resolveStoredWebSearchState,
+		sanitizeChatImageGenerationOptions,
+		type ImageGenerationOptions
+	} from './chat-composer-state';
 	import StopConfirmNotice from './StopConfirmNotice.svelte';
 	import { formatError } from '$lib/utils/format-error';
 	import { PaneGroup, Pane, PaneResizer } from 'paneforge';
@@ -128,7 +135,6 @@
 	} from '$lib/utils/temporary-chat';
 	import {
 		normalizeWebSearchMode,
-		normalizeWebSearchModeSource,
 		type WebSearchMode,
 		type WebSearchModeSource
 	} from '$lib/utils/web-search-mode';
@@ -276,13 +282,7 @@
 	import { MODELS_ERROR_TOAST_ID, describeModelsError, ensureModels } from '$lib/services/models';
 	import { takeLandingPrompt } from '$lib/utils/chat-landing';
 	import { chatHandoff, handOff, HANDOFF_PATH, takeHandoff } from '$lib/utils/handoff';
-	import {
-		cleanUpPerChatOnce,
-		createDebouncedStore,
-		readStored,
-		removeStored,
-		writeStored
-	} from '$lib/utils/storage';
+	import { cleanUpPerChatOnce } from '$lib/utils/storage';
 
 	import Banner from '../common/Banner.svelte';
 	import { captureFirstMessage } from '$lib/utils/transitions/scene';
@@ -756,22 +756,6 @@
 	let selectedSkillIds: string[] = [];
 	let skillSelectionTouched = false;
 	let imageGenerationEnabled = false;
-	type ImageGenerationOptions = {
-		model?: string | null;
-		model_ref?: Record<string, unknown> | null;
-		size?: string | null;
-		image_size?: string | null;
-		aspect_ratio?: string | null;
-		resolution?: string | null;
-		n?: number | null;
-		negative_prompt?: string | null;
-		credential_source?: string | null;
-		connection_index?: number | null;
-		steps?: number | null;
-		background?: string | null;
-		quality?: string | null;
-		image_route_mode?: string | null;
-	};
 	let imageGenerationOptions: ImageGenerationOptions = {};
 	let webSearchMode: WebSearchMode = 'off';
 	let webSearchModeSource: WebSearchModeSource = 'default';
@@ -1932,81 +1916,10 @@
 		syncImageGenerationForDedicatedModel();
 	}
 
-	const decodeTokenUserId = (token: string | null | undefined): string | null => {
-		if (!token || typeof atob !== 'function') {
-			return null;
-		}
-
-		try {
-			const [, payload = ''] = token.split('.');
-			if (!payload) {
-				return null;
-			}
-
-			const normalized = payload.replace(/-/g, '+').replace(/_/g, '/');
-			const padded = normalized.padEnd(
-				normalized.length + ((4 - (normalized.length % 4)) % 4),
-				'='
-			);
-			const decoded = JSON.parse(atob(padded));
-			const value = typeof decoded?.id === 'string' ? decoded.id.trim() : '';
-			return value || null;
-		} catch {
-			return null;
-		}
-	};
-
-	const getChatStorageUserScope = (): string => {
-		const directUserId = typeof $user?.id === 'string' ? $user.id.trim() : '';
-		if (directUserId) {
-			return directUserId;
-		}
-
-		if (typeof localStorage !== 'undefined') {
-			const tokenUserId = decodeTokenUserId(localStorage.token);
-			if (tokenUserId) {
-				return tokenUserId;
-			}
-		}
-
-		return 'anonymous';
-	};
-
-	const buildScopedStorageKey = (baseKey: string) => `${baseKey}::${getChatStorageUserScope()}`;
-
-	const readStorageItem = (
-		storage: Storage,
-		scopedKey: string,
-		legacyKey?: string | null
-	): { value: string | null; usedLegacy: boolean } => {
-		const scopedValue = readStored(scopedKey, storage);
-		if (scopedValue !== null) {
-			return { value: scopedValue, usedLegacy: false };
-		}
-
-		if (!legacyKey || legacyKey === scopedKey) {
-			return { value: null, usedLegacy: false };
-		}
-
-		const legacyValue = readStored(legacyKey, storage);
-		return { value: legacyValue, usedLegacy: legacyValue !== null };
-	};
-
-	const migrateStorageItem = (
-		storage: Storage,
-		scopedKey: string,
-		legacyKey: string | null | undefined,
-		value: string | null
-	) => {
-		if (value === null) {
-			return;
-		}
-
-		writeStored(scopedKey, value, storage);
-		if (legacyKey && legacyKey !== scopedKey) {
-			removeStored(legacyKey, storage);
-		}
-	};
+	const composerStorage = createComposerStorage({
+		userId: () => $user?.id,
+		chatId: () => $chatId || chatIdProp
+	});
 
 	const getImageGenerationOptionsPayload = (requestOptions: Record<string, string> = {}) => {
 		const payload = {
@@ -2022,45 +1935,6 @@
 			}
 		}
 		return Object.keys(payload).length > 0 ? payload : undefined;
-	};
-
-	const chatImageGenerationOptionKeys = [
-		'model',
-		'model_ref',
-		'size',
-		'image_size',
-		'aspect_ratio',
-		'resolution',
-		'n',
-		'negative_prompt',
-		'credential_source',
-		'connection_index',
-		'steps',
-		'background',
-		'quality',
-		'output_format',
-		'image_route_mode'
-	] as const;
-
-	const sanitizeChatImageGenerationOptions = (options: unknown): ImageGenerationOptions => {
-		if (!options || typeof options !== 'object' || Array.isArray(options)) {
-			return {};
-		}
-
-		const raw = options as Record<string, unknown>;
-		const payload: Record<string, unknown> = {};
-		for (const key of chatImageGenerationOptionKeys) {
-			const value = raw[key];
-			if (value === undefined || value === null || value === '') {
-				continue;
-			}
-			if (key === 'model_ref' && (typeof value !== 'object' || Array.isArray(value))) {
-				continue;
-			}
-			payload[key] = value;
-		}
-
-		return payload as ImageGenerationOptions;
 	};
 
 	const supportsToolValvesContext = (id: string | null | undefined): id is string =>
@@ -2091,102 +1965,11 @@
 		return null;
 	})();
 
-	const resolveStoredWebSearchState = (
-		value:
-			| {
-					webSearchMode?: unknown;
-					webSearchEnabled?: unknown;
-					webSearchModeSource?: unknown;
-					webSearchModeTouched?: unknown;
-			  }
-			| null
-			| undefined,
-		fallback: WebSearchMode = getPreferredDefaultWebSearchMode()
-	): { mode: WebSearchMode; source: WebSearchModeSource } => {
-		const hasLegacyState =
-			value?.webSearchMode !== undefined || value?.webSearchEnabled === true;
-
-		if (value?.webSearchMode !== undefined) {
-			return {
-				mode: normalizeWebSearchMode(value.webSearchMode, fallback),
-				source:
-					value?.webSearchModeSource !== undefined
-						? normalizeWebSearchModeSource(value.webSearchModeSource, 'default')
-						: value?.webSearchModeTouched === true || hasLegacyState
-							? 'user'
-							: 'default'
-			};
-		}
-
-		if (value?.webSearchEnabled === true) {
-			return {
-				mode: 'halo',
-				source:
-					value?.webSearchModeSource !== undefined
-						? normalizeWebSearchModeSource(value.webSearchModeSource, 'default')
-						: value?.webSearchModeTouched === true || hasLegacyState
-							? 'user'
-							: 'default'
-			};
-		}
-
-		return {
-			mode: fallback,
-			source:
-				value?.webSearchModeSource !== undefined
-					? normalizeWebSearchModeSource(value.webSearchModeSource, 'default')
-					: value?.webSearchModeTouched === true
-						? 'user'
-						: 'default'
-		};
-	};
-
-	const getLegacyChatSessionStateKey = (id: string | null | undefined = $chatId || chatIdProp) =>
-		`chat-session-state-${id && id !== '' ? id : 'new'}`;
-
-	const getChatSessionStateKey = (id: string | null | undefined = $chatId || chatIdProp) =>
-		buildScopedStorageKey(getLegacyChatSessionStateKey(id));
-
-	const getLegacyChatInputStateKey = (id: string | null | undefined = $chatId || chatIdProp) =>
-		`chat-input-${id ?? ''}`;
-
-	const getChatInputStateKey = (id: string | null | undefined = $chatId || chatIdProp) =>
-		buildScopedStorageKey(getLegacyChatInputStateKey(id));
-
-	const getLegacySelectedModelsStorageKey = () => 'selectedModels';
-
-	const getSelectedModelsStorageKey = () =>
-		buildScopedStorageKey(getLegacySelectedModelsStorageKey());
-
-	const removeSessionSelectedModels = () => {
-		if (typeof window === 'undefined') {
-			return;
-		}
-		const scopedKey = getSelectedModelsStorageKey();
-		const legacyKey = getLegacySelectedModelsStorageKey();
-		sessionStorage.removeItem(scopedKey);
-		if (legacyKey !== scopedKey) {
-			sessionStorage.removeItem(legacyKey);
-		}
-	};
-
 	const getNewChatStateInheritanceEnabled = (settingsSource = $settings) =>
 		settingsSource?.newChatInheritsPreviousState ?? false;
 
 	const shouldRestoreChatSessionState = (id: string | null | undefined) =>
 		Boolean(id) || getNewChatStateInheritanceEnabled();
-
-	const safeParseStoredJson = <T,>(rawValue: string | null | undefined, fallback: T): T => {
-		if (!rawValue) {
-			return fallback;
-		}
-
-		try {
-			return JSON.parse(rawValue) as T;
-		} catch {
-			return fallback;
-		}
-	};
 
 	const buildComposerStatePayload = () => ({
 		selected_tool_ids: selectedToolIds,
@@ -2227,137 +2010,35 @@
 		state: Record<string, any> | null | undefined,
 		options: { markPersisted?: boolean } = {}
 	) => {
-		if (!state || typeof state !== 'object') {
+		const saved = readSavedComposer(state, getPreferredDefaultWebSearchMode());
+		if (!saved) {
 			return false;
 		}
 
-		const hasComposerKeys = [
-			'selected_tool_ids',
-			'selectedToolIds',
-			'selected_skill_ids',
-			'selectedSkillIds',
-			'web_search_mode',
-			'webSearchMode',
-			'multi_model_discussion_enabled',
-			'multiModelDiscussionEnabled',
-			'image_generation_enabled',
-			'imageGenerationEnabled',
-			'code_interpreter_enabled',
-			'codeInterpreterEnabled',
-			'reasoning_effort',
-			'reasoningEffort',
-			'max_thinking_tokens',
-			'maxThinkingTokens',
-			'hermes_options'
-		].some((key) => key in state);
-		if (!hasComposerKeys) {
-			return false;
-		}
-
-		const restoredToolIds = state.selected_tool_ids ?? state.selectedToolIds;
-		if (Array.isArray(restoredToolIds)) {
-			selectedToolIds = restoredToolIds.map((id) => String(id ?? '').trim()).filter(Boolean);
-		}
-		if (
-			state.tool_selection_touched !== undefined ||
-			state.toolSelectionTouched !== undefined
-		) {
-			toolSelectionTouched = Boolean(
-				state.tool_selection_touched ?? state.toolSelectionTouched
-			);
-		}
-
-		const restoredSkillIds = state.selected_skill_ids ?? state.selectedSkillIds;
-		if (Array.isArray(restoredSkillIds)) {
-			selectedSkillIds = restoredSkillIds.map((id) => String(id ?? '').trim()).filter(Boolean);
-		}
-		if (
-			state.skill_selection_touched !== undefined ||
-			state.skillSelectionTouched !== undefined
-		) {
-			skillSelectionTouched = Boolean(
-				state.skill_selection_touched ?? state.skillSelectionTouched
-			);
-		}
-
-		const restoredWebSearchState = resolveStoredWebSearchState({
-			webSearchMode: state.web_search_mode ?? state.webSearchMode,
-			webSearchModeSource: state.web_search_mode_source ?? state.webSearchModeSource,
-			webSearchModeTouched:
-				state.web_search_mode_source !== undefined ||
-				state.webSearchModeSource !== undefined
-					? normalizeWebSearchModeSource(
-							state.web_search_mode_source ?? state.webSearchModeSource,
-							'default'
-						) === 'user'
-					: state.webSearchModeTouched
-		});
-		webSearchMode = restoredWebSearchState.mode;
-		webSearchModeSource = restoredWebSearchState.source;
-
-		if (
-			state.multi_model_discussion_enabled !== undefined ||
-			state.multiModelDiscussionEnabled !== undefined
-		) {
-			multiModelDiscussionEnabled = Boolean(
-				state.multi_model_discussion_enabled ?? state.multiModelDiscussionEnabled
-			);
-		}
-
-		if (
-			state.image_generation_enabled !== undefined ||
-			state.imageGenerationEnabled !== undefined
-		) {
-			imageGenerationEnabled = Boolean(
-				state.image_generation_enabled ?? state.imageGenerationEnabled
-			);
-		}
-		if (
-			state.image_generation_options !== undefined ||
-			state.imageGenerationOptions !== undefined
-		) {
-			imageGenerationOptions = sanitizeChatImageGenerationOptions(
-				state.image_generation_options ?? state.imageGenerationOptions ?? {}
-			);
-		}
-		if (
-			state.code_interpreter_enabled !== undefined ||
-			state.codeInterpreterEnabled !== undefined
-		) {
-			codeInterpreterEnabled = Boolean(
-				state.code_interpreter_enabled ?? state.codeInterpreterEnabled
-			);
-		}
-		if (state.reasoning_effort !== undefined || state.reasoningEffort !== undefined) {
-			reasoningEffort =
-				normalizeReasoningEffortValue(
-					state.reasoning_effort ?? state.reasoningEffort ?? null
-				) ?? null;
-		}
-		if (
-			state.max_thinking_tokens !== undefined ||
-			state.maxThinkingTokens !== undefined
-		) {
-			maxThinkingTokens = normalizeThinkingTokenValue(
-				state.max_thinking_tokens ?? state.maxThinkingTokens ?? null
-			);
-		}
-		// Every chat starts from hermes' defaults unless it saved its own model.
-		// A dispatch saved by an older version is not restored: it is per message.
-		hermesOptions = hermesOptionsToKeep(state.hermes_options ?? null);
+		selectedToolIds = saved.selectedToolIds ?? selectedToolIds;
+		toolSelectionTouched = saved.toolSelectionTouched ?? toolSelectionTouched;
+		selectedSkillIds = saved.selectedSkillIds ?? selectedSkillIds;
+		skillSelectionTouched = saved.skillSelectionTouched ?? skillSelectionTouched;
+		webSearchMode = saved.webSearchMode;
+		webSearchModeSource = saved.webSearchModeSource;
+		multiModelDiscussionEnabled =
+			saved.multiModelDiscussionEnabled ?? multiModelDiscussionEnabled;
+		imageGenerationEnabled = saved.imageGenerationEnabled ?? imageGenerationEnabled;
+		imageGenerationOptions = saved.imageGenerationOptions ?? imageGenerationOptions;
+		codeInterpreterEnabled = saved.codeInterpreterEnabled ?? codeInterpreterEnabled;
+		// null is a saved "not set", undefined was not saved
+		if (saved.reasoningEffort !== undefined) reasoningEffort = saved.reasoningEffort;
+		if (saved.maxThinkingTokens !== undefined) maxThinkingTokens = saved.maxThinkingTokens;
+		hermesOptions = saved.hermesOptions;
 
 		hasPersistedComposerState = options.markPersisted === true;
 		return true;
 	};
 
-	// Drafts and composer state per chat (lib/utils/storage.ts): writes never throw (they run
-	// inside `$:` statements), skip what is already stored, and the draft waits for a pause in
-	// typing; it is flushed before it is read and whenever the page is hidden or Chat goes.
-	const chatInputStore = createDebouncedStore({ delayMs: 400 });
-	const chatSessionStore = createDebouncedStore({ delayMs: 0 });
+	// The draft waits for a pause in typing (chat-composer-storage.ts); it is written at once
+	// whenever the page is hidden or Chat goes.
 	const flushStoredComposer = (options?: { keepalive?: boolean }) => {
-		chatInputStore.flush();
-		chatSessionStore.flush();
+		composerStorage.flush();
 		void cloudDraft?.flush?.(options?.keepalive ? { keepalive: true } : undefined);
 	};
 	const flushStoredComposerOnPageHide = () => flushStoredComposer({ keepalive: true });
@@ -2366,42 +2047,6 @@
 		// Back from Telegram / QQ: bring in what was said there (chat:reload shows it).
 		else if (document.visibilityState === 'visible')
 			refreshHermesSessionOnReturn(localStorage.token, $chatId, chat);
-	};
-
-	const readChatInputState = (id: string | null | undefined = $chatId || chatIdProp) => {
-		chatInputStore.flush();
-		const scopedKey = getChatInputStateKey(id);
-		const legacyKey = getLegacyChatInputStateKey(id);
-		const { value, usedLegacy } = readStorageItem(localStorage, scopedKey, legacyKey);
-		const parsed = safeParseStoredJson<Record<string, any> | null>(value, null);
-
-		if (parsed && usedLegacy) {
-			migrateStorageItem(localStorage, scopedKey, legacyKey, value);
-		}
-
-		return parsed;
-	};
-
-	const writeChatInputState = (
-		input: Record<string, any>,
-		id: string | null | undefined = $chatId || chatIdProp
-	) => {
-		const scopedKey = getChatInputStateKey(id);
-		const legacyKey = getLegacyChatInputStateKey(id);
-		const serialized = JSON.stringify(input);
-		chatInputStore.set(scopedKey, serialized);
-		if (legacyKey !== scopedKey) {
-			chatInputStore.remove(legacyKey);
-		}
-	};
-
-	const removeChatInputState = (id: string | null | undefined = $chatId || chatIdProp) => {
-		const scopedKey = getChatInputStateKey(id);
-		const legacyKey = getLegacyChatInputStateKey(id);
-		chatInputStore.remove(scopedKey);
-		if (legacyKey !== scopedKey) {
-			chatInputStore.remove(legacyKey);
-		}
 	};
 
 	const restoreChatInputDraft = (input: Record<string, any> | null | undefined) => {
@@ -2426,15 +2071,7 @@
 				return false;
 			}
 
-			const scopedKey = getChatSessionStateKey(id);
-			const legacyKey = getLegacyChatSessionStateKey(id);
-			const { value, usedLegacy } = readStorageItem(localStorage, scopedKey, legacyKey);
-			const stored = safeParseStoredJson<Record<string, any> | null>(value, null);
-			if (stored && usedLegacy) {
-				migrateStorageItem(localStorage, scopedKey, legacyKey, value);
-			}
-
-			const state = stored ?? readChatInputState(id);
+			const state = composerStorage.readSession(id);
 			if (!state) {
 				return false;
 			}
@@ -2462,15 +2099,8 @@
 
 	// Saves use `$chatId` alone: after "new chat" on /c/X the route param (chatIdProp)
 	// still names X while the composer already holds the new chat's state.
-	const persistChatSessionState = (id: string | null | undefined = $chatId) => {
-		const scopedKey = getChatSessionStateKey(id);
-		const legacyKey = getLegacyChatSessionStateKey(id);
-		chatSessionStore.set(scopedKey, JSON.stringify(buildLocalChatSessionState()));
-		chatSessionStore.flush();
-		if (legacyKey !== scopedKey) {
-			chatSessionStore.remove(legacyKey);
-		}
-	};
+	const persistChatSessionState = (id: string | null | undefined = $chatId) =>
+		composerStorage.writeSession(buildLocalChatSessionState(), id);
 
 	// While a chat is loading (or a new chat is being set up) the composer holds
 	// reset or half-applied state and `$chatId` can still name the chat being
@@ -2542,18 +2172,9 @@
 		};
 
 		if (input.prompt) {
-			writeChatInputState(persistedInput, $chatId);
+			composerStorage.writeInput(persistedInput, $chatId);
 		} else {
-			removeChatInputState($chatId);
-		}
-	};
-
-	const removeChatSessionState = (id: string | null | undefined = $chatId || chatIdProp) => {
-		const scopedKey = getChatSessionStateKey(id);
-		const legacyKey = getLegacyChatSessionStateKey(id);
-		chatSessionStore.remove(scopedKey);
-		if (legacyKey !== scopedKey) {
-			chatSessionStore.remove(legacyKey);
+			composerStorage.removeInput($chatId);
 		}
 	};
 
@@ -2561,36 +2182,14 @@
 		if (typeof window === 'undefined') {
 			return;
 		}
-		removeChatSessionState('');
-		removeChatInputState('');
-		removeSessionSelectedModels();
+		composerStorage.removeSession('');
+		composerStorage.removeInput('');
+		composerStorage.removeSelectedModels();
 	};
 
 	$: if (($settings?.newChatInheritsPreviousState ?? false) === false) {
 		clearNewChatStateCache();
 	}
-
-	const migrateChatSessionState = (
-		fromId: string | null | undefined,
-		toId: string | null | undefined
-	) => {
-		const fromKey = getChatSessionStateKey(fromId);
-		const toKey = getChatSessionStateKey(toId);
-		if (fromKey === toKey) {
-			return;
-		}
-
-		chatSessionStore.flush();
-		const state = readStored(fromKey);
-		if (!state) {
-			return;
-		}
-
-		writeStored(toKey, state);
-		removeStored(fromKey);
-		chatSessionStore.forget(fromKey);
-		chatSessionStore.forget(toKey);
-	};
 
 	const setSelectionThreadsState = (nextState: PersistedSelectionThreads) => {
 		selectionThreads = normalizeSelectionThreads(nextState);
@@ -2985,7 +2584,7 @@
 					restoreChatSessionState(targetChatId);
 				}
 
-				const input = readChatInputState(targetChatId);
+				const input = composerStorage.readInput(targetChatId);
 				restoreChatInputDraft(input);
 
 				loading = false;
@@ -3042,18 +2641,13 @@
 
 	const saveSessionSelectedModels = () => {
 		if (!getNewChatStateInheritanceEnabled()) {
-			removeSessionSelectedModels();
+			composerStorage.removeSelectedModels();
 			return;
 		}
 		if (selectedModels.length === 0 || (selectedModels.length === 1 && selectedModels[0] === '')) {
 			return;
 		}
-		const scopedKey = getSelectedModelsStorageKey();
-		const legacyKey = getLegacySelectedModelsStorageKey();
-		sessionStorage.setItem(scopedKey, JSON.stringify(selectedModels));
-		if (legacyKey !== scopedKey) {
-			sessionStorage.removeItem(legacyKey);
-		}
+		composerStorage.writeSelectedModels(selectedModels);
 	};
 
 	// When models finish loading after page refresh, restore selection from sessionStorage
@@ -3066,9 +2660,7 @@
 		getNewChatStateInheritanceEnabled() &&
 		(selectedModels.length === 0 || (selectedModels.length === 1 && selectedModels[0] === ''))
 	) {
-		const scopedKey = getSelectedModelsStorageKey();
-		const legacyKey = getLegacySelectedModelsStorageKey();
-		const { value, usedLegacy } = readStorageItem(sessionStorage, scopedKey, legacyKey);
+		const { value, adopt } = composerStorage.readSelectedModels();
 		if (value) {
 			try {
 				const stored = JSON.parse(value);
@@ -3078,11 +2670,9 @@
 				const valid = resolvedStored.values;
 				if (valid.length > 0) {
 					selectedModels = valid;
-					if (usedLegacy) {
-						migrateStorageItem(sessionStorage, scopedKey, legacyKey, value);
-					}
+					adopt();
 				} else if (resolvedStored.droppedUnavailable) {
-					removeSessionSelectedModels();
+					composerStorage.removeSelectedModels();
 				}
 			} catch {}
 		}
@@ -3802,7 +3392,7 @@
 		if (!chatIdProp) {
 			toolAutoSelectActive = true;
 			if (getNewChatStateInheritanceEnabled()) {
-				const input = readChatInputState(chatIdProp);
+				const input = composerStorage.readInput(chatIdProp);
 				restoreChatInputDraft(input);
 				restoreChatSessionState(chatIdProp);
 			} else {
@@ -4258,16 +3848,12 @@
 		} else if (!fresh && $selectedAssistantScene?.id) {
 			selectedModels = [$selectedAssistantScene.id];
 		} else if (!fresh && inheritNewChatState) {
-			const scopedKey = getSelectedModelsStorageKey();
-			const legacyKey = getLegacySelectedModelsStorageKey();
-			const { value, usedLegacy } = readStorageItem(sessionStorage, scopedKey, legacyKey);
+			const { value, adopt } = composerStorage.readSelectedModels();
 			if (value) {
 				const storedSelectedModels = safeParseStoredJson<string[] | null>(value, null);
 				if (Array.isArray(storedSelectedModels)) {
 					selectedModels = storedSelectedModels;
-					if (usedLegacy) {
-						migrateStorageItem(sessionStorage, scopedKey, legacyKey, value);
-					}
+					adopt();
 				}
 			} else {
 				if ($settings?.models) {
@@ -4292,7 +3878,7 @@
 			const resolvedSelectedModels = resolveAvailableChatModelSelectionValues($models, selectedModels);
 			selectedModels = resolvedSelectedModels.values;
 			if (resolvedSelectedModels.droppedUnavailable) {
-				removeSessionSelectedModels();
+				composerStorage.removeSelectedModels();
 			}
 			if (
 				selectedModels.length === 0 ||
@@ -4450,7 +4036,7 @@
 			selectedModels =
 				resolvedSelectedModels.values.length > 0 ? resolvedSelectedModels.values : [''];
 			if (resolvedSelectedModels.droppedUnavailable) {
-				removeSessionSelectedModels();
+				composerStorage.removeSelectedModels();
 			}
 		}
 
@@ -7463,7 +7049,7 @@
 			composerStatePersister.markPersisted(_chatId, buildComposerStatePayload());
 			initializedChatId = _chatId;
 			await chatId.set(_chatId);
-			migrateChatSessionState('', _chatId);
+			composerStorage.moveSession('', _chatId);
 
 			await chats.set(await getChatList(localStorage.token, $currentChatPage));
 			currentChatPage.set(1);
@@ -7476,7 +7062,7 @@
 			_chatId = 'local';
 			initializedChatId = 'local';
 			await chatId.set('local');
-			migrateChatSessionState('', _chatId);
+			composerStorage.moveSession('', _chatId);
 		}
 		await tick();
 

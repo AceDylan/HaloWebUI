@@ -51,6 +51,7 @@ const fixture = (overrides: Record<string, any> = {}) => {
 		composerStatePersister: { cancel: vi.fn(), schedule: vi.fn(), markPersisted: vi.fn() },
 		buildComposerStatePayload: () => ({ web_search_mode: 'off' }),
 		persistChatSessionState: vi.fn(),
+		composerStorage: { readInput: () => null, readSession: () => null },
 		liveChatSync: { requestMissed: vi.fn() },
 		clearingChatIdForNewChat: false,
 		messageQueue: [],

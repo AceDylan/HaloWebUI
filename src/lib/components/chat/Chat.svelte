@@ -1,7 +1,8 @@
 <script lang="ts">
 	import { v4 as uuidv4 } from 'uuid';
 	import { toast } from 'svelte-sonner';
-	import { createChatStop, type StopNotice } from './chat-stop';
+	import type { StopNotice } from './chat-stop';
+	import { createReplyStop, isResponseStopped } from './chat-reply-stop';
 	import StopConfirmNotice from './StopConfirmNotice.svelte';
 	import { formatError } from '$lib/utils/format-error';
 	import { PaneGroup, Pane, PaneResizer } from 'paneforge';
@@ -1196,21 +1197,25 @@
 	let stopNotice: StopNotice = null;
 	// Replies whose request has not answered with a task id yet.
 	const submittingReplyIds = new Set<string>();
-	const responseStops = createChatStop({
+	const responseStops = createReplyStop({
 		// Creating the first turn assigns its server chat ID after the stop may
 		// already have been pressed. Navigation (unlike ID assignment) changes the load token.
 		scope: () => JSON.stringify([$user?.id, activeChatLoadToken]),
-		activeReplies: () => currentStopReplies(),
-		isFinished: (id) => getHistoryMessage(id)?.done === true,
-		activeTasks: () => taskIds ?? [],
+		history: () => history,
+		taskIds: () => taskIds,
+		setTaskIds: (ids) => (taskIds = ids),
 		cancel: (id) => stopTask(localStorage.token, id, AbortSignal.timeout(12000)),
-		acknowledge: (id, current) => acknowledgeResponseStop(id, current),
-		forgetTask: (id) => {
-			if (taskIds?.includes(id)) taskIds = taskIds.filter((task) => task !== id);
-		},
 		submitting: () => submittingReplyIds.size > 0,
 		refresh: () => liveChatSync.request(),
-		notice: (value) => (stopNotice = value)
+		notice: (value) => (stopNotice = value),
+		settleText: (id) => releaseResponseAnimationController(id),
+		dropPendingImages: (id) => clearPendingGeminiImages(id, true),
+		commit: (message) => commitHistoryMessage(message),
+		closed: async (id) => {
+			ownedResponseMessageIds.delete(id);
+			if ($chatId && $chatId !== 'local' && !$temporaryChatEnabled)
+				await saveChatHandler($chatId, history);
+		}
 	});
 	// Include terminal snapshots/events, failed submissions and navigation.
 	$: {
@@ -5701,8 +5706,6 @@
 	const getHistoryMessage = (messageId: string | null | undefined) =>
 		messageId ? ((history.messages ?? {}) as Record<string, any>)?.[messageId] : null;
 
-	const isResponseStopped = (message: any) => message?.stopped === true || message?.stoppedByUser === true;
-
 	const isUnresolvedEmptyAssistantMessage = (message: any) => {
 		if (message?.role !== 'assistant' || isResponseStopped(message)) {
 			return false;
@@ -5737,31 +5740,6 @@
 			reasons: ['api_upstream_error', 'proxy_error'],
 			suggestion: 'retry_or_switch'
 		};
-	};
-
-	const currentStopReplies = (): string[] => {
-		const current = getHistoryMessage(history.currentId);
-		const parent = current?.role === 'assistant' ? getHistoryMessage(current.parentId) : current;
-		const ids = new Set<string>(parent?.childrenIds ?? []);
-		if (current?.role === 'assistant') ids.add(current.id);
-		return [...ids].filter((id) => {
-			const reply = getHistoryMessage(id);
-			return reply?.role === 'assistant' && reply.done !== true && !isResponseStopped(reply);
-		});
-	};
-
-	const acknowledgeResponseStop = async (id: string, current: () => boolean) => {
-		await releaseResponseAnimationController(id);
-		const message = getHistoryMessage(id);
-		if (!current() || !message || message.done === true) return;
-		clearPendingGeminiImages(id, true);
-		const completedAt = Date.now() / 1000;
-		if (message.discussion?.enabled) {
-			message.discussion = { ...message.discussion, status: 'stopped', updatedAt: Math.floor(completedAt) };
-		}
-		commitHistoryMessage({ ...message, done: true, stopped: true, stoppedByUser: true, completedAt });
-		ownedResponseMessageIds.delete(id);
-		if ($chatId && $chatId !== 'local' && !$temporaryChatEnabled) await saveChatHandler($chatId, history);
 	};
 
 	const chatCompletionEventHandler = async (data, message, chatId) => {

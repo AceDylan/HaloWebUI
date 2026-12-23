@@ -3,6 +3,7 @@ import { parse, preprocess } from 'svelte/compiler';
 import { vitePreprocess } from '@sveltejs/vite-plugin-svelte';
 import { beforeAll, describe, expect, it, vi } from 'vitest';
 import { HermesSteerError } from '$lib/apis/hermes';
+import { isResponseStopped } from './chat-reply-stop';
 
 // Exercise the real submission path, including the branch after /steer. Only
 // transport and unrelated composer services are faked; nothing leaves this test.
@@ -35,7 +36,7 @@ beforeAll(async () => {
 			const { init } = declarations.find((n) => n.id.name === name)!;
 			return new Function('s', `with (s) { return (${code.slice(init.start, init.end)}) }`)(s);
 		};
-		for (const name of ['getHistoryMessage', 'isResponseStopped', 'steerRunningReply'])
+		for (const name of ['getHistoryMessage', 'steerRunningReply'])
 			Object.assign(s, { [name]: load(name) });
 		const update = body.find(
 			(n) =>
@@ -71,6 +72,7 @@ function fixture() {
 		$i18n: { t: (key: string) => key },
 		toast: { success: vi.fn(), error: vi.fn() },
 		HermesSteerError,
+		isResponseStopped,
 		steerHermesRun: vi.fn(() => receipt),
 		commitHistoryMessage: vi.fn(),
 		cloudDraft: { clear: vi.fn(), close: vi.fn(), flush: vi.fn() },

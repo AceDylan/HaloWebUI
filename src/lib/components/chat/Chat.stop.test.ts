@@ -2,9 +2,10 @@ import { readFileSync } from 'node:fs';
 import { parse, preprocess } from 'svelte/compiler';
 import { vitePreprocess } from '@sveltejs/vite-plugin-svelte';
 import { beforeAll, describe, expect, it, vi } from 'vitest';
-import { createChatStop } from './chat-stop';
+import type { createChatStop } from './chat-stop';
+import { createReplyStop } from './chat-reply-stop';
 
-// Real Chat.stopResponse + its data/acknowledgement callbacks. Transport, DOM
+// Real Chat.stopResponse + chat-reply-stop.ts as Chat wires it. Transport, DOM
 // animation, persistence and socket timing are replaced, not the stop policy.
 type Reply = {
 	id: string;
@@ -37,7 +38,7 @@ beforeAll(async () => {
 });
 function fixture(ids = ['a']) {
 	const ctx = {
-		createChatStop,
+		createReplyStop,
 		$chatId: 'chat',
 		$user: { id: 'me' },
 		activeChatLoadToken: 1,
@@ -59,16 +60,13 @@ function fixture(ids = ['a']) {
 		stopTask: vi
 			.fn<[string, string, AbortSignal], Promise<unknown>>()
 			.mockResolvedValue({ status: true }),
-		taskIds: [] as string[],
-		isResponseStopped: (m?: Reply) => m?.stopped === true
+		taskIds: [] as string[]
 	};
 	const h = Object.assign(ctx, {
 		getHistoryMessage: (id: string) => ctx.history.messages[id],
 		commitHistoryMessage: (m: Reply) => {
 			ctx.history.messages[m.id] = m;
 		},
-		currentStopReplies: () => [] as string[],
-		acknowledgeResponseStop: async () => {},
 		responseStops: {} as ReturnType<typeof createChatStop>,
 		stopResponse: async () => false,
 		register: (msg: string, task: string) => {
@@ -84,12 +82,7 @@ function fixture(ids = ['a']) {
 			content: 'partial',
 			done: false
 		};
-	for (const name of [
-		'currentStopReplies',
-		'acknowledgeResponseStop',
-		'responseStops',
-		'stopResponse'
-	]) {
+	for (const name of ['responseStops', 'stopResponse']) {
 		Object.assign(h, { [name]: make(name, h) });
 	}
 	return h;

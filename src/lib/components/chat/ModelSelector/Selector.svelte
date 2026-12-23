@@ -7,6 +7,7 @@
 	import { createEventDispatcher, getContext, onDestroy, tick } from 'svelte';
 	import type { Writable } from 'svelte/store';
 	import {
+		ArrowRight,
 		Check,
 		GripVertical,
 		ListOrdered,
@@ -108,6 +109,12 @@
 	export let className = 'w-[32rem]';
 	export let triggerClassName = 'text-base';
 
+	// Every icon at the end of a model row: same box, same gray until it is on or hovered.
+	const ROW_ACTION_CLASS =
+		'grid size-7 shrink-0 cursor-pointer place-items-center rounded-lg transition-colors duration-150';
+	const ROW_ACTION_IDLE_CLASS =
+		'opacity-0 group-hover/item:opacity-100 halo-touch-reveal text-gray-400 dark:text-gray-500 hover:!bg-gray-200/60 dark:hover:!bg-white/10';
+
 	let tagsContainerElement: HTMLElement | null = null;
 	// The list scrolls with its scrollbar hidden; a fade at the bottom says there
 	// is more below (six models used to show five, the sixth out of sight).
@@ -164,7 +171,6 @@
 	let pinnedModelSet: Set<string> = new Set();
 	let userDefaultModelId = '';
 	let defaultModelId = '';
-	let defaultModelItem: (typeof items)[number] | null = null;
 
 	// Filter out stale pins: models that were deleted or hidden should not stay pinned
 	$: {
@@ -404,7 +410,6 @@
 
 	$: defaultModelId = userDefaultModelId;
 
-	$: defaultModelItem = items.find((item) => item.value === defaultModelId) ?? null;
 	// The connection tag only earns its place when two listed models share a name;
 	// otherwise every row carried the same "cch" pill. Hovering still shows the full name.
 	$: sharedBaseNames = (() => {
@@ -851,8 +856,10 @@
 	>
 		<slot>
 			{#if searchEnabled}
-				<div class="flex items-center gap-2.5 px-5 pt-3.5 pb-2.5 mb-1.5 border-b border-[var(--surface-border)] dark:mt-3.5 dark:pt-0 dark:pb-0 dark:border-b-0 dark:border-transparent">
-					<Search className="size-4 text-[var(--sc-muted,#52627a)] dark:text-white" strokeWidth="2.5" />
+				<div class="mb-1.5 flex items-center gap-2.5 border-b border-[var(--surface-border)] px-5 pt-3.5 pb-2.5">
+					<span class="grid w-5 shrink-0 place-items-center">
+						<Search className="size-4 text-[var(--sc-muted,#52627a)] dark:text-gray-400" strokeWidth="2.5" />
+					</span>
 
 					<input
 						id="model-search-input"
@@ -882,35 +889,14 @@
 				</div>
 			{/if}
 
-			{#if showSetDefaultAction}
-				<div class="px-5 pb-1.5">
-					<div
-						class="inline-flex max-w-full items-center gap-1.5 rounded-md border border-[var(--surface-border)] bg-[var(--sc-bg,#f5f7fc)] px-2 py-1 text-2xs text-[var(--sc-muted,#52627a)] dark:border-gray-800/80 dark:bg-gray-900/40 dark:text-gray-400"
-					>
-						<Star
-							class="size-3.5 shrink-0"
-							strokeWidth={2.05}
-							color={defaultModelId ? '#f59e0b' : 'currentColor'}
-							fill={defaultModelId ? '#f59e0b' : 'none'}
-						/>
-						<span class="shrink-0">{$i18n.t('Default Model')}:</span>
-						<span class="truncate text-gray-700 dark:text-gray-300">
-							{(defaultModelItem
-								? getModelDisplayParts(defaultModelItem.model).base || defaultModelItem.label
-								: defaultModelId) || $i18n.t('None')}
-						</span>
-					</div>
-				</div>
-			{/if}
-
 			<div
-				class="px-3 max-h-[min(26rem,55dvh)] overflow-y-auto scrollbar-hidden relative"
+				class="px-2 max-h-[min(26rem,55dvh)] overflow-y-auto scrollbar-hidden relative"
 				bind:this={listElement}
 				on:scroll={updateListOverflow}
 				data-halo-model-list
 			>
 				{#if tags && hasVisibleItems}
-					<div class="sticky top-0 z-10 flex w-full items-center gap-1 bg-[var(--surface-overlay)]">
+					<div class="sticky top-0 z-10 flex w-full items-center gap-1 bg-[var(--surface-overlay)] pb-1">
 						<div
 							class="min-w-0 flex-1 overflow-x-auto scrollbar-none"
 							bind:this={tagsContainerElement}
@@ -1048,16 +1034,16 @@
 						item.model?.info?.user_id && item.model.info.user_id !== $user?.id
 					)}
 					{#if !searchValue && index > 0 && pinnedModelSet.has(visibleItems[index - 1]?.value) && !pinnedModelSet.has(item.value)}
-						<div class="border-b border-gray-100 dark:border-gray-800 my-1"></div>
+						<div class="mx-3 my-1 border-b border-[var(--surface-border)]"></div>
 					{/if}
 					<button
 						aria-label="model-item"
 						aria-current={isCurrentModel ? 'true' : undefined}
-						class="group/item flex w-full text-left font-medium overflow-hidden select-none items-center rounded-button py-2 pl-3 pr-1.5 text-sm text-gray-700 dark:text-gray-100 outline-hidden rounded-[var(--sc-radius-control,0.625rem)] dark:rounded-lg cursor-pointer data-highlighted:bg-muted {index ===
+						class="group/item flex w-full text-left font-medium overflow-hidden select-none items-center gap-3 min-h-10 px-3 py-1.5 text-sm text-gray-700 dark:text-gray-100 outline-hidden rounded-[var(--sc-radius-control,0.625rem)] dark:rounded-lg cursor-pointer data-highlighted:bg-muted {index ===
 						selectedModelIdx
 							? 'bg-gray-100 dark:bg-gray-800'
 							: ''}"
-						style="content-visibility:auto;contain-intrinsic-size:auto 52px"
+						style="content-visibility:auto;contain-intrinsic-size:auto 40px"
 						data-arrow-selected={index === selectedModelIdx}
 						data-value={item.value}
 						on:pointerenter={() => {
@@ -1073,7 +1059,7 @@
 					>
 						<div class="flex flex-col flex-1 min-w-0">
 							<div
-								class="flex min-w-0 items-start gap-2"
+								class="flex min-w-0 items-center gap-2.5"
 								title={$user?.role === 'admin' ? (item?.value ?? '') : item.label}
 							>
 								<ModelIcon
@@ -1081,13 +1067,13 @@
 										item.model?.meta?.profile_image_url ??
 										'/static/favicon.png'}
 									alt="Model"
-									className="rounded-lg size-5 mt-0.5 shrink-0"
+									className="rounded-lg size-5 shrink-0"
 									loading={index < 8 ? 'eager' : 'lazy'}
 								/>
 
 								<div class="min-w-0 flex-1">
 									<div class="flex min-w-0 items-center gap-1.5">
-										<div class="min-w-0 flex flex-1 items-center gap-1">
+										<div class="flex min-w-0 items-center gap-1.5">
 											<div class="min-w-0 truncate">
 												{getModelDisplayParts(item.model).base || item.label}
 											</div>
@@ -1109,7 +1095,7 @@
 											{/if}
 
 											{#if item.model.owned_by === 'ollama' && (item.model.ollama?.details?.parameter_size ?? '') !== ''}
-												<div class="ml-1 shrink-0 items-center translate-y-[0.5px]">
+												<div class="shrink-0 items-center">
 													<span
 														class="text-xs font-medium text-gray-600 dark:text-gray-400"
 														title={`${
@@ -1130,7 +1116,7 @@
 
 										{#if item.model?.info?.meta?.description}
 											<Tooltip content={getDescriptionHtml(item.model?.info?.meta?.description)}>
-												<div class="shrink-0 translate-y-[1px]">
+												<div class="shrink-0">
 													<svg
 														xmlns="http://www.w3.org/2000/svg"
 														fill="none"
@@ -1173,7 +1159,26 @@
 							</div>
 						</div>
 
-						<div class="flex items-center gap-0.5 shrink-0 self-center pl-3">
+						<!-- Fixed columns (edit, default, pin, tick): a row without one keeps its slot empty, so
+						     the icons line up from row to row. -->
+						<div class="flex shrink-0 items-center" data-halo-model-actions>
+							{#if $user?.role === 'admin'}
+								{#if item.model?.info}
+									<a
+										href={getAdminEditHref(item)}
+										title={$i18n.t('编辑模型')}
+										class="{ROW_ACTION_CLASS} {ROW_ACTION_IDLE_CLASS} hover:text-gray-700 dark:hover:text-gray-200"
+										on:click|stopPropagation={() => {
+											show = false;
+										}}
+									>
+										<SlidersHorizontal class="size-3.5" strokeWidth={2.1} />
+									</a>
+								{:else}
+									<span class="size-7" aria-hidden="true"></span>
+								{/if}
+							{/if}
+
 							{#if showSetDefaultAction}
 								<!-- svelte-ignore a11y-click-events-have-key-events -->
 								<div
@@ -1182,9 +1187,9 @@
 									title={userDefaultModelId === item.value
 										? $i18n.t('Clear Default Model')
 										: $i18n.t('Set as default')}
-									class="p-1.5 rounded-lg {defaultModelId === item.value
-										? 'text-amber-600 dark:text-amber-400 bg-amber-50/90 dark:bg-amber-900/20'
-										: 'opacity-0 group-hover/item:opacity-100 halo-touch-reveal text-gray-400 hover:text-amber-500 dark:hover:text-amber-300 hover:bg-amber-50/80 dark:hover:bg-amber-900/15'} cursor-pointer transition-colors duration-150"
+									class="{ROW_ACTION_CLASS} {defaultModelId === item.value
+										? 'text-amber-500 dark:text-amber-400'
+										: `${ROW_ACTION_IDLE_CLASS} hover:text-amber-500 dark:hover:text-amber-300`}"
 									on:click|stopPropagation={async () => {
 										selectedModelIdx = index;
 										if (userDefaultModelId === item.value) {
@@ -1208,9 +1213,9 @@
 								role="button"
 								tabindex="-1"
 								title={pinnedModelSet.has(item.value) ? $i18n.t('取消置顶') : $i18n.t('置顶模型')}
-								class="p-1.5 rounded-lg {pinnedModelSet.has(item.value)
-									? 'text-blue-500 dark:text-blue-400 bg-blue-50/90 dark:bg-blue-900/20'
-									: 'opacity-0 group-hover/item:opacity-100 halo-touch-reveal text-gray-400 hover:text-blue-500 dark:hover:text-blue-300 hover:bg-blue-50/70 dark:hover:bg-blue-900/15'} cursor-pointer transition-colors duration-150"
+								class="{ROW_ACTION_CLASS} {pinnedModelSet.has(item.value)
+									? 'text-[var(--halo-action,#4338ca)] dark:text-primary-300'
+									: `${ROW_ACTION_IDLE_CLASS} hover:text-[var(--halo-action,#4338ca)] dark:hover:text-primary-300`}"
 								on:click|stopPropagation={() => {
 									togglePinModel(item.value);
 								}}
@@ -1232,7 +1237,7 @@
 									aria-checked={ticked}
 									aria-label="勾选 {item.label}，和其他模型一起讨论"
 									title={ticked ? '已勾选：再勾一个模型就去讨论台' : '勾选多个模型，到讨论台一起讨论'}
-									class="ml-0.5 grid size-[18px] place-items-center rounded-md border transition-colors duration-150 {ticked
+									class="ml-1.5 grid size-[18px] shrink-0 place-items-center rounded-md border transition-colors duration-150 {ticked
 										? 'border-blue-600 bg-blue-600 text-white dark:border-blue-400 dark:bg-blue-600'
 										: 'border-gray-300 text-transparent hover:border-blue-400 dark:border-gray-600 dark:hover:border-blue-400'}"
 									data-halo-model-pick={item.value}
@@ -1242,19 +1247,8 @@
 										><path d="m3.5 8.5 3 3 6-7" /></svg
 									>
 								</div>
-							{/if}
-
-							{#if $user?.role === 'admin' && item.model?.info}
-								<a
-									href={getAdminEditHref(item)}
-									title={$i18n.t('编辑模型')}
-									class="p-1.5 rounded-lg opacity-0 group-hover/item:opacity-100 halo-touch-reveal text-gray-400 hover:text-gray-600 dark:hover:text-gray-200 hover:bg-gray-100 dark:hover:bg-gray-700"
-									on:click|stopPropagation={() => {
-										show = false;
-									}}
-								>
-									<SlidersHorizontal class="size-3.5" strokeWidth={2.1} />
-								</a>
+							{:else if onDiscuss}
+								<span class="ml-1.5 w-[18px]" aria-hidden="true"></span>
 							{/if}
 						</div>
 					</button>
@@ -1288,7 +1282,7 @@
 						placement="top-start"
 					>
 						<button
-							class="flex w-full font-medium line-clamp-1 select-none items-center rounded-button py-2 pl-3 pr-1.5 text-sm text-gray-700 dark:text-gray-100 outline-hidden hover:bg-gray-100 dark:hover:bg-gray-800 rounded-lg cursor-pointer data-highlighted:bg-muted"
+							class="flex w-full font-medium line-clamp-1 select-none items-center rounded-button px-3 py-2 text-sm text-gray-700 dark:text-gray-100 outline-hidden hover:bg-gray-100 dark:hover:bg-gray-800 rounded-lg cursor-pointer data-highlighted:bg-muted"
 							on:click={() => {
 								pullModelHandler();
 							}}
@@ -1302,10 +1296,10 @@
 
 				{#each Object.keys($MODEL_DOWNLOAD_POOL) as model}
 					<div
-						class="flex w-full justify-between font-medium select-none rounded-button py-2 pl-3 pr-1.5 text-sm text-gray-700 dark:text-gray-100 outline-hidden rounded-lg cursor-pointer data-highlighted:bg-muted"
+						class="flex w-full justify-between font-medium select-none rounded-button px-3 py-2 text-sm text-gray-700 dark:text-gray-100 outline-hidden rounded-lg cursor-pointer data-highlighted:bg-muted"
 					>
 						<div class="flex">
-							<div class="-ml-2 mr-2.5 translate-y-0.5">
+							<div class="mr-2.5 grid h-5 w-5 shrink-0 place-items-center">
 								<svg
 									class="size-4"
 									viewBox="0 0 24 24"
@@ -1352,7 +1346,7 @@
 							</div>
 						</div>
 
-						<div class="mr-2 ml-1 translate-y-0.5">
+						<div class="ml-1 translate-y-0.5">
 							<Tooltip content={$i18n.t('Cancel')}>
 								<button
 									class="text-gray-800 dark:text-gray-100"
@@ -1384,12 +1378,16 @@
 				{/each}
 				{#if listHasMoreBelow}
 					<div
-						class="pointer-events-none sticky bottom-0 -mx-3 -mt-8 h-8 bg-linear-to-t from-white to-transparent dark:from-gray-850"
+						class="pointer-events-none sticky bottom-0 -mx-2 -mt-8 h-8 bg-linear-to-t from-white to-transparent dark:from-gray-850"
 						aria-hidden="true"
 						data-halo-model-list-more
 					></div>
 				{/if}
 			</div>
+
+			{#if onDiscuss || onAddModel || showTemporaryChatControl}
+				<div class="mx-5 my-1 border-b border-[var(--surface-border)]"></div>
+			{/if}
 
 			{#if onDiscuss}
 				<div
@@ -1400,7 +1398,7 @@
 				>
 					<button
 						type="button"
-						class="flex w-full items-center gap-2.5 rounded-lg py-2 px-3 text-left text-sm font-medium text-gray-700 outline-hidden hover:bg-gray-100 dark:text-gray-100 dark:hover:bg-gray-800"
+						class="flex min-h-10 w-full items-center gap-2.5 rounded-lg px-3 py-1.5 text-left text-sm font-medium text-gray-700 outline-hidden hover:bg-gray-100 dark:text-gray-100 dark:hover:bg-gray-800"
 						data-halo-model-discuss
 						on:click={() => {
 							const values = picked;
@@ -1409,16 +1407,16 @@
 							onDiscuss?.(values);
 						}}
 					>
-						<svg class="size-4 shrink-0" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"
+						<svg class="mx-0.5 size-4 shrink-0" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"
 							><path d="M14 9a2 2 0 0 1-2 2H6l-4 4V4a2 2 0 0 1 2-2h8a2 2 0 0 1 2 2z" /><path d="M18 9h2a2 2 0 0 1 2 2v11l-4-4h-6a2 2 0 0 1-2-2v-1" /></svg
 						>
-						<span class="min-w-0 flex-1">
-							讨论
-							<span class="block text-xs font-normal text-gray-500 dark:text-gray-400">
-								{picked.length === 1 ? '已勾 1 个，再勾一个就去讨论台' : '勾选两个以上模型，到讨论台一起讨论'}
-							</span>
+						<span class="shrink-0">讨论</span>
+						<span
+							class="min-w-0 flex-1 truncate text-right text-xs font-normal text-gray-500 dark:text-gray-400"
+						>
+							{picked.length === 1 ? '已勾 1 个，再勾一个就去讨论台' : '勾选两个以上模型，到讨论台一起讨论'}
 						</span>
-						<span class="text-gray-400" aria-hidden="true">→</span>
+						<ArrowRight class="size-4 shrink-0 text-gray-400" strokeWidth={2} />
 					</button>
 				</div>
 			{:else if onAddModel}
@@ -1430,7 +1428,7 @@
 				>
 					<button
 						type="button"
-						class="flex w-full items-center gap-2.5 rounded-lg py-2 px-3 text-left text-sm font-medium text-gray-700 outline-hidden hover:bg-gray-100 dark:text-gray-100 dark:hover:bg-gray-800"
+						class="flex min-h-10 w-full items-center gap-2.5 rounded-lg px-3 py-1.5 text-left text-sm font-medium text-gray-700 outline-hidden hover:bg-gray-100 dark:text-gray-100 dark:hover:bg-gray-800"
 						data-halo-model-add
 						on:click={() => {
 							show = false;
@@ -1443,7 +1441,7 @@
 							viewBox="0 0 24 24"
 							stroke-width="2.5"
 							stroke="currentColor"
-							class="size-4"
+							class="mx-0.5 size-4 shrink-0"
 							aria-hidden="true"
 						>
 							<path stroke-linecap="round" stroke-linejoin="round" d="M12 6v12m6-6H6" />
@@ -1461,7 +1459,7 @@
 					}}
 				>
 					<div
-						class="flex justify-between w-full font-medium line-clamp-1 select-none items-center rounded-button py-2 px-3 text-sm text-gray-700 dark:text-gray-100 outline-hidden hover:bg-gray-100 dark:hover:bg-gray-800 rounded-lg cursor-pointer data-highlighted:bg-muted"
+						class="flex min-h-10 justify-between w-full font-medium select-none items-center px-3 py-1.5 text-sm text-gray-700 dark:text-gray-100 outline-hidden hover:bg-gray-100 dark:hover:bg-gray-800 rounded-lg cursor-pointer data-highlighted:bg-muted"
 						role="button"
 						tabindex="0"
 						on:click={async () => {
@@ -1475,7 +1473,7 @@
 						}}
 					>
 						<div class="flex gap-2.5 items-center">
-							<ChatBubbleOval className="size-4" strokeWidth="2.5" />
+							<ChatBubbleOval className="mx-0.5 size-4 shrink-0" strokeWidth="2" />
 
 							{$i18n.t(`Temporary Chat`)}
 						</div>

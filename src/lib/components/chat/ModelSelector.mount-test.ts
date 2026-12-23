@@ -53,6 +53,7 @@ vi.mock('bits-ui', async () => {
 vi.mock('lucide-svelte', async () => {
 	const { default: PassThrough } = await import('$lib/test-support/PassThrough.svelte');
 	return {
+		ArrowRight: PassThrough,
 		Check: PassThrough,
 		GripVertical: PassThrough,
 		ListOrdered: PassThrough,
@@ -193,6 +194,29 @@ describe('ModelSelector current model distinction and error boundary', () => {
 		const modelA = getItems().find((el) => el.getAttribute('data-value') === 'model-a')!;
 		expect(modelA.getAttribute('aria-current')).toBeFalsy();
 		expect(modelA.querySelector('[data-halo-current-model-badge]')).toBeFalsy();
+	});
+
+	it('gives every row the same action columns, so a model without an edit link or a tick box keeps the icons aligned', async () => {
+		stores.settings.set({ pinnedModels: ['model-a'], models: ['model-a'] } as never);
+		stores.models.set([
+			{ id: 'model-a', name: 'Model Alpha', owned_by: 'openai', info: { meta: {} } },
+			// no info: no edit link (auto-chat)
+			{ id: 'auto-chat', name: 'auto-chat', owned_by: 'openai' },
+			// image model: cannot join a discussion, no tick box
+			{ id: 'gpt-image-2', name: 'gpt-image-2', owned_by: 'openai', info: { meta: {} } }
+		] as never);
+
+		const root = await mountSelector();
+		const rows = Array.from(root.querySelectorAll('[data-halo-model-actions]')) as HTMLElement[];
+		expect(rows).toHaveLength(3);
+		// edit, default, pin, tick
+		expect(rows.map((row) => row.children.length)).toEqual([4, 4, 4]);
+		expect(rows.map((row) => Boolean(row.querySelector('a')))).toEqual([true, false, true]);
+		expect(rows.map((row) => Boolean(row.querySelector('[data-halo-model-pick]')))).toEqual([
+			true,
+			true,
+			false
+		]);
 	});
 
 	it('displays error message and reason cleanly when models fail to load and list is empty', async () => {

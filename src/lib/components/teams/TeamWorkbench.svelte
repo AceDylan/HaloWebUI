@@ -1473,7 +1473,7 @@
 		flex-wrap: wrap;
 		align-items: center;
 		gap: 0.4rem 0.75rem;
-		padding: 0.35rem 0.5rem;
+		padding: 0.35rem 0.9rem 0.35rem 0.5rem;
 		border-radius: 12px;
 	}
 	.deck-views {

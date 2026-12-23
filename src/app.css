@@ -406,6 +406,11 @@ body {
 	@apply flex flex-col gap-3 lg:flex-row lg:items-center;
 }
 
+/* The pill's own self-start (for stacked layouts) would leave it above the row's centre line. */
+.workspace-toolbar-row > .workspace-count-pill {
+	@apply lg:self-center;
+}
+
 .workspace-menu-content {
 	@apply w-52 rounded-2xl px-1.5 py-1.5 z-50 bg-[var(--surface-overlay)] dark:text-white;
 }

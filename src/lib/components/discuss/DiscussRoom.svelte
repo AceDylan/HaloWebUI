@@ -694,7 +694,7 @@
 							</svelte:fragment>
 							<svelte:fragment slot="status">
 								{#if isLast}
-									<span data-discuss-status={drawing ? 'drawing' : ask.status}
+									<span class="inline-flex" data-discuss-status={drawing ? 'drawing' : ask.status}
 										><StatusChip status={chipOf(ask, isLast, $now)} label={(stopWatch && stopWatch.executionId === ask.executionId ? stopWatch.message : null) || statusOf(ask, isLast, $now)} size="sm" /></span
 									>
 								{:else}

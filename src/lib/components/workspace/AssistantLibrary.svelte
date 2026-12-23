@@ -156,7 +156,7 @@
 	<div class="flex h-full flex-col gap-4 lg:flex-row">
 		<!-- 左侧分类列表：桌面是一列导航行，手机是一行可横向滚动的标签 -->
 		<nav class="w-full shrink-0 lg:w-52 lg:overflow-y-auto lg:pr-1" aria-label={$i18n.t('Assistant Templates')}>
-			<div class="workspace-count-pill">
+			<div class="workspace-count-pill lg:mt-1.5">
 				{filteredAgents.length} {$i18n.t('Assistant Templates')}
 			</div>
 			<div class="-mx-1 mt-3 flex gap-1.5 overflow-x-auto px-1 pb-1 scrollbar-none lg:flex-col lg:gap-0.5 lg:overflow-visible">
@@ -251,18 +251,6 @@
 
 							<div class="absolute top-2 right-2 flex items-center gap-1">
 								<button
-									class="p-1.5 rounded-lg transition {favoriteRefs.includes(builtinRef(agent.id))
-										? 'text-amber-600 dark:text-amber-400'
-										: 'opacity-0 group-hover:opacity-100 halo-touch-reveal focus-visible:opacity-100 bg-gray-100 dark:bg-gray-800 hover:bg-gray-200 dark:hover:bg-gray-700'}"
-									on:click|stopPropagation={() => toggleFavoriteHandler(agent)}
-									aria-pressed={favoriteRefs.includes(builtinRef(agent.id))}
-									aria-label={favoriteRefs.includes(builtinRef(agent.id)) ? tr('取消收藏', 'Unfavourite') : tr('收藏', 'Favourite')}
-									title={favoriteRefs.includes(builtinRef(agent.id)) ? tr('取消收藏', 'Unfavourite') : tr('收藏（显示在首页精选助手）', 'Favourite (shown on the home page)')}
-									data-favorite={agent.id}
-								>
-									<Star className="size-4 {favoriteRefs.includes(builtinRef(agent.id)) ? 'fill-current' : ''}" strokeWidth="1.8" />
-								</button>
-								<button
 									class="p-1.5 rounded-lg bg-gray-100 dark:bg-gray-800 hover:bg-gray-200 dark:hover:bg-gray-700 transition opacity-0 group-hover:opacity-100 halo-touch-reveal focus-visible:opacity-100"
 									on:click|stopPropagation={() => startChat(agent)}
 									title={$i18n.t('Start Chat')}
@@ -275,6 +263,19 @@
 									title={$i18n.t('Add to workspace')}
 								>
 									<Plus className="size-4" />
+								</button>
+								<!-- last, so a lone favourite star sits in the corner -->
+								<button
+									class="p-1.5 rounded-lg transition {favoriteRefs.includes(builtinRef(agent.id))
+										? 'text-amber-600 dark:text-amber-400'
+										: 'opacity-0 group-hover:opacity-100 halo-touch-reveal focus-visible:opacity-100 bg-gray-100 dark:bg-gray-800 hover:bg-gray-200 dark:hover:bg-gray-700'}"
+									on:click|stopPropagation={() => toggleFavoriteHandler(agent)}
+									aria-pressed={favoriteRefs.includes(builtinRef(agent.id))}
+									aria-label={favoriteRefs.includes(builtinRef(agent.id)) ? tr('取消收藏', 'Unfavourite') : tr('收藏', 'Favourite')}
+									title={favoriteRefs.includes(builtinRef(agent.id)) ? tr('取消收藏', 'Unfavourite') : tr('收藏（显示在首页精选助手）', 'Favourite (shown on the home page)')}
+									data-favorite={agent.id}
+								>
+									<Star className="size-4 {favoriteRefs.includes(builtinRef(agent.id)) ? 'fill-current' : ''}" strokeWidth="1.8" />
 								</button>
 							</div>
 

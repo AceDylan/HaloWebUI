@@ -177,11 +177,11 @@
 	{/if}
 	<label class="flex min-w-[160px] flex-1 items-center gap-3">
 		<span class="sr-only">回放时间轴</span>
-		<span class="relative flex flex-1 items-center {wave.length ? 'pt-[15px]' : ''}">
+		<span class="relative flex flex-1 items-center {wave.length ? 'pb-[7px] pt-[13px]' : ''}">
 			{#if wave.length}
 				<!-- Activity: taller = events came faster here. The played part glows, the rest is ghosted. -->
 				<svg
-					class="wave pointer-events-none absolute inset-x-[7px] top-0 h-[13px]"
+					class="wave pointer-events-none absolute inset-x-[7px] top-0 h-[11px]"
 					viewBox="0 0 100 10"
 					preserveAspectRatio="none"
 					aria-hidden="true"
@@ -214,7 +214,7 @@
 			{#if marks.length}
 				<!-- Landmarks: red failure, green handoff, indigo team, violet your note, blue message. -->
 				<span
-					class="pointer-events-none absolute inset-x-[7px] top-full mt-[6px] h-[4px]"
+					class="pointer-events-none absolute inset-x-[7px] h-[4px] {wave.length ? 'bottom-0' : 'top-full mt-[6px]'}"
 					aria-hidden="true"
 					data-replay-marks
 				>
@@ -230,8 +230,8 @@
 			{/if}
 		</span>
 		<span class="tm-num whitespace-nowrap text-gray-500 dark:text-gray-400">
-			{formatClock(at)}<span class="hidden opacity-70 sm:inline">
-				· {formatDuration(at - start)}/{formatDuration(end - start)}</span
+			{formatClock(at)}<span class="hidden opacity-70 sm:inline"
+				>{` · ${formatDuration(at - start)} / ${formatDuration(end - start)}`}</span
 			>
 		</span>
 	</label>

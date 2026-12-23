@@ -32,7 +32,7 @@
 		<div class="dk-panel-head">
 			{#if code}<span class="dk-code">{code}</span>{/if}
 			{#if title}<span class="dk-panel-title">{title}</span>{/if}
-			{#if $$slots.meta}<span class="min-w-0 flex-1"><slot name="meta" /></span>{:else}<span class="flex-1" />{/if}
+			{#if $$slots.meta}<span class="flex min-w-0 flex-1 items-center"><slot name="meta" /></span>{:else}<span class="flex-1" />{/if}
 			{#if $$slots.actions}<span class="flex shrink-0 items-center gap-1.5"><slot name="actions" /></span>{/if}
 		</div>
 	{/if}

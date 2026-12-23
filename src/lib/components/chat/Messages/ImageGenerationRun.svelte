@@ -104,7 +104,7 @@
 			dense={!live}
 			railLabel={tr('生图的进度', 'Image progress')}
 		>
-			<span slot="status"><StatusChip status={chip.status} label={chip.label} size="sm" /></span>
+			<span slot="status" class="inline-flex"><StatusChip status={chip.status} label={chip.label} size="sm" /></span>
 			<RenderBay items={slotItems} {waited} develop={live} {label}>
 				<svelte:fragment slot="cell" let:item let:index><slot name="cell" {item} {index} /></svelte:fragment>
 				<svelte:fragment slot="actions" let:item let:index><slot name="actions" {item} {index} /></svelte:fragment>

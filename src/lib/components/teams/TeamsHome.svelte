@@ -860,7 +860,7 @@
 						</p>
 					{:else}
 					<div class="flex gap-2 items-center flex-wrap mt-3 text-xs">
-						<label>交付方式
+						<label class="inline-flex items-center gap-2"><span class="shrink-0">交付方式</span>
 							<select class="pill px-2 py-2" bind:value={deliveryPolicy} aria-label="交付方式"
 								on:change={e=>{if(e.currentTarget.value==='analysis')workflow='auto'}}>
 								<option value="analysis">仅分析，不修改代码</option>
@@ -1113,10 +1113,10 @@
 						on:click={() => (showRunners = !showRunners)}
 						data-runner-summary
 					>
-						<span class="flex -space-x-0.5" aria-hidden="true">
+						<span class="flex items-center gap-[3px]" aria-hidden="true">
 							{#each runners as r}
 								<span
-									class="size-1.5 rounded-full ring-2 ring-white dark:ring-gray-900 {r.available
+									class="size-1.5 rounded-full {r.available
 										? 'bg-emerald-500'
 										: r.state === 'not_configured'
 											? 'bg-gray-300 dark:bg-gray-600'
@@ -1584,7 +1584,7 @@
 															/></svg
 														></a
 													>
-												{/if}
+												{:else}<span class="icon-btn mx-gap" aria-hidden="true" />{/if}
 												<button
 													type="button"
 													class="icon-btn reveal"
@@ -1619,7 +1619,7 @@
 															/></svg
 														></button
 													>
-												{/if}
+												{:else}<span class="icon-btn mx-gap" aria-hidden="true" />{/if}
 											</span>
 										</li>
 									{/each}
@@ -1746,10 +1746,11 @@
 	}
 	.pill {
 		border: 1px solid hsl(var(--tm-line));
-		background: hsl(var(--tm-surface-2));
+		/* only the colour: the `background` shorthand would take the arrow off a select */
+		background-color: hsl(var(--tm-surface-2));
 		transition:
 			border-color 0.15s ease,
-			background 0.15s ease;
+			background-color 0.15s ease;
 	}
 	.pill:hover {
 		border-color: hsl(var(--tm-line-strong));
@@ -1757,7 +1758,7 @@
 	.pill-on {
 		color: hsl(var(--tm-accent));
 		border-color: hsl(var(--tm-accent) / 0.4);
-		background: hsl(var(--tm-accent) / 0.1);
+		background-color: hsl(var(--tm-accent) / 0.1);
 	}
 	/* The app's global `select` rule (unlayered) outranks Tailwind's utilities: size these here. */
 	.compact-select {
@@ -2026,6 +2027,10 @@
 		align-items: center;
 		gap: 0.6rem;
 	}
+	.mx-faces {
+		display: inline-flex;
+		flex: none;
+	}
 	.mx-engines {
 		display: inline-flex;
 		flex: none;
@@ -2041,6 +2046,10 @@
 		align-items: center;
 		justify-content: flex-end;
 		gap: 0.1rem;
+	}
+	/* what a row does not offer keeps its place: the same action is in one column down the list */
+	.mx-gap {
+		visibility: hidden;
 	}
 	.mx-accent {
 		color: hsl(var(--sc-hue));
@@ -2094,6 +2103,9 @@
 		}
 		.mx-acts :global(.icon-btn) {
 			width: 1.9rem;
+		}
+		.mx-gap {
+			display: none;
 		}
 	}
 	@media (prefers-reduced-motion: reduce) {

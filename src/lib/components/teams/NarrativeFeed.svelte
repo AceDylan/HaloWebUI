@@ -694,7 +694,6 @@
 <style>
 	.lg-head {
 		gap: 0.5rem;
-		padding: 0.55rem 0.8rem;
 	}
 	.lg-filter {
 		display: inline-flex;

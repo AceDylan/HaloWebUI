@@ -110,7 +110,7 @@
 		railLabel="视频任务的进度"
 		stageAttrs={{ 'aria-label': '视频任务的进度' }}
 	>
-		<span slot="status"><StatusChip status={videoChip(task)} label={stateLabel} size="sm" /></span>
+		<span slot="status" class="inline-flex"><StatusChip status={videoChip(task)} label={stateLabel} size="sm" /></span>
 		<div slot="facts" class="mt-0.5 truncate text-2xs text-gray-500 dark:text-gray-400" data-video-task-facts>
 			{facts.join(' · ')}
 		</div>

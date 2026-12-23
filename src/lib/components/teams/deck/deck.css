@@ -155,9 +155,11 @@ html.halo-scifi .dk-panel::after {
 .dk-panel-head {
 	display: flex;
 	min-width: 0;
+	/* the same height with or without buttons in it: panels side by side keep their titles in one line */
+	min-height: 2.75rem;
 	align-items: center;
 	gap: 0.6rem;
-	padding: 0.6rem 0.9rem;
+	padding: 0.4rem 0.9rem;
 	border-bottom: 1px solid hsl(var(--tm-line));
 }
 .dk-panel-body {

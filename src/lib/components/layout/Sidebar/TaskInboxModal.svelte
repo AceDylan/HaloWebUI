@@ -451,7 +451,7 @@
 				<span>等我处理</span>
 				{#if attentionItems.length > 0}
 					<span
-						class="rounded-full bg-amber-500 px-1.5 py-0.2 text-2xs font-semibold text-gray-950"
+						class="rounded-full bg-amber-500 px-1.5 py-0.5 text-2xs font-semibold text-gray-950"
 						>{attentionItems.length}</span
 					>
 				{/if}
@@ -469,7 +469,7 @@
 			>
 				<span>进行中</span>
 				{#if runningItems.length > 0}
-					<span class="rounded-full bg-blue-600 px-1.5 py-0.2 text-2xs font-semibold text-white"
+					<span class="rounded-full bg-blue-600 px-1.5 py-0.5 text-2xs font-semibold text-white"
 						>{runningItems.length}</span
 					>
 				{/if}
@@ -488,7 +488,7 @@
 				<span>已结束</span>
 				{#if endedItems.length > 0}
 					<span
-						class="rounded-full bg-gray-400/25 px-1.5 py-0.2 text-2xs font-semibold text-current"
+						class="rounded-full bg-gray-400/25 px-1.5 py-0.5 text-2xs font-semibold text-current"
 						>{endedItems.length}</span
 					>
 				{/if}
@@ -575,7 +575,7 @@
 				<div class="flex flex-col gap-1">
 					{#each visibleItems as item (item.id)}
 						<div
-							class="group flex items-center gap-2 rounded-xl px-2.5 py-2 transition hover:bg-gray-50 dark:hover:bg-gray-850"
+							class="group flex items-start gap-2 rounded-xl px-2.5 py-2 transition hover:bg-gray-50 dark:hover:bg-gray-850"
 							data-halo-task-inbox-item={item.id}
 							data-halo-task-inbox-bucket={item.bucket}
 						>
@@ -614,7 +614,7 @@
 												{SOURCE_LABEL[item.source] ?? item.source}
 											</span>
 										{/if}
-										<span class="shrink-0"
+										<span class="inline-flex shrink-0"
 											><StatusChip status={inboxChipStatus(item)} label={item.status_label} /></span
 										>
 									</div>
@@ -670,9 +670,10 @@
 							</button>
 
 							{#if hiddenOnly}
-								<button type="button" class="px-2 py-2 text-xs text-sky-600" disabled={saving || stale} on:click={()=>updateInbox(item)}>恢复</button>
+								<button type="button" class="-mt-0.5 shrink-0 rounded-md px-2 py-1 text-xs text-sky-600 dark:text-sky-400" disabled={saving || stale} on:click={()=>updateInbox(item)}>恢复</button>
 							{:else if item.bucket !== 'ended'}
-								<div class="flex shrink-0 flex-col gap-1">
+								<!-- level with the title and 「打开 →」, whatever the row holds below -->
+								<div class="-mt-0.5 flex shrink-0 flex-col items-end gap-1">
 									{#if canStop(item)}
 										<button type="button" data-halo-task-inbox-stop={item.id}
 											aria-label={`停止 ${item.title}`}

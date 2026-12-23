@@ -521,7 +521,7 @@
 							/>
 						</div>
 					</svelte:fragment>
-					<span slot="status" data-answer-status={drawing ? 'drawing' : run.status}
+					<span slot="status" class="inline-flex" data-answer-status={drawing ? 'drawing' : run.status}
 						><StatusChip status={chipStatus} label={(stopWatch && stopWatch.executionId === run?.executionId ? stopWatch.message : '') || statusText} size="sm" /></span
 					>
 					<svelte:fragment slot="facts">

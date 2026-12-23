@@ -169,12 +169,13 @@
 	<div class="px-2 mt-0.5">
 		<button
 			type="button"
-			class="flex w-full items-center gap-2 rounded-xl px-2.5 py-1.5 text-left text-xs font-medium text-gray-600 transition hover:bg-gray-100 hover:text-gray-900 dark:text-gray-300 dark:hover:bg-gray-850 dark:hover:text-gray-100"
+			class="flex w-full items-center gap-1.5 rounded-lg py-1.5 pl-2 pr-2.5 text-left text-[11.5px] font-medium tracking-[0.01em] text-gray-600 transition hover:bg-gray-100 hover:text-gray-900 dark:text-gray-300 dark:hover:bg-gray-850 dark:hover:text-gray-100"
 			on:click={openInbox}
 			data-halo-open-task-inbox
 		>
+			<!-- the icon stands where the group headings above and below have their arrow -->
 			<Bolt
-				className="size-3.5 shrink-0 {unreadCount > 0
+				className="size-3 shrink-0 {unreadCount > 0
 					? 'text-emerald-600 dark:text-emerald-400'
 					: 'text-gray-400 dark:text-gray-500'}"
 				strokeWidth="2"

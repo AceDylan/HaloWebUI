@@ -42,7 +42,7 @@
 			><span class="max-sm:hidden">{backLabel}</span></a
 		>
 		<div class="dk-mission-title">
-			{#if code}<span class="shrink-0 max-xl:hidden" aria-hidden="true"><span class="dk-code">TEAM {code}</span></span>{/if}
+			{#if code}<span class="flex shrink-0 items-center max-xl:hidden" aria-hidden="true"><span class="dk-code">TEAM {code}</span></span>{/if}
 			<svelte:element this={heading} class="dk-mission-name tm-display" title={title}>{title || '…'}</svelte:element>
 			{#if workflowText}
 				<span
@@ -51,7 +51,7 @@
 				>
 			{/if}
 			{#if status}
-				<span class="shrink-0" data-mission-status><StatusChip {status} label={statusLabel || null} size="sm" /></span>
+				<span class="inline-flex shrink-0" data-mission-status><StatusChip {status} label={statusLabel || null} size="sm" /></span>
 			{/if}
 			{#if telegram}
 				<span
@@ -105,7 +105,7 @@
 		display: flex;
 		min-width: 0;
 		flex-wrap: wrap;
-		align-items: center;
+		align-items: baseline;
 		column-gap: 1rem;
 		row-gap: 0.35rem;
 		padding: 0 0.9rem 0.6rem;

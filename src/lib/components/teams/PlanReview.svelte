@@ -652,7 +652,7 @@
 											{#if who}<EngineMark runner={memberRunner(who).actual ?? who.executor} />{/if}
 											<span class="min-w-0 truncate text-gray-500">{task.member}</span>
 											{#if task.depends_on.length}
-												<span class="ml-auto shrink-0"
+												<span class="ml-auto inline-flex shrink-0"
 													><StatusChip
 														status="waiting_deps"
 														label={`依赖 ${task.depends_on.map((d) => '#' + d).join('、')}`}

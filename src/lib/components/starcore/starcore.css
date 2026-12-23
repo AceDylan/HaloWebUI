@@ -396,7 +396,8 @@
 	height: var(--sc-size, 34px);
 	color: hsl(var(--sc-hue));
 }
-.sc-sigil > svg {
+/* the ring and the hexagon fill the box; the mark (.sc-sigil-icon) keeps its own size in the middle */
+.sc-sigil > svg:not(.sc-sigil-icon) {
 	position: absolute;
 	inset: 0;
 	width: 100%;

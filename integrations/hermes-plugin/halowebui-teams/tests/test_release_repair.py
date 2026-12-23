@@ -27,6 +27,8 @@ CI_ERROR = f"GitHub CI 未通过（failure）：https://github.com/o/r/actions/r
     ("merge", "main 之后有了新提交，不能直接快进；请在你的工作区合并 halo/x", False, "repair"),
     ("merge", "/root/HaloWebUI 里有未提交的改动，先提交或暂存再合并", False, ""),
     ("push", "推送失败：! [rejected] main -> main (fetch first)", False, "retry"),
+    ("push", "推送失败：推送前检查没通过：3 处新的代码规范问题", False, "repair"),
+    ("push", "推送失败：推送前检查没通过：3 处新的代码规范问题", True, "repair"),
     ("push", "推送失败（改了 .github/workflows，gh 登录也缺 workflow 权限：需在本机执行一次 gh auth refresh …）", False, ""),
     ("deploy", "部署命令失败（exit 2）：health=unhealthy", False, "retry"),
     ("deploy", "部署命令失败（exit 2）：health=unhealthy", True, "repair"),

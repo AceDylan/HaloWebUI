@@ -10,6 +10,7 @@
  *
  *   npm run lint:changed                    # against origin/main
  *   npm run lint:changed -- --base HEAD~3   # or any ref (CI: the push's `before` commit)
+ *   npm run lint:changed -- --base <sha> --head <sha>   # a commit as it is, not the working tree
  *   LINT_BASE=<sha> npm run lint:changed
  *
  * Exit 0: nothing new. Exit 1: new problems (listed). Exit 2: could not run.
@@ -21,6 +22,8 @@ import { ESLint } from 'eslint';
 const args = process.argv.slice(2);
 const baseArg = args.includes('--base') ? args[args.indexOf('--base') + 1] : null;
 const base = baseArg || process.env.LINT_BASE || 'origin/main';
+// .githooks/pre-push lints the commit being pushed: unfinished edits next to it do not count.
+const head = args.includes('--head') ? args[args.indexOf('--head') + 1] : null;
 const EXT = /\.(ts|js|svelte|cjs|mjs)$/;
 
 const git = (...gitArgs) =>
@@ -32,7 +35,7 @@ const git = (...gitArgs) =>
 
 let mergeBase;
 try {
-	mergeBase = git('merge-base', 'HEAD', base).trim();
+	mergeBase = git('merge-base', head ?? 'HEAD', base).trim();
 } catch {
 	console.error(`lint:changed: cannot find the base "${base}" (fetch it, or pass --base <ref>)`);
 	process.exit(2);
@@ -40,11 +43,13 @@ try {
 
 const changed = new Set(
 	[
-		...git('diff', '--name-only', '--diff-filter=ACMR', mergeBase).split('\n'),
-		...git('ls-files', '--others', '--exclude-standard').split('\n')
+		...git('diff', '--name-only', '--diff-filter=ACMR', mergeBase, ...(head ? [head] : [])).split(
+			'\n'
+		),
+		...(head ? [] : git('ls-files', '--others', '--exclude-standard').split('\n'))
 	]
 		.map((file) => file.trim())
-		.filter((file) => EXT.test(file) && existsSync(file))
+		.filter((file) => EXT.test(file) && (head || existsSync(file)))
 );
 
 const eslint = new ESLint();
@@ -66,9 +71,9 @@ const kinds = (messages) => {
 	return counts;
 };
 
-const baseText = (file) => {
+const textAt = (ref, file) => {
 	try {
-		return git('show', `${mergeBase}:${file}`);
+		return git('show', `${ref}:${file}`);
 	} catch {
 		return null; // new file
 	}
@@ -76,9 +81,14 @@ const baseText = (file) => {
 
 let added = 0;
 for (const file of files) {
-	const [now] = await eslint.lintFiles([file]);
-	const before = baseText(file);
-	const was = before === null ? new Map() : kinds((await eslint.lintText(before, { filePath: file }))[0].messages);
+	const [now] = head
+		? await eslint.lintText(textAt(head, file), { filePath: file })
+		: await eslint.lintFiles([file]);
+	const before = textAt(mergeBase, file);
+	const was =
+		before === null
+			? new Map()
+			: kinds((await eslint.lintText(before, { filePath: file }))[0].messages);
 	const left = new Map(was);
 	const fresh = [];
 	for (const m of now.messages) {
@@ -95,7 +105,9 @@ for (const file of files) {
 }
 
 if (added > 0) {
-	console.log(`\nlint:changed: ${added} new problem(s) in ${files.length} changed file(s) since ${base}.`);
+	console.log(
+		`\nlint:changed: ${added} new problem(s) in ${files.length} changed file(s) since ${base}.`
+	);
 	process.exit(1);
 }
 console.log(`lint:changed: ${files.length} changed file(s), no new ESLint problems since ${base}.`);

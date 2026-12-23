@@ -4,7 +4,7 @@
 「构建失败 解决问题」, confirm the lead's tasks, wait for them, then press 推送部署 again (the review gate
 held the second release back: tasks after the final review). Now the failure decides what comes next:
 
-* **repair**: the code is at fault (CI failed, a merge conflict, the new build failed on the host after
+* **repair**: the code is at fault (CI failed, the pre-push check found lint problems, a merge conflict, the new build failed on the host after
   one retry). A 「修复发布失败」 task carrying the failure (the failed CI log, the deploy output) goes to
   the team's developer, the team reopens for a round, and once it is done the team ships again as
   usual (``deploy.tick_board``; ``deploy.final_review_block`` lets these tasks through: CI judges them).
@@ -33,6 +33,7 @@ MAX_REQUEUES = 8  # with capacity.WAIT_SECONDS (3 h) about a day of queueing bef
 RETRY_DELAY = 60
 STEP = "release_fix"  # the step of a repair task on the board
 LOG_CHARS = 6000
+PRE_PUSH_FAILED = "推送前检查没通过"  # what the repository's .githooks/pre-push says when it holds a push
 STEP_LABELS = {"merge": "合并到主分支", "push": "推送 origin", "ci": "CI 构建", "deploy": "拉取并部署",
                "verify": "核实线上"}
 _GH_LOG_PREFIX = re.compile(r"^[^\t\n]*\t[^\t\n]*\t\d{4}-\d\d-\d\dT[\d:.]+Z ", re.M)
@@ -54,6 +55,8 @@ def _decide(step: str, message: str, retried: bool) -> str:
     if step == "merge":
         return "repair" if message.startswith("合并冲突") or "不能直接快进" in message else ""
     if step == "push":
+        if PRE_PUSH_FAILED in message:
+            return "repair"
         return "" if retried or "gh auth refresh" in message else "retry"
     if step in ("deploy", "verify"):
         return "repair" if retried else "retry"
@@ -106,6 +109,10 @@ def _task(step: str, message: str, dep: dict, team: dict, log: str, attempt: int
         lines.append(f"CI 运行：{dep.get('ci_url') or run_id or '见协作台「变更」'}。")
         if not log and run_id:
             lines.append(f"失败日志没能自动取到，用 `gh run view {run_id} -R {gh_repo} --log-failed` 查看。")
+    elif step == "push":
+        title = "修复推送前检查"
+        lines.append(f"仓库的推送前检查（.githooks/pre-push）发现本次改动新增了代码规范问题，所以没有推送。"
+                     f"在团队工作区执行 `npm run lint:changed -- --base origin/{base}` 查看全部问题，逐条修好并跑到通过。")
     elif step == "merge":
         title = "合并主分支并解决冲突"
         lines.append(f"主分支 {base} 在团队开工后有了新提交，和团队分支合不上。在团队工作区（团队分支上）执行 `git merge {base}`，"

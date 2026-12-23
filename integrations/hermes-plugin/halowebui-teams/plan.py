@@ -378,6 +378,20 @@ _MAX_TOKENS_ERROR = re.compile(r"max_tokens|max_completion_tokens|max_output_tok
                                r"tokens.{0,40}(exceed|too large|range|limit)", re.I)
 
 
+def _codex_spent() -> str:
+    """Why no Codex credential can answer now (「Codex 额度用完，约 23:30 恢复」); "" when one can.
+    Read from Hermes' credential pool, which remembers the reset time of a 429. Nothing is asked of OpenAI."""
+    try:
+        from agent.credential_pool import load_pool
+
+        until = load_pool("openai-codex").next_available_at()
+    except Exception:  # noqa: BLE001 — a hint: without it the model is simply tried
+        return ""
+    # A minute-long throttle is not a spent quota.
+    what = "Codex 额度用完" if until and until - time.time() > 600 else "Codex 暂时被限流"
+    return f"{what}，约 {quota.beijing(until)} 恢复" if until else ""
+
+
 def call_model(messages: list, timeout: int = 150, *, max_tokens: int = 4000,
                temperature: float = 0.3, preferred: Optional[str] = None,
                on_route: Optional[Callable[[dict, list], None]] = None,
@@ -401,6 +415,11 @@ def call_model(messages: list, timeout: int = 150, *, max_tokens: int = 4000,
         budget = timeout if deadline is None else min(timeout, int(deadline - time.monotonic()))
         if budget <= 0:
             break
+        codex = route["provider"] == "openai-codex"
+        if codex and (spent := _codex_spent()):
+            failures.append(f"{route['model']}：{spent}")
+            logger.info("halowebui-teams: lead model %s skipped: %s", route["model"], spent)
+            continue
         try:
             try:
                 resp = call_llm(task=None, provider=route["provider"], model=route["model"], messages=messages,
@@ -417,8 +436,9 @@ def call_model(messages: list, timeout: int = 150, *, max_tokens: int = 4000,
                                 temperature=temperature, max_tokens=SAFE_MAX_TOKENS, timeout=budget)
             text = resp.choices[0].message.content or ""
         except Exception as exc:
-            failures.append(f"{route['model']}：{type(exc).__name__}: {redact(exc, 160)}")
-            logger.warning("halowebui-teams: lead model %s failed: %s", route["model"], type(exc).__name__)
+            why = (codex and _codex_spent()) or f"{type(exc).__name__}: {redact(exc, 160)}"
+            failures.append(f"{route['model']}：{why}")
+            logger.warning("halowebui-teams: lead model %s failed: %s", route["model"], why)
             continue
         if not text.strip():
             failures.append(f"{route['model']}：没有返回内容")

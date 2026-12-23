@@ -1,0 +1,32 @@
+#!/bin/sh
+# Before main is pushed: the same ESLint check CI runs on what the push changes
+# (npm run lint:changed). New problems hold the push; anything that keeps the check from
+# running only warns, CI still checks. Turn on once per clone: git config core.hooksPath .githooks
+# Skip it for one push: git push --no-verify
+zero=0000000000000000000000000000000000000000
+top=$(git rev-parse --show-toplevel) || exit 0
+main=$(cd "$(git rev-parse --git-common-dir)/.." && pwd)
+while read -r _ sha ref old; do
+	[ "$ref" = refs/heads/main ] || continue
+	[ "$sha" != "$zero" ] && [ "$old" != "$zero" ] || continue
+	# Not fetched yet: git itself refuses that push.
+	git cat-file -e "$old^{commit}" 2>/dev/null || continue
+	for dir in "$top" "$main"; do
+		[ -d "$dir/node_modules/eslint" ] && [ -f "$dir/scripts/lint-changed.mjs" ] && break
+		dir=
+	done
+	if [ -z "$dir" ]; then
+		echo "推送前检查：没有装依赖（npm ci），跳过；CI 仍会检查。" >&2
+		continue
+	fi
+	(cd "$dir" && node scripts/lint-changed.mjs --base "$old" --head "$sha") >&2
+	case $? in
+	0) ;;
+	1)
+		echo "推送前检查没通过：本次改动新增了代码规范问题（见上），没有推送。" >&2
+		exit 1
+		;;
+	*) echo "推送前检查没能运行，跳过；CI 仍会检查。" >&2 ;;
+	esac
+done
+exit 0

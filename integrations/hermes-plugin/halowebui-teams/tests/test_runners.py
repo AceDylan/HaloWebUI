@@ -376,6 +376,33 @@ def test_call_model_falls_back_along_hermes_routes(pkg, monkeypatch):
     assert used["model"] == "deepseek-chat" and used["fallback_from"] == ["gpt-chat"] and "502" in used["fallback_reason"]
 
 
+@pytest.mark.parametrize("known_before", [True, False], ids=["already-spent", "spent-by-this-call"])
+def test_call_model_says_the_codex_quota_is_spent_and_moves_on(pkg, monkeypatch, known_before):
+    import agent.auxiliary_client as aux
+    import agent.credential_pool as pools
+
+    until = [time.time() + 3 * 3600 if known_before else None]
+    monkeypatch.setattr(pools, "load_pool", lambda provider: type("P", (), {"next_available_at": lambda self: until[0]})())
+    tried = []
+
+    def fake_call_llm(task=None, provider=None, model=None, **kw):
+        tried.append(model)
+        if provider == "openai-codex":
+            until[0] = time.time() + 3 * 3600  # Hermes notes the 429's reset time in the pool
+            raise RuntimeError("Error code: 429 usage_limit_reached")
+        return type("R", (), {"choices": [type("C", (), {"message": type("M", (), {"content": "好"})()})()]})()
+
+    monkeypatch.setattr(aux, "call_llm", fake_call_llm)
+    monkeypatch.setattr(pkg.plan, "_config", lambda: {
+        "model": {"default": "gpt-6.2-sol", "provider": "openai-codex"},
+        "custom_providers": [{"name": "gpt-chat", "model": "gpt-chat"}],
+        "fallback_providers": [{"provider": "custom", "model": "gpt-chat"}]})
+    text, _reason, used = pkg.plan.call_model([{"role": "user", "content": "hi"}])
+    assert text == "好" and tried == (["gpt-chat"] if known_before else ["gpt-6.2-sol", "gpt-chat"])
+    assert used["fallback_from"] == ["gpt-6.2-sol"]
+    assert used["fallback_reason"] == f"gpt-6.2-sol：Codex 额度用完，约 {pkg.plan.quota.beijing(until[0])} 恢复"
+
+
 # --- execution-time fallback ----------------------------------------------------------------------
 
 @pytest.fixture

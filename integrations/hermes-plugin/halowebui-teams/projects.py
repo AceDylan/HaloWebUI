@@ -26,7 +26,7 @@ from typing import Any, Optional
 from .common import logger, now
 
 GIT_TIMEOUT = 60
-PUSH_TIMEOUT = 180
+PUSH_TIMEOUT = 300  # HaloWebUI's pre-push hook lints the changed files first
 WORKFLOW_SCOPE_REJECTED = "without `workflow` scope"
 # For this one push, ask only gh's login (the Hermes github-auth skill's command-scoped reset):
 # a stored token without the workflow scope can otherwise shadow it. Global config is never changed.
@@ -564,13 +564,15 @@ def push(slug: str, team: dict, what: str, sha: Optional[str] = None) -> dict:
     return {"pushed": True, "ref": ref}
 
 
-def push_ref(repo: str, refspec: str) -> None:
-    """``git push origin <refspec>`` (never forced), with gh's own login when the stored token may not change workflows."""
-    result = git(repo, "push", "origin", refspec, timeout=PUSH_TIMEOUT)
+def push_ref(repo: str, refspec: str, *, hooks: bool = True) -> None:
+    """``git push origin <refspec>`` (never forced), with gh's own login when the stored token may not change workflows.
+    ``hooks=False`` skips the repository's pre-push check."""
+    push = ("push", *(() if hooks else ("--no-verify",)), "origin", refspec)
+    result = git(repo, *push, timeout=PUSH_TIMEOUT)
     if result.returncode != 0 and WORKFLOW_SCOPE_REJECTED in (result.stderr or result.stdout):
         # 2026-12-03 a change to .github/workflows was refused twice and waited for a person.
         logger.info("halowebui-teams: push of %s needs the workflow scope; retrying with gh's login", refspec.split(":")[-1])
-        result = git(repo, *GH_CREDENTIAL, "push", "origin", refspec, timeout=PUSH_TIMEOUT)
+        result = git(repo, *GH_CREDENTIAL, *push, timeout=PUSH_TIMEOUT)
     if result.returncode != 0:
         error = (result.stderr or result.stdout).strip()
         # Only a person can grant gh the scope (browser authorisation); a fix team cannot.

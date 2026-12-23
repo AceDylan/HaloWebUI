@@ -14,6 +14,7 @@
    - 类型检查：`npx svelte-check --tsconfig ./tsconfig.json --threshold error`（仅在需要时）
    - 后端单测：使用隔离临时目录 / 隔离容器跑受影响的 `pytest` 文件，禁止直连生产数据库。CI 跑后端全量单测（`backend/open_webui/test/unit`，pytest 8.3.5）和 `ruff check backend scripts integrations`（只查语法错误与未定义名，配置在 `pyproject.toml`）；已知失败写在 `backend/open_webui/test/known_failures.txt`（每条带原因，由 `test/conftest.py` 取消选择），修好就删掉那一行，新增失败会让 CI 挂。
    - Hermes 插件（`integrations/hermes-plugin/halowebui-teams`）：改了插件就在本机用 Hermes 的 venv 跑全量 `cd integrations/hermes-plugin/halowebui-teams && /usr/local/lib/hermes-agent/venv/bin/python -m pytest tests -q -p no:cacheprovider`（约 2 分钟）。CI 拿不到 Hermes 定制源码，只跑 `scripts/test-release-offline.sh` 列出的离线插件测试，其余要靠这一步把关。
+   - **推送前检查**：`.githooks/pre-push` 在推送 main 前对本次推送的提交跑 `npm run lint:changed`（与 CI 同一条，只看新增的问题，不看工作区里没提交的改动），不通过就不推；缺依赖或跑不起来只提醒，仍由 CI 把关。每个克隆启用一次：`git config core.hooksPath .githooks`（worktree 共用）。协作台自动发布被拦时会加任务自动修复，回滚推送不受限。
    - 若确实需要发布前完整试编且家里电脑在线（`pc status` 为 `ready`），通过 `pc-repo` 分流到 PC，不在本机跑。
 2. **构建镜像**：推送到 `origin/main`，由 GitHub Actions `Docker Image CI`（`.github/workflows/docker-image.yml`）同时跑测试和镜像构建，推送完整提交 SHA 标签并上传镜像 digest。测试没过时镜像可能已经推送，但整次运行算失败，`deploy.sh` 只取成功运行的 digest，不会上线。浮动标签 `custom` 和 `latest` 在单独的串行步骤中，等测试和构建都通过、且远端 main 仍是该提交时才按 digest 更新；晚完成的旧提交保留自己的镜像和 digest，不覆盖浮动标签。首次切换此工作流前，应等仍使用旧工作流的 main 构建结束，避免它们绕过新的发布锁。
 3. **部署上线**（仅在用户明确要求「按发布流程做」或明确授权部署时）：

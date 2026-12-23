@@ -118,7 +118,8 @@ def _run(slug: str, profile: dict, by: str) -> None:
         deploy._set_step(slug, "push", "running", f"推送 {base} 到 origin")
         if not _pushed(project, sha):
             _move_base(repo, base, sha)
-            projects.push_ref(repo, f"{sha}:refs/heads/{base}")
+            # bringing back old code may bring back its old lint problems: a rollback is never held for that
+            projects.push_ref(repo, f"{sha}:refs/heads/{base}", hooks=False)
         deploy._set_step(slug, "push", "done", f"已推送 {base}")
         # The base branch no longer has these changes: said before the slow part, so that a failed
         # build or deploy is never read as "still released".

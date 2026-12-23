@@ -68,7 +68,7 @@ HaloWebUI 里的多代理协作：一位负责人（team-lead）拆分工，几�
 - runner 策略可选覆盖文件 `~/.hermes/halo-teams-runners.json`（改了立即生效，不用重启）：`{"order": [...], "kinds": {"code": "codex"}, "disabled": ["anyclaude"], "unavailable": {"cchclaude": "中转维护中"}, "quota_wait_max_seconds": 1200, "quota_policy": {…}}`——`unavailable` 是手动维护开关，标记的 runner 会像真的不可用一样被兜底跳过；`quota_policy` 是额度受限时怎么做（设置页「额度处理」写的就是它），`quota_wait_max_seconds` 只在它设成「按原有策略自动处理」时有用。
 - Telegram 联动：`~/.hermes/halo-teams.json`（`halowebui.url` 本机地址、`halowebui.public_url` 按钮里的网页地址、`telegram.owners` = {TG 用户 id: HaloWebUI 用户 id}、`telegram.notify_web_teams` 网页发起的团队是否也推送，默认开），改了立即生效；没有这个文件或没列出的 TG 用户，`/team` 等消息原样交给 Hermes。HaloWebUI 侧 `/api/v1/teams/hermes/*` 只认该用户 Hermes 连接里的同一把 API key。
 - 负责人模型默认跟随 Hermes `model.default`；要单独指定，在 Hermes `config.yaml` 加 `auxiliary.halo_team_lead: {provider: ..., model: ...}`。
-- 并发：`kanban.max_in_progress: 2`（全机，含 runner 成员）；同一种 runner 的成员同时最多 1 个（不同种类互不占用，比如一个 reclaude 加一个 codex 可以同时跑）。
+- 并发：`kanban.max_in_progress: 3`（全机，含 runner 成员；可用内存不足 2816 MiB 时最多 2 个，不足 2 GiB 或压力高时继续收紧、排队）；同一种 runner 的成员同时最多 1 个（不同种类互不占用，比如一个 reclaude 加一个 codex 可以同时跑）。
 - 已知限制：
   - 普通聊天里 Hermes 自己派出的子代理（delegate_task）仍显示在聊天的工具块里，不进协作台；协作台显示的是团队成员及其子代理。
   - 一个团队的成员共用一个工作目录（`/root/work/agent-teams/<看板>`；项目团队是那里的 worktree），计划要求并行任务写不同文件。所以项目团队每个任务的提交是「它完成时工作区里的改动」：整体 diff 准确，按任务拆分是尽力而为。

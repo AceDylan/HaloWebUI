@@ -24,14 +24,13 @@ from pathlib import Path
 from typing import Any, Optional
 
 from . import quota_holds, vault_archive
-from .common import RUNNER_EXECUTORS, board_conn, logger, now, read_team, redact, team_boards
+from .common import HOST_PARALLEL, RUNNER_EXECUTORS, board_conn, logger, now, read_team, redact, team_boards
 
 STATS_TTL = 600
 MIN_SAMPLES = 3
 # Seconds, when this machine has (almost) no history of its own.
 DEFAULTS = {"task": 180, "plan": 45, "conclusion": 40, "acceptance": 25, "illustration": 100,
             "quick": 150}
-HOST_PARALLEL = 2          # kanban.max_in_progress (host-wide), the usual cap
 HIGH_SPREAD = 1.35
 PLAN_TIMES_MAX = 60
 _cache: dict[str, Any] = {"at": 0.0, "data": None}

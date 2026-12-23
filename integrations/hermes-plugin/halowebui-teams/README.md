@@ -255,11 +255,12 @@ HaloWebUI sends `X-Halo-Owner: <user id>`; a team recorded for another owner is 
 ```sh
 ln -s /root/HaloWebUI/integrations/hermes-plugin/halowebui-teams /root/.hermes/plugins/halowebui-teams
 # config.yaml: plugins.enabled += halowebui-teams
-#              kanban: {max_in_progress: 2, auto_decompose: false}
+#              kanban: {max_in_progress: 3, auto_decompose: false}
 hermes gateway restart
 ```
 
-`kanban.max_in_progress` is host-wide (every board, runner members included).
+`kanban.max_in_progress` is host-wide (every board, runner members included); keep it equal to
+`common.HOST_PARALLEL`. The third slot opens only at 2816 MiB available memory and normal pressure.
 `auto_decompose: false` because a task that keeps getting blocked lands in `triage`, and the
 gateway would otherwise ask a model to split it into new tasks on the team's board.
 

@@ -13,7 +13,7 @@ from contextlib import closing, contextmanager
 from dataclasses import dataclass
 from pathlib import Path
 
-from .common import RUNNER_EXECUTORS, kb, logger, now
+from .common import HOST_PARALLEL, RUNNER_EXECUTORS, kb, logger, now
 
 MIB = 1024 ** 2
 CGROUP = Path("/sys/fs/cgroup")
@@ -107,8 +107,9 @@ def sample() -> Budget:
         return Budget(0, light, "high pressure")
     if pressure >= 2 or cpu >= 50 or load >= 1.25:
         return Budget(1, light, "elevated pressure")
-    slots = min(2, (mem - RESERVE) // WORKER, (runner_room - 128) // WORKER)
-    return Budget(slots, 2 if light and mem > 3072 and slots == 2 and room >= 256 else light, "available")
+    # the third slot opens at 2816 MiB available: that worker still leaves the 2 GiB line above
+    slots = min(HOST_PARALLEL, (mem - RESERVE) // WORKER, (runner_room - 128) // WORKER)
+    return Budget(slots, 2 if light and mem > 3072 and slots >= 2 and room >= 256 else light, "available")
 
 
 class Controller:

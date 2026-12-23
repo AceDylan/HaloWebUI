@@ -33,6 +33,9 @@ TEAM_EVENT_TASK = "_team"
 # protocol: meta.json / progress.log / result.*, QUESTION: + answer in the same session).
 RUNNER_EXECUTORS = ("officlaude", "cchclaude", "anyclaude", "reclaude", "codex", "offiagy", "agy")
 EXECUTORS = ("hermes", *RUNNER_EXECUTORS)
+# Heavy members the whole host runs at once at most; capacity.sample() lowers it with memory and load.
+# config.yaml kanban.max_in_progress caps it too: change both.
+HOST_PARALLEL = 3
 GOAL_MAX = 8000  # HaloWebUI's GOAL_MAX_CHARS: in a 跨项目协作 the agreements stand at the end of the goal
 # Kanban assignee per executor. "default" is the Hermes profile the gateway's dispatcher
 # spawns; a runner name is not a profile, so the dispatcher leaves it to an external claimer

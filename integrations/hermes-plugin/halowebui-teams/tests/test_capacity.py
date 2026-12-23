@@ -13,7 +13,8 @@ real_boards = capacity.boards
 
 
 @pytest.mark.parametrize("memory, room, pressure, expected", [
-    (3400, 2500, 0, (2, 2)), (3072, 2500, 0, (2, 1)), (2048, 2500, 0, (2, 1)),
+    (3400, 2500, 0, (3, 2)), (3072, 2500, 0, (3, 1)), (2816, 2500, 0, (3, 1)), (2815, 2500, 0, (2, 1)),
+    (6000, 2500, 0, (3, 2)), (4000, 1700, 0, (2, 2)), (2048, 2500, 0, (2, 1)),
     (2047, 2500, 0, (0, 1)), (1400, 2500, 0, (0, 1)), (970, 2500, 0, (0, 0)),
     (4000, 1200, 0, (1, 1)), (4000, 700, 0, (0, 1)), (4000, 2500, 4, (1, 1)),
     (4000, 2500, 15, (0, 1)),
@@ -346,9 +347,9 @@ def test_heavy_work_is_sized_by_the_runner_slice_not_the_gateway(monkeypatch):
     monkeypatch.setattr(capacity, "_headroom", lambda g: rooms[g])
     monkeypatch.setattr(capacity, "_pressure", lambda path: 0)
     monkeypatch.setattr(capacity.os, "getloadavg", lambda: (0, 0, 0))
-    assert (real_sample().heavy, real_sample().light) == (2, 2)
+    assert (real_sample().heavy, real_sample().light) == (3, 2)
     rooms[group] = 100  # the gateway itself is tight: only its own light work stops
-    assert (real_sample().heavy, real_sample().light) == (2, 0)
+    assert (real_sample().heavy, real_sample().light) == (3, 0)
     rooms[group], rooms[group.parent] = 2000, 700  # the runners' slice is tight
     assert real_sample().heavy == 0
 

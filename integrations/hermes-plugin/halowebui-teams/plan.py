@@ -17,7 +17,7 @@ import time
 from typing import Any, Callable, Optional
 
 from . import assistants, library as library_mod, quota, runners
-from .common import EXECUTORS, GOAL_MAX, LEAD_NAME, logger, redact
+from .common import EXECUTORS, GOAL_MAX, HOST_PARALLEL, LEAD_NAME, logger, redact
 
 LEAD_TASK = "halo_team_lead"  # auxiliary.halo_team_lead in config.yaml overrides the lead's model
 MAX_MEMBERS = 6
@@ -25,7 +25,7 @@ MAX_TASKS = 10
 # A workflow template (/work with finer steps, fixers and re-review rounds) may need more.
 TEMPLATE_MAX_MEMBERS = 12
 TEMPLATE_MAX_TASKS = 20
-DEFAULT_PARALLEL_CAP = 2
+DEFAULT_PARALLEL_CAP = HOST_PARALLEL
 # What a task may say. The joint acceptance of a 跨项目协作 lists up to 8 repositories in one task: cut in the
 # middle it would check some of them and never learn how to write its verdict.
 TASK_TEXT_MAX = 20_000

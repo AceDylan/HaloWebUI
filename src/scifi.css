@@ -564,7 +564,7 @@ html.halo-scifi:not(.dark) :is(.halo-composer, [data-scifi-conduit]):focus-withi
 html.halo-scifi.dark #sidebar {
 	--sb-row-hover: rgb(var(--halo-cyan-neon-rgb) / 0.07);
 }
-html.halo-scifi.dark #sidebar a[aria-current='page']:not(.chat-item-link),
+html.halo-scifi.dark #sidebar a[aria-current='page']:not(.halo-mode-tile, .chat-item-link),
 html.halo-scifi.dark #sidebar .selected,
 html.halo-scifi.dark #sidebar [data-active='true'] {
 	box-shadow: inset 2px 0 0 var(--scifi-cyan);

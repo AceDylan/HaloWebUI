@@ -244,9 +244,19 @@ describe('Starcore Light v1 theme contract', () => {
 		// Dark sci-fi sidebar rules exclude .chat-item-link so neither flat rows nor card .shadow-sm change
 		const darkSidebarScifi = collectDecls(
 			scifiCss,
-			"html.halo-scifi.dark #sidebar a[aria-current='page']:not(.chat-item-link)"
+			"html.halo-scifi.dark #sidebar a[aria-current='page']:not(.halo-mode-tile, .chat-item-link)"
 		);
 		expect(darkSidebarScifi['box-shadow']).toContain('--scifi-cyan');
+		// ...and .halo-mode-tile: without it this row rule outranks the tile's own active style in scifi-cinema.css
+		expect(scifiCss).not.toContain(
+			"html.halo-scifi.dark #sidebar a[aria-current='page']:not(.chat-item-link)"
+		);
+		const darkActiveTile = collectDecls(
+			scifiCinemaCss,
+			'html.halo-scifi.dark #sidebar .halo-mode-tile.is-active'
+		);
+		expect(darkActiveTile['background']).toContain('to top');
+		expect(darkActiveTile['box-shadow']).toContain('inset 0 -2px 0 var(--scifi-cyan)');
 		expect(scifiCss).not.toContain("html.halo-scifi.dark #sidebar a.chat-item-link[aria-current='page']");
 
 		const darkSidebarCinema = collectDecls(

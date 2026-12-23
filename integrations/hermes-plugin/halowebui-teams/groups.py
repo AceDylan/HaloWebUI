@@ -12,7 +12,7 @@ import json
 from typing import Any, Optional
 
 from . import deploy, plan as plan_mod, projects
-from .common import redact
+from .common import EXECUTORS, redact
 
 MAX_PROJECTS = 8
 GOAL_MAX = 3000
@@ -170,24 +170,33 @@ def acceptance_plan(data: dict) -> dict:
     rows = [p for p in data.get("projects") or [] if isinstance(p, dict) and p.get("workspace")]
     if not rows:
         return {"ok": False, "error": "没有可以验收的仓库"}
-    parts = [f"总目标：\n{str(data.get('goal') or '').strip()[:3000]}"]
-    if str(data.get("contract") or "").strip():
-        parts.append("跨项目约定：\n" + str(data["contract"]).strip()[:CONTRACT_MAX])
+    # What to do, how to answer and where the branches are come first; what is only background comes last.
+    parts = ["怎么做：下面每个仓库都要看，逐条核对，重点看仓库之间对得上对不上（接口路径、字段名和类型、错误码、兼容旧版本、上线先后）。可以在各仓库的工作区里跑它们自己的"
+             "测试和检查，但不要改任何文件，不要提交、合并、推送或部署。每条写依据（文件和行号，或命令和输出）。\n" + VERDICT_HELP]
     lines = []
     for row in rows:
         base = str(row.get("base_sha") or "")[:40]
         lines.append(f"- {redact(row.get('key'), 60)}：工作区 {row['workspace']}（分支 {redact(row.get('branch') or '', 120)}）"
-                     + (f"，看改动：git -C {row['workspace']} diff {base}" if base else "")
-                     + (f"\n  做了什么：{redact(row.get('summary'), 700)}" if row.get("summary") else ""))
-    parts.append("各仓库已经做完、还没合并的成果：\n" + "\n".join(lines))
+                     + (f"，看改动：git -C {row['workspace']} diff {base}" if base else ""))
+    parts.append(f"各仓库已经做完、还没合并的成果（{len(rows)} 个）：\n" + "\n".join(lines))
     checks = [redact(a, 300) for a in data.get("acceptance") or [] if str(a or "").strip()][:10]
     if checks:
         parts.append("要核对：\n" + "\n".join(f"{i}. {c}" for i, c in enumerate(checks, 1)))
-    parts.append("怎么做：逐条核对，重点看仓库之间对得上对不上（接口路径、字段名和类型、错误码、兼容旧版本、上线先后）。可以在各仓库的工作区里跑它们自己的"
-                 "测试和检查，但不要改任何文件，不要提交、合并、推送或部署。每条写依据（文件和行号，或命令和输出）。\n" + VERDICT_HELP)
+    if str(data.get("contract") or "").strip():
+        parts.append("跨项目约定：\n" + str(data["contract"]).strip()[:CONTRACT_MAX])
+    parts.append(f"总目标：\n{str(data.get('goal') or '').strip()[:GOAL_MAX]}")
+    said = [f"- {redact(row.get('key'), 60)}：{redact(row.get('summary'), 700)}" for row in rows if row.get("summary")]
+    if said:
+        parts.append("各仓库自己说做了什么（只是线索，以实际改动为准）：\n" + "\n".join(said))
+    acceptor = {"name": "acceptor", "role": "联合验收", "kind": "codex", "focus": "跨仓库核对接口和兼容性"}
+    runner = str(data.get("runner") or "").strip().lower()
+    if runner:
+        if runner not in EXECUTORS:
+            return {"ok": False, "error": f"不认识的执行者：{redact(runner, 40)}"}
+        acceptor.update(executor=runner, executor_source="user")
     raw = {"title": f"联合验收：{redact(data.get('title') or '跨项目协作', 24)}", "summary": f"核对 {len(rows)} 个仓库的改动能不能一起用",
            "lead": {"focus": "只看，不改"},
-           "members": [{"name": "acceptor", "role": "联合验收", "kind": "codex", "focus": "跨仓库核对接口和兼容性"}],
+           "members": [acceptor],
            "tasks": [{"key": "T1", "title": "跨仓库联合验收", "member": "acceptor", "depends_on": [], "description": "\n\n".join(parts)}]}
     plan, errors = plan_mod.validate_plan(raw)
     return {"ok": True, "plan": plan} if plan is not None else {"ok": False, "error": "；".join(errors)}

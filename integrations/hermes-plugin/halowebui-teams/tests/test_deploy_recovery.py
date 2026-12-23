@@ -397,7 +397,7 @@ def test_ship_only_cleans_work_in_shipped_sha(tmp_path, monkeypatch, resume, lat
             git(ws, "commit", "--allow-empty", "-qm", "not shipped")
             git(ws, "switch", "-qc", "new-work", sha)
         elif late == "leftovers":  # what the members' test runs leave; this repository ignores none of it
-            for path in ("pkg/__pycache__/a.cpython-311.pyc", ".pytest_cache/v/x", "web/node_modules/d/i.js", ".venv/bin/x"):
+            for path in ("pkg/__pycache__/a.cpython-311.pyc", ".pytest_cache/v/x", "web/node_modules/d/i.js", ".venv/bin/x", "web/tsconfig.tsbuildinfo"):
                 (ws / path).parent.mkdir(parents=True, exist_ok=True)
                 (ws / path).write_text("generated")
             (ws / "node_modules").symlink_to(repo)
@@ -419,6 +419,8 @@ def test_ship_only_cleans_work_in_shipped_sha(tmp_path, monkeypatch, resume, lat
     assert events.call_args.kwargs["cleanup"] == entry["cleanup"] == cleaned
     step, = [s for s in entry["steps"] if s["key"] == "cleanup"]
     assert step["status"] == ("done" if cleaned else "skipped")
+    if late in {"dirty", "staged", "untracked", "ignored"}:  # says which file, so a leftover is not taken for work
+        assert {"untracked": "new-file", "ignored": "notes.local"}.get(late, "src") in step["detail"]
     assert (ws / ".halo" / "conclusion.md").read_text() == "keep"
     assert bool(git(repo, "branch", "--list", "halo/board")) != cleaned
     assert (ws / ".git").exists() != cleaned

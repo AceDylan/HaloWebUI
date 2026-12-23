@@ -111,6 +111,8 @@ export type GroupAcceptance = {
 	at?: number | null;
 	/** the user went on although it did not pass */
 	overridden: boolean;
+	/** who checks, when the user picked one */
+	runner?: string;
 	state: PartState | null;
 	note: string;
 	quota_holds: QuotaHold[];
@@ -233,8 +235,14 @@ export const groupPartAction = (
 export const decideAcceptance = (
 	token: string,
 	groupId: string,
-	action: 'again' | 'override' | 'rework'
-) => request<TeamGroup>(token, 'POST', `/${id(groupId)}/acceptance`, { action });
+	action: 'again' | 'override' | 'rework',
+	/** again: who checks this time ('' = the usual one); left out, the same as before */
+	runner?: string
+) =>
+	request<TeamGroup>(token, 'POST', `/${id(groupId)}/acceptance`, {
+		action,
+		...(runner === undefined ? {} : { runner })
+	});
 
 export const releaseGroup = (token: string, groupId: string, action: 'start' | 'retry' | 'finish') =>
 	request<TeamGroup>(token, 'POST', `/${id(groupId)}/release`, { action });

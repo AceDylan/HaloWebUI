@@ -86,6 +86,8 @@ class PartForm(BaseModel):
 class AcceptanceForm(BaseModel):
     # again: check once more · override: good enough, go on · rework: send what it found back to the repositories
     action: Literal["again", "override", "rework"]
+    # again: who checks this time ("" = the usual one); kept for the checks after it
+    runner: Optional[str] = Field(default=None, max_length=40)
 
 
 class ReleaseForm(BaseModel):
@@ -346,7 +348,8 @@ async def decide_acceptance(request: Request, group_id: str, form: AcceptanceFor
             team = AgentTeams.get(check.get("team_id") or "", user.id)
             if team is not None:
                 await _control_team(team, "stop", _target, user)
-            return _save(group, status="accepting", state={"acceptance": {"attempt": check.get("attempt") or 0}})
+            runner = check.get("runner") if form.runner is None else form.runner
+            return _save(group, status="accepting", state={"acceptance": {"attempt": check.get("attempt") or 0, **({"runner": runner} if runner else {})}})
         _expect(group, "rejected")
         if form.action == "override":
             return _save(group, status="accepted", state={"acceptance": {**check, "overridden": True}})

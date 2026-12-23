@@ -285,12 +285,20 @@ def _room(settings: dict) -> int:
 
 LIST_MARK = re.compile(r"^\d{1,2}[.、)）]\s*")
 VERDICT = re.compile(r"联合验收\s*[:：]\s*(不通过|通过)")
+# The same answer in the reviewer's own words (「验收结论：通过」, 「结论：通过，可以一起发布」), read only when
+# nobody wrote the line above. A pass with a reservation in its sentence is for the user to judge, and
+# 「测试结果：通过」 or 「第 2 条结论：通过」 is about one check, not about all of it.
+LOOSE_VERDICT = re.compile(r"(?:(?:联合)?验收的?(?:最终)?(?:结论|结果)|(?:^|(?<=[。；;！!]))\s*(?:最终)?结论)\s*(?:[:：]|是|为)\s*"
+                           r"通过([^。；;]*)")
+LOOSE_FAIL = re.compile(r"(?:结论|验收结果)\s*(?:[:：]|是|为)\s*(?:不|未|没有?)通过")
+RESERVED = re.compile(r"但|不过|除了|除.{1,20}外|仍|尚|还[有需要没]|有条件|部分|基本|前提|待|需要?(?:先|修|改|补)|[?？]|吗")
 ISSUE = re.compile(r"^需要修改\s*[:：]\s*[【\[]?\s*([^】\]:：]+?)\s*[】\]]?\s*[:：]\s*(.+)$")
 
 
 def read_verdict(texts: list[str], keys: list[str]) -> dict:
     """The joint acceptance's answer: ``{result: pass | fail | unclear, issues: {repository: [text]}}``. The last
-    verdict line counts; one that passes but still lists something to change is not a pass."""
+    verdict line counts; one that passes but still lists something to change is not a pass. Without that line
+    the reviewer's own wording does, as long as it says one thing."""
     # (Markdown around it goes; a field name inside a sentence keeps its underscores)
     lines = [LIST_MARK.sub("", line.replace("*", "").strip(" \t_`#>-•")).strip() for text in texts for line in str(text or "").splitlines()]
     issues: dict[str, list[str]] = {}
@@ -301,6 +309,11 @@ def read_verdict(texts: list[str], keys: list[str]) -> dict:
             if key and match.group(2).strip() not in issues.setdefault(key, []):
                 issues[key].append(match.group(2).strip()[:600])
     said = [m.group(1) for line in lines if (m := VERDICT.search(line))]
+    if not said:
+        passed = [not RESERVED.search(m.group(1)) for line in lines for m in LOOSE_VERDICT.finditer(line)]
+        failed = any(LOOSE_FAIL.search(line) for line in lines)
+        if failed != bool(passed) and all(passed):
+            said = ["不通过" if failed else "通过"]
     result = "unclear" if not said else "pass" if said[-1] == "通过" and not issues else "fail"
     return {"result": result, "issues": {k: v[:10] for k, v in issues.items()}}
 
@@ -381,7 +394,8 @@ async def _accept(target, group: AgentTeamGroupModel, views: dict) -> AgentTeamG
     check = (group.state or {}).get("acceptance") or {}
     attempt = int(check.get("attempt") or 0) + 1
     team_id = AgentTeams.group_part_id(group.id, ACCEPTANCE, attempt)
-    group = _save(group, status="accepting", state={"acceptance": {"team_id": team_id, "attempt": attempt, "started_at": int(time.time())}})
+    group = _save(group, status="accepting", state={"acceptance": {
+        "team_id": team_id, "attempt": attempt, "started_at": int(time.time()), **({"runner": check["runner"]} if check.get("runner") else {})}})
     ready = [p for p in projects_of(group) if (views.get(p["key"]) or {}).get("state") == "ready" and not views[p["key"]].get("unchanged")]
     rows = [{"key": p["key"], **await _facts(group, p["key"], views[p["key"]], target)} for p in ready]
     plan = group.plan or {}
@@ -392,7 +406,8 @@ async def _accept(target, group: AgentTeamGroupModel, views: dict) -> AgentTeamG
         return group
     try:
         body = await hermes_call(target, "POST", "/groups/acceptance", json_body={
-            "title": group.title, "goal": group.goal, "contract": plan.get("contract") or "", "acceptance": plan.get("acceptance") or [], "projects": rows})
+            "title": group.title, "goal": group.goal, "contract": plan.get("contract") or "", "acceptance": plan.get("acceptance") or [], "projects": rows,
+            **({"runner": check["runner"]} if check.get("runner") else {})})
         ready_team = AgentTeams.update(team.id, team.user_id, expect_status=("planning",), status="plan_ready", plan=(body or {}).get("plan"))
         if ready_team is not None:
             await start_team(ready_team, target)
@@ -612,7 +627,7 @@ def public_group(group: AgentTeamGroupModel, views: Optional[dict[str, dict]] = 
         "settings": {**{k: settings.get(k) for k in ("projects", "auto_release", "workflow", "work_preset")}, "max_parallel": _room(settings)},
         "projects": rows, "order": release_order(projects_of(group)),
         "acceptance": {"attempt": check.get("attempt") or 0, "team_id": check.get("team_id"), "verdict": check.get("verdict"),
-                       "issues": check.get("issues") or {}, "at": check.get("at"), "overridden": bool(check.get("overridden")),
+                       "issues": check.get("issues") or {}, "at": check.get("at"), "overridden": bool(check.get("overridden")), "runner": check.get("runner") or "",
                        "state": seen.get("state") or ("ready" if check.get("verdict") else None), "note": seen.get("note") or "",
                        "quota_holds": [{**h, "team_id": team.id, "team_title": team.title, "project": "联合验收"}
                                        for h in _held((seen.get("snap") or {}).get("team") or {})] if team is not None else []},

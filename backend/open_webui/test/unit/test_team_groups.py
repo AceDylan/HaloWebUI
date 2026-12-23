@@ -75,7 +75,7 @@ class Hermes:
         if path == "/notify":
             return {"sent": True}
         if path == "/plan":
-            return {"ok": True, "plan": dict(MEMBER_PLAN)}
+            return {"ok": True, "plan": {**MEMBER_PLAN, "title": "工作：在 templates/ 里"}}
         if method == "POST" and path == "":
             team_id = json_body["team_id"]
             self.teams[team_id] = {"team_id": team_id, "board": f"halo-{team_id[:8]}", "phase": "running", "state": "running",
@@ -411,6 +411,17 @@ def test_another_user_sees_nothing_of_it(world):
     ("1. 需要修改：web：`user_id` 要改名\n联合验收：不通过", "fail", {"web": ["`user_id` 要改名"]}),
     ("1. 需要修改：不存在的仓库：x\n联合验收：不通过", "fail", {}),
     ("我觉得没问题", "unclear", {}),
+    # nobody wrote the asked-for line: the reviewer's own words count when they say one thing (the first two are
+    # how the first real joint acceptance ended)
+    ("全部已完成（含真实 Hub 联动验收）。**结论：通过**，五个仓库改动可协同工作，具备无固定先后顺序的发布条件；报告已写好。", "pass", {}),
+    ("- **验收结论**：**通过（可进入跨仓统一合并与 CI 发布流程）**，未发现阻塞合并的冲突", "pass", {}),
+    ("验收结果是未通过，字段对不上", "fail", {}),
+    ("验收结论：通过\n需要修改：web：缺字段", "fail", {"web": ["缺字段"]}),
+    ("结论：通过，但 web 的错误码要先改", "unclear", {}),
+    ("验收结论：有条件通过", "unclear", {}),
+    ("结论：通过\n复查后结论：不通过", "unclear", {}),
+    ("测试结果：通过\n第 2 条结论：通过", "unclear", {}),
+    ("结论：通过\n联合验收：不通过", "fail", {}),
 ])
 def test_reading_the_verdict(text, result, issues):
     assert groups.read_verdict([text], ["hub", "web"]) == {"result": result, "issues": issues}
@@ -450,6 +461,42 @@ def test_an_old_release_does_not_count_for_newer_work(live, item, state):
     team = SimpleNamespace(status="running", phase="completed", error=None)
     snap = {"team": {"phase": "completed", "conclusion": {"status": "ready"}, **live}}
     assert groups.view_of({"key": "a"}, {"team_id": "t", **item}, team, snap, None)["state"] == state
+
+
+def test_who_checks_can_be_changed_and_stays_for_the_checks_after_it(world):
+    hermes, client = world.hermes, world.client
+    gid = approved(world)
+    for key in ("hub", "monitor", "web"):
+        hermes.finish(key)
+        tick()
+
+    def asked():
+        return [body for _m, path, body in hermes.calls if path == "/groups/acceptance"][-1].get("runner")
+
+    first = ok(client.get(f"/g/{gid}"))["acceptance"]
+    assert asked() is None and first["runner"] == ""
+    # while it is still checking: the first check is stopped, another one starts
+    ok(client.post(f"/g/{gid}/acceptance", json={"action": "again", "runner": "offiagy"}))
+    tick()
+    now = ok(client.get(f"/g/{gid}"))["acceptance"]
+    assert asked() == "offiagy" and now["runner"] == "offiagy" and now["team_id"] != first["team_id"] and now["attempt"] == 2
+    assert hermes.teams[first["team_id"]]["phase"] == "stopped"
+    ok(client.post(f"/g/{gid}/acceptance", json={"action": "again"}))
+    tick()
+    assert asked() == "offiagy"
+    ok(client.post(f"/g/{gid}/acceptance", json={"action": "again", "runner": ""}))
+    tick()
+    assert asked() is None
+
+
+def test_a_repository_keeps_its_name_in_the_lists(world):
+    team = SimpleNamespace(meta={"group": {"key": "hub"}}, title="hub · 登录改造")
+    alone = SimpleNamespace(meta={}, title="做登录")
+    assert teams_utils.team_title(team, {"title": "工作：在 templates/"}) == "hub · 登录改造"
+    assert teams_utils.team_title(alone, {"title": "登录改造"}) == "登录改造"
+    gid = approved(world)
+    row = AgentTeams.get(ok(world.client.get(f"/g/{gid}"))["projects"][0]["team_id"], "u1")
+    assert row.title.startswith("hub · ")
 
 
 def told(world):

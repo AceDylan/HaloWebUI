@@ -33,6 +33,7 @@ TEAM_EVENT_TASK = "_team"
 # protocol: meta.json / progress.log / result.*, QUESTION: + answer in the same session).
 RUNNER_EXECUTORS = ("officlaude", "cchclaude", "anyclaude", "reclaude", "codex", "offiagy", "agy")
 EXECUTORS = ("hermes", *RUNNER_EXECUTORS)
+GOAL_MAX = 8000  # HaloWebUI's GOAL_MAX_CHARS: in a 跨项目协作 the agreements stand at the end of the goal
 # Kanban assignee per executor. "default" is the Hermes profile the gateway's dispatcher
 # spawns; a runner name is not a profile, so the dispatcher leaves it to an external claimer
 # (skipped_nonspawnable) and the bridge in this plugin runs it.

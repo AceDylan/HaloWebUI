@@ -238,12 +238,12 @@ HaloWebUI sends `X-Halo-Owner: <user id>`; a team recorded for another owner is 
 | `GET /v1/halo-teams/{id}/changes` | a project team's branch: commits, files (+/−), not yet committed, merged / pushed |
 | `GET /v1/halo-teams/{id}/changes/diff?path=` | one file's diff against the base |
 | `POST /v1/halo-teams/{id}/changes/{merge,push,discard}` | user actions once the team is completed or stopped; push `{what: branch|base}` |
-| `POST /v1/halo-teams/{id}/changes/deploy` `{cleanup?: bool}` | one-click merge → push → CI → deploy → cleanup pipeline (`deploy.py`, 202 async); project recipes in `~/.hermes/halo-teams-deploy.json` (plus built-in host recipes) |
+| `POST /v1/halo-teams/{id}/changes/deploy` `{cleanup?: bool}` | one-click merge → push → CI → deploy → cleanup pipeline (`deploy.py`, 202 async); project recipes in `~/.hermes/halo-teams-deploy.json` (plus built-in host recipes); a project without one is merged and pushed only, and its note says so |
 | `POST /v1/halo-teams/{id}/changes/rollback` | take what the team released back out: a revert on the base branch, push, CI, deploy, verify (202 async); a cut-off one goes on from there |
 | `POST /v1/halo-teams/{id}/quota/decide` `{action: wait|retry|switch|keep|terminate, holds?: [{task_id, hold_id}], runner?, scope?: task|round, model?, check_minutes?}` | what to do with tasks paused for quota; 409 when decided elsewhere |
 | `GET /v1/halo-teams/quota/holds`, `GET /v1/halo-teams/quota/runners` | every quota pause of the owner's teams; what is left on each runner's account |
 | `GET|PUT /v1/halo-teams/quota-policy` | what happens when quota runs out |
-| `POST /v1/halo-teams/groups/{plan,check,acceptance}` | one plan over several repositories, an edited one checked again, the plan of the joint acceptance |
+| `POST /v1/halo-teams/groups/{plan,check,acceptance}` | one plan over several repositories, an edited one checked again, the plan of the joint acceptance (`runner` picks who checks) |
 | `POST /v1/halo-teams/{id}/changes/auto-deploy` `{enabled: bool}` | toggle automatic push/deploy/cleanup after completion and acceptance |
 | `POST /v1/halo-teams/notify` `{event, team, origin}` | HaloWebUI hands over a finished plan (or why there is none) of a team started from Telegram; the plan card goes to that chat |
 

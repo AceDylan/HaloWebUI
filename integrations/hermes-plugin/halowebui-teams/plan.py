@@ -17,7 +17,7 @@ import time
 from typing import Any, Callable, Optional
 
 from . import assistants, library as library_mod, quota, runners
-from .common import EXECUTORS, LEAD_NAME, logger, redact
+from .common import EXECUTORS, GOAL_MAX, LEAD_NAME, logger, redact
 
 LEAD_TASK = "halo_team_lead"  # auxiliary.halo_team_lead in config.yaml overrides the lead's model
 MAX_MEMBERS = 6
@@ -26,6 +26,9 @@ MAX_TASKS = 10
 TEMPLATE_MAX_MEMBERS = 12
 TEMPLATE_MAX_TASKS = 20
 DEFAULT_PARALLEL_CAP = 2
+# What a task may say. The joint acceptance of a 跨项目协作 lists up to 8 repositories in one task: cut in the
+# middle it would check some of them and never learn how to write its verdict.
+TASK_TEXT_MAX = 20_000
 _NAME_RE = re.compile(r"^[a-z][a-z0-9-]{1,30}$")
 _KEY_RE = re.compile(r"^[A-Za-z0-9_-]{1,12}$")
 _FENCE_RE = re.compile(r"```(?:json)?\s*(.*?)```", re.S)
@@ -155,7 +158,7 @@ def build_messages(goal: str, workspace: str, feedback: str = "", previous: Opti
 
         project_text = ("\n在项目里做（团队分支，工作目录是它的一个 worktree）：\n"
                         + (projects.context_text(project["path"]) or project["path"]) + "\n")
-    user = USER_TEMPLATE.format(goal=goal.strip()[:6000], workspace=workspace, project=project_text, extra=extra)
+    user = USER_TEMPLATE.format(goal=goal.strip()[:GOAL_MAX], workspace=workspace, project=project_text, extra=extra)
     return [{"role": "system", "content": system_prompt(library)}, {"role": "user", "content": user}]
 
 
@@ -622,7 +625,7 @@ def validate_plan(raw: Any, *, parallel_cap: int = DEFAULT_PARALLEL_CAP,
         tasks.append({
             "key": key,
             "title": title,
-            "description": _clean_text(entry.get("description"), 2000, one_line=False) or title,
+            "description": _clean_text(entry.get("description"), TASK_TEXT_MAX, one_line=False) or title,
             "member": member,
             "depends_on": deps,
         })

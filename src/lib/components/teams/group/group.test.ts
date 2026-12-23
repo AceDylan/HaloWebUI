@@ -187,6 +187,7 @@ describe('what can be done', () => {
 	});
 	it('says what a release does, and what stops one', () => {
 		expect(releaseText({ has_ci: true, has_command: true })).toBe('合并并推送 → 等 CI → 部署');
+		expect(releaseText({ has_ci: false, has_command: false })).toBe('合并并推送（没有配置部署，线上不会自动更新）');
 		expect(releaseText({ blocked: '缺少部署脚本' })).toBe('现在发布不了：缺少部署脚本');
 		expect(blockedReleases([{ key: 'a', deploy_profile: { blocked: 'x' } }, { key: 'b', skip: true, deploy_profile: { blocked: 'y' } }])).toEqual([{ key: 'a', why: 'x' }]);
 	});

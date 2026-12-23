@@ -210,6 +210,14 @@ def _keep(task: "asyncio.Task") -> None:
     task.add_done_callback(_background.discard)
 
 
+def team_title(team: AgentTeamModel, plan: dict) -> str:
+    """The lead's name for the work; a repository's part of a 跨项目协作 keeps 「仓库 · 哪次协作」, which is how
+    it is told from the others in every list."""
+    if (team.meta or {}).get("group"):
+        return team.title
+    return (plan.get("title") or team.title)[:60]
+
+
 async def _plan_job(team: AgentTeamModel, target: HermesTarget, feedback: str, previous: Optional[dict],
                     access: Optional["AssistantAccess"] = None) -> None:
     try:
@@ -246,7 +254,7 @@ async def _plan_job(team: AgentTeamModel, target: HermesTarget, feedback: str, p
                 except Exception:  # noqa: BLE001 — never lose the lead's plan to the decision step
                     log.warning("teams: decision step for %s failed; keeping the lead's plan", team.id, exc_info=True)
             updated = AgentTeams.update(team.id, team.user_id, expect_status=("planning",), status="plan_ready",
-                                        plan=plan, error=None, title=(plan.get("title") or team.title)[:60],
+                                        plan=plan, error=None, title=team_title(team, plan),
                                         meta_patch=telegram_plan_marker(team, plan))
             from open_webui.utils.team_chats import follow_title
 

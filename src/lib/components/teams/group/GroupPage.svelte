@@ -20,16 +20,19 @@
 		saveGroupPlan,
 		type TeamGroup
 	} from '$lib/apis/team-groups';
+	import { getQuotaRunners, type QuotaRunner } from '$lib/apis/teams';
 	import ConfirmDialog from '$lib/components/common/ConfirmDialog.svelte';
 	import MenuLines from '$lib/components/icons/MenuLines.svelte';
 	import MissionHeader from '../deck/MissionHeader.svelte';
 	import QuotaDecision from '../QuotaDecision.svelte';
+	import { runnerLabel } from '../model';
 	import GroupParts from './GroupParts.svelte';
 	import GroupPlan from './GroupPlan.svelte';
 	import {
 		blockedReleases,
 		canDelete,
 		canPause,
+		canRecheck,
 		canStop,
 		groupChip,
 		groupHolds,
@@ -77,6 +80,25 @@
 				: isMoving(group) && !group.paused
 					? ('run' as const)
 					: null;
+
+	// who checks the next time: the one of last time until the user picks another
+	let runners: QuotaRunner[] = [];
+	let asked = false;
+	let checker: string | null = null;
+	const readRunners = async () => {
+		if (asked) return;
+		asked = true;
+		try {
+			runners = (await getQuotaRunners(localStorage.token)).runners;
+		} catch {
+			asked = false; // the usual one can still be asked again
+		}
+	};
+	const recheck = () => {
+		const runner = checker ?? check?.runner ?? '';
+		void act('again', (t) => decideAcceptance(t, groupId, 'again', runner), runner ? `由 ${runnerLabel(runner)} 重新验收` : '重新验收');
+	};
+	$: if (group && canRecheck(group)) void readRunners();
 
 	const clear = () => {
 		if (timer) clearTimeout(timer);
@@ -330,6 +352,27 @@
 									{/each}
 								</dl>
 							{/if}
+							{#if canRecheck(group)}
+								<div class="gg-row" data-acceptance-recheck>
+									<label class="gg-pick"
+										><span>谁来验收</span>
+										<select
+											value={checker ?? check.runner ?? ''}
+											disabled={!!busy}
+											on:change={(e) => (checker = e.currentTarget.value)}
+											data-acceptance-runner
+										>
+											<option value="">默认</option>
+											{#each runners as r (r.name)}<option value={r.name} disabled={!r.available}
+													>{runnerLabel(r.name)}{r.available ? '' : '（现在不可用）'}</option
+												>{/each}
+										</select></label
+									>
+									<button type="button" class="tm-btn-ghost !text-xs" disabled={!!busy} on:click={recheck} data-acceptance-again
+										>{busy === 'again' ? '处理中…' : group.status === 'accepting' ? '停下这次，重新验收' : '重新验收一次'}</button
+									>
+								</div>
+							{/if}
 							{#if group.status === 'rejected'}
 								<div class="gg-row">
 									{#if issues.length}
@@ -341,13 +384,6 @@
 											data-acceptance-rework>{busy === 'rework' ? '处理中…' : '交给对应仓库返工'}</button
 										>
 									{/if}
-									<button
-										type="button"
-										class="tm-btn-ghost !text-xs"
-										disabled={!!busy}
-										on:click={() => act('again', (t) => decideAcceptance(t, groupId, 'again'), '重新验收')}
-										data-acceptance-again>重新验收一次</button
-									>
 									<button type="button" class="tm-btn-ghost !text-xs" disabled={!!busy} on:click={() => confirm('override')} data-acceptance-override
 										>当作通过</button
 									>
@@ -498,6 +534,16 @@
 	}
 	.gg-link:hover {
 		text-decoration: underline;
+	}
+	.gg-pick {
+		display: inline-flex;
+		align-items: center;
+		gap: 0.5rem;
+		font-size: 0.75rem;
+		color: hsl(var(--tm-muted));
+	}
+	.gg-pick > span {
+		flex: none;
 	}
 	.gg-panel {
 		display: flex;

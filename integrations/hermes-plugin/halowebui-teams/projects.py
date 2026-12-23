@@ -39,7 +39,8 @@ EXCLUDE = ":(exclude,glob)**/.halo/**"
 JUNK = (EXCLUDE, ":(exclude,glob)**/__pycache__/**", ":(exclude,glob)**/*.py[co]", ":(exclude,glob)**/.pytest_cache/**",
         ":(exclude,glob)**/node_modules/**", ":(exclude,glob)**/.DS_Store")
 # Rebuilt by the next run, so never a reason to keep a released worktree (``clean_shipped``).
-LEFTOVERS = ("__pycache__", ".pytest_cache", ".ruff_cache", ".mypy_cache", ".svelte-kit", ".venv", "node_modules")
+LEFTOVERS = ("__pycache__", ".pytest_cache", ".ruff_cache", ".mypy_cache", ".svelte-kit", ".venv", "node_modules",
+             "*.tsbuildinfo")  # tsc -b writes one next to every tsconfig
 AUTHOR = ("Halo Team", "halo-team@localhost")
 _BRANCH_RE = re.compile(r"^[A-Za-z0-9._/-]{1,120}$")
 PICKER_MAX = 12  # projects offered by the web page's picker
@@ -584,6 +585,16 @@ def clean_shipped(slug: str, team: dict, branch: str, sha: str) -> str:
     return _clean_matching_tree(slug, team, branch, sha)
 
 
+def _kept_because(workspace: str, extra: str) -> str:
+    """Which files kept the worktree: a leftover to delete looks different from work nobody committed."""
+    from .common import redact
+
+    changed = git(workspace, "-c", "core.quotePath=off", "diff", "--name-only", "HEAD", "--")
+    names = list(dict.fromkeys([*(changed.stdout or "").splitlines(), *extra.splitlines()]))
+    listed = "、".join(redact(name, 80) for name in names[:3]) + (f" 等 {len(names)} 个文件" if len(names) > 3 else "")
+    return "工作区里有没提交的文件，已保留" + (f"：{listed}" if names else "") + "；无需重新发布"
+
+
 def _clean_matching_tree(slug: str, team: dict, branch: str, sha: str, *, empty_version=None) -> str:
     import shutil
     import tempfile
@@ -617,10 +628,10 @@ def _clean_matching_tree(slug: str, team: dict, branch: str, sha: str, *, empty_
         # running tests or installing packages leaves behind does not count.
         dirty = git(workspace, "diff", "--quiet", "HEAD", "--")
         leftovers = () if empty else LEFTOVERS
-        extra = git(workspace, "ls-files", "--others", "--", ".", ":(exclude,top).halo", *JUNK,
+        extra = git(workspace, "-c", "core.quotePath=off", "ls-files", "--others", "--", ".", ":(exclude,top).halo", *JUNK,
                     *(f":(exclude,glob)**/{name}{rest}" for name in leftovers for rest in ("", "/**")))
         if dirty.returncode or extra.returncode or extra.stdout:
-            return keep_note
+            return _kept_because(workspace, extra.stdout)
 
         # Preserve the team's receipts. Avoid --force: let Git recheck for edits at
         # removal time as well. Only the already-backed-up, root .halo/ is exempt.

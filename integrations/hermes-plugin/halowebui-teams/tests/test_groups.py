@@ -84,3 +84,32 @@ def test_the_joint_acceptance_reads_every_branch_and_changes_nothing(pkg, repos)
     assert "联合验收：不通过" in text and "不要改任何文件" in text and member["kind"] == "codex"
     assert not out["plan"].get("project")
     assert not groups.acceptance_plan({"projects": []})["ok"]
+
+
+def test_the_joint_acceptance_loses_nothing_of_a_large_group(pkg):
+    """Cut in the middle, the acceptor checked two of five repositories and never read how to answer."""
+    from halowebui_teams import groups, plan
+
+    names = [f"repo-{i}" for i in range(groups.MAX_PROJECTS)]
+    out = groups.acceptance_plan({
+        "title": "大改", "goal": "目" * 8000, "contract": "约" * groups.CONTRACT_MAX, "acceptance": [f"第{i}件" + "核" * 290 for i in range(10)],
+        "projects": [{"key": n, "workspace": f"/root/work/agent-teams/halo-{n}", "branch": f"halo/{n}", "base_sha": "b" * 40, "summary": "做" * 900} for n in names]})
+    assert out["ok"], out
+    # stored and validated once more when the team is created
+    again, errors = plan.validate_plan(out["plan"], check_runners=False)
+    assert not errors
+    text = again["tasks"][0]["description"]
+    assert all(f"git -C /root/work/agent-teams/halo-{n} diff " + "b" * 40 in text for n in names)
+    assert all(f"第{i}件" in text for i in range(10)) and "联合验收：通过" in text and "约" * groups.CONTRACT_MAX in text
+    assert text.index("联合验收：通过") < text.index("/halo-repo-0") < text.index("目目")
+    assert all(f"- {n}：做" in text for n in names)
+
+
+def test_the_user_picks_who_checks(pkg):
+    from halowebui_teams import groups
+
+    data = {"title": "t", "goal": "g", "projects": [{"key": "hub", "workspace": "/w/hub"}]}
+    member, = groups.acceptance_plan({**data, "runner": "offiagy"})["plan"]["members"]
+    assert (member["executor"], member["executor_source"]) == ("offiagy", "user")
+    assert groups.acceptance_plan(data)["plan"]["members"][0]["executor_source"] == "auto"
+    assert "不认识的执行者" in groups.acceptance_plan({**data, "runner": "nobody"})["error"]

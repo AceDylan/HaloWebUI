@@ -294,6 +294,25 @@ describe('acceptance and release', () => {
 		expect(api.decideAcceptance).toHaveBeenCalledWith('tok', 'g1', 'rework');
 	});
 
+	it('who checks can be changed, also while it is still checking', async () => {
+		teams.getQuotaRunners.mockResolvedValue({
+			runners: [
+				{ name: 'codex', available: false },
+				{ name: 'offiagy', available: true }
+			]
+		} as never);
+		await open(group({ status: 'accepting', projects: done, acceptance: acceptance({ state: 'running' }) }));
+		await until(() => q('[data-acceptance-runner] option[value="offiagy"]'), 'the runners are read');
+		const pick = q('[data-acceptance-runner]') as HTMLSelectElement;
+		expect((q('[data-acceptance-runner] option[value="codex"]') as HTMLOptionElement).disabled).toBe(true);
+		Object.defineProperty(pick, 'value', { value: 'offiagy', configurable: true, writable: true });
+		pick.dispatchEvent(new Event('change'));
+		await sleep(15);
+		api.decideAcceptance.mockResolvedValue(group({ status: 'accepting', projects: done, acceptance: acceptance({ attempt: 2, runner: 'offiagy' }) }));
+		await press('[data-acceptance-again]');
+		expect(api.decideAcceptance).toHaveBeenCalledWith('tok', 'g1', 'again', 'offiagy');
+	});
+
 	it('going on without a pass asks first', async () => {
 		await open(group({ status: 'rejected', projects: done, acceptance: acceptance({ verdict: 'unclear' }) }));
 		expect(!!q('[data-acceptance-rework]')).toBe(false);

@@ -17,6 +17,7 @@ from . import assistants, quota_holds, runners
 from .common import (
     ASSIGNEE_EXECUTOR,
     EXECUTOR_ASSIGNEE,
+    GOAL_MAX,
     LEAD_NAME,
     RUNNER_EXECUTORS,
     RUNNER_FAIL_PREFIXES,
@@ -478,7 +479,7 @@ def create_team(team_id: str, plan: dict, *, owner: str, chat_id: str = "", goal
             "team_id": team_id,
             "title": team_title,
             "lead_model": checked.get("lead_model") or {},
-            "goal": redact(goal, 4000, one_line=False),
+            "goal": redact(goal, GOAL_MAX, one_line=False),
             "summary": checked.get("summary") or "",
             "owner": str(owner),
             "vault_mode": vault_mode if vault_mode in ("legacy", "reference") else "off",

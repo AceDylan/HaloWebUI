@@ -139,6 +139,58 @@ def test_builtin_profile_with_missing_entry_point_is_blocked_not_push_only(pkg, 
     assert not plain["configured"] and not plain["blocked"]
 
 
+def test_the_gateway_and_the_monitor_theme_have_a_recipe(pkg, tmp_path, monkeypatch):
+    import halowebui_teams.deploy as deploy
+
+    monkeypatch.setenv("HALO_TEAMS_DEPLOY_CONFIG", str(tmp_path / "absent.json"))
+    script = tmp_path / "gateway-deploy.sh"
+    monkeypatch.setattr(deploy, "GATEWAY_DEPLOY_SCRIPT", str(script))
+    gateway = _make_repo(tmp_path, "llm-gateway")
+    assert str(script) in deploy.profile_for(str(gateway))["blocked"]
+    script.write_text("#!/bin/bash\n")
+    ready = deploy.profile_for(str(gateway))
+    assert (ready["blocked"], ready["wait_ci"], ready["ci_workflow"], ready["command"]) == ("", True, "ci", f"bash {script} {{sha}}")
+
+    theme = _make_repo(tmp_path, "cfsm-sao")
+    assert "build-theme.yml" in deploy.profile_for(str(theme))["blocked"]
+    (theme / ".github" / "workflows").mkdir(parents=True)
+    (theme / ".github" / "workflows" / "build-theme.yml").write_text("name: Build theme\n")
+    ready = deploy.profile_for(str(theme))
+    assert not ready["blocked"] and ready["ci_workflow"] == "Build theme" and not ready["command"] and ready["verify_command"]
+
+
+@pytest.mark.parametrize("live, passes", [("same", True), ("newer", True), ("older", False), ("down", False)])
+def test_the_theme_is_released_when_the_page_shows_it(pkg, tmp_path, monkeypatch, live, passes):
+    """Its CI ends green although it published nothing when a newer push came in between."""
+    import halowebui_teams.deploy as deploy
+    from halowebui_teams import projects
+
+    repo = _make_repo(tmp_path, "cfsm-sao")
+    shas = {"older": _git(repo, "rev-parse", "HEAD")}
+    for name in ("same", "newer"):
+        _git(repo, "commit", "-q", "--allow-empty", "-m", name)
+        shas[name] = _git(repo, "rev-parse", "HEAD")
+    _git(repo, "push", "-q", "origin", "main")
+    fake = tmp_path / "bin"
+    fake.mkdir()
+    (fake / "curl").write_text("#!/bin/sh\n" + ("exit 22\n" if live == "down" else f"echo '{{\"source_sha\":\"{shas[live]}\"}}'\n"))
+    (fake / "curl").chmod(0o755)
+    monkeypatch.setenv("PATH", f"{fake}:{os.environ['PATH']}")
+    monkeypatch.setenv("THEME_VERIFY_TRIES", "2")
+    monkeypatch.setenv("THEME_VERIFY_WAIT", "0")
+    monkeypatch.setattr(deploy, "_append_log", lambda *a: None)
+    profile = deploy._normalize_profile({"verify_command": deploy.THEME_VERIFY}, "x")
+
+    def verify():
+        return deploy._run_verify_command("board", str(repo), shas["same"], "main", "halo/x", profile)
+
+    if passes:
+        assert shas["same"][:8] in verify()
+    else:
+        with pytest.raises(projects.ProjectError, match="没有换到"):
+            verify()
+
+
 def test_missing_entry_point_refuses_manual_and_skips_auto_ship(pkg, team_id, plan_dict, tmp_path, monkeypatch):
     import halowebui_teams.bridge as bridge
     import halowebui_teams.deploy as deploy

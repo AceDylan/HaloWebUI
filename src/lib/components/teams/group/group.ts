@@ -229,6 +229,10 @@ export const canPause = (group: TeamGroup) =>
 export const canStop = (group: TeamGroup) => canPause(group) || ['rejected', 'release_failed'].includes(group.status);
 export const canDelete = (group: TeamGroup) => isOver(group.status) || ['plan_ready', 'plan_failed'].includes(group.status);
 
+/** The joint acceptance can be started over, by someone else if wanted: under way, or when it did not pass. */
+export const canRecheck = (group: TeamGroup) =>
+	!group.paused && (group.status === 'accepting' || group.status === 'rejected') && !!group.acceptance.team_id;
+
 /** Released repositories that can be taken back, in the order they would be (the last released first). */
 export const rollbackKeys = (group: TeamGroup): string[] =>
 	['done', 'release_failed', 'stopped', 'rolled_back'].includes(group.status)
@@ -250,6 +254,7 @@ export const blockedReleases = (parts: { key: string; skip?: boolean; deploy_pro
 export const releaseText = (profile: GroupPlanProject['deploy_profile']): string => {
 	if (!profile) return '';
 	if (profile.blocked) return `现在发布不了：${profile.blocked}`;
+	if (!profile.has_ci && !profile.has_command) return '合并并推送（没有配置部署，线上不会自动更新）';
 	return ['合并并推送', profile.has_ci && '等 CI', profile.has_command && '部署', profile.has_verify && '核实线上']
 		.filter(Boolean)
 		.join(' → ');

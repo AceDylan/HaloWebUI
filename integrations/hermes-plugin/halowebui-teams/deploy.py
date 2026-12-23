@@ -81,6 +81,19 @@ def _load_config() -> dict:
 
 
 HALOWEBUI_DEPLOY_SCRIPT = "/root/halowebui/deploy.sh"
+PUSH_ONLY_NOTE = "只合并并推送了：这个项目没有配置部署，线上不会自动更新"
+GATEWAY_DEPLOY_SCRIPT = "/root/llm-gateway/deploy.sh"
+# The theme's CI ends green even when it published nothing ("Source superseded"): only the page itself says
+# which source it was built from. It takes up to two minutes to follow a promotion.
+THEME_VERIFY = """
+for i in $(seq 1 ${THEME_VERIFY_TRIES:-14}); do
+  live=$(curl -fsS -m 15 https://monitor.acedylan.us/assets/cfsm-release.json | python3 -c 'import json,sys; print(json.load(sys.stdin).get("source_sha",""))' 2>/dev/null)
+  if [ "$live" = {sha} ]; then echo "监控页线上已是 {short_sha}"; exit 0; fi
+  if [ -n "$live" ] && git fetch -q origin {base_branch} && git merge-base --is-ancestor {sha} "$live"; then echo "监控页线上是更新的 $live，已包含 {short_sha}"; exit 0; fi
+  sleep ${THEME_VERIFY_WAIT:-15}
+done
+echo "监控页线上还是 ${live:-读不到的版本}，没有换到 {short_sha}"; exit 1
+""".strip()
 
 
 def _builtin_profiles() -> list[tuple[Callable[[str], bool], Callable[[str], list[str]], dict]]:
@@ -147,6 +160,37 @@ def _builtin_profiles() -> list[tuple[Callable[[str], bool], Callable[[str], lis
                 "wait_ci": True,
                 "ci_workflow": "Deploy to Cloudflare Workers",
                 "ci_timeout": 900,
+                "cleanup": True,
+            },
+        ),
+        (
+            lambda top: os.path.basename(top) == "llm-gateway",
+            lambda top: [GATEWAY_DEPLOY_SCRIPT],
+            {
+                "configured": True,
+                "label": "llm-gateway（GitHub CI 构建镜像 → 按 digest 切换）",
+                "wait_ci": True,
+                "ci_workflow": "ci",
+                "ci_timeout": 2400,
+                # checks the new version against the live configuration, waits for requests under way,
+                # and goes back by itself when the new one does not answer
+                "command": f"bash {GATEWAY_DEPLOY_SCRIPT} {{sha}}",
+                "verify_command": "curl -fsS -m 10 http://127.0.0.1:8081/healthz | grep -q '\"status\":\"ok\"' && echo 'llm-gateway 线上健康检查通过'",
+                "timeout": 1200,
+                "cleanup": True,
+            },
+        ),
+        (
+            lambda top: os.path.basename(top).lower() == "cfsm-sao",
+            lambda top: [os.path.join(top, ".github", "workflows", "build-theme.yml")],
+            {
+                "configured": True,
+                "label": "CFSM-SAO 监控主题（GitHub CI 构建并切换线上）",
+                "wait_ci": True,
+                "ci_workflow": "Build theme",
+                "ci_timeout": 1800,
+                "verify_command": THEME_VERIFY,
+                "verify_timeout": 420,
                 "cleanup": True,
             },
         ),
@@ -1186,7 +1230,9 @@ def _run_ship(slug: str, profile: dict, by: str, cleanup: bool, codex_review: bo
         note = "检测到协作台插件改动，将在数秒后平滑重启 Hermes 网关加载新版插件" if defer_archive else ""
         if host_gateway:
             note = _GATEWAY_NOTES.get(gateway_state, "")
-        note = "；".join(filter(None, [cleanup_note, note]))
+        # "已发布" of a repository nobody told us how to deploy is only a push: say so
+        pushed_only = "" if profile["wait_ci"] or profile["command"] else PUSH_ONLY_NOTE
+        note = "；".join(filter(None, [pushed_only, cleanup_note, note]))
         cleaned = cleanup and not cleanup_note
         _update_deploy(slug, lambda d: d.update({
             "status": "succeeded",

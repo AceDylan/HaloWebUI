@@ -559,7 +559,7 @@
 				<div class="flex shrink-0 items-center gap-2">
 					<button
 						type="button"
-						class="inline-flex items-center gap-1.5 rounded-lg border border-sky-200 bg-sky-50 px-3 py-1.5 text-xs font-medium text-sky-700 transition hover:bg-sky-100 dark:border-sky-500/25 dark:bg-sky-500/10 dark:text-sky-200 dark:hover:bg-sky-500/20"
+						class="inline-flex items-center gap-1.5 rounded-lg border border-[var(--surface-border)] bg-[var(--sc-bg,#f5f7fc)] px-3 py-1.5 text-xs font-medium text-[var(--halo-action,#4338ca)] transition hover:bg-primary-50 dark:border-sky-500/25 dark:bg-sky-500/10 dark:text-sky-200 dark:hover:bg-sky-500/20"
 						on:click={openIframePreview}
 					>
 						<PanelRightOpen class="size-3.5" size={14} strokeWidth={2} />
@@ -623,7 +623,7 @@
 					{#if codeExecutionEnabled && (lang.toLowerCase() === 'python' || lang.toLowerCase() === 'py' || (lang === '' && checkPythonCode(code)))}
 						{#if executing}
 							<div
-								class="inline-flex items-center text-gray-400 dark:text-gray-500 p-1.5 rounded-md"
+								class="inline-flex items-center text-[var(--sc-muted,#52627a)] dark:text-gray-500 p-1.5 rounded-md"
 								title={$i18n.t('Running')}
 							>
 								<LoaderCircle class="size-4 animate-spin" size={16} strokeWidth={2.1} />
@@ -631,7 +631,7 @@
 						{:else if run}
 							<button
 								type="button"
-								class="inline-flex items-center text-gray-400 dark:text-gray-500 hover:text-green-600 dark:hover:text-green-400 p-1.5 rounded-md hover:bg-gray-100 dark:hover:bg-gray-800 transition"
+								class="inline-flex items-center text-[var(--sc-muted,#52627a)] dark:text-gray-500 hover:text-emerald-700 dark:hover:text-green-400 p-1.5 rounded-md hover:bg-white dark:hover:bg-gray-800 transition"
 								on:click={async () => {
 									code = _code;
 									await tick();
@@ -647,7 +647,7 @@
 					{#if messageId && isIframePreviewable(lang)}
 						<button
 							type="button"
-							class="inline-flex items-center text-gray-400 dark:text-gray-500 hover:text-sky-600 dark:hover:text-sky-400 p-1.5 rounded-md hover:bg-gray-100 dark:hover:bg-gray-800 transition"
+							class="inline-flex items-center text-[var(--sc-muted,#52627a)] dark:text-gray-500 hover:text-[var(--halo-action,#4338ca)] dark:hover:text-sky-400 p-1.5 rounded-md hover:bg-white dark:hover:bg-gray-800 transition"
 							on:click={openIframePreview}
 							title={$i18n.t('Open preview')}
 						>
@@ -658,7 +658,7 @@
 					{#if isSvgPreviewable(lang, code)}
 						<button
 							type="button"
-							class="inline-flex items-center text-gray-400 dark:text-gray-500 hover:text-sky-600 dark:hover:text-sky-400 p-1.5 rounded-md hover:bg-gray-100 dark:hover:bg-gray-800 transition"
+							class="inline-flex items-center text-[var(--sc-muted,#52627a)] dark:text-gray-500 hover:text-[var(--halo-action,#4338ca)] dark:hover:text-sky-400 p-1.5 rounded-md hover:bg-white dark:hover:bg-gray-800 transition"
 							on:click={previewSvg}
 							title={`${$i18n.t('Preview')} SVG`}
 						>
@@ -669,7 +669,7 @@
 					{#if save}
 						<button
 							type="button"
-							class="inline-flex items-center text-gray-400 dark:text-gray-500 hover:text-gray-700 dark:hover:text-white p-1.5 rounded-md hover:bg-gray-100 dark:hover:bg-gray-800 transition"
+							class="inline-flex items-center text-[var(--sc-muted,#52627a)] dark:text-gray-500 hover:text-[var(--sc-text,#18233a)] dark:hover:text-white p-1.5 rounded-md hover:bg-white dark:hover:bg-gray-800 transition"
 							on:click={saveCode}
 							title={$i18n.t('Save')}
 						>
@@ -683,7 +683,7 @@
 
 					<button
 						type="button"
-						class="copy-code-button inline-flex items-center gap-1.5 text-gray-400 dark:text-gray-500 hover:text-gray-700 dark:hover:text-white p-1.5 rounded-md hover:bg-gray-100 dark:hover:bg-gray-800 transition"
+						class="copy-code-button inline-flex items-center gap-1.5 text-[var(--sc-muted,#52627a)] dark:text-gray-500 hover:text-[var(--sc-text,#18233a)] dark:hover:text-white p-1.5 rounded-md hover:bg-white dark:hover:bg-gray-800 transition"
 						on:click={copyCode}
 						title={$i18n.t('Copy')}
 					>
@@ -698,7 +698,7 @@
 					{#if needsCollapse}
 						<button
 							type="button"
-							class="inline-flex items-center text-gray-400 dark:text-gray-500 hover:text-gray-700 dark:hover:text-white p-1.5 rounded-md hover:bg-gray-100 dark:hover:bg-gray-800 transition"
+							class="inline-flex items-center text-[var(--sc-muted,#52627a)] dark:text-gray-500 hover:text-[var(--sc-text,#18233a)] dark:hover:text-white p-1.5 rounded-md hover:bg-white dark:hover:bg-gray-800 transition"
 							on:click={collapseCodeBlock}
 							title={sourceIsCollapsed ? $i18n.t('Expand') : $i18n.t('Collapse')}
 						>
@@ -780,7 +780,7 @@
 			{#if needsCollapse}
 				<button
 					type="button"
-					class="w-full flex items-center justify-center gap-1.5 py-1.5 text-xs text-gray-500 dark:text-gray-500 hover:text-gray-600 dark:hover:text-gray-300 hover:bg-gray-50 dark:hover:bg-gray-900 border-t border-gray-200 dark:border-gray-800 transition-colors"
+					class="w-full flex items-center justify-center gap-1.5 py-1.5 text-xs font-medium text-[var(--sc-muted,#52627a)] dark:text-gray-500 hover:text-[var(--sc-text,#18233a)] dark:hover:text-gray-300 bg-[var(--sc-bg,#f5f7fc)]/60 hover:bg-[var(--sc-bg,#f5f7fc)] dark:bg-transparent dark:hover:bg-gray-900 border-t border-[var(--surface-border)] dark:border-gray-800 transition-colors"
 					on:click={collapseCodeBlock}
 				>
 					{#if collapsed}

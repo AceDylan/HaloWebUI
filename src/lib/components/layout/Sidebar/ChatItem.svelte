@@ -111,7 +111,7 @@
 					: 'text-gray-600 group-hover:bg-white/70 group-hover:border-gray-200/70 dark:text-gray-300 dark:group-hover:bg-gray-900/55 dark:group-hover:border-gray-800/70'
 			: uiStyle === 'card'
 			? id === $chatId || confirmEdit
-				? 'bg-white/85 dark:bg-gray-900/60 border-gray-200/70 dark:border-gray-800/70 shadow-sm font-medium'
+				? 'bg-[var(--sidebar-active-bg)] text-[var(--sidebar-active-fg)] dark:bg-gray-900/60 border-transparent dark:border-gray-800/70 shadow-sm font-medium'
 				: selected
 					? 'bg-white/65 dark:bg-gray-900/45 border-gray-200/60 dark:border-gray-800/60'
 					: 'group-hover:bg-white/60 dark:group-hover:bg-gray-900/40 group-hover:border-gray-200/60 dark:group-hover:border-gray-800/60'
@@ -130,7 +130,7 @@
 					: 'invisible group-hover:visible from-white/70 dark:from-gray-900/55'
 			: uiStyle === 'card'
 			? id === $chatId || confirmEdit
-				? 'from-white/85 dark:from-gray-900/60'
+				? 'from-[var(--sidebar-active-bg)] dark:from-gray-900/60'
 				: selected
 					? 'from-white/65 dark:from-gray-900/45'
 					: 'invisible group-hover:visible from-white/60 dark:from-gray-900/40'
@@ -141,8 +141,8 @@
 					: 'invisible group-hover:visible from-[var(--sb-row-hover)]';
 
 	$: titleClass = isFolderVariant
-		? 'text-left self-center overflow-hidden w-full h-[19px] leading-5'
-		: 'text-left self-center overflow-hidden w-full h-[20px]';
+		? 'text-left self-center min-w-0 flex-1 overflow-hidden text-ellipsis h-[19px] leading-5'
+		: 'text-left self-center min-w-0 flex-1 overflow-hidden text-ellipsis h-[20px]';
 
 	$: menuOffsetClass = isFolderVariant ? 'top-[4px]' : 'top-[6px]';
 	$: snippetPieces = snippet ? snippetParts(snippet, searchText) : [];
@@ -296,6 +296,7 @@
 		<a
 			class="chat-item-link {itemShellClass} {itemStateClass} whitespace-nowrap text-ellipsis {snippetLayoutClass}"
 			href={chatHref(id, kind)}
+			aria-current={id === $chatId ? 'page' : undefined}
 			on:click={() => {
 				dispatch('select');
 				pendingMessageReveal.set(
@@ -323,7 +324,7 @@
 			on:focus={(e) => {}}
 			draggable="false"
 		>
-			<div class=" flex self-center flex-1 w-full">
+			<div class="flex min-w-0 self-center flex-1 w-full">
 				{#if folderName}
 					<!-- A short bar at the left edge, so it cannot pass for the round status dots
 					     on the right. The negative margin keeps titles aligned with or without it. -->
@@ -366,55 +367,50 @@
 					</span>
 				{/if}
 				{#if $hermesActiveRuns.some((run) => run.chat_id === id && run.awaiting_approval)}
-					<div
-						class="flex-shrink-0 self-center ml-1"
+					<span
+						class="inline-flex shrink-0 items-center gap-1 self-center ml-1.5 rounded-full px-1.5 py-0.5 text-2xs font-medium leading-none bg-amber-50 text-amber-800 ring-1 ring-inset ring-amber-300/80 dark:bg-amber-500/15 dark:text-amber-300 dark:ring-amber-400/30"
 						title={$i18n.t('Waiting for your approval')}
 						data-halo-chat-state="approval"
 					>
-						<span class="relative flex h-2 w-2">
-							<span
-								class="animate-ping absolute inline-flex h-full w-full rounded-full bg-amber-400 opacity-75"
-							></span>
-							<span class="relative inline-flex rounded-full h-2 w-2 bg-amber-500"></span>
-						</span>
-					</div>
+						<span class="size-1.5 rounded-full bg-amber-500 dark:bg-amber-400" aria-hidden="true"></span>
+						<span>待批</span>
+					</span>
 				{:else if $activeChatIds.has(id) || $hermesActiveRuns.some((run) => run.chat_id === id)}
-					<div class="flex-shrink-0 self-center ml-1" data-halo-chat-state="running">
-						<span class="relative flex h-2 w-2">
-							<span
-								class="animate-ping absolute inline-flex h-full w-full rounded-full bg-blue-400 opacity-75"
-							></span>
-							<span class="relative inline-flex rounded-full h-2 w-2 bg-blue-500"></span>
-						</span>
-					</div>
+					<span
+						class="inline-flex shrink-0 items-center gap-1 self-center ml-1.5 rounded-full px-1.5 py-0.5 text-2xs font-medium leading-none bg-primary-50 text-primary-700 ring-1 ring-inset ring-primary-200 dark:bg-primary-500/15 dark:text-primary-300 dark:ring-primary-400/30"
+						title={$i18n.t('Running')}
+						data-halo-chat-state="running"
+					>
+						<span class="size-1.5 rounded-full bg-primary-600 dark:bg-primary-400" aria-hidden="true"></span>
+						<span>运行中</span>
+					</span>
 				{:else if teamState === 'review' || teamState === 'attention'}
-					<div
-						class="flex-shrink-0 self-center ml-1"
+					<span
+						class="inline-flex shrink-0 items-center gap-1 self-center ml-1.5 rounded-full px-1.5 py-0.5 text-2xs font-medium leading-none bg-violet-50 text-violet-700 ring-1 ring-inset ring-violet-200 dark:bg-violet-500/15 dark:text-violet-300 dark:ring-violet-400/30"
 						title={teamState === 'review' ? '协作：计划等你批准' : '协作：有事需要你处理'}
 						data-halo-chat-state="team-{teamState}"
 					>
-						<span class="relative inline-flex rounded-full h-2 w-2 bg-violet-500"></span>
-					</div>
+						<span class="size-1.5 rounded-full bg-violet-600 dark:bg-violet-400" aria-hidden="true"></span>
+						<span>{teamState === 'review' ? '待批' : '待处理'}</span>
+					</span>
 				{:else if teamState === 'running'}
-					<div
-						class="flex-shrink-0 self-center ml-1"
+					<span
+						class="inline-flex shrink-0 items-center gap-1 self-center ml-1.5 rounded-full px-1.5 py-0.5 text-2xs font-medium leading-none bg-primary-50 text-primary-700 ring-1 ring-inset ring-primary-200 dark:bg-primary-500/15 dark:text-primary-300 dark:ring-primary-400/30"
 						title="协作：进行中"
 						data-halo-chat-state="team-running"
 					>
-						<span class="relative flex h-2 w-2">
-							<span
-								class="animate-ping absolute inline-flex h-full w-full rounded-full bg-blue-400 opacity-75"
-							></span>
-							<span class="relative inline-flex rounded-full h-2 w-2 bg-blue-500"></span>
-						</span>
-					</div>
+						<span class="size-1.5 rounded-full bg-primary-600 dark:bg-primary-400" aria-hidden="true"></span>
+						<span>协作中</span>
+					</span>
 				{:else if $hermesUnreadChatIds.has(id)}
-					<div
-						class="flex-shrink-0 self-center ml-1"
+					<span
+						class="inline-flex shrink-0 items-center gap-1 self-center ml-1.5 rounded-full px-1.5 py-0.5 text-2xs font-medium leading-none bg-emerald-50 text-emerald-700 ring-1 ring-inset ring-emerald-200 dark:bg-emerald-500/15 dark:text-emerald-300 dark:ring-emerald-400/30"
 						title={$i18n.t('Finished, not yet opened')}
+						data-halo-chat-state="unread"
 					>
-						<span class="relative inline-flex rounded-full h-2 w-2 bg-emerald-500"></span>
-					</div>
+						<span class="size-1.5 rounded-full bg-emerald-600 dark:bg-emerald-400" aria-hidden="true"></span>
+						<span>未读</span>
+					</span>
 				{/if}
 			</div>
 			{#if snippetPieces.length > 0}

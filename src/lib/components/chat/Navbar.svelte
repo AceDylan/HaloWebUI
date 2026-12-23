@@ -54,11 +54,11 @@
 <ShareChatModal bind:show={showShareChatModal} chatId={$chatId} />
 
 <nav
-	class="sticky top-0 z-40 w-full py-1.5 -mb-8 flex flex-col items-center drag-region glass transition-colors duration-300"
+	class="halo-navbar sticky top-0 z-40 w-full py-1.5 -mb-8 flex flex-col items-center drag-region glass border-b border-[var(--surface-border)] dark:border-transparent transition-colors duration-300"
 >
 	<div class="flex min-w-0 items-center w-full px-1.5">
 		<div class=" flex min-w-0 max-w-full w-full mx-auto px-1 pt-0.5 bg-transparent">
-			<div class="flex min-w-0 items-center w-full max-w-full">
+			<div class="flex min-w-0 items-center gap-1 w-full max-w-full">
 				<div
 					class="{$mobile
 						? ''
@@ -98,7 +98,7 @@
 				     Hub, so this is the only place it shows. -->
 				{#if $chatId && title}
 					<div
-						class="hidden sm:flex min-w-0 max-w-[40%] shrink items-center self-start py-2 pl-2 pr-1 text-xsm text-gray-500 dark:text-gray-400"
+						class="hidden sm:flex min-w-0 max-w-[40%] shrink items-center self-start py-2 pl-2 pr-1 text-xsm text-[var(--sc-muted,#52627a)] dark:text-gray-400"
 						{title}
 						data-halo-navbar-chat-title
 					>
@@ -106,7 +106,7 @@
 					</div>
 				{/if}
 
-				<div class="self-start flex flex-none items-center gap-0.5 text-gray-600 dark:text-gray-400">
+				<div class="self-start flex flex-none items-center gap-1 text-gray-600 dark:text-gray-400">
 					<!-- <div class="md:hidden flex self-center w-[1px] h-5 mx-2 bg-gray-300 dark:bg-stone-700" /> -->
 					{#if shareEnabled && chat && (chat.id || $temporaryChatEnabled)}
 						<!-- Dropdown's trigger is min-w-0, which let this row squeeze it to 16px
@@ -262,4 +262,10 @@
 		</div>
 	{/if}
 </nav>
+
+<style>
+	:global(html:not(.dark)) .halo-navbar {
+		background: color-mix(in oklab, var(--sc-surface, #ffffff) 95%, transparent);
+	}
+</style>
 

@@ -294,7 +294,7 @@
 		imageGenerationReferenceFiles.length > 0 && files.length === 0;
 	$: plannedGoal = parseWorkCommand(prompt)?.goal || (hermesOptions.dispatch==='team'? prompt.trim() : '');
 	$: hasSubmittableContent =
-		prompt !== '' || files.length > 0 || hasActiveImageGenerationReference;
+		(prompt ?? '').trim() !== '' || files.length > 0 || hasActiveImageGenerationReference;
 	$: isResponding =
 		(taskIds && taskIds.length > 0) ||
 		(history?.currentId && history.messages?.[history.currentId]?.done != true);
@@ -1481,6 +1481,7 @@
 					<form
 							class="w-full flex gap-1.5"
 							on:submit|preventDefault={() => {
+								if (!hasSubmittableContent) return;
 								// check if selectedModels support image input
 								dispatch('submit', prompt);
 							}}
@@ -2142,7 +2143,7 @@
 											}}
 										>
 											<button
-												class="bg-transparent hover:bg-gray-100 text-gray-800 dark:text-white dark:hover:bg-gray-800 transition rounded-full p-1.5 max-sm:p-2 outline-hidden focus:outline-hidden"
+												class="bg-transparent hover:bg-[var(--sc-bg,#f5f7fc)] text-[var(--sc-muted,#52627a)] hover:text-[var(--sc-text,#18233a)] dark:text-white dark:hover:bg-gray-800 transition rounded-full p-1.5 max-sm:p-2 max-md:min-w-10 max-md:min-h-10 [@media(hover:none)_and_(pointer:coarse)]:min-w-10 [@media(hover:none)_and_(pointer:coarse)]:min-h-10 inline-flex items-center justify-center"
 												type="button"
 												aria-label={$i18n.t('More')}
 												data-halo-input-menu
@@ -2203,6 +2204,7 @@
 
 										<!-- Keep both prompt pickers reachable on narrow toolbars. -->
 										<div
+											data-halo-composer-toolbar
 											class="flex gap-1 items-center overflow-x-auto scrollbar-none flex-1 {isChatImageMode(
 												imageGenerationEnabled,
 												primarySelectedModel
@@ -2457,12 +2459,14 @@
 													content={stopArmed ? $i18n.t('Press again to stop the task') : $i18n.t('Stop')}
 												>
 													<button
+														type="button"
 														class="{stopArmed
-															? 'bg-red-600 text-white hover:bg-red-700 ring-2 ring-red-300 dark:ring-red-800'
-															: 'bg-white hover:bg-gray-100 text-gray-800 dark:bg-gray-700 dark:text-white dark:hover:bg-gray-800'} transition rounded-full p-[7px] max-sm:p-2.5"
+															? 'bg-red-600 text-white hover:bg-red-700 border border-red-600 ring-2 ring-red-200 dark:border-red-500 dark:ring-red-800 shadow-xs'
+															: 'bg-red-50 text-red-700 border border-red-200 hover:bg-red-100 hover:border-red-300 dark:border-transparent dark:bg-gray-700 dark:text-white dark:hover:bg-gray-800 shadow-xs'} transition rounded-full p-[7px] max-sm:p-2.5 max-md:min-w-10 max-md:min-h-10 [@media(hover:none)_and_(pointer:coarse)]:min-w-10 [@media(hover:none)_and_(pointer:coarse)]:min-h-10 inline-flex items-center justify-center"
 														aria-label={stopArmed
 															? $i18n.t('Press again to stop the task')
 															: $i18n.t('Stop')}
+														data-halo-stop-button
 														data-halo-stop-armed={stopArmed ? 'true' : undefined}
 														on:click={() => {
 															requestStop();
@@ -2522,7 +2526,7 @@
 														id="send-message-button"
 														class="halo-send {hasSubmittableContent
 															? ''
-															: 'disabled'} rounded-full p-[7px] max-sm:p-2.5 self-center focus-visible:ring-2 focus-visible:ring-primary-500/50"
+															: 'disabled'} rounded-full p-[7px] max-sm:p-2.5 max-md:min-w-10 max-md:min-h-10 [@media(hover:none)_and_(pointer:coarse)]:min-w-10 [@media(hover:none)_and_(pointer:coarse)]:min-h-10 inline-flex items-center justify-center self-center"
 														type="submit"
 														disabled={!hasSubmittableContent}
 														aria-label={tr('发送消息', 'Send message')}

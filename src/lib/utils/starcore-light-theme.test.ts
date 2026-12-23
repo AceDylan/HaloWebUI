@@ -1,0 +1,224 @@
+import { readFileSync } from 'node:fs';
+import postcss, { type Rule } from 'postcss';
+import { describe, expect, it } from 'vitest';
+
+import { ACCENT_KEY, CONTRAST_KEY } from './appearance-accent';
+import { SCIFI_KEY } from '$lib/components/scifi/scifi';
+
+const readSrc = (rel: string) => readFileSync(new URL(rel, import.meta.url), 'utf8');
+
+const haloCss = readSrc('../../halo.css');
+const scifiCss = readSrc('../../scifi.css');
+const scifiCinemaCss = readSrc('../../scifi-cinema.css');
+const scifiInstrumentsCss = readSrc('../../scifi-instruments.css');
+const scifiModesCss = readSrc('../../scifi-modes.css');
+const appHtml = readSrc('../../app.html');
+const selectorSvelte = readSrc('../components/chat/ModelSelector/Selector.svelte');
+const interfacePrefsSvelte = readSrc('../components/settings/InterfacePreferences.svelte');
+const hubEmbedTs = readSrc('./hub-embed.ts');
+
+const STARCORE_TOKENS = {
+	'--sc-bg': '#F5F7FC',
+	'--sc-surface': '#FFFFFF',
+	'--sc-text': '#18233A',
+	'--sc-muted': '#52627A',
+	'--sc-border': '#DCE4F0',
+	'--sc-accent': '#4338CA',
+	'--sc-focus': '#4338CA',
+	'--sc-radius-card': '16px',
+	'--sc-radius-control': '10px'
+} as const;
+
+const STARCORE_SPACING = {
+	'--sc-space-1': '4px',
+	'--sc-space-2': '8px',
+	'--sc-space-3': '12px',
+	'--sc-space-4': '16px',
+	'--sc-space-5': '24px',
+	'--sc-space-6': '32px'
+} as const;
+
+const norm = (s: string) => s.replace(/\s+/g, ' ').replace(/"/g, "'").trim();
+
+const collectDecls = (cssText: string, selectorMatch: string | RegExp) => {
+	const out: Record<string, string> = {};
+	postcss.parse(cssText).walkRules((rule: Rule) => {
+		const matched = rule.selectors.some((sel) =>
+			typeof selectorMatch === 'string'
+				? norm(sel) === norm(selectorMatch)
+				: selectorMatch.test(norm(sel))
+		);
+		if (!matched) return;
+		rule.walkDecls((decl) => {
+			out[decl.prop] = decl.value.trim();
+		});
+	});
+	return out;
+};
+
+const hexToLuminance = (hex: string) => {
+	const raw = hex.replace(/^#/, '');
+	const parts = [0, 2, 4].map((i) => Number.parseInt(raw.slice(i, i + 2), 16) / 255);
+	const [r, g, b] = parts.map((c) => (c <= 0.04045 ? c / 12.92 : ((c + 0.055) / 1.055) ** 2.4));
+	return 0.2126 * r + 0.7152 * g + 0.0722 * b;
+};
+
+const contrastRatio = (fgHex: string, bgHex: string) => {
+	const l1 = hexToLuminance(fgHex);
+	const l2 = hexToLuminance(bgHex);
+	return (Math.max(l1, l2) + 0.05) / (Math.min(l1, l2) + 0.05);
+};
+
+describe('Starcore Light v1 theme contract', () => {
+	const lightTokens = collectDecls(haloCss, 'html:not(.dark)');
+	const defaultLightTokens = collectDecls(haloCss, 'html:not(.dark):not([data-halo-accent])');
+	const presetLightTokens = collectDecls(haloCss, 'html:not(.dark)[data-halo-accent]');
+	const darkTokens = collectDecls(haloCss, '.dark');
+
+	it('defines all 9 Starcore Light v1 tokens and spacing scale inside html:not(.dark) without polluting .dark', () => {
+		for (const [name, expected] of Object.entries(STARCORE_TOKENS)) {
+			expect(lightTokens[name], name).toBe(expected);
+			expect(darkTokens[name], `.dark must not override ${name}`).toBeUndefined();
+		}
+		for (const [name, expected] of Object.entries(STARCORE_SPACING)) {
+			expect(lightTokens[name], name).toBe(expected);
+		}
+		expect(lightTokens['--sc-bg']).toMatch(/^#[0-9A-Fa-f]{6}$/);
+		expect(lightTokens['--sc-radius-card']).toMatch(/^\d+px$/);
+		expect(lightTokens['--sc-radius-control']).toMatch(/^\d+px$/);
+		expect(lightTokens['--frame-bg']).toBe('var(--sc-bg)');
+		expect(lightTokens['--surface-base']).toBe('var(--sc-surface)');
+		expect(lightTokens['--surface-overlay']).toBe('var(--sc-surface)');
+		expect(lightTokens['--surface-border']).toBe('var(--sc-border)');
+		expect(lightTokens['--panel-radius']).toBe('var(--sc-radius-card)');
+	});
+
+	it('keeps WCAG AA (>= 4.5:1) contrast for primary button, focus, primary text and muted text', () => {
+		const bg = lightTokens['--sc-bg'];
+		const surface = lightTokens['--sc-surface'];
+		const text = lightTokens['--sc-text'];
+		const muted = lightTokens['--sc-muted'];
+		const accent = lightTokens['--sc-accent'];
+		const focus = lightTokens['--sc-focus'];
+
+		// White label on primary indigo CTA button
+		expect(contrastRatio('#FFFFFF', accent)).toBeGreaterThanOrEqual(4.5);
+		// Focus/accent against white surface and light canvas
+		expect(contrastRatio(focus, surface)).toBeGreaterThanOrEqual(4.5);
+		expect(contrastRatio(focus, bg)).toBeGreaterThanOrEqual(4.5);
+		// Primary body text against white surface and light canvas
+		expect(contrastRatio(text, surface)).toBeGreaterThanOrEqual(4.5);
+		expect(contrastRatio(text, bg)).toBeGreaterThanOrEqual(4.5);
+		// Muted secondary text against white surface and light canvas
+		expect(contrastRatio(muted, surface)).toBeGreaterThanOrEqual(4.5);
+		expect(contrastRatio(muted, bg)).toBeGreaterThanOrEqual(4.5);
+	});
+
+	it('preserves existing theme IDs, storage keys and Hub theme compatibility without overwriting user choices', () => {
+		expect(interfacePrefsSvelte).toContain("type ThemePreference = 'light' | 'dark' | 'system'");
+		expect(appHtml).toContain('localStorage.theme');
+		expect(appHtml).toContain(`'${SCIFI_KEY}'`);
+		expect(appHtml).toContain(`'${ACCENT_KEY}'`);
+		expect(appHtml).toContain(`'${CONTRAST_KEY}'`);
+		expect(hubEmbedTs).toContain('halowebui.hubTheme');
+		expect(appHtml).toContain('#ffffff');
+	});
+
+	it('routes primary controls through --halo-action and --halo-focus so accent presets still take effect', () => {
+		expect(lightTokens['--halo-action']).toBe('var(--sc-accent)');
+		expect(defaultLightTokens['--halo-focus']).toBe('var(--sc-focus)');
+		expect(defaultLightTokens['--color-primary-600']).toBe('#4338ca');
+		// Under a non-default preset, --halo-action maps to the preset's 600 step (not hardcoded indigo)
+		expect(presetLightTokens['--halo-action']).toBe('var(--color-primary-600)');
+		expect(presetLightTokens['--halo-action']).not.toBe('#4338CA');
+		expect(presetLightTokens['--halo-action']).not.toBe('var(--sc-accent)');
+
+		// Light sci-fi focus only pins --sc-focus when no accent preset is active
+		const scifiDefaultFocus = collectDecls(
+			scifiInstrumentsCss,
+			'html.halo-scifi:not(.dark):not([data-halo-accent])'
+		);
+		expect(scifiDefaultFocus['--halo-focus']).toBe('var(--sc-focus)');
+
+		// Primary CTA buttons use var(--halo-action) with white text
+		const primaryButtonDecls = collectDecls(haloCss, 'html:not(.dark) .halo-button--primary');
+		expect(primaryButtonDecls['background-color']).toBe('var(--halo-action)');
+		expect(primaryButtonDecls['color']).toBe('#ffffff');
+
+		const workspacePrimaryDecls = collectDecls(haloCss, 'html:not(.dark) .workspace-primary-button');
+		expect(workspacePrimaryDecls['background-color']).toBe('var(--halo-action)');
+		expect(workspacePrimaryDecls['color']).toBe('#ffffff');
+
+		const newChatDecls = collectDecls(haloCss, 'html:not(.dark) #sidebar #sidebar-new-chat-button');
+		expect(newChatDecls['background-color']).toBe('var(--halo-action)');
+		expect(newChatDecls['color']).toBe('#ffffff');
+
+		const editPrimaryDecls = collectDecls(
+			haloCss,
+			'html:not(.dark) .halo-edit-key.halo-edit-key--primary'
+		);
+		expect(editPrimaryDecls['background-color']).toBe('var(--halo-action)');
+		expect(editPrimaryDecls['color']).toBe('#ffffff');
+
+		const scifiModesPrimary = collectDecls(
+			scifiModesCss,
+			/^html\.halo-scifi:not\(\.dark\) :is\(\[data-teams-ui\] \.tm-btn-primary[^)]*\)$/
+		);
+		expect(scifiModesPrimary['background']).toBe('var(--halo-action)');
+		expect(scifiModesPrimary['color']).toBe('#ffffff');
+		const scifiModesPrimaryAfter = collectDecls(
+			scifiModesCss,
+			/^html\.halo-scifi:not\(\.dark\) :is\(\[data-teams-ui\] \.tm-btn-primary[^)]*\)::after$/
+		);
+		expect(scifiModesPrimaryAfter['content']).toBe('none');
+
+		// .halo-send indigo rule must exclude [disabled]
+		const enabledSendDecls = collectDecls(haloCss, 'html:not(.dark) .halo-send:not([disabled])');
+		expect(enabledSendDecls['background-color']).toBe('var(--halo-action)');
+		expect(enabledSendDecls['color']).toBe('#ffffff');
+
+		const disabledSendDecls = collectDecls(haloCss, 'html:not(.dark) .halo-send[disabled]');
+		expect(disabledSendDecls['background-color']).toBeDefined();
+		expect(disabledSendDecls['background-color']).not.toContain('--halo-action');
+		expect(disabledSendDecls['background-color']).not.toContain('4338ca');
+	});
+
+	it('removes idle rotating border on light composers, gives model trigger an inset 2px focus outline, and keeps dark chat rows untouched', () => {
+		const idleComposerAfter = collectDecls(
+			scifiCss,
+			'html.halo-scifi:not(.dark) :is(.halo-composer, [data-scifi-conduit]):not([data-halo-live])::after'
+		);
+		expect(idleComposerAfter['content']).toBe('none');
+
+		const triggerFocus = collectDecls(haloCss, 'html:not(.dark) .halo-model-trigger:focus-visible');
+		expect(triggerFocus['outline']).toBe('2px solid var(--halo-focus)');
+		expect(triggerFocus['outline-offset']).toBe('-2px');
+		expect(selectorSvelte).not.toContain('focus-visible:outline-hidden');
+		expect(selectorSvelte).not.toContain('focus-visible:ring-0');
+
+		// Light long-reply fade merges cleanly with --sc-surface
+		const showMoreLight = collectDecls(scifiInstrumentsCss, 'html.halo-scifi:not(.dark) [data-halo-show-more]');
+		expect(showMoreLight['background-image']).toContain('var(--sc-surface)');
+
+		// Dark chat rows do not gain a left stripe from aria-current="page"
+		const darkResetScifi = collectDecls(
+			scifiCss,
+			"html.halo-scifi.dark #sidebar a.chat-item-link[aria-current='page']"
+		);
+		expect(darkResetScifi['box-shadow']).toBe('none');
+		expect(darkResetScifi['background-image']).toBe('none');
+
+		const darkResetCinema = collectDecls(
+			scifiCinemaCss,
+			"html.halo-scifi.dark #sidebar a.chat-item-link[aria-current='page']"
+		);
+		expect(darkResetCinema['box-shadow']).toBe('none');
+		expect(darkResetCinema['background-image']).toBe('none');
+
+		// High contrast rules still appear after the Starcore Light token block so hc can deepen borders
+		const scIdx = haloCss.indexOf('--sc-border: #DCE4F0;');
+		const hcIdx = haloCss.indexOf('html.halo-hc:not(.dark)');
+		expect(scIdx).toBeGreaterThan(-1);
+		expect(hcIdx).toBeGreaterThan(scIdx);
+	});
+});

@@ -83,10 +83,10 @@
 			<span>{$i18n.t('Loading models...')}</span>
 		</div>
 	{:else if $modelsStatus === 'error' && $models.length === 0}
-		<div class="text-xs text-gray-500 ml-1 pb-1">
-			<span>{$i18n.t('Failed to load models')}</span>
+		<div class="text-xs text-red-700 dark:text-red-400 ml-1 pb-1" role="alert">
+			<span class="font-medium">{$i18n.t('Failed to load models')}</span>
 			{#if $modelsError}
-				<span class="text-gray-400">: {$modelsError}</span>
+				<span class="text-red-600/90 dark:text-red-300/90">: {$modelsError}</span>
 			{/if}
 		</div>
 	{/if}
@@ -117,7 +117,8 @@
 		<div class="flex w-full min-w-0 flex-wrap items-center gap-1.5 max-w-full">
 			{#each selectedModels as selectedModel, selectedModelIdx}
 				<div
-					class="group/chip flex min-w-0 max-w-full items-center gap-1 rounded-xl border border-gray-200 bg-white px-1 py-0.5 shadow-xs transition-colors hover:border-gray-300 dark:border-gray-700 dark:bg-gray-900/70 dark:hover:border-gray-600"
+					data-halo-model-chip
+					class="group/chip flex min-w-0 max-w-full items-center gap-1 rounded-[var(--sc-radius-control,10px)] border border-[var(--surface-border)] bg-[var(--sc-surface,#ffffff)] px-1 py-0.5 shadow-xs transition-colors hover:border-[var(--surface-border-strong)] dark:rounded-xl dark:border-gray-700 dark:bg-gray-900/70 dark:hover:border-gray-600"
 				>
 					<div class="min-w-0 overflow-hidden max-w-[210px] rounded-lg">
 						<Selector

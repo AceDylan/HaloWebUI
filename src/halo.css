@@ -313,6 +313,54 @@ html:not(.dark) {
 	--color-gray-600: oklch(0.49 0.019 268);
 }
 
+/* Starcore Light v1 shared visual tokens (light scope only; dark and presets stay intact). */
+html:not(.dark) {
+	--sc-bg: #F5F7FC;
+	--sc-surface: #FFFFFF;
+	--sc-text: #18233A;
+	--sc-muted: #52627A;
+	--sc-border: #DCE4F0;
+	--sc-accent: #4338CA;
+	--sc-focus: #4338CA;
+	--sc-radius-card: 16px;
+	--sc-radius-control: 10px;
+	--sc-space-1: 4px;
+	--sc-space-2: 8px;
+	--sc-space-3: 12px;
+	--sc-space-4: 16px;
+	--sc-space-5: 24px;
+	--sc-space-6: 32px;
+	--frame-bg: var(--sc-bg);
+	--surface-base: var(--sc-surface);
+	--surface-overlay: var(--sc-surface);
+	--surface-border: var(--sc-border);
+	--surface-border-strong: color-mix(in oklab, var(--sc-border) 78%, var(--sc-muted));
+	--panel-radius: var(--sc-radius-card);
+	--halo-action: var(--sc-accent);
+	--halo-action-hover: #3730a3;
+	/* Must stay opaque: chat row hover/action menus fade in over the title from this colour. */
+	--sidebar-active-bg: color-mix(in oklab, var(--halo-action) 12%, var(--sc-bg));
+	--sidebar-active-fg: var(--sc-text);
+}
+html:not(.dark):not([data-halo-accent]) {
+	--halo-focus: var(--sc-focus);
+	--color-primary-50: #eef2ff;
+	--color-primary-100: #e0e7ff;
+	--color-primary-200: #c7d2fe;
+	--color-primary-300: #a5b4fc;
+	--color-primary-400: #818cf8;
+	--color-primary-500: #6366f1;
+	--color-primary-600: #4338ca;
+	--color-primary-700: #3730a3;
+	--color-primary-800: #312e81;
+	--color-primary-900: #28245f;
+	--color-primary-950: #1e1b4b;
+}
+html:not(.dark)[data-halo-accent] {
+	--halo-action: var(--color-primary-600);
+	--halo-action-hover: var(--color-primary-700);
+}
+
 .dark {
 	--halo-success: oklch(0.74 0.15 155);
 	--halo-warn: oklch(0.8 0.15 75);
@@ -892,6 +940,45 @@ html.halo-scifi.dark .halo-rail-popover {
 .halo-new-chat:active {
 	transform: scale(0.985);
 }
+html:not(.dark) #sidebar {
+	--sb-ink: var(--sc-text);
+	--sb-muted: var(--sc-muted);
+	--sb-row-hover: color-mix(in oklab, var(--sc-bg) 95%, var(--sc-text));
+}
+html:not(.dark) #sidebar #sidebar-new-chat-button {
+	background-color: var(--halo-action);
+	color: #ffffff;
+	border-color: transparent;
+	border-radius: var(--sc-radius-control);
+	box-shadow:
+		inset 0 1px 0 rgb(255 255 255 / 0.18),
+		0 1px 2px color-mix(in oklab, var(--halo-action) 28%, transparent);
+}
+html:not(.dark) #sidebar #sidebar-new-chat-button:hover {
+	background-color: var(--halo-action-hover);
+	color: #ffffff;
+	box-shadow:
+		inset 0 1px 0 rgb(255 255 255 / 0.18),
+		0 4px 12px -4px color-mix(in oklab, var(--halo-action) 42%, transparent);
+}
+html:not(.dark) #sidebar #sidebar-new-chat-button .halo-kbd {
+	color: rgb(255 255 255 / 0.8);
+}
+html:not(.dark) #sidebar a.chat-item-link[aria-current='page'] {
+	background-color: var(--sidebar-active-bg);
+	color: var(--sidebar-active-fg);
+	font-weight: 600;
+	box-shadow:
+		inset 3px 0 0 var(--halo-action),
+		inset 0 0 0 1px color-mix(in oklab, var(--halo-action) 22%, var(--surface-border));
+}
+html:not(.dark) #sidebar a.chat-item-link:focus-visible,
+html:not(.dark) #sidebar .halo-nav-row:focus-visible,
+html:not(.dark) #sidebar #sidebar-new-chat-button:focus-visible,
+html:not(.dark) #sidebar .halo-kind-chip:focus-visible {
+	outline: 2px solid var(--halo-focus);
+	outline-offset: -2px;
+}
 
 .halo-kbd {
 	margin-left: auto;
@@ -939,6 +1026,21 @@ html.halo-scifi.dark .halo-rail-popover {
 	border-color: color-mix(in oklab, var(--color-primary-500) 45%, transparent);
 	box-shadow: 0 0 0 3px color-mix(in oklab, var(--color-primary-500) 14%, transparent);
 }
+html:not(.dark) #chat-search.halo-search {
+	border-radius: var(--sc-radius-control);
+	background-color: var(--sc-surface);
+	border: 1px solid var(--surface-border);
+	box-shadow: 0 1px 2px oklch(0.2 0.03 268 / 0.03);
+}
+html:not(.dark) #chat-search.halo-search:hover {
+	background-color: var(--sc-surface);
+	border-color: var(--surface-border-strong);
+}
+html:not(.dark) #chat-search.halo-search:focus-within {
+	background-color: var(--sc-surface);
+	border-color: var(--halo-focus);
+	box-shadow: 0 0 0 2px color-mix(in oklab, var(--halo-focus) 16%, transparent);
+}
 
 /* "Today", "Yesterday"… */
 .halo-group-label {
@@ -948,6 +1050,9 @@ html.halo-scifi.dark .halo-rail-popover {
 	letter-spacing: 0.08em;
 	text-transform: uppercase;
 	color: var(--color-gray-500);
+}
+html:not(.dark) .halo-group-label {
+	color: var(--sc-muted);
 }
 #sidebar[data-compact-expanded='true'] .halo-group-label {
 	padding-top: 0.5rem;
@@ -1011,6 +1116,53 @@ html.halo-scifi.dark .halo-rail-popover {
 	background-color: oklch(1 0 0 / 0.07);
 	color: var(--color-gray-400);
 }
+html:not(.dark) .halo-model-trigger {
+	border: 1px solid var(--surface-border) !important;
+	background-color: var(--sc-surface) !important;
+	border-radius: var(--sc-radius-control) !important;
+	box-shadow: 0 1px 2px oklch(0.2 0.03 268 / 0.04) !important;
+	transition:
+		background-color var(--dur-fast) ease,
+		border-color var(--dur-fast) ease,
+		box-shadow var(--dur-fast) ease !important;
+}
+html:not(.dark) .halo-model-trigger:hover {
+	background-color: var(--sc-bg) !important;
+	border-color: var(--surface-border-strong) !important;
+}
+html:not(.dark) .halo-model-trigger:focus-visible {
+	outline: 2px solid var(--halo-focus) !important;
+	outline-offset: -2px !important;
+}
+html:not(.dark) .halo-model-trigger .halo-model-name {
+	color: var(--sc-text);
+}
+html:not(.dark) .halo-model-trigger [data-halo-model-connection] {
+	background-color: var(--sc-bg);
+	color: var(--sc-muted);
+	border: 1px solid var(--surface-border);
+}
+html:not(.dark) [data-halo-model-chip] .halo-model-trigger {
+	border-color: transparent !important;
+	background-color: transparent !important;
+	box-shadow: none !important;
+}
+html:not(.dark) [data-menu-content] button[aria-label='model-item'][aria-current='true'] {
+	background-color: color-mix(in oklab, var(--halo-action) 10%, var(--sc-surface));
+	color: var(--sc-text);
+	font-weight: 600;
+	box-shadow: inset 3px 0 0 var(--halo-action);
+}
+html:not(.dark)
+	[data-menu-content]
+	button[aria-label='model-item'][data-arrow-selected='true']:not([aria-current='true']) {
+	background-color: var(--sc-bg);
+}
+html:not(.dark)
+	[data-menu-content]
+	button[aria-label='model-item'][aria-current='true'][data-arrow-selected='true'] {
+	background-color: color-mix(in oklab, var(--halo-action) 15%, var(--sc-surface));
+}
 
 .halo-icon-btn {
 	display: flex;
@@ -1067,6 +1219,27 @@ html.halo-scifi.dark .halo-rail-popover {
 		0 0 0 4px color-mix(in oklab, var(--color-primary-400) 10%, transparent),
 		inset 0 1px 0 oklch(1 0 0 / 0.05),
 		var(--shadow-lg);
+}
+html:not(.dark) .halo-composer {
+	border-radius: var(--sc-radius-card);
+	border: 1px solid var(--surface-border);
+	background-color: var(--sc-surface);
+	box-shadow:
+		0 1px 2px oklch(0.2 0.03 268 / 0.04),
+		0 8px 24px -12px oklch(0.2 0.03 268 / 0.12);
+}
+html:not(.dark) .halo-composer:hover {
+	border-color: var(--surface-border-strong);
+}
+html:not(.dark) .halo-composer:focus-within {
+	border-color: var(--halo-focus);
+	box-shadow:
+		0 0 0 1px var(--halo-focus),
+		0 8px 24px -10px color-mix(in oklab, var(--halo-focus) 18%, transparent);
+}
+html:not(.dark) .halo-composer [data-halo-composer-toolbar] :focus-visible {
+	outline: 2px solid var(--halo-focus);
+	outline-offset: -2px;
 }
 
 /* Editing a sent message: the same surface as the composer (solid, hairline, ion ring on focus);
@@ -1146,6 +1319,16 @@ html.halo-scifi.dark .halo-rail-popover {
 .halo-edit-key:active:not(:disabled) {
 	transform: scale(0.97);
 }
+html:not(.dark) .halo-edit-key.halo-edit-key--primary {
+	color: #ffffff;
+	background-color: var(--halo-action);
+	border-radius: var(--sc-radius-control);
+	box-shadow: 0 1px 2px color-mix(in oklab, var(--halo-action) 28%, transparent);
+}
+html:not(.dark) .halo-edit-key.halo-edit-key--primary:hover:not(:disabled) {
+	color: #ffffff;
+	background-color: var(--halo-action-hover);
+}
 
 /* While a reply streams, a streak of halo light runs round the composer's edge. */
 .halo-composer[data-halo-live]::after {
@@ -1202,6 +1385,24 @@ html.halo-scifi.dark .halo-rail-popover {
 .dark .halo-send[disabled] {
 	background-color: oklch(1 0 0 / 0.08) !important;
 	color: var(--color-gray-600) !important;
+}
+html:not(.dark) .halo-send:not([disabled]) {
+	background-color: var(--halo-action) !important;
+	color: #ffffff !important;
+	box-shadow:
+		inset 0 1px 0 rgb(255 255 255 / 0.18),
+		0 2px 6px -1px color-mix(in oklab, var(--halo-action) 35%, transparent) !important;
+}
+html:not(.dark) .halo-send:not([disabled]):hover {
+	background-color: var(--halo-action-hover) !important;
+	box-shadow:
+		0 0 0 3px color-mix(in oklab, var(--halo-action) 20%, transparent),
+		0 4px 12px -2px color-mix(in oklab, var(--halo-action) 38%, transparent) !important;
+}
+html:not(.dark) .halo-send[disabled] {
+	background-color: #e4eaf4 !important;
+	color: #7c8ca4 !important;
+	box-shadow: inset 0 0 0 1px var(--surface-border) !important;
 }
 
 /* ---------------------------------------------------------------- home: the halo around the assistant */
@@ -1774,22 +1975,22 @@ body:has(#chat-input:focus) .halo-orb__arc {
    definition: HALO_RF_LIGHT_THEME / HALO_RF_DARK_THEME in utils/response-html-format.ts hold the
    same values (response-html-format.palette.test.ts keeps them in step). */
 :root {
-	--halo-rf-bg: #f9fafc;
+	--halo-rf-bg: #f5f7fc;
 	--halo-rf-surface: #ffffff;
-	--halo-rf-panel: #f1f3f6;
-	--halo-rf-text: #13161d;
-	--halo-rf-muted: #686d79;
-	--halo-rf-primary: #2c56f1;
-	--halo-rf-primary-light: #6c98ff;
-	--halo-rf-primary-soft: #eff5ff;
-	--halo-rf-border: #d1d3da;
-	--halo-rf-border-subtle: #e5e7ec;
+	--halo-rf-panel: #eef2f9;
+	--halo-rf-text: #18233a;
+	--halo-rf-muted: #52627a;
+	--halo-rf-primary: #4338ca;
+	--halo-rf-primary-light: #818cf8;
+	--halo-rf-primary-soft: #eef2ff;
+	--halo-rf-border: #dce4f0;
+	--halo-rf-border-subtle: #e8edf5;
 	--halo-rf-code-bg: #0f1118;
 	--halo-rf-code-text: #e5e8ed;
 	--halo-rf-shadow: 0 1px 2px rgba(19, 22, 29, 0.05), 0 1px 1px rgba(19, 22, 29, 0.03);
 	--halo-rf-shadow-md: 0 8px 24px -6px rgba(19, 22, 29, 0.1);
 	--halo-rf-shadow-lg: 0 24px 48px -12px rgba(19, 22, 29, 0.18);
-	--halo-rf-heading-glow: 0 6px 16px rgba(44, 86, 241, 0.18);
+	--halo-rf-heading-glow: 0 6px 16px rgba(67, 56, 202, 0.18);
 	--halo-rf-accent: #f59e0b;
 	--halo-rf-accent-soft: #fffbeb;
 	--halo-rf-success: #16a34a;
@@ -2415,6 +2616,19 @@ html.halo-scifi.dark .halo-seg-tabs > :is(button, a)[data-active] {
 .dark .halo-button--primary:hover:not(:disabled) {
 	background-color: #fff;
 }
+html:not(.dark) .halo-button--primary,
+html:not(.dark) .workspace-primary-button {
+	color: #ffffff;
+	background-color: var(--halo-action);
+	border-radius: var(--sc-radius-control);
+	box-shadow:
+		inset 0 1px 0 rgb(255 255 255 / 0.16),
+		0 1px 2px color-mix(in oklab, var(--halo-action) 30%, transparent);
+}
+html:not(.dark) .halo-button--primary:hover:not(:disabled),
+html:not(.dark) .workspace-primary-button:hover:not(:disabled) {
+	background-color: var(--halo-action-hover);
+}
 .halo-button--secondary {
 	font-weight: 500;
 	color: var(--color-gray-700);
@@ -2664,6 +2878,13 @@ html.halo-scifi.dark .halo-seg-tabs > :is(button, a)[data-active] {
 			transparent
 		);
 	}
+}
+html:not(.dark) [data-halo-user-bubble] {
+	background-color: color-mix(in oklab, var(--halo-action) 7%, var(--sc-bg));
+	border: 1px solid var(--surface-border);
+	color: var(--sc-text);
+	-webkit-backdrop-filter: none;
+	backdrop-filter: none;
 }
 .halo-modal {
 	box-shadow:
@@ -2924,6 +3145,37 @@ html.halo-scifi.dark .halo-page-notice {
 	text-transform: uppercase;
 	color: var(--color-gray-500);
 }
+html:not(.dark) .halo-code {
+	--code-head: var(--sc-bg);
+	background-color: #fafbfe;
+	border-radius: var(--sc-radius-control);
+	box-shadow: 0 0 0 1px var(--surface-border);
+}
+html:not(.dark) [data-halo-block='code'] {
+	--code-head: var(--sc-bg);
+	background: #fafbfe !important;
+	border-radius: var(--sc-radius-control) !important;
+	box-shadow: 0 0 0 1px var(--surface-border) !important;
+}
+html:not(.dark) .halo-code__head {
+	background-color: var(--sc-bg);
+	border-bottom-color: var(--surface-border);
+	color: var(--sc-muted);
+}
+html:not(.dark) [data-halo-block='code'] > div:first-child {
+	background-color: var(--sc-bg);
+	border-bottom-color: var(--surface-border);
+	color: var(--sc-muted) !important;
+}
+html:not(.dark) .halo-code__lang {
+	color: var(--sc-muted);
+}
+html:not(.dark) [data-halo-copy-id] {
+	color: var(--sc-muted) !important;
+}
+html:not(.dark) [data-halo-copy-id]:hover {
+	color: var(--sc-text) !important;
+}
 
 /* ---------------------------------------------------------------- theme thumbnails (settings)
    The app in miniature: sidebar lines on the frame colour, the floating panel, the halo over a
@@ -2937,11 +3189,11 @@ html.halo-scifi.dark .halo-page-notice {
 	overflow: hidden;
 }
 .halo-theme-mini__scene {
-	--frame: oklch(0.955 0.006 268);
-	--panel: oklch(0.995 0.0015 268);
-	--well: #fff;
-	--line: oklch(0.3 0.03 268 / 0.16);
-	--edge: oklch(0.3 0.02 268 / 0.12);
+	--frame: #f5f7fc;
+	--panel: #ffffff;
+	--well: #ffffff;
+	--line: rgb(24 35 58 / 0.16);
+	--edge: #dce4f0;
 	position: absolute;
 	inset: 0;
 	display: flex;
@@ -3219,6 +3471,20 @@ html.halo-scifi.dark .halo-page-notice {
 .dark .halo-btn-primary:hover {
 	background-color: #fff;
 	box-shadow: 0 0 0 4px color-mix(in oklab, var(--color-primary-400) 22%, transparent);
+}
+html:not(.dark) .halo-btn-primary {
+	color: #ffffff;
+	background-color: var(--halo-action);
+	border-radius: var(--sc-radius-control);
+	box-shadow:
+		inset 0 1px 0 rgb(255 255 255 / 0.16),
+		0 1px 2px color-mix(in oklab, var(--halo-action) 30%, transparent);
+}
+html:not(.dark) .halo-btn-primary:hover:not(:disabled) {
+	background-color: var(--halo-action-hover);
+	box-shadow:
+		0 0 0 3px color-mix(in oklab, var(--halo-action) 18%, transparent),
+		0 6px 16px -6px color-mix(in oklab, var(--halo-action) 42%, transparent);
 }
 .halo-btn-primary:active,
 .halo-btn-secondary:active {

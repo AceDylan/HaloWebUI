@@ -208,7 +208,7 @@
 	{#if focused && (filteredOptions.length > 0 || filteredTags.length > 0)}
 		<!-- svelte-ignore a11y-no-static-element-interactions -->
 		<div
-			class="absolute top-0 mt-8 left-0 right-1 border border-gray-100 dark:border-gray-900 bg-gray-50 dark:bg-gray-950 rounded-lg z-10 shadow-lg"
+			class="halo-search-suggest absolute top-0 mt-8 left-0 right-1 border border-[var(--surface-border)] dark:border-gray-900 bg-[var(--sc-surface,#ffffff)] dark:bg-gray-950 rounded-lg z-10 shadow-lg"
 			in:fade={{ duration: 50 }}
 			on:mouseenter={() => {
 				selectedIdx = null;
@@ -287,3 +287,19 @@
 		</div>
 	{/if}
 </div>
+
+<style>
+	:global(html:not(.dark)) #chat-search {
+		border-radius: var(--sc-radius-control, 10px);
+		background-color: var(--sc-surface, #ffffff);
+		border: 1px solid var(--surface-border);
+		box-shadow: 0 1px 2px oklch(0.2 0.03 268 / 0.03);
+	}
+	:global(html:not(.dark)) #chat-search:hover {
+		border-color: var(--surface-border-strong);
+	}
+	:global(html:not(.dark)) #chat-search:focus-within {
+		border-color: var(--halo-focus);
+		box-shadow: 0 0 0 2px color-mix(in oklab, var(--halo-focus) 16%, transparent);
+	}
+</style>

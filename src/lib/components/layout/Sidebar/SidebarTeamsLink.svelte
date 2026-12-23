@@ -63,4 +63,30 @@
 		background: rgb(14 165 233 / 0.14);
 		border-color: rgb(14 165 233 / 0.35);
 	}
+	:global(html:not(.dark)) .halo-teams-inline {
+		border-radius: var(--sc-radius-control, 10px);
+		border-color: var(--surface-border);
+		background-color: var(--sc-surface, #ffffff);
+		color: var(--sc-text, #18233a);
+		box-shadow: 0 1px 2px oklch(0.2 0.03 268 / 0.03);
+	}
+	:global(html:not(.dark)) .halo-teams-inline > span:first-child {
+		color: var(--sc-muted, #52627a);
+	}
+	:global(html:not(.dark)) .halo-teams-inline:hover {
+		border-color: var(--surface-border-strong);
+		background-color: var(--sc-bg, #f5f7fc);
+		color: var(--sc-text, #18233a);
+	}
+	:global(html:not(.dark)) .halo-teams-inline.halo-teams-active,
+	:global(html:not(.dark)) .halo-teams-inline[aria-current='page'] {
+		border-color: color-mix(in oklab, var(--halo-action) 45%, var(--surface-border));
+		background-color: color-mix(in oklab, var(--halo-action) 10%, var(--sc-surface, #ffffff));
+		color: var(--halo-action);
+		font-weight: 600;
+	}
+	:global(html:not(.dark)) .halo-teams-inline.halo-teams-active > span:first-child,
+	:global(html:not(.dark)) .halo-teams-inline[aria-current='page'] > span:first-child {
+		color: var(--halo-action);
+	}
 </style>

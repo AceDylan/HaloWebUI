@@ -1064,7 +1064,7 @@
 			? 'py-1'
 			: 'py-1.5'} flex flex-col h-full max-h-[100dvh] min-h-0 overflow-x-hidden z-50 transition-all duration-300 ease-in-out
 			{expanded ? 'w-[260px]' : 'w-[60px]'} {isFloatingPanel
-			? 'absolute top-0 left-0 border-r border-gray-200/70 bg-gray-50 shadow-2xl dark:border-white/[0.08] dark:bg-[var(--surface-raised)]'
+			? 'absolute top-0 left-0 border-r border-[var(--surface-border)] bg-[var(--frame-bg)] shadow-lg dark:border-white/[0.08] dark:bg-[var(--surface-raised)] dark:shadow-2xl'
 			: ''}"
 	>
 		<!-- 顶栏：Logo + 搜索切换(紧凑态) + 折叠按钮 -->
@@ -1820,6 +1820,12 @@
 	/* the history's type chips: a taller target on touch screens (Fold6's inner screen is one) */
 	.halo-kind-chip {
 		padding-block: 0.125rem;
+	}
+	:global(html:not(.dark)) .halo-kind-chip[aria-pressed='true'] {
+		background-color: color-mix(in oklab, var(--halo-action) 12%, var(--sc-surface));
+		color: var(--halo-action);
+		box-shadow: inset 0 0 0 1px color-mix(in oklab, var(--halo-action) 42%, transparent);
+		font-weight: 600;
 	}
 	@media (pointer: coarse) {
 		.halo-kind-chip {

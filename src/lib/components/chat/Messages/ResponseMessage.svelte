@@ -1421,12 +1421,12 @@
 						placement="top-start"
 					>
 						<span class="flex min-w-0 items-baseline gap-1.5">
-							<span class="line-clamp-1 text-black dark:text-white font-semibold">
+							<span class="line-clamp-1 text-[var(--sc-text,#18233a)] dark:text-white font-semibold">
 								{modelParts?.base || message.modelName || message.model}
 							</span>
 							{#if modelParts?.connection}
 								<span
-									class="shrink-0 text-2xs font-medium text-gray-500 dark:text-gray-400"
+									class="shrink-0 rounded-md border border-[var(--surface-border)] bg-[var(--sc-bg,#f5f7fc)] px-1.5 py-0.5 text-2xs font-medium text-[var(--sc-muted,#52627a)] dark:border-transparent dark:bg-transparent dark:px-0 dark:py-0 dark:text-gray-400"
 									data-halo-model-connection="true"
 								>
 									{modelParts.connection}
@@ -1451,8 +1451,8 @@
 						>
 							<span
 								class="min-w-0 truncate self-center rounded-md px-1.5 py-0.5 text-2xs font-medium {hermesReplyLabel.fallback
-									? 'bg-amber-50 text-amber-700 dark:bg-amber-900/30 dark:text-amber-300'
-									: 'bg-gray-100 text-gray-600 dark:bg-gray-800 dark:text-gray-300'}"
+									? 'bg-amber-50 text-amber-800 border border-amber-200 dark:border-transparent dark:bg-amber-900/30 dark:text-amber-300'
+									: 'bg-[var(--sc-bg,#f5f7fc)] text-[var(--sc-muted,#52627a)] border border-[var(--surface-border)] dark:border-transparent dark:bg-gray-800 dark:text-gray-300'}"
 								data-halo-hermes-reply-label
 							>
 								{hermesReplyLabel.label}
@@ -1520,7 +1520,7 @@
 						</button>
 						{#if showWebSearchDetails}
 							<div
-								class="mt-1.5 max-w-md rounded-xl border border-gray-200/70 bg-gray-50/70 px-3 py-2 text-xs text-gray-600 dark:border-gray-700/60 dark:bg-gray-800/40 dark:text-gray-300"
+								class="mt-1.5 max-w-md rounded-xl border border-[var(--surface-border)] bg-[var(--sc-bg,#f5f7fc)] px-3 py-2 text-xs text-[var(--sc-text,#18233a)] dark:border-gray-700/60 dark:bg-gray-800/40 dark:text-gray-300"
 								data-halo-web-search-details
 							>
 								{#each webSearchDetails as detail}
@@ -1841,7 +1841,7 @@
 
 										<button
 											id="confirm-edit-message-button"
-											class=" px-4 py-2 bg-gray-900 dark:bg-white hover:bg-gray-850 text-gray-100 dark:text-gray-800 transition rounded-3xl"
+											class="px-4 py-2 bg-[var(--halo-action,#4338ca)] hover:bg-[var(--halo-action-hover,#3730a3)] text-white dark:bg-white dark:hover:bg-gray-100 dark:text-gray-800 transition rounded-[var(--sc-radius-control,10px)] dark:rounded-3xl"
 											on:click={() => {
 												editMessageConfirmHandler();
 											}}

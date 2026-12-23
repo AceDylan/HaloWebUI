@@ -170,20 +170,20 @@
 	})();
 
 	function getConnectorClass(step: Step): string {
-		if (!step.completed) return 'bg-gray-200 dark:bg-gray-700/60';
-		if (step.tone === 'error') return 'bg-red-300/70 dark:bg-red-600/45';
-		if (step.tone === 'warning') return 'bg-amber-300/70 dark:bg-amber-600/45';
-		return 'bg-blue-300/60 dark:bg-blue-600/40';
+		if (!step.completed) return 'bg-[var(--surface-border)] dark:bg-gray-700/60';
+		if (step.tone === 'error') return 'bg-red-300/80 dark:bg-red-600/45';
+		if (step.tone === 'warning') return 'bg-amber-300/80 dark:bg-amber-600/45';
+		return 'bg-primary-300/70 dark:bg-blue-600/40';
 	}
 
 	function getCompletedCircleClass(step: Step): string {
 		if (step.tone === 'error') {
-			return 'from-red-100 to-red-200 text-red-600 dark:from-red-500/30 dark:to-red-600/20 dark:text-red-400';
+			return 'from-red-100 to-red-200 text-red-700 dark:from-red-500/30 dark:to-red-600/20 dark:text-red-400';
 		}
 		if (step.tone === 'warning') {
-			return 'from-amber-100 to-amber-200 text-amber-600 dark:from-amber-500/30 dark:to-amber-600/20 dark:text-amber-400';
+			return 'from-amber-100 to-amber-200 text-amber-700 dark:from-amber-500/30 dark:to-amber-600/20 dark:text-amber-400';
 		}
-		return 'from-blue-100 to-blue-200 text-blue-500 dark:from-blue-500/30 dark:to-blue-600/20 dark:text-blue-400';
+		return 'from-primary-100 to-primary-200 text-primary-700 dark:from-blue-500/30 dark:to-blue-600/20 dark:text-blue-400';
 	}
 
 	function getActiveCircleClass(step: Step): string {
@@ -193,20 +193,20 @@
 		if (step.tone === 'warning') {
 			return 'bg-amber-50 ring-amber-200 dark:bg-amber-950/30 dark:ring-amber-700/70';
 		}
-		return 'bg-gray-50 ring-gray-200 dark:bg-gray-800/50 dark:ring-gray-700';
+		return 'bg-primary-50 ring-primary-200 dark:bg-gray-800/50 dark:ring-gray-700';
 	}
 
 	function getActiveDotClass(step: Step): string {
-		if (step.tone === 'error') return 'from-red-400 to-red-600';
-		if (step.tone === 'warning') return 'from-amber-400 to-amber-600';
-		return 'from-blue-400 to-blue-600';
+		if (step.tone === 'error') return 'from-red-500 to-red-600';
+		if (step.tone === 'warning') return 'from-amber-500 to-amber-600';
+		return 'from-primary-500 to-primary-600 dark:from-blue-400 dark:to-blue-600';
 	}
 
 	function getLabelClass(step: Step): string {
-		if (step.completed) return 'text-gray-400 dark:text-gray-500';
-		if (step.tone === 'error') return 'text-red-600 dark:text-red-400';
-		if (step.tone === 'warning') return 'text-amber-600 dark:text-amber-400';
-		return 'text-gray-600 dark:text-gray-300';
+		if (step.completed) return 'text-[var(--sc-muted,#52627a)] dark:text-gray-500';
+		if (step.tone === 'error') return 'text-red-700 font-medium dark:text-red-400';
+		if (step.tone === 'warning') return 'text-amber-700 font-medium dark:text-amber-400';
+		return 'text-[var(--sc-text,#18233a)] font-medium dark:text-gray-300';
 	}
 </script>
 
@@ -272,7 +272,7 @@
 					{step.label}
 				</span>
 				{#if step.active}
-					<span class="text-2xs text-gray-400/80 dark:text-gray-500/80 tabular-nums font-mono">
+					<span class="text-2xs text-[var(--sc-muted,#52627a)] dark:text-gray-500/80 tabular-nums font-mono">
 						{formatElapsedSeconds(elapsed)}
 					</span>
 				{/if}
@@ -284,6 +284,12 @@
 <style>
 	.thinking-dot {
 		animation: thinkingPulse 1.4s cubic-bezier(0.4, 0, 0.2, 1) infinite;
+	}
+
+	@media (prefers-reduced-motion: reduce) {
+		.thinking-dot {
+			animation: none;
+		}
 	}
 
 	@keyframes thinkingPulse {

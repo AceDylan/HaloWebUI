@@ -73,6 +73,14 @@ html.halo-scifi.dark [data-halo-response-card] [data-halo-response-html-format='
 		inset 0 1px 0 rgb(255 255 255 / 0.04),
 		inset 0 0 0 1px rgb(var(--halo-cyan-neon-rgb) / 0.025) !important;
 }
+html.halo-scifi:not(.dark) [data-halo-response-card] [data-halo-response-html-format='inline'] {
+	border-color: var(--surface-border) !important;
+	border-radius: var(--sc-radius-card) !important;
+	background: var(--sc-surface) !important;
+	box-shadow:
+		0 1px 2px oklch(0.2 0.03 268 / 0.04),
+		0 6px 20px -12px oklch(0.2 0.03 268 / 0.08) !important;
+}
 /* the plate's own surface is the glass above */
 html.halo-scifi
 	[data-halo-response-card]
@@ -508,6 +516,22 @@ html.halo-scifi.dark [data-halo-show-more] button {
 html.halo-scifi [data-halo-show-more] button:hover {
 	border-color: var(--scifi-cyan);
 }
+html.halo-scifi:not(.dark) [data-halo-show-more] {
+	background-image: linear-gradient(to top, var(--sc-surface) 24%, transparent);
+}
+html.halo-scifi:not(.dark) [data-halo-show-more] button {
+	font-family: var(--font-sans);
+	letter-spacing: 0.01em;
+	color: var(--sc-text);
+	background: var(--sc-surface);
+	border-color: var(--surface-border-strong);
+	box-shadow: var(--shadow-sm);
+}
+html.halo-scifi:not(.dark) [data-halo-show-more] button:hover {
+	color: var(--halo-action);
+	border-color: color-mix(in oklab, var(--halo-action) 45%, var(--surface-border));
+	background: var(--sc-bg);
+}
 
 /* ------------------------------------------------------------------ menus
    Every bits-ui menu, the model picker included, and the command palette: the dialogs' glass
@@ -567,6 +591,27 @@ html.halo-scifi.dark
 		0 0 46px -14px var(--scifi-glow),
 		0 30px 80px -30px rgb(167 139 250 / 0.35),
 		var(--shadow-lg);
+}
+html.halo-scifi:not(.dark)
+	:is([data-menu-content], [data-menu-sub-content], [data-command-palette-panel]) {
+	--surface-overlay: var(--sc-surface);
+	background-color: var(--sc-surface) !important;
+	background-image: linear-gradient(
+		90deg,
+		transparent 8%,
+		rgb(var(--halo-cyan-deep-rgb) / 0.42) 35%,
+		rgb(99 102 241 / 0.28) 65%,
+		transparent 92%
+	);
+	background-repeat: no-repeat;
+	background-position: 0 0;
+	background-size: 100% 1px;
+	border-radius: var(--sc-radius-card);
+	border-color: var(--surface-border) !important;
+	box-shadow:
+		0 0 0 1px var(--surface-border),
+		0 16px 40px -16px oklch(0.2 0.03 268 / 0.16),
+		var(--shadow-sm);
 }
 html.halo-scifi :is([data-menu-content], [data-menu-sub-content]) :is(hr, [data-menu-separator]) {
 	border-color: rgb(var(--halo-cyan-deep-rgb) / 0.12);
@@ -629,6 +674,32 @@ html.halo-scifi
 	outline: 2px solid var(--scifi-text);
 	outline-offset: -2px;
 }
+html.halo-scifi:not(.dark)
+	[data-menu-content]
+	button[aria-label='model-item'][data-arrow-selected='true']:not([aria-current='true']) {
+	background: var(--sc-bg) !important;
+	box-shadow: none;
+}
+html.halo-scifi:not(.dark)
+	[data-menu-content]
+	button[aria-label='model-item'][aria-current='true'] {
+	background: color-mix(in oklab, var(--halo-action) 10%, var(--sc-surface)) !important;
+	color: var(--sc-text);
+	font-weight: 600;
+	box-shadow: inset 3px 0 0 var(--halo-action);
+}
+html.halo-scifi:not(.dark)
+	[data-menu-content]
+	button[aria-label='model-item'][aria-current='true'][data-arrow-selected='true'] {
+	background: color-mix(in oklab, var(--halo-action) 15%, var(--sc-surface)) !important;
+	box-shadow: inset 3px 0 0 var(--halo-action);
+}
+html.halo-scifi:not(.dark)
+	:is([data-menu-content], [data-menu-sub-content], [data-command-palette-panel])
+	:focus-visible:not(input, textarea) {
+	outline: 2px solid var(--halo-focus);
+	outline-offset: -2px;
+}
 
 /* the model picker: the list's "more below" fade in the panel's own colour, tag tabs underlined
    when current, the discussion ticks lit */
@@ -667,6 +738,23 @@ html.halo-scifi.dark [data-halo-model-pick][aria-checked='true'] {
 	box-shadow:
 		0 0 0 1px rgb(var(--halo-cyan-neon-rgb) / 0.5),
 		0 0 12px -2px var(--scifi-glow);
+}
+html.halo-scifi:not(.dark) [data-halo-model-list] button[aria-pressed='true'] {
+	color: var(--halo-action);
+	box-shadow: inset 0 -2px 0 var(--halo-action);
+}
+html.halo-scifi:not(.dark) [data-halo-model-pick] {
+	border-color: var(--surface-border-strong);
+	background: var(--sc-surface);
+}
+html.halo-scifi:not(.dark) [data-halo-model-pick]:hover {
+	border-color: var(--halo-action);
+}
+html.halo-scifi:not(.dark) [data-halo-model-pick][aria-checked='true'] {
+	border-color: transparent;
+	color: #ffffff;
+	background: var(--halo-action);
+	box-shadow: none;
 }
 
 /* a state next to a menu row (联网搜索 未开启, 图片生成 已开启): a small status tag */
@@ -756,6 +844,9 @@ html.halo-scifi {
 	accent-color: var(--scifi-cyan);
 	--halo-focus: var(--scifi-text);
 }
+html.halo-scifi:not(.dark):not([data-halo-accent]) {
+	--halo-focus: var(--sc-focus);
+}
 
 /* switches: on is the cyan → violet beam with a little light; off is a dim instrument slot */
 html.halo-scifi [data-switch-root]:not(.halo-switch-field)[data-state='checked'],
@@ -797,6 +888,11 @@ html.halo-scifi:not(.dark) .halo-switch-field[data-state='checked'][data-variant
 	border-color: rgb(var(--halo-cyan-deep-rgb) / 0.35);
 	color: rgb(var(--halo-cyan-800-rgb));
 }
+html.halo-scifi:not(.dark) [data-switch-root]:not(.halo-switch-field)[data-state='checked'],
+html.halo-scifi:not(.dark) .halo-switch-field[data-state='checked'] .halo-switch-track {
+	background: var(--halo-action) !important;
+	box-shadow: inset 0 0 0 1px rgb(255 255 255 / 0.16) !important;
+}
 
 /* checkboxes: a hairline square; ticked, the beam fills it */
 html.halo-scifi [data-halo-checkbox] {
@@ -819,6 +915,11 @@ html.halo-scifi.dark [data-halo-checkbox]:not([data-state='unchecked']) {
 	background: linear-gradient(135deg, rgb(var(--halo-cyan-neon-rgb)), #a78bfa);
 	color: #03111a;
 	box-shadow: 0 0 10px -2px var(--scifi-glow);
+}
+html.halo-scifi:not(.dark) [data-halo-checkbox]:not([data-state='unchecked']) {
+	outline-color: transparent;
+	background: var(--halo-action);
+	color: #ffffff;
 }
 
 /* fields: the glass's hairline; focused, the edge lights cyan */

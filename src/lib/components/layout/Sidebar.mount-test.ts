@@ -650,3 +650,96 @@ describe('Sidebar history filter (全部 · 精答 · 讨论 · 协作 · 生图
 		}
 	});
 });
+
+describe('Sidebar active chat marker and text status badges', () => {
+	const defaultChatRows = () => [
+		{ id: 'c1', title: '折叠屏优化讨论', updated_at: Math.floor(Date.now() / 1000), time_range: 'Today' }
+	];
+
+	it('marks only the active chat with aria-current="page" and follows chatId changes', async () => {
+		const now = Math.floor(Date.now() / 1000);
+		chatsApi.getChatList.mockResolvedValue([
+			{ id: 'c-active-1', title: '会话一', updated_at: now, time_range: 'Today' },
+			{ id: 'c-active-2', title: '会话二', updated_at: now - 10, time_range: 'Today' }
+		]);
+		stores.chatId.set('c-active-1');
+		const root = await mountSidebar({ width: 1440, height: 900 });
+		try {
+			const links = () =>
+				Array.from(root.querySelectorAll('#sidebar a.chat-item-link')) as HTMLAnchorElement[];
+			const currentLinks = () =>
+				links().filter((el) => el.getAttribute('aria-current') === 'page');
+
+			expect(currentLinks().map((el) => el.getAttribute('href'))).toEqual(['/c/c-active-1']);
+
+			stores.chatId.set('c-active-2');
+			await sleep(30);
+			expect(currentLinks().map((el) => el.getAttribute('href'))).toEqual(['/c/c-active-2']);
+		} finally {
+			stores.chatId.set('');
+			chatsApi.getChatList.mockImplementation(async () => defaultChatRows());
+		}
+	});
+
+	it('renders fixed text status badges and prioritizes approval over running on the same chat', async () => {
+		const { teamChatStates } = await import('$lib/components/teams/live');
+		const now = Math.floor(Date.now() / 1000);
+		chatsApi.getChatList.mockResolvedValue([
+			{ id: 'c-approval', title: '审批并运行会话', updated_at: now, time_range: 'Today' },
+			{ id: 'c-running', title: '运行中会话', updated_at: now - 1, time_range: 'Today' },
+			{ id: 'c-attention', title: '协作待处理会话', updated_at: now - 2, time_range: 'Today' },
+			{ id: 'c-review', title: '协作待批会话', updated_at: now - 3, time_range: 'Today' },
+			{ id: 'c-team-run', title: '协作进行中会话', updated_at: now - 4, time_range: 'Today' },
+			{ id: 'c-unread', title: '未读完成会话', updated_at: now - 5, time_range: 'Today' }
+		]);
+
+		const root = await mountSidebar({ width: 1440, height: 900 });
+		try {
+			// Apply live status stores after mount so TeamsBadge's initial empty listTeams poll doesn't wipe them
+			// c-approval is BOTH awaiting approval and active/running -> must show only 待批
+			stores.hermesActiveRuns.set([
+				{ run_id: 'r-1', chat_id: 'c-approval', awaiting_approval: true },
+				{ run_id: 'r-2', chat_id: 'c-running', awaiting_approval: false }
+			]);
+			stores.activeChatIds.set(new Set(['c-approval', 'c-running']));
+			teamChatStates.set(
+				new Map([
+					['c-attention', 'attention'],
+					['c-review', 'review'],
+					['c-team-run', 'running']
+				])
+			);
+			stores.hermesUnreadChatIds.set(new Set(['c-unread']));
+			await sleep(30);
+
+			const rowOf = (id: string) =>
+				root.querySelector(`#sidebar a.chat-item-link[href="/c/${id}"]`) as HTMLElement;
+
+			const approvalStates = Array.from(rowOf('c-approval').querySelectorAll('[data-halo-chat-state]'));
+			expect(approvalStates).toHaveLength(1);
+			expect(approvalStates[0].getAttribute('data-halo-chat-state')).toBe('approval');
+			expect(approvalStates[0].textContent?.trim()).toBe('待批');
+
+			const runningBadge = rowOf('c-running').querySelector('[data-halo-chat-state="running"]');
+			expect(runningBadge?.textContent?.trim()).toBe('运行中');
+
+			const attentionBadge = rowOf('c-attention').querySelector('[data-halo-chat-state="team-attention"]');
+			expect(attentionBadge?.textContent?.trim()).toBe('待处理');
+
+			const reviewBadge = rowOf('c-review').querySelector('[data-halo-chat-state="team-review"]');
+			expect(reviewBadge?.textContent?.trim()).toBe('待批');
+
+			const teamRunBadge = rowOf('c-team-run').querySelector('[data-halo-chat-state="team-running"]');
+			expect(teamRunBadge?.textContent?.trim()).toBe('协作中');
+
+			const unreadBadge = rowOf('c-unread').querySelector('[data-halo-chat-state="unread"]');
+			expect(unreadBadge?.textContent?.trim()).toBe('未读');
+		} finally {
+			stores.hermesActiveRuns.set([]);
+			stores.activeChatIds.set(new Set());
+			teamChatStates.set(new Map());
+			stores.hermesUnreadChatIds.set(new Set());
+			chatsApi.getChatList.mockImplementation(async () => defaultChatRows());
+		}
+	});
+});

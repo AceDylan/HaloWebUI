@@ -1485,14 +1485,16 @@
 
 {#if needsTruncation && !isExpanded}
 	<div
-		class="relative -mt-20 pt-20 bg-gradient-to-t from-white dark:from-gray-900 to-transparent"
+		class="relative -mt-20 pt-20 bg-gradient-to-t from-[var(--sc-surface,#ffffff)] via-[var(--sc-surface,#ffffff)]/85 dark:from-gray-900 dark:via-gray-900/85 to-transparent"
 		data-halo-show-more
 	>
 		<div class="flex justify-center py-2">
 			<button
-				class="px-4 py-1.5 text-xs font-medium text-gray-600 dark:text-gray-300
-					bg-gray-100 dark:bg-gray-800 hover:bg-gray-200 dark:hover:bg-gray-700
-					rounded-full border border-gray-200 dark:border-gray-700
+				type="button"
+				class="px-4 py-1.5 text-xs font-medium text-[var(--sc-text,#18233a)] dark:text-gray-300
+					bg-[var(--sc-surface,#ffffff)] dark:bg-gray-800 hover:bg-[var(--sc-bg,#f5f7fc)] dark:hover:bg-gray-700
+					rounded-full border border-[var(--surface-border-strong)] dark:border-gray-700 shadow-xs
+					focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--halo-focus)]
 					transition-colors duration-150"
 				on:click={() => {
 					isExpanded = true;

@@ -551,9 +551,9 @@
 	{/if}
 	{#if !$selectedAssistantScene && !activeAssistant && onActivateAssistant && ($settings?.showFeaturedAssistantsOnHome ?? true)}
 		<div class="mx-auto mt-1 w-full max-w-4xl px-2.5" in:fade={{ duration: 160, delay: 120 }}>
-			<div class="rounded-3xl border border-gray-200/60 bg-white/80 p-3 text-left shadow-sm md:bg-white/65 md:backdrop-blur-xl dark:border-gray-700/30 dark:bg-white/[0.03]">
+			<div class="rounded-[var(--sc-radius-card,16px)] border border-[var(--surface-border)] bg-[var(--sc-surface,#ffffff)] p-3 text-left shadow-xs dark:rounded-3xl dark:border-gray-700/30 dark:bg-white/[0.03]">
 				<div class="flex items-center justify-between gap-3 px-1">
-					<div class="text-xs font-medium text-gray-500 dark:text-gray-400">
+					<div class="text-xs font-medium text-[var(--sc-muted,#52627a)] dark:text-gray-400">
 						{tr('精选助手', 'Featured Assistants')}
 					</div>
 					<button
@@ -576,7 +576,7 @@
 				<div class="mt-2 grid grid-cols-1 gap-2 @md:grid-cols-2 @xl:grid-cols-3">
 					{#each featuredItems as { ref, assistant }, index (ref)}
 						<div
-							class="group relative rounded-2xl border bg-gray-50/90 px-3 py-3 text-left transition dark:bg-gray-900/50 {editMode
+							class="group relative rounded-[var(--sc-radius-control,10px)] border bg-[var(--sc-bg,#f5f7fc)]/80 px-3 py-3 text-left transition dark:rounded-2xl dark:bg-gray-900/50 {editMode
 								? dropTargetIdx === index && !isMobileSortingMode
 									? 'border-primary-300 bg-primary-50/60 dark:border-primary-700/60 dark:bg-primary-950/20'
 									: 'border-gray-200/70 dark:border-gray-700/60'

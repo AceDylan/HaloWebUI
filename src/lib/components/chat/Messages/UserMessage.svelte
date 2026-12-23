@@ -556,7 +556,7 @@
 								class={($settings?.chatBubble ?? true)
 									? `max-w-[75%] px-4 py-2.5 rounded-2xl ${
 											message.files ? 'rounded-tr-lg' : 'rounded-br-lg'
-										} bg-gray-100/60 dark:bg-gray-800/50 backdrop-blur-xl text-gray-800 dark:text-gray-100`
+										} bg-gray-100/60 dark:bg-gray-800/50 dark:backdrop-blur-xl text-gray-800 dark:text-gray-100`
 									: 'w-full'}
 							>
 								{#if message.content}
@@ -569,7 +569,7 @@
 					{/if}
 
 					<div
-						class="user-actions flex items-center gap-0.5 text-gray-600 dark:text-gray-300 px-1.5 h-[37px] rounded-xl invisible group-hover:visible opacity-0 group-hover:opacity-100 transition-all duration-300 bg-white/60 dark:bg-gray-800/60 backdrop-blur-xl shadow-sm border border-gray-200/50 dark:border-gray-700/50 w-fit {($settings?.chatBubble ??
+						class="user-actions flex items-center gap-0.5 text-gray-600 dark:text-gray-300 px-1.5 h-[37px] rounded-xl invisible group-hover:visible opacity-0 group-hover:opacity-100 transition-all duration-300 bg-[var(--sc-surface,#ffffff)] dark:bg-gray-800/60 dark:backdrop-blur-xl shadow-sm border border-[var(--surface-border)] dark:border-gray-700/50 w-fit {($settings?.chatBubble ??
 						true)
 							? 'ml-auto'
 							: ''}"

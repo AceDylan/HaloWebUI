@@ -811,7 +811,7 @@
 			hover:bg-gray-50 dark:hover:bg-gray-800
 			active:bg-gray-100 dark:active:bg-gray-750
 			transition-colors duration-50
-			shadow-none outline-hidden ring-0 focus-visible:ring-0 focus-visible:outline-hidden {triggerClassName}"
+			shadow-none {triggerClassName}"
 		aria-label={selectedModel ? `${placeholder}: ${selectedModel.label}` : placeholder}
 		title={selectedModel ? selectedModel.label : placeholder}
 		id="model-selector-{id}-button"
@@ -851,13 +851,13 @@
 	>
 		<slot>
 			{#if searchEnabled}
-				<div class="flex items-center gap-2.5 px-5 mt-3.5 mb-1.5">
-					<Search className="size-4" strokeWidth="2.5" />
+				<div class="flex items-center gap-2.5 px-5 pt-3.5 pb-2.5 mb-1.5 border-b border-[var(--surface-border)] dark:border-gray-800/70">
+					<Search className="size-4 text-[var(--sc-muted,#52627a)] dark:text-gray-400" strokeWidth="2.5" />
 
 					<input
 						id="model-search-input"
 						bind:value={searchValue}
-						class="w-full text-sm bg-transparent outline-hidden"
+						class="w-full text-sm bg-transparent text-[var(--sc-text,#18233a)] placeholder:text-[var(--sc-muted,#52627a)]/80 dark:text-gray-100 dark:placeholder:text-gray-500 outline-hidden"
 						placeholder={searchPlaceholder}
 						autocomplete="off"
 						on:input={() => ensureOllamaVersion()}
@@ -885,7 +885,7 @@
 			{#if showSetDefaultAction}
 				<div class="px-5 pb-1.5">
 					<div
-						class="inline-flex max-w-full items-center gap-1.5 rounded-md border border-gray-100/80 bg-gray-50/70 px-2 py-1 text-2xs text-gray-500 dark:border-gray-800/80 dark:bg-gray-900/40 dark:text-gray-400"
+						class="inline-flex max-w-full items-center gap-1.5 rounded-md border border-[var(--surface-border)] bg-[var(--sc-bg,#f5f7fc)] px-2 py-1 text-2xs text-[var(--sc-muted,#52627a)] dark:border-gray-800/80 dark:bg-gray-900/40 dark:text-gray-400"
 					>
 						<Star
 							class="size-3.5 shrink-0"
@@ -929,8 +929,8 @@
 										type="button"
 										class="min-w-fit outline-none p-1.5 {selectedTag === '' &&
 										selectedConnectionType === ''
-											? ''
-											: 'text-gray-500 hover:text-gray-700 dark:hover:text-white'} capitalize"
+											? 'text-[var(--halo-action,#4338ca)] font-semibold dark:text-white'
+											: 'text-[var(--sc-muted,#52627a)] hover:text-[var(--sc-text,#18233a)] dark:text-gray-400 dark:hover:text-white'} capitalize"
 										aria-pressed={selectedTag === '' && selectedConnectionType === ''}
 										on:click={() => {
 											selectedConnectionType = '';
@@ -945,8 +945,8 @@
 									<button
 										type="button"
 										class="min-w-fit outline-none p-1.5 {selectedConnectionType === 'ollama'
-											? ''
-											: 'text-gray-500 hover:text-gray-700 dark:hover:text-white'} capitalize"
+											? 'text-[var(--halo-action,#4338ca)] font-semibold dark:text-white'
+											: 'text-[var(--sc-muted,#52627a)] hover:text-[var(--sc-text,#18233a)] dark:text-gray-400 dark:hover:text-white'} capitalize"
 										aria-pressed={selectedConnectionType === 'ollama'}
 										on:click={() => {
 											selectedTag = '';
@@ -958,8 +958,8 @@
 									<button
 										type="button"
 										class="min-w-fit outline-none p-1.5 {selectedConnectionType === 'openai'
-											? ''
-											: 'text-gray-500 hover:text-gray-700 dark:hover:text-white'} capitalize"
+											? 'text-[var(--halo-action,#4338ca)] font-semibold dark:text-white'
+											: 'text-[var(--sc-muted,#52627a)] hover:text-[var(--sc-text,#18233a)] dark:text-gray-400 dark:hover:text-white'} capitalize"
 										aria-pressed={selectedConnectionType === 'openai'}
 										on:click={() => {
 											selectedTag = '';
@@ -979,8 +979,8 @@
 												? 'inline-flex cursor-grab items-center gap-1 rounded-lg border border-gray-200/70 bg-gray-50/80 px-2 py-1.5 text-gray-600 shadow-xs active:cursor-grabbing dark:border-gray-700/70 dark:bg-gray-900/55 dark:text-gray-300'
 												: `p-1.5 ${
 														selectedTag === tag
-															? ''
-															: 'text-gray-500 hover:text-gray-700 dark:hover:text-white'
+															? 'text-[var(--halo-action,#4338ca)] font-semibold dark:text-white'
+															: 'text-[var(--sc-muted,#52627a)] hover:text-[var(--sc-text,#18233a)] dark:text-gray-400 dark:hover:text-white'
 													}`}"
 											aria-pressed={tagSortMode ? undefined : selectedTag === tag}
 											on:click={() => {
@@ -1043,6 +1043,7 @@
 				{/if}
 
 				{#each visibleItems as item, index}
+					{@const isCurrentModel = item.value === value}
 					{@const isSharedModel = Boolean(
 						item.model?.info?.user_id && item.model.info.user_id !== $user?.id
 					)}
@@ -1051,7 +1052,8 @@
 					{/if}
 					<button
 						aria-label="model-item"
-						class="group/item flex w-full text-left font-medium overflow-hidden select-none items-center rounded-button py-2 pl-3 pr-1.5 text-sm text-gray-700 dark:text-gray-100 outline-hidden rounded-lg cursor-pointer data-highlighted:bg-muted {index ===
+						aria-current={isCurrentModel ? 'true' : undefined}
+						class="group/item flex w-full text-left font-medium overflow-hidden select-none items-center rounded-button py-2 pl-3 pr-1.5 text-sm text-gray-700 dark:text-gray-100 outline-hidden rounded-[var(--sc-radius-control,0.625rem)] cursor-pointer data-highlighted:bg-muted {index ===
 						selectedModelIdx
 							? 'bg-gray-100 dark:bg-gray-800'
 							: ''}"
@@ -1089,6 +1091,14 @@
 											<div class="min-w-0 truncate">
 												{getModelDisplayParts(item.model).base || item.label}
 											</div>
+											{#if isCurrentModel}
+												<span
+													class="shrink-0 rounded-md bg-primary-50 px-1.5 py-0.5 text-2xs font-semibold text-primary-700 ring-1 ring-inset ring-primary-200 dark:bg-primary-500/15 dark:text-primary-300 dark:ring-primary-400/30"
+													data-halo-current-model-badge
+												>
+													当前
+												</span>
+											{/if}
 											{#if getModelDisplayParts(item.model).connection && sharedBaseNames.has(getModelDisplayParts(item.model).base.toLowerCase())}
 												<span
 													class="shrink-0 rounded-md bg-gray-100 px-1.5 py-0.5 text-2xs font-medium text-gray-600 dark:bg-gray-800 dark:text-gray-300"
@@ -1256,7 +1266,7 @@
 								{#if $user?.role === 'admin'}
 									<a
 										href={CONNECTIONS_SETTINGS_HREF}
-										class="mt-1 block font-medium text-sky-700 underline underline-offset-2 dark:text-sky-300"
+										class="mt-1 block font-medium text-[var(--halo-action,#4338ca)] underline underline-offset-2 dark:text-sky-300"
 										on:click={() => {
 											show = false;
 										}}>去添加</a

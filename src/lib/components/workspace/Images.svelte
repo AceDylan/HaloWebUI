@@ -10,13 +10,10 @@
 	import DeckPanel from '$lib/components/teams/deck/DeckPanel.svelte';
 	import { toast } from 'svelte-sonner';
 	import { get } from 'svelte/store';
-	import { getSessionUser } from '$lib/apis/auths';
 
 	import {
 		getImageGenerationModels,
-		getImageUsageConfig,
-		joinImageGeneration,
-		imageGenerations
+		getImageUsageConfig
 	} from '$lib/apis/images';
 	import type {
 		ImageGenerationModel,
@@ -100,9 +97,7 @@
 	import {
 		clearImageStudioItems,
 		deleteImageStudioItem,
-		fileImageGeneration,
 		getImageStudioItemPage,
-		titleImageStudioItems,
 		setGalleryFavorite,
 		getImageStudioItems,
 		importLegacyImageStudioItems,
@@ -127,20 +122,13 @@
 		type ImageStudioItemForm,
 		type ImageStudioMigrationMarker
 	} from '$lib/utils/image-studio-storage';
-	import { forgetArchive, readArchives, rememberArchive, type ImageArchive } from '$lib/utils/image-archive-outbox';
+	import { readArchives, type ImageArchive } from '$lib/utils/image-archive-outbox';
 	import { downloadImageFile, imageDownloadErrorKey } from '$lib/utils/image-download';
 	import {
 		clearPendingImageRun,
-		CONNECTION_LOST,
-		RECEIPT_UNKNOWN,
-		isImageRunHandedOver,
 		isImageRunInFlight,
 		newImageRunId,
-		readPendingImageRun,
-		requestImageRun,
-		savePendingImageRun,
-		trackImageRun,
-		type PendingImageRun
+		readPendingImageRun
 	} from '$lib/utils/image-studio-run';
 	import {
 		COMPARE_MAX_MODELS,
@@ -153,11 +141,17 @@
 		initialCompareModels,
 		readPendingCompareRuns,
 		requestRatio,
-		savePendingCompareRun,
 		toggleCompareModel,
 		type CompareCell
 	} from '$lib/utils/image-compare';
 	import ImageCompareResults from './ImageCompareResults.svelte';
+	import {
+		createImageRuns,
+		type GeneratedImage,
+		type RunRecord,
+		type RunSession,
+		type StudioRun
+	} from './image-runs';
 	import {
 		CHAT_IMAGE_HANDOFF_KEY,
 		imageFileIdFromUrl,
@@ -192,13 +186,6 @@
 	import StatusChip from '$lib/components/teams/StatusChip.svelte';
 	import { shortId, type RunStep, type RunTone, type TelemetryItem } from '$lib/components/starcore/run-model';
 	import { classifyImageGenerationError, imageGenerationErrorHint } from '$lib/utils/image-generation-errors';
-
-	type GeneratedImage = {
-		url: string;
-		// WxH the upstream really drew (routers/images.py reads it from the stored file);
-		// the cch gpt-image route keeps the ratio but not the requested pixels.
-		size?: string;
-	};
 
 	type ViewState = 'loading' | 'ready' | 'disabled' | 'denied' | 'error';
 
@@ -438,7 +425,7 @@
 	};
 	let runView: RunView | null = null;
 	let unconfirmed: StudioRun | null = null;
-	let lastRun: PendingImageRun<ImageGenerationRequest, RunRecord> | null = null;
+	let lastRun: StudioRun | null = null;
 	// pictures that arrived while this page waited for them: they develop once
 	let freshResults = false;
 	let lastPrompt = '';
@@ -1520,11 +1507,6 @@
 
 	// The settings a run is recorded with, taken when it starts: a run picked up
 	// again after a reload must not take whatever the form shows by then.
-	type RunRecord = Pick<GenerationHistory, 'prompt' | 'negativePrompt' | 'model' | 'parameters'> & {
-		size: string;
-	};
-	type StudioRun = PendingImageRun<ImageGenerationRequest, RunRecord>;
-
 	const snapshotRunRecord = (): RunRecord => ({
 		prompt: lastPrompt,
 		negativePrompt: negativePrompt.trim() || undefined,
@@ -1545,38 +1527,6 @@
 			outputFormat,
 			references: referenceUrls.length ? [...referenceUrls] : undefined
 		}
-	});
-
-	const buildGalleryImages = (run: StudioRun, images: GeneratedImage[]): GalleryImage[] => {
-		const record = run.record;
-		const now = Date.now();
-		return images.map((img, i) => ({
-			id: `gallery_workbench_${run.id}_${i}`,
-			url: img.url,
-			prompt: record.prompt,
-			negativePrompt: record.negativePrompt,
-			model: record.model,
-			size: img.size || record.parameters?.size || record.size,
-			createdAt: now
-		}));
-	};
-
-	const buildHistoryEntry = (
-		run: StudioRun,
-		status: 'success' | 'failed',
-		images?: string[],
-		error?: string
-	): GenerationHistory => ({
-		id: `history_workbench_${run.id}`,
-		prompt: run.record.prompt,
-		negativePrompt: run.record.negativePrompt,
-		model: run.record.model,
-		parameters: run.record.parameters,
-		status,
-		images,
-		error,
-		createdAt: run.startedAt,
-		completedAt: Date.now()
 	});
 
 	const historyDuration = (item: GenerationHistory) => {
@@ -1698,50 +1648,22 @@
 		}
 	};
 
-	// Only the tab that wins the server's durable run claim requests a title.
-	// Every tab displays the server rows, not its unstarred (possibly deleted) draft.
-	const recordGeneration = async (
-		session: RunSession,
-		run: StudioRun,
-		status: 'success' | 'failed',
-		images?: GeneratedImage[],
-		error?: string
-	): Promise<'done' | 'handled' | 'failed'> => {
-		if (!sameSession(session)) return 'failed';
-		const forms = [
-			...toImageStudioItemForms('gallery', buildGalleryImages(run, images ?? [])),
-			...toImageStudioItemForms('history', [buildHistoryEntry(
-				run, status, images?.length ? images.map(img => img.url) : undefined, error
-			)])
-		];
-		const entry: ImageArchive = { ownerId: session.ownerId, runId: run.id, forms };
-		if (status === 'success') {
-			if (!rememberArchive(localStorage, entry) && !quietRun(session.ownerId, run.id))
-				toast.warning(trText('浏览器未能保存补存记录，请先留在本页。', 'Browser storage is unavailable. Stay on this page to retry filing.'));
-			// Once the output exists, a refresh must never take the generation/rejoin path.
-			clearPendingImageRun(localStorage, run.ownerId, run.id);
-			clearPendingCompareRun(localStorage, run.ownerId, run.id);
-		}
-		return fileArchive(session, entry, status);
-	};
-
+	// Pictures drawn but not known to be filed; each can be filed again from its notice.
 	let archiveQueue: ImageArchive[] = [];
 	let archiving = new Set<string>();
-	const fileArchive = async (session: RunSession, entry: ImageArchive, status: 'success' | 'failed'): Promise<'done' | 'handled' | 'failed'> => {
-		if (!sameSession(session) || session.ownerId !== entry.ownerId) return 'failed';
-		const { forms, runId } = entry;
+	/** Before a filing is sent. What it returns puts the server's rows into the lists, unless they
+	 * changed here meanwhile. */
+	const startFiling = () => {
 		const galleryRevision = galleryWriteRevision;
 		const historyRevision = historyWriteRevision;
-		try {
-			const result = await fileImageGeneration(session.token, runId, forms);
-			if (!sameSession(session)) return 'failed';
+		return (result: { items: { id: string }[] }, { forms }: ImageArchive) => {
 			const rows = partitionImageStudioItems(result.items);
-			const ids = new Set([...forms, ...result.items].map(item => item.id));
+			const ids = new Set([...forms, ...result.items].map((item) => item.id));
 			if (galleryRevision === galleryWriteRevision) {
 				galleryWriteRevision++;
 				galleryImages = [
-					...rows.gallery.filter(item => !galleryDeleting.has(item.id)),
-					...galleryImages.filter(item => !ids.has(item.id))
+					...rows.gallery.filter((item) => !galleryDeleting.has(item.id)),
+					...galleryImages.filter((item) => !ids.has(item.id))
 				];
 			} else {
 				// A local star/delete landed after this archive read. Refresh the current query
@@ -1750,30 +1672,13 @@
 			}
 			if (historyRevision === historyWriteRevision) {
 				generationHistory = [
-					...rows.history.filter(item => !historyDeleting.has(item.id)),
-					...generationHistory.filter(item => !ids.has(item.id))
-				].sort((a, b) => b.createdAt - a.createdAt).slice(0, IMAGE_STUDIO_HISTORY_LIMIT);
+					...rows.history.filter((item) => !historyDeleting.has(item.id)),
+					...generationHistory.filter((item) => !ids.has(item.id))
+				]
+					.sort((a, b) => b.createdAt - a.createdAt)
+					.slice(0, IMAGE_STUDIO_HISTORY_LIMIT);
 			}
-			if (result.created && status === 'success') {
-				void titleImageStudioItems(session.token, result.items.map(item => item.id)).then(result => {
-					if (!sameSession(session)) return;
-					const titled = new Set(result.ids);
-					galleryImages = galleryImages.map(img => titled.has(img.id) ? { ...img, title: result.title } : img);
-					generationHistory = generationHistory.map(item => titled.has(item.id) ? { ...item, title: result.title } : item);
-				}).catch(() => { /* Filing is already complete; a title is optional. */ });
-			}
-			if (status === 'success') {
-				forgetArchive(localStorage, entry);
-				archiveQueue = archiveQueue.filter(a => a.runId !== runId);
-			}
-			return result.created ? 'done' : 'handled';
-		} catch (error) {
-			if (sameSession(session)) {
-				if (status === 'success') archiveQueue = [...archiveQueue.filter(a => a.runId !== runId), entry];
-				if (!quietRun(entry.ownerId, runId)) toast.error($i18n.t('Failed to sync to the server'));
-			}
-			return 'failed';
-		}
+		};
 	};
 
 	const toggleFavorite = async (id: string) => {
@@ -2264,8 +2169,6 @@
 		await runGeneration(run);
 	};
 
-	// A fresh run POSTs once. Reconnects and page reloads read its receipt, and POST again (same id)
-	// only when the server proves the request never arrived; unverifiable results are not failures.
 	// 自动: the shape is not known until the picture is there. A square place sits halfway
 	// between a portrait and a landscape answer; the pictures then take their real shape.
 	const ratioOf = requestRatio;
@@ -2281,67 +2184,155 @@
 		};
 	};
 
-	// Use the live store (even after unmount), not a captured $user from a destroyed page.
-	// Never persist a credential with the pending request. Verify the token's owner once per
-	// mounted session so a stale tab cannot pair A's form/store with B's freshly changed token.
-	type RunSession = { ownerId: string; token: string };
 	let pageOwner = '';
-	let verifiedSession: RunSession | null = null;
 	let gallerySession: RunSession = { ownerId: '', token: '' };
-	const sameSession = (s: RunSession) => Boolean(s.ownerId && s.token && s.ownerId === pageOwner &&
-		s.ownerId === get(user)?.id && s.token === localStorage.token);
-	const authChanged = Symbol('image-run-auth-changed');
-	// this page is gone and the run was taken up by the page opened again: that one says it
-	const quietRun = (ownerId: string, id: string) => prepDestroyed && isImageRunHandedOver(ownerId, id);
-
-	const verifyRunSession = async (session: RunSession) => {
-		if (!verifiedSession || verifiedSession.token !== session.token || verifiedSession.ownerId !== session.ownerId) {
-			const account = await getSessionUser(session.token, 'omit');
-			if (!account || typeof account !== 'object' || !('id' in account) ||
-				account.id !== session.ownerId || !sameSession(session)) throw authChanged;
-			verifiedSession = session;
-		}
+	// Sending, picking up again and filing: image-runs.ts. This page shows it.
+	const runs = createImageRuns({
+		owner: () => pageOwner,
+		signedIn: () => get(user)?.id,
+		gone: () => prepDestroyed,
+		filing: startFiling,
+		titled: (ids, title) => {
+			const titled = new Set(ids);
+			galleryImages = galleryImages.map((img) => (titled.has(img.id) ? { ...img, title } : img));
+			generationHistory = generationHistory.map((item) =>
+				titled.has(item.id) ? { ...item, title } : item
+			);
+		},
+		archives: () => archiveQueue,
+		setArchives: (archives) => (archiveQueue = archives),
+		warnUnkept: () =>
+			toast.warning(
+				trText(
+					'浏览器未能保存补存记录，请先留在本页。',
+					'Browser storage is unavailable. Stay on this page to retry filing.'
+				)
+			),
+		filingFailed: () => toast.error($i18n.t('Failed to sync to the server'))
+	});
+	const sameSession = runs.same;
+	const sayUnverified = (run: StudioRun) => {
+		if (runs.quiet(run.ownerId, run.id)) return;
+		toast.error(
+			trText(
+				'未能确认生成任务所属账号，请刷新后重试。',
+				'Could not confirm the account for this run. Reload to try again.'
+			)
+		);
 	};
 
 	const retryArchive = async (entry: ImageArchive) => {
-		const session: RunSession = { ownerId: entry.ownerId, token: localStorage.token };
+		const session = runs.sessionFor(entry.ownerId);
 		if (!sameSession(session) || archiving.has(entry.runId)) return;
 		archiving = new Set([...archiving, entry.runId]);
 		try {
-			await verifyRunSession(session);
-			const save = await fileArchive(session, entry, 'success');
+			const save = await runs.fileAgain(session, entry);
 			if (sameSession(session) && runView?.id === entry.runId) runView = { ...runView, save };
 		} catch {
-			if (sameSession(session)) toast.error(trText('未能确认归档账号，请刷新后重试。', 'Could not verify the archiving account.'));
+			if (sameSession(session))
+				toast.error(
+					trText('未能确认归档账号，请刷新后重试。', 'Could not verify the archiving account.')
+				);
 		} finally {
-			archiving = new Set([...archiving].filter(id => id !== entry.runId));
+			archiving = new Set([...archiving].filter((id) => id !== entry.runId));
 		}
 	};
 
 	const runGeneration = async (run: StudioRun, resume = false) => {
-		const session: RunSession = { ownerId: run.ownerId, token: localStorage.token };
-		if (!sameSession(session) || loading) return;
+		if (!sameSession(runs.sessionFor(run.ownerId)) || loading) return;
 		loading = true;
+		const patchView = (patch: Partial<RunView>) => {
+			if (runView?.id === run.id) runView = { ...runView, ...patch };
+		};
+		const quiet = () => runs.quiet(run.ownerId, run.id);
 		try {
-			await trackImageRun(run.ownerId, run.id, async () => {
-				await verifyRunSession(session);
-				if (!sameSession(session)) return;
-				savePendingImageRun(localStorage, resume ? run : { ...run, unconfirmed: true });
-				if (resume) {
-					activeTab = 'workbench';
-					toast.info($i18n.t('Picking up the image you started generating'));
-				}
-				await renderVerified(run, session, resume);
+			await runs.execute(run, resume, {
+				begin: () => {
+					if (resume) {
+						activeTab = 'workbench';
+						toast.info($i18n.t('Picking up the image you started generating'));
+					}
+					openRunView(run);
+				},
+				drawn: (images) => {
+					generatedImages = images;
+					freshResults = true;
+					// some of a batch failed: the server sends the pictures that were drawn
+					const asked = Math.max(1, Number(run.payload.n) || 1);
+					if (images.length < asked && !quiet())
+						toast.warning(
+							trText(
+								`画好 ${images.length} 张，另外 ${asked - images.length} 张没画成。`,
+								`${images.length} of ${asked} images were drawn; the rest failed.`
+							)
+						);
+					// the slots of a batch keep one shape: the one really drawn
+					const drawn = parseImageSize(images[0]?.size);
+					patchView({
+						render: 'done',
+						endedAt: Date.now(),
+						save: 'active',
+						...(drawn ? { ratio: drawn.aspectValue } : {})
+					});
+				},
+				filed: async (save) => {
+					if (save) patchView({ save });
+					if (prepDestroyed) return;
+					await tick();
+					resultsSectionElement?.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
+				},
+				empty: () => {
+					const text = $i18n.t(
+						'Model returned an empty response. Try resending or switching models.'
+					);
+					if (!quiet()) toast.error(text);
+					failRun(run, text);
+				},
+				failed: (error) => sayFailed(run, error, quiet()),
+				waiting: (kept) => {
+					// Do not write failed history, offer a fresh-id retry, or throw away the receipt.
+					unconfirmed = kept;
+					runView = null;
+				},
+				unverified: () => sayUnverified(run),
+				settled: stopElapsedTimer
 			});
-		} catch {
-			if (sameSession(session) && !quietRun(run.ownerId, run.id))
-				toast.error(trText('未能确认生成任务所属账号，请刷新后重试。', 'Could not confirm the account for this run. Reload to try again.'));
 		} finally {
 			loading = false;
 		}
 	};
 
-	const renderVerified = async (run: StudioRun, session: RunSession, resume: boolean) => {
+	/** Shows why a run failed (`quiet`: the page that took it up says it); returns the reason. */
+	const sayFailed = (run: StudioRun, error: unknown, quiet: boolean): string => {
+		const resolutionDetail = getModelResolutionDetail(error);
+		if (resolutionDetail) {
+			if (!quiet)
+				requireImageModelReselection(
+					resolutionDetail.code === MODEL_CONNECTION_AMBIGUOUS_CODE
+						? 'This image workspace was saved in an older version with only the model name. Multiple connections now share that model. Please reselect the correct image model with its connection suffix.'
+						: 'The saved image model connection is no longer available. Please reselect the correct image model with its connection suffix.'
+				);
+			const text = resolutionDetail.message || formatError(error);
+			failRun(run, text);
+			return text;
+		}
+
+		const learnedConstraint = extractImageConstraintFromError(error);
+		setLearnedConstraint(learnedConstraint);
+		const text = formatError(error);
+		if (!quiet && learnedConstraint) {
+			toast.error($i18n.t("Current size does not meet this model's requirement."), {
+				description: buildToastDescription(learnedConstraint) || text,
+				duration: 6000
+			});
+		} else if (!quiet) {
+			toast.error(text);
+		}
+		failRun(run, text);
+		return text;
+	};
+
+	const openRunView = (run: StudioRun) => {
 		unconfirmed = null;
 		generatedImages = [];
 		lastRun = run;
@@ -2369,99 +2360,6 @@
 		elapsedTimer = setInterval(() => {
 			elapsedSeconds = Math.floor((Date.now() - generationStartedAt) / 1000);
 		}, 1000);
-
-		try {
-			const response = await requestImageRun({
-				resume,
-				join: () => joinImageGeneration(session.token, run.id, run.startedAt),
-				send: () => imageGenerations(session.token, run.payload),
-				check: () => {
-					if (!sameSession(session)) throw authChanged;
-				}
-			});
-			if (!sameSession(session)) return;
-
-			if (response?.length) {
-				generatedImages = response;
-				freshResults = true;
-				// some of a batch failed: the server sends the pictures that were drawn
-				const asked = Math.max(1, Number(run.payload.n) || 1);
-				if (response.length < asked && !quietRun(run.ownerId, run.id))
-					toast.warning(
-						trText(
-							`画好 ${response.length} 张，另外 ${asked - response.length} 张没画成。`,
-							`${response.length} of ${asked} images were drawn; the rest failed.`
-						)
-					);
-				// the slots of a batch keep one shape: the one really drawn
-				const drawn = parseImageSize(response[0]?.size);
-				if (runView?.id === run.id)
-					runView = {
-						...runView,
-						render: 'done',
-						endedAt: Date.now(),
-						save: 'active',
-						...(drawn ? { ratio: drawn.aspectValue } : {})
-					};
-				const save = await recordGeneration(session, run, 'success', response);
-				if (sameSession(session) && runView?.id === run.id) runView = { ...runView, save };
-				if (prepDestroyed) return;
-				await tick();
-				resultsSectionElement?.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
-			} else {
-				if (!quietRun(run.ownerId, run.id))
-					toast.error(
-						$i18n.t('Model returned an empty response. Try resending or switching models.')
-					);
-				failRun(run, $i18n.t('Model returned an empty response. Try resending or switching models.'));
-				await recordGeneration(session, run, 'failed', undefined, 'Empty response');
-			}
-		} catch (error) {
-			if (!sameSession(session)) return;
-			if (error === authChanged) return;
-			if (error === CONNECTION_LOST || error === RECEIPT_UNKNOWN) {
-				// Do not write failed history, offer a fresh-id retry, or throw away the receipt.
-				unconfirmed = { ...run, unconfirmed: true };
-				savePendingImageRun(localStorage, unconfirmed);
-				runView = null;
-				return;
-			}
-			const resolutionDetail = getModelResolutionDetail(error);
-			if (resolutionDetail) {
-				if (!quietRun(run.ownerId, run.id)) requireImageModelReselection(
-					resolutionDetail.code === MODEL_CONNECTION_AMBIGUOUS_CODE
-						? 'This image workspace was saved in an older version with only the model name. Multiple connections now share that model. Please reselect the correct image model with its connection suffix.'
-						: 'The saved image model connection is no longer available. Please reselect the correct image model with its connection suffix.'
-				);
-				failRun(run, resolutionDetail.message || formatError(error));
-				await recordGeneration(
-					session, run,
-					'failed',
-					undefined,
-					resolutionDetail.message || formatError(error)
-				);
-				return;
-			}
-
-			const learnedConstraint = extractImageConstraintFromError(error);
-			setLearnedConstraint(learnedConstraint);
-
-			if (quietRun(run.ownerId, run.id)) {
-				// said by the page that took the run up
-			} else if (learnedConstraint) {
-				toast.error($i18n.t("Current size does not meet this model's requirement."), {
-					description: buildToastDescription(learnedConstraint) || formatError(error),
-					duration: 6000
-				});
-			} else {
-				toast.error(formatError(error));
-			}
-			failRun(run, formatError(error));
-			await recordGeneration(session, run, 'failed', undefined, formatError(error));
-		} finally {
-			if (!unconfirmed && sameSession(session)) clearPendingImageRun(localStorage, run.ownerId, run.id);
-			stopElapsedTimer();
-		}
 	};
 
 	const forgetUnconfirmed = () => {
@@ -2669,66 +2567,57 @@
 
 	// rejoin: picked up on mount even while the previous mount still waits for it (see onMount)
 	const runCompareCell = async (run: StudioRun, resume: boolean, rejoin = false) => {
-		const session: RunSession = { ownerId: run.ownerId, token: localStorage.token };
-		if (!sameSession(session) || (!rejoin && isImageRunInFlight(run.ownerId, run.id))) return;
-		let keep = false;
-		try {
-			await trackImageRun(run.ownerId, run.id, async () => {
-				await verifyRunSession(session);
-				if (!sameSession(session)) return;
-				savePendingCompareRun(localStorage, resume ? run : { ...run, unconfirmed: true });
-				patchCompareCell(run.id, { state: 'active', startedAt: run.startedAt, endedAt: null, error: '', hint: '' });
-				try {
-					const response = await requestImageRun({
-						resume,
-						join: () => joinImageGeneration(session.token, run.id, run.startedAt),
-						send: () => imageGenerations(session.token, run.payload),
-						check: () => {
-							if (!sameSession(session)) throw authChanged;
-						}
-					});
-					if (!sameSession(session)) return;
-					if (response?.length) {
-						const drawn = parseImageSize(response[0]?.size);
-						compareFresh = true;
-						patchCompareCell(run.id, {
-							state: 'done',
-							images: response,
-							endedAt: Date.now(),
-							save: 'active',
-							...(drawn ? { ratio: drawn.aspectValue } : {})
-						});
-						const save = await recordGeneration(session, run, 'success', response);
-						if (sameSession(session)) patchCompareCell(run.id, { save });
-					} else {
-						failCompareCell(run, $i18n.t('Model returned an empty response. Try resending or switching models.'));
-						await recordGeneration(session, run, 'failed', undefined, 'Empty response');
-					}
-				} catch (error) {
-					if (!sameSession(session) || error === authChanged) return;
-					if (error === CONNECTION_LOST || error === RECEIPT_UNKNOWN) {
-						// not a failure: kept to be asked again, never drawn again by itself
-						keep = true;
-						const waiting = { ...run, unconfirmed: true };
-						savePendingCompareRun(localStorage, waiting);
-						patchCompareCell(run.id, { state: 'unknown', run: waiting, endedAt: null });
-						return;
-					}
-					const text = getModelResolutionDetail(error)?.message || formatError(error);
-					failCompareCell(run, text);
-					await recordGeneration(session, run, 'failed', undefined, text);
-				} finally {
-					if (!keep && sameSession(session)) clearPendingCompareRun(localStorage, run.ownerId, run.id);
-				}
-			});
-		} catch {
-			if (!sameSession(session)) return;
-			if (!quietRun(run.ownerId, run.id))
-				toast.error(trText('未能确认生成任务所属账号，请刷新后重试。', 'Could not confirm the account for this run. Reload to try again.'));
-			// a picked-up run keeps its receipt; a fresh one was never sent
-			if (resume) patchCompareCell(run.id, { state: 'unknown', endedAt: null });
-			else failCompareCell(run, trText('未能确认账号，没有发出。', 'Not sent: the account could not be confirmed.'));
-		}
+		if (
+			!sameSession(runs.sessionFor(run.ownerId)) ||
+			(!rejoin && isImageRunInFlight(run.ownerId, run.id))
+		)
+			return;
+		await runs.execute(run, resume, {
+			begin: () =>
+				patchCompareCell(run.id, {
+					state: 'active',
+					startedAt: run.startedAt,
+					endedAt: null,
+					error: '',
+					hint: ''
+				}),
+			drawn: (images) => {
+				const drawn = parseImageSize(images[0]?.size);
+				compareFresh = true;
+				patchCompareCell(run.id, {
+					state: 'done',
+					images,
+					endedAt: Date.now(),
+					save: 'active',
+					...(drawn ? { ratio: drawn.aspectValue } : {})
+				});
+			},
+			filed: (save) => {
+				if (save) patchCompareCell(run.id, { save });
+			},
+			empty: () =>
+				failCompareCell(
+					run,
+					$i18n.t('Model returned an empty response. Try resending or switching models.')
+				),
+			failed: (error) => {
+				const text = getModelResolutionDetail(error)?.message || formatError(error);
+				failCompareCell(run, text);
+				return text;
+			},
+			// not a failure: kept to be asked again, never drawn again by itself
+			waiting: (kept) => patchCompareCell(run.id, { state: 'unknown', run: kept, endedAt: null }),
+			unverified: () => {
+				sayUnverified(run);
+				// a picked-up run keeps its receipt; a fresh one was never sent
+				if (resume) patchCompareCell(run.id, { state: 'unknown', endedAt: null });
+				else
+					failCompareCell(
+						run,
+						trText('未能确认账号，没有发出。', 'Not sent: the account could not be confirmed.')
+					);
+			}
+		});
 	};
 
 	const startCompare = (text: string) => {

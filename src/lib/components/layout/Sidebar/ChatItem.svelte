@@ -297,6 +297,7 @@
 			class="chat-item-link {itemShellClass} {itemStateClass} whitespace-nowrap text-ellipsis {snippetLayoutClass}"
 			href={chatHref(id, kind)}
 			aria-current={id === $chatId ? 'page' : undefined}
+			data-halo-chat-selected={selected ? 'true' : undefined}
 			on:click={() => {
 				dispatch('select');
 				pendingMessageReveal.set(
@@ -587,6 +588,15 @@
 </div>
 
 <style>
+	@media not all and (hover: none) and (pointer: coarse) {
+		/* Active and menu-selected rows keep .chat-actions visible on desktop; reserve room so
+		   status badges and titles stay clear of the opaque ••• fade box without shrinking touch padding. */
+		.chat-item-link[aria-current='page'],
+		.chat-item-link[data-halo-chat-selected='true'] {
+			padding-inline-end: 2.75rem;
+		}
+	}
+
 	@media (hover: none) and (pointer: coarse) {
 		.chat-actions { visibility: visible; }
 		.chat-actions button { min-width: 32px; min-height: 32px; }

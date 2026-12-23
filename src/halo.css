@@ -1131,7 +1131,7 @@ html:not(.dark) .halo-model-trigger:hover {
 	border-color: var(--surface-border-strong) !important;
 }
 html:not(.dark) .halo-model-trigger:focus-visible {
-	outline: 2px solid var(--halo-focus) !important;
+	outline: 2px solid var(--halo-focus);
 	outline-offset: -2px !important;
 }
 html:not(.dark) .halo-model-trigger .halo-model-name {

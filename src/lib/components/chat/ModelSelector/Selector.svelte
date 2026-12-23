@@ -851,13 +851,13 @@
 	>
 		<slot>
 			{#if searchEnabled}
-				<div class="flex items-center gap-2.5 px-5 pt-3.5 pb-2.5 mb-1.5 border-b border-[var(--surface-border)] dark:border-gray-800/70">
-					<Search className="size-4 text-[var(--sc-muted,#52627a)] dark:text-gray-400" strokeWidth="2.5" />
+				<div class="flex items-center gap-2.5 px-5 pt-3.5 pb-2.5 mb-1.5 border-b border-[var(--surface-border)] dark:mt-3.5 dark:pt-0 dark:pb-0 dark:border-b-0 dark:border-transparent">
+					<Search className="size-4 text-[var(--sc-muted,#52627a)] dark:text-white" strokeWidth="2.5" />
 
 					<input
 						id="model-search-input"
 						bind:value={searchValue}
-						class="w-full text-sm bg-transparent text-[var(--sc-text,#18233a)] placeholder:text-[var(--sc-muted,#52627a)]/80 dark:text-gray-100 dark:placeholder:text-gray-500 outline-hidden"
+						class="w-full text-sm bg-transparent text-[var(--sc-text,#18233a)] placeholder:text-[var(--sc-muted,#52627a)]/80 dark:text-white dark:placeholder:text-gray-400 outline-hidden"
 						placeholder={searchPlaceholder}
 						autocomplete="off"
 						on:input={() => ensureOllamaVersion()}
@@ -929,8 +929,8 @@
 										type="button"
 										class="min-w-fit outline-none p-1.5 {selectedTag === '' &&
 										selectedConnectionType === ''
-											? 'text-[var(--halo-action,#4338ca)] font-semibold dark:text-white'
-											: 'text-[var(--sc-muted,#52627a)] hover:text-[var(--sc-text,#18233a)] dark:text-gray-400 dark:hover:text-white'} capitalize"
+											? 'text-[var(--halo-action,#4338ca)] font-semibold dark:font-medium dark:text-white'
+											: 'text-[var(--sc-muted,#52627a)] hover:text-[var(--sc-text,#18233a)] dark:text-gray-500 dark:hover:text-white'} capitalize"
 										aria-pressed={selectedTag === '' && selectedConnectionType === ''}
 										on:click={() => {
 											selectedConnectionType = '';
@@ -945,8 +945,8 @@
 									<button
 										type="button"
 										class="min-w-fit outline-none p-1.5 {selectedConnectionType === 'ollama'
-											? 'text-[var(--halo-action,#4338ca)] font-semibold dark:text-white'
-											: 'text-[var(--sc-muted,#52627a)] hover:text-[var(--sc-text,#18233a)] dark:text-gray-400 dark:hover:text-white'} capitalize"
+											? 'text-[var(--halo-action,#4338ca)] font-semibold dark:font-medium dark:text-white'
+											: 'text-[var(--sc-muted,#52627a)] hover:text-[var(--sc-text,#18233a)] dark:text-gray-500 dark:hover:text-white'} capitalize"
 										aria-pressed={selectedConnectionType === 'ollama'}
 										on:click={() => {
 											selectedTag = '';
@@ -958,8 +958,8 @@
 									<button
 										type="button"
 										class="min-w-fit outline-none p-1.5 {selectedConnectionType === 'openai'
-											? 'text-[var(--halo-action,#4338ca)] font-semibold dark:text-white'
-											: 'text-[var(--sc-muted,#52627a)] hover:text-[var(--sc-text,#18233a)] dark:text-gray-400 dark:hover:text-white'} capitalize"
+											? 'text-[var(--halo-action,#4338ca)] font-semibold dark:font-medium dark:text-white'
+											: 'text-[var(--sc-muted,#52627a)] hover:text-[var(--sc-text,#18233a)] dark:text-gray-500 dark:hover:text-white'} capitalize"
 										aria-pressed={selectedConnectionType === 'openai'}
 										on:click={() => {
 											selectedTag = '';
@@ -979,8 +979,8 @@
 												? 'inline-flex cursor-grab items-center gap-1 rounded-lg border border-gray-200/70 bg-gray-50/80 px-2 py-1.5 text-gray-600 shadow-xs active:cursor-grabbing dark:border-gray-700/70 dark:bg-gray-900/55 dark:text-gray-300'
 												: `p-1.5 ${
 														selectedTag === tag
-															? 'text-[var(--halo-action,#4338ca)] font-semibold dark:text-white'
-															: 'text-[var(--sc-muted,#52627a)] hover:text-[var(--sc-text,#18233a)] dark:text-gray-400 dark:hover:text-white'
+															? 'text-[var(--halo-action,#4338ca)] font-semibold dark:font-medium dark:text-white'
+															: 'text-[var(--sc-muted,#52627a)] hover:text-[var(--sc-text,#18233a)] dark:text-gray-500 dark:hover:text-white'
 													}`}"
 											aria-pressed={tagSortMode ? undefined : selectedTag === tag}
 											on:click={() => {
@@ -1053,7 +1053,7 @@
 					<button
 						aria-label="model-item"
 						aria-current={isCurrentModel ? 'true' : undefined}
-						class="group/item flex w-full text-left font-medium overflow-hidden select-none items-center rounded-button py-2 pl-3 pr-1.5 text-sm text-gray-700 dark:text-gray-100 outline-hidden rounded-[var(--sc-radius-control,0.625rem)] cursor-pointer data-highlighted:bg-muted {index ===
+						class="group/item flex w-full text-left font-medium overflow-hidden select-none items-center rounded-button py-2 pl-3 pr-1.5 text-sm text-gray-700 dark:text-gray-100 outline-hidden rounded-[var(--sc-radius-control,0.625rem)] dark:rounded-lg cursor-pointer data-highlighted:bg-muted {index ===
 						selectedModelIdx
 							? 'bg-gray-100 dark:bg-gray-800'
 							: ''}"

@@ -551,7 +551,7 @@
 	{/if}
 	{#if !$selectedAssistantScene && !activeAssistant && onActivateAssistant && ($settings?.showFeaturedAssistantsOnHome ?? true)}
 		<div class="mx-auto mt-1 w-full max-w-4xl px-2.5" in:fade={{ duration: 160, delay: 120 }}>
-			<div class="rounded-[var(--sc-radius-card,16px)] border border-[var(--surface-border)] bg-[var(--sc-surface,#ffffff)] p-3 text-left shadow-xs dark:rounded-3xl dark:border-gray-700/30 dark:bg-white/[0.03]">
+			<div class="rounded-[var(--sc-radius-card,16px)] border border-[var(--surface-border)] bg-[var(--sc-surface,#ffffff)] p-3 text-left shadow-xs dark:rounded-3xl dark:border-gray-700/30 dark:bg-white/[0.03] dark:shadow-sm dark:md:backdrop-blur-xl">
 				<div class="flex items-center justify-between gap-3 px-1">
 					<div class="text-xs font-medium text-[var(--sc-muted,#52627a)] dark:text-gray-400">
 						{tr('精选助手', 'Featured Assistants')}

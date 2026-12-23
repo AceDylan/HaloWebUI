@@ -564,13 +564,13 @@ html.halo-scifi:not(.dark) :is(.halo-composer, [data-scifi-conduit]):focus-withi
 html.halo-scifi.dark #sidebar {
 	--sb-row-hover: rgb(var(--halo-cyan-neon-rgb) / 0.07);
 }
-html.halo-scifi #sidebar a[aria-current='page'],
-html.halo-scifi #sidebar .selected,
-html.halo-scifi #sidebar [data-active='true'] {
+html.halo-scifi.dark #sidebar a[aria-current='page']:not(.chat-item-link),
+html.halo-scifi.dark #sidebar .selected,
+html.halo-scifi.dark #sidebar [data-active='true'] {
 	box-shadow: inset 2px 0 0 var(--scifi-cyan);
 	background-image: linear-gradient(90deg, rgb(var(--halo-cyan-neon-rgb) / 0.1), transparent 80%);
 }
-html.halo-scifi:not(.dark) #sidebar a[aria-current='page'],
+html.halo-scifi:not(.dark) #sidebar a[aria-current='page']:not(.halo-mode-tile, .halo-teams-inline),
 html.halo-scifi:not(.dark) #sidebar .selected,
 html.halo-scifi:not(.dark) #sidebar [data-active='true'] {
 	background-image: none;
@@ -579,10 +579,6 @@ html.halo-scifi:not(.dark) #sidebar [data-active='true'] {
 	box-shadow:
 		inset 3px 0 0 var(--halo-action),
 		inset 0 0 0 1px color-mix(in oklab, var(--halo-action) 22%, var(--surface-border));
-}
-html.halo-scifi.dark #sidebar a.chat-item-link[aria-current='page'] {
-	box-shadow: none;
-	background-image: none;
 }
 html.halo-scifi.dark #sidebar img[alt='logo'],
 html.halo-scifi.dark #sidebar .halo-mark {

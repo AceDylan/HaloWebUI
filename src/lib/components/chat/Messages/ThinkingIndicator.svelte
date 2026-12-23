@@ -197,16 +197,17 @@
 	}
 
 	function getActiveDotClass(step: Step): string {
-		if (step.tone === 'error') return 'from-red-500 to-red-600';
-		if (step.tone === 'warning') return 'from-amber-500 to-amber-600';
+		if (step.tone === 'error') return 'from-red-500 to-red-600 dark:from-red-400';
+		if (step.tone === 'warning') return 'from-amber-500 to-amber-600 dark:from-amber-400';
 		return 'from-primary-500 to-primary-600 dark:from-blue-400 dark:to-blue-600';
 	}
 
 	function getLabelClass(step: Step): string {
 		if (step.completed) return 'text-[var(--sc-muted,#52627a)] dark:text-gray-500';
-		if (step.tone === 'error') return 'text-red-700 font-medium dark:text-red-400';
-		if (step.tone === 'warning') return 'text-amber-700 font-medium dark:text-amber-400';
-		return 'text-[var(--sc-text,#18233a)] font-medium dark:text-gray-300';
+		if (step.tone === 'error') return 'text-red-700 font-medium dark:font-normal dark:text-red-400';
+		if (step.tone === 'warning')
+			return 'text-amber-700 font-medium dark:font-normal dark:text-amber-400';
+		return 'text-[var(--sc-text,#18233a)] font-medium dark:font-normal dark:text-gray-300';
 	}
 </script>
 

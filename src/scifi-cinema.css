@@ -369,14 +369,10 @@ html.halo-scifi.dark #sidebar .halo-mode-tile.is-active svg {
 	color: var(--scifi-cyan);
 	filter: drop-shadow(0 0 6px var(--scifi-cyan));
 }
-html.halo-scifi.dark :is(#sidebar a[aria-current='page']:not(.halo-mode-tile), .halo-nav-row[aria-current='page']) {
+html.halo-scifi.dark :is(#sidebar a[aria-current='page']:not(.halo-mode-tile, .chat-item-link), .halo-nav-row[aria-current='page']) {
 	box-shadow:
 		inset 2px 0 0 var(--scifi-cyan),
 		-6px 0 16px -8px var(--scifi-cyan);
-}
-html.halo-scifi.dark #sidebar a.chat-item-link[aria-current='page'] {
-	box-shadow: none;
-	background-image: none;
 }
 html.halo-scifi.dark .halo-new-chat:hover {
 	box-shadow:

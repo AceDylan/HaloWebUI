@@ -14,6 +14,8 @@ const scifiInstrumentsCss = readSrc('../../scifi-instruments.css');
 const scifiModesCss = readSrc('../../scifi-modes.css');
 const appHtml = readSrc('../../app.html');
 const selectorSvelte = readSrc('../components/chat/ModelSelector/Selector.svelte');
+const navbarSvelte = readSrc('../components/chat/Navbar.svelte');
+const chatItemSvelte = readSrc('../components/layout/Sidebar/ChatItem.svelte');
 const interfacePrefsSvelte = readSrc('../components/settings/InterfacePreferences.svelte');
 const hubEmbedTs = readSrc('./hub-embed.ts');
 
@@ -54,6 +56,22 @@ const collectDecls = (cssText: string, selectorMatch: string | RegExp) => {
 		});
 	});
 	return out;
+};
+
+const findDecl = (cssText: string, selectorMatch: string | RegExp, prop: string) => {
+	let found: { value: string; important: boolean } | null = null;
+	postcss.parse(cssText).walkRules((rule: Rule) => {
+		const matched = rule.selectors.some((sel) =>
+			typeof selectorMatch === 'string'
+				? norm(sel) === norm(selectorMatch)
+				: selectorMatch.test(norm(sel))
+		);
+		if (!matched) return;
+		rule.walkDecls(prop, (decl) => {
+			found = { value: decl.value.trim(), important: Boolean(decl.important) };
+		});
+	});
+	return found;
 };
 
 const hexToLuminance = (hex: string) => {
@@ -190,30 +208,62 @@ describe('Starcore Light v1 theme contract', () => {
 		);
 		expect(idleComposerAfter['content']).toBe('none');
 
-		const triggerFocus = collectDecls(haloCss, 'html:not(.dark) .halo-model-trigger:focus-visible');
-		expect(triggerFocus['outline']).toBe('2px solid var(--halo-focus)');
-		expect(triggerFocus['outline-offset']).toBe('-2px');
+		const triggerOutline = findDecl(
+			haloCss,
+			'html:not(.dark) .halo-model-trigger:focus-visible',
+			'outline'
+		);
+		expect(triggerOutline).toEqual({ value: '2px solid var(--halo-focus)', important: false });
+		const triggerOutlineOffset = findDecl(
+			haloCss,
+			'html:not(.dark) .halo-model-trigger:focus-visible',
+			'outline-offset'
+		);
+		expect(triggerOutlineOffset).toEqual({ value: '-2px', important: true });
 		expect(selectorSvelte).not.toContain('focus-visible:outline-hidden');
 		expect(selectorSvelte).not.toContain('focus-visible:ring-0');
+
+		// Light navbar bottom border lives in unlayered component CSS so it beats .glass { border: none }
+		const navbarStyle = navbarSvelte.match(/<style>([\s\S]*?)<\/style>/)?.[1] ?? '';
+		const navbarLightDecls = collectDecls(navbarStyle, ':global(html:not(.dark)) .halo-navbar');
+		expect(navbarLightDecls['border-bottom']).toBe('1px solid var(--surface-border)');
+		expect(navbarSvelte).not.toContain('glass border-b');
+
+		// Desktop active/selected chat items reserve room for always-visible ••• actions without shrinking touch padding
+		const chatItemStyle = chatItemSvelte.match(/<style>([\s\S]*?)<\/style>/)?.[1] ?? '';
+		expect(chatItemStyle).toContain('@media not all and (hover: none) and (pointer: coarse)');
+		expect(chatItemStyle).toContain(".chat-item-link[aria-current='page']");
+		expect(chatItemStyle).toContain(".chat-item-link[data-halo-chat-selected='true']");
+		expect(chatItemStyle).toContain('padding-inline-end: 2.75rem');
+		expect(chatItemStyle).toContain('padding-inline-end: 3.5rem');
 
 		// Light long-reply fade merges cleanly with --sc-surface
 		const showMoreLight = collectDecls(scifiInstrumentsCss, 'html.halo-scifi:not(.dark) [data-halo-show-more]');
 		expect(showMoreLight['background-image']).toContain('var(--sc-surface)');
 
-		// Dark chat rows do not gain a left stripe from aria-current="page"
-		const darkResetScifi = collectDecls(
+		// Dark sci-fi sidebar rules exclude .chat-item-link so neither flat rows nor card .shadow-sm change
+		const darkSidebarScifi = collectDecls(
 			scifiCss,
-			"html.halo-scifi.dark #sidebar a.chat-item-link[aria-current='page']"
+			"html.halo-scifi.dark #sidebar a[aria-current='page']:not(.chat-item-link)"
 		);
-		expect(darkResetScifi['box-shadow']).toBe('none');
-		expect(darkResetScifi['background-image']).toBe('none');
+		expect(darkSidebarScifi['box-shadow']).toContain('--scifi-cyan');
+		expect(scifiCss).not.toContain("html.halo-scifi.dark #sidebar a.chat-item-link[aria-current='page']");
 
-		const darkResetCinema = collectDecls(
+		const darkSidebarCinema = collectDecls(
 			scifiCinemaCss,
+			"html.halo-scifi.dark :is(#sidebar a[aria-current='page']:not(.halo-mode-tile, .chat-item-link), .halo-nav-row[aria-current='page'])"
+		);
+		expect(darkSidebarCinema['box-shadow']).toContain('--scifi-cyan');
+		expect(scifiCinemaCss).not.toContain(
 			"html.halo-scifi.dark #sidebar a.chat-item-link[aria-current='page']"
 		);
-		expect(darkResetCinema['box-shadow']).toBe('none');
-		expect(darkResetCinema['background-image']).toBe('none');
+
+		// Light sci-fi active row rule excludes mode tiles and inline teams button so their own styles stay intact
+		const lightSidebarScifi = collectDecls(
+			scifiCss,
+			"html.halo-scifi:not(.dark) #sidebar a[aria-current='page']:not(.halo-mode-tile, .halo-teams-inline)"
+		);
+		expect(lightSidebarScifi['box-shadow']).toContain('inset 3px 0 0 var(--halo-action)');
 
 		// High contrast rules still appear after the Starcore Light token block so hc can deepen borders
 		const scIdx = haloCss.indexOf('--sc-border: #DCE4F0;');

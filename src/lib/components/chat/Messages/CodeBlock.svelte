@@ -780,7 +780,7 @@
 			{#if needsCollapse}
 				<button
 					type="button"
-					class="w-full flex items-center justify-center gap-1.5 py-1.5 text-xs font-medium text-[var(--sc-muted,#52627a)] dark:text-gray-500 hover:text-[var(--sc-text,#18233a)] dark:hover:text-gray-300 bg-[var(--sc-bg,#f5f7fc)]/60 hover:bg-[var(--sc-bg,#f5f7fc)] dark:bg-transparent dark:hover:bg-gray-900 border-t border-[var(--surface-border)] dark:border-gray-800 transition-colors"
+					class="w-full flex items-center justify-center gap-1.5 py-1.5 text-xs font-medium dark:font-normal text-[var(--sc-muted,#52627a)] dark:text-gray-500 hover:text-[var(--sc-text,#18233a)] dark:hover:text-gray-300 bg-[var(--sc-bg,#f5f7fc)]/60 hover:bg-[var(--sc-bg,#f5f7fc)] dark:bg-transparent dark:hover:bg-gray-900 border-t border-[var(--surface-border)] dark:border-gray-800 transition-colors"
 					on:click={collapseCodeBlock}
 				>
 					{#if collapsed}

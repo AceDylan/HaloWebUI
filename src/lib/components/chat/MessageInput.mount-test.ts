@@ -221,10 +221,18 @@ describe('MessageInput focus, submit and stop interactions', () => {
 		});
 
 		const stopBtn = root.querySelector('[data-halo-stop-button]') as HTMLButtonElement;
+		const steerBtn = root.querySelector('#steer-message-button') as HTMLButtonElement;
 		const textarea = root.querySelector('#chat-input') as HTMLTextAreaElement;
 
 		expect(stopBtn).toBeTruthy();
 		expect(stopBtn.getAttribute('type')).toBe('button');
+		expect(steerBtn).toBeTruthy();
+		expect(steerBtn.getAttribute('type')).toBe('button');
+		expect(steerBtn.className).toContain('max-md:min-w-10');
+		expect(steerBtn.className).toContain('max-md:min-h-10');
+		expect(steerBtn.className).toContain('[@media(hover:none)_and_(pointer:coarse)]:min-w-10');
+		expect(steerBtn.className).toContain('[@media(hover:none)_and_(pointer:coarse)]:min-h-10');
+		expect(steerBtn.className).toContain('inline-flex items-center justify-center');
 		expect(root.querySelector('#send-message-button')).toBeFalsy();
 
 		stopBtn.click();

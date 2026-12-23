@@ -2414,7 +2414,7 @@
 															data-halo-composer-action={steerNow ? 'steer' : 'queue'}
 															class="{steerNow
 																? 'bg-primary-600 text-white hover:bg-primary-700'
-																: 'bg-gray-200 text-gray-700 hover:bg-gray-300 dark:bg-gray-700 dark:text-gray-100 dark:hover:bg-gray-600'} transition rounded-full p-[7px] max-sm:p-2.5 focus-visible:ring-2 focus-visible:ring-primary-500/50"
+																: 'bg-gray-200 text-gray-700 hover:bg-gray-300 dark:bg-gray-700 dark:text-gray-100 dark:hover:bg-gray-600'} transition rounded-full p-[7px] max-sm:p-2.5 max-md:min-w-10 max-md:min-h-10 [@media(hover:none)_and_(pointer:coarse)]:min-w-10 [@media(hover:none)_and_(pointer:coarse)]:min-h-10 inline-flex items-center justify-center focus-visible:ring-2 focus-visible:ring-primary-500/50"
 															type="button"
 															aria-label={steerNow
 																? $i18n.t('Steer the running task')

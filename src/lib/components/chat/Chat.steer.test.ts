@@ -3,7 +3,7 @@ import { parse, preprocess } from 'svelte/compiler';
 import { vitePreprocess } from '@sveltejs/vite-plugin-svelte';
 import { beforeAll, describe, expect, it, vi } from 'vitest';
 import { HermesSteerError } from '$lib/apis/hermes';
-import { isResponseStopped } from './chat-reply-stop';
+import { createSteer } from './chat-steer';
 
 // Exercise the real submission path, including the branch after /steer. Only
 // transport and unrelated composer services are faked; nothing leaves this test.
@@ -71,8 +71,7 @@ function fixture() {
 		localStorage: { token: 'test' },
 		$i18n: { t: (key: string) => key },
 		toast: { success: vi.fn(), error: vi.fn() },
-		HermesSteerError,
-		isResponseStopped,
+		createSteer,
 		steerHermesRun: vi.fn(() => receipt),
 		commitHistoryMessage: vi.fn(),
 		cloudDraft: { clear: vi.fn(), close: vi.fn(), flush: vi.fn() },

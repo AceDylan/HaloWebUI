@@ -6,6 +6,8 @@
 // server log or a Referer header. It is removed from the address before
 // anything else happens, so it does not linger in the frame's history either.
 
+import { answerDesign } from './hub-design';
+
 export const HUB_TICKET_PARAM = 'hub_ticket';
 
 // v2.<purpose>.<expiry>.<nonce>.<issuer>.<audience>.<hmac>; the server does the
@@ -706,4 +708,18 @@ export const answerHubBeacon = async (
 		win
 	);
 	return beacon;
+};
+
+/** Answers the Hub's "what is at this spot?" (see hub-design). True when `event` was that question. */
+export const answerHubDesign = (
+	event: HubMessageEvent,
+	hubOrigin: unknown,
+	win: FrameWindow = window as unknown as FrameWindow,
+	store: SessionStore | null = sessionStore()
+): boolean => {
+	if (!trustedHubMessage(event, hubOrigin, win, store)) {
+		return false;
+	}
+	const answer = answerDesign(event.data);
+	return answer !== null && postToHub(answer, event.origin, win);
 };

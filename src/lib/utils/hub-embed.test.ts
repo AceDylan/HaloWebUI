@@ -7,6 +7,7 @@ import {
 	acceptHubBeacon,
 	acceptHubTheme,
 	answerHubBeacon,
+	answerHubDesign,
 	findHubBeacon,
 	followHubTheme,
 	hubTheme,
@@ -600,5 +601,51 @@ describe("the Hub's question: where is the orb", () => {
 		const orb = { ...orbAt(456, 0, 88, [rise, forever]), getBoundingClientRect: () => ({ left: 456, top, width: 88, height: 88, right: 544, bottom: top + 88 }) };
 		setTimeout(() => { top = 200; settle(); }, 60);
 		expect(await answerHubBeacon({ id: 1, wait: 1000, origin: HUB }, () => true, docWith(orb), view, win)).toEqual({ x: 500, y: 244, r: 44 });
+	});
+});
+
+describe("the Hub's question: what is at this spot", () => {
+	const store = { getItem: () => null, setItem: () => {} };
+	const node = (tag: string, attrs: Record<string, string>, text: string, parentElement: unknown = null) => ({
+		localName: tag,
+		classList: (attrs.class ?? '').split(' ').filter(Boolean),
+		textContent: text,
+		parentElement,
+		getAttribute: (name: string) => attrs[name] ?? null,
+		matches: () => tag === 'button',
+		querySelector: () => null,
+		closest: () => null,
+		getBoundingClientRect: () => ({ left: 10, top: 20, width: 40, height: 30 })
+	});
+
+	it('is answered to the Hub only, with structure and names but no text or ids of chats', () => {
+		const html = node('html', {}, '');
+		const card = node('div', { id: 'chat-input', class: 'a b c d' }, 'what I am writing', html);
+		const button = node('button', { class: 'send' }, ' Send  now ', card);
+		vi.stubGlobal('document', { elementFromPoint: () => button, documentElement: html });
+		vi.stubGlobal('location', { hash: '', pathname: '/c/0f8e2b1c-5d4a-4e3b-9c7d-112233445566' });
+		const parent = { postMessage: vi.fn() };
+		const ask = (data: object, origin = HUB, source: unknown = parent) =>
+			answerHubDesign({ source, origin, data: { source: 'hub', type: 'design', id: 5, x: 12, y: 22, ...data } }, HUB, { parent }, store);
+		expect(ask({}, 'https://evil.example')).toBe(false);
+		expect(ask({}, HUB, {})).toBe(false);
+		expect(ask({ x: null })).toBe(false);
+		expect(parent.postMessage).not.toHaveBeenCalled();
+		expect(ask({})).toBe(true);
+		const rect = { x: 10, y: 20, w: 40, h: 30 };
+		expect(parent.postMessage).toHaveBeenCalledWith(
+			{
+				source: 'halowebui',
+				type: 'design',
+				id: 5,
+				page: '/c/:id',
+				chain: [
+					{ tag: 'button', id: '', cls: ['send'], name: 'Send now', ...rect },
+					{ tag: 'div', id: 'chat-input', cls: ['a', 'b', 'c'], name: '', ...rect }
+				]
+			},
+			HUB
+		);
+		vi.unstubAllGlobals();
 	});
 });

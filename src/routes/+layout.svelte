@@ -72,6 +72,7 @@
 		acceptHubEnter,
 		acceptHubBeacon,
 		answerHubBeacon,
+		answerHubDesign,
 		followHubTheme,
 		hubPlacePath,
 		keepHistoryWithHub,
@@ -799,6 +800,8 @@
 			// The Hub flies its ring of light onto our new chat's orb (see hub-embed).
 			const beaconAsk = acceptHubBeacon(event, $config?.hub_origin);
 			if (beaconAsk) answerHubBeacon(beaconAsk);
+			// Its "改界面" asks what is at a spot of this page (see hub-design).
+			answerHubDesign(event, $config?.hub_origin);
 		};
 		window.addEventListener('message', onHubTheme);
 

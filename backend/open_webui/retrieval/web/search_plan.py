@@ -40,7 +40,9 @@ WAVE_MIN_SECONDS = 5.0
 
 _DEEP_RE = re.compile(
     r"对比|比较|区别|差异|选型|哪个好|哪款|哪家|怎么选|如何选|优缺点|利弊|评测|测评|推荐|分析|调研|盘点|梳理|综述|趋势|方案"
-    r"|攻略|深入|详细|全面|系统地|(?<![a-z])(?:vs|versus|compare[ds]?|comparison|differences?|pros and cons|trade-?offs?"
+    r"|攻略|深入|详细|全面|系统地"
+    r"|新闻(?!发布会)|资讯|快讯|头条|热点|大事"  # a round-up needs many pages, not one good one
+    r"|(?<![a-z])(?:news|headlines|vs|versus|compare[ds]?|comparison|differences?|pros and cons|trade-?offs?"
     r"|in[- ]depth|landscape|best)(?![a-z])",
     re.I,
 )
@@ -55,7 +57,7 @@ _QUESTION_MARK_RE = re.compile(r"[?？]")
 
 
 def pick_tier(question: str) -> SearchTier:
-    """Quick for one plain fact, deep for a comparison, a choice or several questions at once,
+    """Quick for one plain fact, deep for a comparison, a choice, the news or several questions at once,
     standard for everything else."""
     text = " ".join(str(question or "").split())
     if _DEEP_RE.search(text) or len(_QUESTION_MARK_RE.findall(text)) >= 2 or len(text) > 160:
@@ -108,7 +110,7 @@ def search_scope(
 
 _PHRASE_SPLIT_RE = re.compile(
     r"[^0-9a-z\u3400-\u9fff.+#-]+"
-    r"|对比|比较|区别|差异|以及|还有|分别|请问|帮我|查一下|查询|搜索|搜一下|看看|一下|告诉我|介绍|说说|总结|分析|推荐|梳理|版本"
+    r"|对比|比较|区别|差异|以及|还有|分别|请问|帮我|查一下|查询|搜索|搜一下|看看|一下|告诉我|介绍|说说|总结|分析|推荐|梳理|版本|大?新闻|资讯|热点"
     r"|什么时候|什么|怎么样|怎么|如何|为什么|哪些|哪个|哪款|哪家|哪里|多少|是谁|几个|有没有|是不是|能不能|可以|需要"
     r"|最新|最近|目前|现在|今天|当前|今年|关于|情况|问题|[和与跟及或的了吗呢吧啊是有在对把给我你他她它这那]"
 )

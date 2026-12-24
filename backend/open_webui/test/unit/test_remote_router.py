@@ -205,11 +205,11 @@ def test_search_is_hermes_web_search_the_chat_way(client, monkeypatch):
     monkeypatch.setattr(agent_web_search, "_extract_sources", extract)
 
     assert client.post("/api/v1/remote/search", json={"question": "q"}).status_code == 401
-    body = client.post("/api/v1/remote/search", json={"question": " 对比今天的新闻 "}, headers=H).json()
-    assert seen["keywords"] == ("task-model", [{"role": "user", "content": "对比今天的新闻"}])
+    body = client.post("/api/v1/remote/search", json={"question": " 对比今天的台风 "}, headers=H).json()
+    assert seen["keywords"] == ("task-model", [{"role": "user", "content": "对比今天的台风"}])
     # a comparison: all three keywords at once
     assert body["ok"] is True and body["queries"] == ["k1", "k2", "k3"]
-    assert body["tier"] == "deep" and body["possibly_missing"] == ["新闻"]
+    assert body["tier"] == "deep" and body["possibly_missing"] == ["台风"]
     assert body["sources"][0]["excerpt"].startswith("page k1")
     assert [(s["n"], s["url"], s["query"]) for s in body["sources"]] == [
         (1, "https://k1.example", "k1"), (2, "https://same.example", "k1"), (3, "https://k2.example", "k2")]

@@ -183,10 +183,14 @@ from open_webui.utils.mode_chats import relevant_excerpt, search_terms
 from open_webui.retrieval.runtime import get_safe_reranking_runtime
 from open_webui.retrieval.web.search_plan import (
     Evidence,
+    LINK_PAGE_CHARS,
+    is_link,
     judge_results,
+    links_in,
     pick_tier,
     run_in_waves,
     search_scope,
+    with_links,
 )
 from open_webui.retrieval.document_processing import (
     DOCUMENT_PROVIDER_LOCAL_DEFAULT,
@@ -3634,8 +3638,9 @@ async def chat_web_search_handler(
     emitted_loader_runtime_notices = set()
 
     tier = pick_tier(user_message)
-    # What the badge counts to: the keywords of the first wave, more only if they are needed.
-    total_queries = min(len(queries), tier.queries)
+    queries = with_links(user_message, queries)
+    # What the badge counts to: the first wave, more only if they are needed.
+    total_queries = min(len(queries), sum(map(is_link, queries)) + tier.queries)
 
     async def _run_single_query(query_index: int, searchQuery: str):
         nonlocal total_queries
@@ -3737,7 +3742,10 @@ async def chat_web_search_handler(
     for outcome in query_outcomes:
         for doc in (outcome["results"] or {}).get("docs") or []:
             doc["content"] = relevant_excerpt(
-                doc.get("content") or "", terms, tier.page_chars, keep_lines=True
+                doc.get("content") or "",
+                terms,
+                LINK_PAGE_CHARS if is_link(outcome["query"]) else tier.page_chars,
+                keep_lines=True,
             )
 
     # Per keyword: which searches answered and how long it took, for the
@@ -5009,6 +5017,19 @@ async def process_chat_payload(request, form_data, user, metadata, model, tasks=
                     )
             else:
                 auto_web_search_queries = auto_decision.get("queries") or None
+                if (
+                    web_search_strategy["effective_mode"] == WEB_SEARCH_MODE_NATIVE
+                    and request.app.state.config.ENABLE_WEB_SEARCH
+                    and links_in(get_last_user_message(form_data.get("messages") or []))
+                ):
+                    # A model's own search looks for pages; it may not open the one it is given.
+                    web_search_strategy = {
+                        **web_search_strategy,
+                        "effective_mode": WEB_SEARCH_MODE_HALO,
+                        "allow_halo_retry": False,
+                    }
+                    metadata["effective_web_search_mode"] = WEB_SEARCH_MODE_HALO
+                    metadata["allow_native_web_search_halo_fallback"] = False
 
         if web_search_strategy.get("notification"):
             await event_emitter(

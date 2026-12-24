@@ -50,7 +50,7 @@ def test_a_quick_members_task_asks_for_a_direct_answer(pkg, quick_plan, plan_dic
     team = pkg.common.read_team(pkg.common.board_slug(team_id))
     assert team["effort"] == "quick"
     body = pkg.teams._task_body(team, plan["tasks"][0], plan["members"][0])
-    assert "快答任务" in body and "smart-search research --budget quick" in body and "不必另写文件" in body
+    assert "快答任务" in body and "halo-search" in body and "不必另写文件" in body
     assert "不要写 Obsidian" in body
     other, _ = pkg.plan.validate_plan(plan_dict)
     other_id = str(uuid.uuid4())

@@ -2,7 +2,8 @@
 """halo-search "<question>": Hermes' web search, done by HaloWebUI.
 
 HaloWebUI looks the question up exactly as a chat with search on does (same keywords, same
-engine and page readers, same page text; ``/api/v1/remote/search``). This prints one JSON record:
+engine and page readers, same page text; ``/api/v1/remote/search``); how thoroughly is decided from
+the question, and pages it links to are read. This prints one JSON record:
 the keywords, and each source numbered once (``n``, ``url``, ``title``, ``query``, ``published``,
 the part of its page that bears on the question). The whole text of every page is saved in the
 file named by ``full_json``. ``possibly_missing`` lists what the question names and no page

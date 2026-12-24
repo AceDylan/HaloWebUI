@@ -46,10 +46,12 @@ from open_webui.routers.images import (
     upload_image,
     upload_image_async,
 )
+from open_webui.retrieval.web.search_plan import pick_tier, search_scope
 from open_webui.routers.retrieval import search_web as _search_web
 from open_webui.utils.access_control import has_access, has_permission
 from open_webui.utils.error_handling import build_error_detail
 from open_webui.utils import hermes_memory
+from open_webui.utils.mode_chats import relevant_excerpt, search_terms
 from open_webui.utils.memory_index import find_memories, index_memory, unindex_memory
 from open_webui.utils.skill_runtime import (
     SkillRuntimeError,
@@ -61,6 +63,8 @@ from open_webui.routers.terminal import _get_workspace_root
 
 
 log = logging.getLogger(__name__)
+
+SEARCH_TOOL_PAGE_CHARS = 2000
 
 
 def _can_use_feature(request: Request, user: UserModel, key: str) -> bool:
@@ -115,15 +119,29 @@ def get_builtin_tools(
             )
             limit = max(1, min(limit, 10))
 
+            tier = pick_tier(str(query))
+            terms = search_terms(str(query))
+
             def _run():
                 results = _search_web(
                     request,
                     request.app.state.config.WEB_SEARCH_ENGINE,
                     str(query),
                 )
-                return [r.model_dump(exclude={"content"}) for r in results[:limit]]
+                found = []
+                for result in results[:limit]:
+                    item = result.model_dump(exclude={"content"}, exclude_none=True)
+                    if result.content:
+                        # The page was read already: give the part that bears on the query, so
+                        # the model need not open it with a second call.
+                        item["page"] = relevant_excerpt(
+                            result.content, terms, SEARCH_TOOL_PAGE_CHARS, keep_lines=True
+                        )
+                    found.append(item)
+                return found
 
-            results = await asyncio.to_thread(_run)
+            with search_scope("chat", tier=tier.name, seconds=tier.hard_seconds):
+                results = await asyncio.to_thread(_run)
             return json.dumps(results, ensure_ascii=False)
 
         tools["search_web"] = {
@@ -131,7 +149,8 @@ def get_builtin_tools(
             "callable": search_web,
             "spec": _tool_spec(
                 "search_web",
-                "Search the web and return top results (title, link, snippet).",
+                "Search the web and return top results (title, link, snippet, and the relevant part of the page when it was read). "
+                "A URL as the query reads that page.",
                 {
                     "type": "object",
                     "properties": {

@@ -15,6 +15,7 @@ from contextlib import contextmanager
 from contextvars import ContextVar
 from dataclasses import dataclass, field
 from typing import Any, Awaitable, Callable, Iterator, Optional
+from urllib.parse import urlparse
 
 
 @dataclass(frozen=True)
@@ -67,6 +68,41 @@ def pick_tier(question: str) -> SearchTier:
     return STANDARD
 
 
+# ---------- links in the question ----------
+
+_LINK_RE = re.compile(r"https?://[^\s<>\"'`，。；、！？（）【】《》「」\u3400-\u9fff]+", re.I)
+MAX_LINKS = 3
+LINK_PAGE_CHARS = 12000  # of a linked page, for the model that answers
+
+
+def is_link(text: str) -> bool:
+    return bool(_LINK_RE.fullmatch(str(text or "").strip()))
+
+
+def links_in(question: str) -> list[str]:
+    """The public pages a question points at. Reading them beats searching for them: a search
+    may not know the page at all."""
+    links: list[str] = []
+    for link in _LINK_RE.findall(str(question or "")):
+        link = link.rstrip(".,;:!?*_)]}")
+        try:
+            host = urlparse(link).hostname or ""
+        except ValueError:
+            continue
+        if "." not in host or re.fullmatch(r"[\d.]+", host) or host.endswith((".local", ".internal", ".localhost")):
+            continue
+        if link not in links:
+            links.append(link)
+    return links[:MAX_LINKS]
+
+
+def with_links(question: str, queries: list[str]) -> list[str]:
+    """The keywords, after the links of the question: each link is a query of its own, answered by
+    that page alone (process_web_search)."""
+    links = links_in(question)
+    return links + [query for query in queries if query not in links]
+
+
 # ---------- what the search engine adapter needs to know ----------
 
 
@@ -110,7 +146,7 @@ def search_scope(
 
 _PHRASE_SPLIT_RE = re.compile(
     r"[^0-9a-z\u3400-\u9fff.+#-]+"
-    r"|对比|比较|区别|差异|以及|还有|分别|请问|帮我|查一下|查询|搜索|搜一下|看看|一下|告诉我|介绍|说说|总结|分析|推荐|梳理|版本|大?新闻|资讯|热点"
+    r"|对比|比较|区别|差异|以及|还有|分别|请问|帮我|查一下|查询|搜索|搜一下|看看|一下|告诉我|介绍|说说|总结|分析|推荐|梳理|版本|大?新闻|资讯|热点|链接|网址|网页|页面|文章|这?一?个|[这一]篇"
     r"|什么时候|什么|怎么样|怎么|如何|为什么|哪些|哪个|哪款|哪家|哪里|多少|是谁|几个|有没有|是不是|能不能|可以|需要"
     r"|最新|最近|目前|现在|今天|当前|今年|关于|情况|问题|[和与跟及或的了吗呢吧啊是有在对把给我你他她它这那]"
 )
@@ -125,7 +161,7 @@ _EN_FILLER = {
 def key_phrases(question: str) -> list[str]:
     """The things a question names, without the words that only ask."""
     phrases: list[str] = []
-    for part in _PHRASE_SPLIT_RE.split(str(question or "").lower()):
+    for part in _PHRASE_SPLIT_RE.split(_LINK_RE.sub(" ", str(question or "")).lower()):
         for phrase in re.findall(r"[0-9a-z][0-9a-z.+#-]*|[\u3400-\u9fff]+", part or ""):
             phrase = phrase.strip(".-")
             if len(phrase) >= 2 and phrase not in _EN_FILLER and phrase not in phrases:
@@ -190,7 +226,7 @@ async def run_in_waves(
     run_one: Callable[[int, str], Awaitable[Any]],
     judge: Callable[[list[Any]], Evidence],
 ) -> list[tuple[str, Any, str]]:
-    """``run_one(number, query)`` for the tier's keywords, together; the remaining ones only when
+    """``run_one(number, query)`` for the tier's keywords (and any link), together; the remaining ones only when
     ``judge`` finds their evidence weak (it is given finished outcomes only). Returns ``(query, outcome, cut)`` for every keyword that
     was started: ``cut`` says why a slow one was left behind (its outcome is None).
 
@@ -201,7 +237,7 @@ async def run_in_waves(
 
     started = time.monotonic()
     done: list[tuple[str, Any, str]] = []
-    first = max(1, tier.queries)
+    first = sum(map(is_link, queries)) + max(1, tier.queries)
     for wave in (queries[:first], queries[first:]):
         left = tier.hard_seconds - (time.monotonic() - started)
         if not wave or (done and (left < WAVE_MIN_SECONDS or not found([o for _, o, _ in done]).is_weak(tier))):

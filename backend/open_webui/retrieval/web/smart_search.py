@@ -5,7 +5,7 @@ research fetched pages, that evidence, carrying the page text so the web loader
 does not download the page again. When research fetched fewer pages than asked
 for, providers that return page text themselves (Exa) top it up, unless research
 already asked them. How many pages, how long it may take and who is asking come
-from the search scope (search_plan.py). The
+from the search scope (search_plan.py). A query that is a page's address is read, not searched. The
 CLI's model-backed `search` is never run. Without evidence, research's unfetched
 candidates and the direct provider commands supply URLs for the web loader to
 fetch.
@@ -20,7 +20,8 @@ from urllib.parse import parse_qsl, unquote, urlparse
 
 import validators
 from open_webui.retrieval.web.main import SearchResult, get_filtered_results
-from open_webui.retrieval.web.search_plan import current_scope
+from open_webui.retrieval.web.search_plan import current_scope, is_link
+from open_webui.retrieval.web.utils import validate_url
 
 # Direct provider commands: subcommand, its count option, extra options, and the
 # result field holding the page text (None: the web loader downloads the page).
@@ -388,6 +389,28 @@ def _research_fetch_outcomes(
     return failed_urls, failed_providers
 
 
+def _read_link(command: str, url: str) -> list[SearchResult]:
+    """The page itself, when what is looked up is its address."""
+    validate_url(url)
+    try:
+        completed = _run(command, ["fetch", url, "--format", "json"], RESEARCH_SECONDS)
+    except subprocess.TimeoutExpired:
+        raise RuntimeError("smart-search CLI could not read the page (fetch: timeout)") from None
+    payload, failure = _response(completed, "fetch")
+    text = str((payload or {}).get("content") or "").strip()
+    if failure or not text:
+        raise RuntimeError(f"smart-search CLI could not read the page ({failure or 'fetch: empty page'})")
+    heading = re.search(r"^#{1,2} +(.+)$", text, re.M)
+    return [
+        SearchResult(
+            link=url,
+            title=heading.group(1).strip()[:200] if heading else url,
+            snippet=text[:500],
+            content=text[:_MAX_CONTENT_CHARS],
+        )
+    ]
+
+
 def search_smart_search(
     query: str, count: int, filter_list: list[str] | None = None
 ) -> list[SearchResult]:
@@ -396,6 +419,8 @@ def search_smart_search(
         raise RuntimeError("SMART_SEARCH_CLI must name an executable")
     if count <= 0:
         return []
+    if is_link(query):
+        return _read_link(command, query.strip())
     scope = current_scope()
     if scope is not None and scope.pages:
         count = min(count, scope.pages)

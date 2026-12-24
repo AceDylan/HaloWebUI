@@ -145,3 +145,28 @@ def test_inject_context_targets_last_user_message():
 def test_inject_context_no_user_message():
     messages = [{"role": "system", "content": "x"}]
     assert _inject_context(messages, "联网资料块") is False
+
+
+def test_an_explicit_request_gets_keywords_and_its_link(monkeypatch):
+    """「帮我查一下…」不再拿整句话当关键词；问题里的链接直接读。"""
+    import asyncio
+    from types import SimpleNamespace
+
+    from open_webui.haloclaw import web_search
+    from open_webui.utils import middleware
+
+    asked = []
+
+    async def keywords(request, model_id, messages, user):
+        return ["关键词"]
+
+    async def search(request, queries, user, question):
+        asked.append(queries)
+        return queries, []
+
+    monkeypatch.setattr(middleware, "generate_web_search_queries", keywords)
+    monkeypatch.setattr(web_search, "_search_queries", search)
+    request = SimpleNamespace(app=SimpleNamespace(state=SimpleNamespace(config=SimpleNamespace(ENABLE_WEB_SEARCH=True))))
+    form = {"messages": [{"role": "user", "content": "帮我查一下 https://example.com/a 讲了什么"}]}
+    asyncio.run(web_search.maybe_run_auto_web_search(request, form, None, "m"))
+    assert asked == [["https://example.com/a", "关键词"]]

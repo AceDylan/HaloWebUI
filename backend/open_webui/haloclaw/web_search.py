@@ -69,12 +69,16 @@ async def maybe_run_auto_web_search(
     if not decision.get("should_search"):
         return {"searched": False, "reason": decision.get("reason")}
 
-    queries = decision.get("queries") or []
-    if not queries:
-        return {"searched": False, "reason": "no_queries"}
+    from open_webui.retrieval.web.search_plan import with_links
+    from open_webui.utils.middleware import generate_web_search_queries
+
+    queries = decision.get("queries") or await generate_web_search_queries(
+        fake_request, model_id, messages, user
+    )
 
     # 2) 并行检索（复用页面 process_web_search：同款搜索引擎 + 网页抓取）
     question = _last_user_text(messages) or " ".join(queries)
+    queries = with_links(question, queries)
     queries, results_list = await _search_queries(fake_request, queries, user, question)
 
     # 3) 汇总成 files（镜像 chat_web_search_handler 的 files 结构）

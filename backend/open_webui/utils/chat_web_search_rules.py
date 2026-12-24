@@ -330,7 +330,7 @@ def _quick_auto_web_search_decision(messages: list[dict]) -> Optional[dict]:
     if _AUTO_WEB_SEARCH_EXPLICIT_RE.search(text):
         return {
             "should_search": True,
-            "queries": [text[:300]],
+            "queries": [],  # the task model writes the keywords
             "reason": "user_requested_current_or_external_info",
             "source": "heuristic",
         }

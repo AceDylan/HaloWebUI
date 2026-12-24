@@ -590,7 +590,7 @@ async def _run_queries(
 
     # The searches end themselves a little before the timeout, so what they read by then is kept.
     question = current_scope()
-    with search_scope(question.origin if question else "discuss", tier="research", seconds=limit - 1 if limit > 2 else None):
+    with search_scope(question.origin if question else "discuss", tier=question.tier if question else "research", seconds=limit - 1 if limit > 2 else None):
         results = await asyncio.gather(
             *(_run_one(query) for query in queries),
             return_exceptions=True,
@@ -651,9 +651,9 @@ async def _search(
 ) -> dict:
     """See _search_in_rounds; ``origin`` names the caller in the search statistics, where both
     rounds count as one question."""
-    from open_webui.retrieval.web.search_plan import search_scope
+    from open_webui.retrieval.web.search_plan import QUICK, pick_tier, search_scope
 
-    with search_scope(origin, tier="research"):
+    with search_scope(origin, tier="quick" if pick_tier(question) is QUICK else "research"):
         return await _search_in_rounds(request, user, moderator, question, history, **options)
 
 
@@ -668,8 +668,11 @@ async def _search_in_rounds(
     on_progress: Optional[Callable[[dict], Awaitable[None]]] = None,
 ) -> dict:
     """One shared evidence pack for a question: up to three queries through the app's own web
-    search, then a second look for what those pages miss (up to two more queries). When the query
-    writer says nothing can be looked up, ``{"skipped": True}`` and no search."""
+    search, then a second look for what those pages miss (up to two more queries). One plain fact
+    is looked up with one query, and that is all when its pages answer it. Pages the question
+    links to are read first. When the query writer says nothing can be looked up,
+    ``{"skipped": True}`` and no search."""
+    from open_webui.retrieval.web.search_plan import QUICK, judge_results, links_in, pick_tier, with_links
     from open_webui.routers.tasks import generate_queries
 
     if not getattr(request.app.state.config, "ENABLE_WEB_SEARCH", True):
@@ -719,15 +722,33 @@ async def _search_in_rounds(
         log.info("discussion search: query generation failed: %s", exc)
         if deadline is not None and isinstance(exc, asyncio.TimeoutError):
             notes.append("生成搜索词超时，已按原问题搜索")
-    if queries == []:
+    links = links_in(question)
+    if queries == [] and not links:
         return {"queries": [], "docs": [], "skipped": True}
-    queries = (queries or [question[:200]])[:SEARCH_QUERIES]
+    if queries is None:
+        queries = [question[:200]]
+    queries = with_links(question, queries[:SEARCH_QUERIES])
+    docs: list[dict] = []
+    errors: list[str] = []
+    waiting = queries
+    if pick_tier(question) is QUICK and len(queries) > len(links) + 1:
+        first, waiting = queries[: len(links) + 1], queries[len(links) + 1 :]
+        await _emit_progress({"queries": first})
+        docs, errors = await _run_queries(request, user, first, timeout_seconds=min(QUERY_TIMEOUT_SECONDS, max(1.0, remaining())))
+        await _emit_found(docs)
+        pages = [{"content": doc["content"], "metadata": {"source": doc["url"]}} for doc in docs]
+        if not judge_results(question, [{"docs": pages}]).is_weak(QUICK):
+            return {"queries": first, "docs": docs}
     await _emit_progress({"queries": list(queries)})
     time_left = remaining()
     if time_left <= 0:
-        docs, errors = [], ["联网搜索超时，未能开始搜索"]
+        errors.append("联网搜索超时，未能开始搜索")
     else:
-        docs, errors = await _run_queries(request, user, queries, timeout_seconds=min(QUERY_TIMEOUT_SECONDS, time_left))
+        more_docs, more_errors = await _run_queries(
+            request, user, waiting, timeout_seconds=min(QUERY_TIMEOUT_SECONDS, time_left)
+        )
+        docs += more_docs
+        errors += more_errors
     await _emit_found(docs)
 
     more: list[str] = []

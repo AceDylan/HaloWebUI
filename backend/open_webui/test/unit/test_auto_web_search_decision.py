@@ -51,6 +51,8 @@ def test_quick_auto_web_search_still_honors_explicit_request_with_url():
 
     assert decision["should_search"] is True
     assert decision["reason"] == "user_requested_current_or_external_info"
+    # the whole message makes a poor keyword: the task model writes them
+    assert decision["queries"] == []
 
 
 def test_quick_auto_web_search_leaves_ambiguous_prompts_to_task_model():

@@ -490,6 +490,46 @@ def test_search_builds_one_evidence_pack(env, monkeypatch):
         asyncio.run(api._search(env.request, USER, "c", "选数据库", []))
 
 
+def test_how_much_is_searched_follows_the_question(env, monkeypatch):
+    """One plain fact stops at one query when its pages answer it; links are read first."""
+    from open_webui.routers import retrieval, tasks as tasks_router
+
+    searched, pages, written = [], 2, ["q1", "q2", "q3"]
+
+    async def fake_queries(request, form, user):
+        return {"choices": [{"message": {"content": json.dumps({"queries": written})}}]}
+
+    async def fake_followup(request, form, user):
+        searched.append("(second look)")
+        return {"choices": [{"message": {"content": '{"queries": []}'}}]}
+
+    async def fake_web(request, form, user=None):
+        searched.append(form.query)
+        return {"docs": [{"content": "杭州今天多云 " * 60, "metadata": {"source": f"https://{form.query[-2:]}{i}.example"}}
+                         for i in range(pages)]}
+
+    monkeypatch.setattr(tasks_router, "generate_queries", fake_queries)
+    monkeypatch.setattr(tasks_router, "generate_followup_queries", fake_followup)
+    monkeypatch.setattr(retrieval, "process_web_search", fake_web)
+    env.request.app.state.config = SimpleNamespace(ENABLE_WEB_SEARCH=True)
+
+    def search(question):
+        searched.clear()
+        return asyncio.run(api._search(env.request, USER, "c", question, []))
+
+    out = search("杭州今天天气")
+    assert searched == ["q1"] and out["queries"] == ["q1"] and len(out["docs"]) == 2
+    pages = 1  # too little: the rest and the second look after all
+    out = search("杭州今天天气")
+    assert searched == ["q1", "q2", "q3", "(second look)"] and len(out["docs"]) == 3
+    search("对比杭州和苏州")
+    assert searched == ["q1", "q2", "q3", "(second look)"]
+
+    written = []  # nothing to look up, except the page the question points at
+    out = search("总结 https://example.com/a")
+    assert searched[0] == "https://example.com/a" and out["docs"]
+
+
 def test_lookup_runs_the_seats_queries(env, monkeypatch):
     from open_webui.routers import retrieval
 

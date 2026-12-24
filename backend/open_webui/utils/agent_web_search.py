@@ -17,11 +17,13 @@ from fastapi import Request
 from open_webui.haloclaw.web_search import _build_files, _extract_sources
 from open_webui.retrieval.web.search_plan import (
     PAGE_MIN_CHARS,
+    is_link,
     judge_results,
     missing_phrases,
     pick_tier,
     run_in_waves,
     search_scope,
+    with_links,
 )
 
 log = logging.getLogger(__name__)
@@ -30,6 +32,7 @@ log = logging.getLogger(__name__)
 # Writing the keywords takes half a second; past this the question itself is searched.
 KEYWORDS_SECONDS = 12
 EXCERPT_CHARS = 2000
+LINK_EXCERPT_CHARS = 8000  # a page the question points at
 
 
 async def search_for_agent(request: Request, user, question: str) -> dict:
@@ -65,7 +68,7 @@ async def search_for_agent(request: Request, user, question: str) -> dict:
 
     with search_scope("hermes", tier=tier.name, pages=tier.pages, seconds=tier.hard_seconds):
         searched = await run_in_waves(
-            keywords, tier, run, lambda found: judge_results(question, [results for results, _ in found if results])
+            with_links(question, keywords), tier, run, lambda found: judge_results(question, [results for results, _ in found if results])
         )
     queries = [query for query, _outcome, _cut in searched]
     outcomes = [outcome or (None, cut) for _query, outcome, cut in searched]
@@ -107,7 +110,9 @@ async def search_for_agent(request: Request, user, question: str) -> dict:
 
     terms = search_terms(question, *queries)
     for item in items:
-        item["excerpt"] = relevant_excerpt(item["content"], terms, EXCERPT_CHARS, keep_lines=True)
+        item["excerpt"] = relevant_excerpt(
+            item["content"], terms, LINK_EXCERPT_CHARS if is_link(item["query"]) else EXCERPT_CHARS, keep_lines=True
+        )
     out = {
         "ok": bool(items),
         "tier": tier.name,

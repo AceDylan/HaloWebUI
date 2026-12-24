@@ -109,6 +109,50 @@ def test_a_keyword_left_behind_does_not_stop_the_next_ones():
     assert [cut for _, _, cut in found] == ["", plan.CUT_ENOUGH, ""]
 
 
+# ---------- links ----------
+
+
+def test_links_of_a_question_are_read_before_anything_is_searched():
+    question = "总结 https://example.com/a?b=1。再看 https://example.com/a?b=1 和(https://docs.example.org/x)的区别"
+    assert plan.links_in(question) == ["https://example.com/a?b=1", "https://docs.example.org/x"]
+    assert plan.with_links(question, ["k"]) == [*plan.links_in(question), "k"]
+    # this machine's own pages are nobody's search results
+    assert plan.links_in("http://127.0.0.1:3000/x http://localhost/a http://nas.local/b https://user") == []
+    assert plan.is_link("https://example.com/a") and not plan.is_link("看 https://example.com/a")
+    # an address is not something a page has to mention
+    assert plan.key_phrases("总结这个页面 https://example.com/abc") == []
+
+    page = "https://example.com/a"
+    _, asked = _run_waves([page, "一", "二"], plan.QUICK, {page: _pages("a"), "一": _pages("b"), "二": None})
+    assert [query for _, query in asked] == [page, "一"]  # the link does not use up the keyword
+
+
+def test_an_address_is_fetched_not_searched(monkeypatch):
+    ran = []
+
+    def run(command, args, timeout):
+        ran.append(args)
+        out = {"ok": True, "content": "intro\n# The title\ntext"} if args[1].endswith("/a") else {"ok": True, "content": ""}
+        return subprocess.CompletedProcess(args, 0, json.dumps(out), "")
+
+    monkeypatch.setattr(smart_search, "_run", run)
+    monkeypatch.setattr(smart_search, "validate_url", lambda url: True)
+    [page] = smart_search.search_smart_search("https://example.com/a", 5)
+    assert ran == [["fetch", "https://example.com/a", "--format", "json"]]
+    assert (page.link, page.title, page.content) == ("https://example.com/a", "The title", "intro\n# The title\ntext")
+    with pytest.raises(RuntimeError, match="empty page"):
+        smart_search.search_smart_search("https://example.com/b", 5)
+
+    def private(url):
+        raise ValueError("private")
+
+    monkeypatch.setattr(smart_search, "validate_url", private)
+    ran.clear()
+    with pytest.raises(ValueError):
+        smart_search.search_smart_search("https://intranet.example.com/a", 5)
+    assert ran == []
+
+
 # ---------- what the CLI is told ----------
 
 
@@ -190,3 +234,28 @@ def test_an_excerpt_for_a_model_keeps_code_and_tables_in_lines():
     short = "a: 1\nb: 2"
     assert relevant_excerpt(short, {}, 400, keep_lines=True) == short
     assert relevant_excerpt(short, {}, 400) == "a: 1 b: 2"
+
+
+def test_the_models_own_search_tool_gets_the_page_text_already_read(monkeypatch):
+    from types import SimpleNamespace
+
+    from open_webui.retrieval.web.main import SearchResult
+    from open_webui.utils import builtin_tools
+
+    seen = []
+
+    def search(request, engine, query):
+        seen.append((plan.current_scope().origin, plan.current_scope().tier))
+        return [SearchResult(link="https://a.example", title="A", snippet="s", content="杭州天气 多云\n" + "菜谱 " * 3000),
+                SearchResult(link="https://b.example", title="B", snippet="s")]
+
+    monkeypatch.setattr(builtin_tools, "_search_web", search)
+    monkeypatch.setattr(builtin_tools, "get_user_native_tools_config", lambda *a: {"ENABLE_WEB_SEARCH_TOOL": True})
+    config = SimpleNamespace(ENABLE_WEB_SEARCH=True, WEB_SEARCH_RESULT_COUNT=5, WEB_SEARCH_ENGINE="smart_search",
+                             USER_PERMISSIONS={})
+    request = SimpleNamespace(app=SimpleNamespace(state=SimpleNamespace(config=config)))
+    tools = builtin_tools.get_builtin_tools(request, SimpleNamespace(id="u", role="admin"), {"features": {}})
+    first, second = json.loads(asyncio.run(tools["search_web"]["callable"]("杭州天气")))
+    assert seen == [("chat", "quick")]
+    assert "多云" in first["page"] and len(first["page"]) < 2500 and "content" not in first
+    assert "page" not in second

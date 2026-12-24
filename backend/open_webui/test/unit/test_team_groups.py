@@ -50,7 +50,7 @@ class Hermes:
 
     def __init__(self):
         self.teams, self.calls, self.plan, self.down = {}, [], GROUP_PLAN, False
-        self.answer = "都对得上。\n联合验收：通过"
+        self.answer, self.markdown = "都对得上。\n联合验收：通过", "写好了"
 
     def key(self, team_id):
         return ((AgentTeams.get(team_id, "u1").meta or {}).get("group") or {}).get("key")
@@ -90,7 +90,7 @@ class Hermes:
         if action == "changes":
             return {"project": {"branch": f"halo/{self.key(team_id)}", "base_sha": "a" * 40}}
         if action == "conclusion":
-            return {"markdown": "写好了", "tasks": [{"result": self.answer if self.key(team_id) == groups.ACCEPTANCE else "ok"}]}
+            return {"markdown": self.markdown, "tasks": [{"result": self.answer if self.key(team_id) == groups.ACCEPTANCE else "ok"}]}
         if action == "changes/deploy":
             live["deploy"] = {"status": "running", "steps": [{"label": "推送", "status": "running"}]}
             return {"deploy": live["deploy"]}
@@ -279,6 +279,20 @@ def test_what_the_acceptance_found_goes_back_to_the_repository_and_is_checked_ag
     assert states(world, gid)[0] == "accepted"
 
 
+def test_a_pass_with_a_reservation_waits_for_the_user_and_releases_nothing(world):
+    hermes = world.hermes
+    gid = approved(world, auto_release=True)
+    for key in ("hub", "monitor", "web"):
+        hermes.finish(key)
+        tick()
+    hermes.answer, hermes.markdown = "联合验收：通过，但需先修复数据丢失问题", "联合验收：通过"  # the summary dropped the 「但」
+    hermes.finish(groups.ACCEPTANCE)
+    tick(3)
+    got = ok(world.client.get(f"/g/{gid}"))
+    assert got["status"] == "rejected" and got["acceptance"]["verdict"] == "unclear"
+    assert hermes.released() == []
+
+
 def test_a_failed_release_stops_the_ones_after_it_and_the_released_ones_can_be_taken_back(world):
     hermes, client = world.hermes, world.client
     gid = approved(world, auto_release=True)
@@ -422,6 +436,16 @@ def test_another_user_sees_nothing_of_it(world):
     ("结论：通过\n复查后结论：不通过", "unclear", {}),
     ("测试结果：通过\n第 2 条结论：通过", "unclear", {}),
     ("结论：通过\n联合验收：不通过", "fail", {}),
+    # the asked-for line with a reservation, or taken back after it, must not release anything by itself
+    ("联合验收：通过，但需先修复数据丢失问题", "unclear", {}),
+    ("**联合验收：通过**（前提是 hub 先发布）", "unclear", {}),
+    ("联合验收：通过。但 web 的错误码要先改", "unclear", {}),
+    ("联合验收：通过\n但需先修复数据丢失问题", "unclear", {}),
+    ("上次联合验收：通过。\n验收结论：不通过", "unclear", {}),
+    ("联合验收：通过\n结论：通过，但 web 要先改", "unclear", {}),
+    ("上次联合验收：通过，这次联合验收：不通过", "fail", {}),
+    ("第一轮结论：不通过，已修好\n联合验收：通过", "pass", {}),
+    ("联合验收：通过，五个仓库可以一起发布\n报告已写好", "pass", {}),
 ])
 def test_reading_the_verdict(text, result, issues):
     assert groups.read_verdict([text], ["hub", "web"]) == {"result": result, "issues": issues}

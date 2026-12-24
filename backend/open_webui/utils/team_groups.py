@@ -292,12 +292,23 @@ LOOSE_VERDICT = re.compile(r"(?:(?:联合)?验收的?(?:最终)?(?:结论|结果
                            r"通过([^。；;]*)")
 LOOSE_FAIL = re.compile(r"(?:结论|验收结果)\s*(?:[:：]|是|为)\s*(?:不|未|没有?)通过")
 RESERVED = re.compile(r"但|不过|除了|除.{1,20}外|仍|尚|还[有需要没]|有条件|部分|基本|前提|待|需要?(?:先|修|改|补)|[?？]|吗")
+BUT = re.compile(r"但|不过|前提")
 ISSUE = re.compile(r"^需要修改\s*[:：]\s*[【\[]?\s*([^】\]:：]+?)\s*[】\]]?\s*[:：]\s*(.+)$")
+
+
+def _takes_back(line: str) -> bool:
+    return bool(BUT.match(line) or LOOSE_FAIL.search(line) or any(RESERVED.search(m.group(1)) for m in LOOSE_VERDICT.finditer(line)))
+
+
+def has_verdict(texts: list[str]) -> bool:
+    """Whether the texts state a verdict at all, however unclear."""
+    return any(p.search(str(text or "").replace("*", "")) for text in texts for p in (VERDICT, LOOSE_VERDICT, LOOSE_FAIL))
 
 
 def read_verdict(texts: list[str], keys: list[str]) -> dict:
     """The joint acceptance's answer: ``{result: pass | fail | unclear, issues: {repository: [text]}}``. The last
-    verdict line counts; one that passes but still lists something to change is not a pass. Without that line
+    verdict line counts; one that passes but still lists something to change is not a pass, and one that passes
+    with a reservation (「通过，但…」) or is contradicted after it is unclear. Without that line
     the reviewer's own wording does, as long as it says one thing."""
     # (Markdown around it goes; a field name inside a sentence keeps its underscores)
     lines = [LIST_MARK.sub("", line.replace("*", "").strip(" \t_`#>-•")).strip() for text in texts for line in str(text or "").splitlines()]
@@ -308,8 +319,16 @@ def read_verdict(texts: list[str], keys: list[str]) -> dict:
             key = names.get(match.group(1).strip().lower())
             if key and match.group(2).strip() not in issues.setdefault(key, []):
                 issues[key].append(match.group(2).strip()[:600])
-    said = [m.group(1) for line in lines if (m := VERDICT.search(line))]
-    if not said:
+    last = max((i for i, line in enumerate(lines) if VERDICT.search(line)), default=None)
+    if last is not None:
+        *_, match = VERDICT.finditer(lines[last])
+        said = [match.group(1)]
+        # A pass that goes on with a reservation, or is taken back further down, is for the user to judge.
+        after = [lines[last][match.end():], *lines[last + 1:]]
+        if said == ["通过"] and (RESERVED.search(after[0]) or any(_takes_back(line) for line in after)):
+            said = []
+    else:
+        said = []
         passed = [not RESERVED.search(m.group(1)) for line in lines for m in LOOSE_VERDICT.finditer(line)]
         failed = any(LOOSE_FAIL.search(line) for line in lines)
         if failed != bool(passed) and all(passed):
@@ -422,7 +441,7 @@ async def _verdict(target, group: AgentTeamGroupModel, views: dict) -> AgentTeam
     results = [t.get("result") for t in said.get("tasks") or [] if isinstance(t, dict)]
     keys = [p["key"] for p in projects_of(group)]
     found = read_verdict([r for r in results if r], keys)
-    if found["result"] == "unclear":
+    if found["result"] == "unclear" and not has_verdict(results):  # a reserved pass is not looked up again in the summary
         found = read_verdict([said.get("markdown") or ""], keys)
     check = {**((group.state or {}).get("acceptance") or {}), "verdict": found["result"], "issues": found["issues"], "at": int(time.time())}
     return _save(group, status="accepted" if found["result"] == "pass" else "rejected", state={"acceptance": check})

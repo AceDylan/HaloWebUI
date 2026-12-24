@@ -310,3 +310,56 @@ it('back in the foreground, a failed or stopped card is read again (it may have 
 	document.dispatchEvent(new Event('visibilitychange'));
 	await vi.waitFor(() => expect(api.getVideoTask).toHaveBeenCalledTimes(2));
 });
+
+const reviewed = {
+	...task,
+	state: 'done',
+	waiting: null,
+	question: '',
+	now: '成片在家里电脑',
+	review: {
+		checked: '已查：停滞、黑屏。',
+		fileIds: [],
+		findings: [
+			{ at: 12.5, end: 16, sure: true, text: '画面静止：3.5 秒完全没有变化', version: '' },
+			{ at: 62, end: 62, sure: false, text: '画面与旁白：对不上', version: '竖版' }
+		]
+	}
+};
+
+it('自动审片: the measured findings start ticked, and only the ticked ones go back as 再改一版', async () => {
+	api.getVideoTask.mockResolvedValue(reviewed);
+	api.replyVideoTask.mockResolvedValue({ ...reviewed, state: 'running', review: null, messageId: 'round-3' });
+	await mount('reply-2');
+	const boxes = () => Array.from(document.querySelectorAll<HTMLInputElement>('[data-video-task-finding]'));
+	expect(boxes().map((box) => box.checked)).toEqual([true, false]);
+	const send = () => document.querySelector<HTMLButtonElement>('[data-video-task-findings-send]')!;
+	expect(send().textContent).toContain('返工选中的 1 处');
+	boxes()[0].checked = false;
+	boxes()[0].dispatchEvent(new Event('change'));
+	await tick();
+	expect(send().disabled).toBe(true);
+	boxes()[1].checked = true;
+	boxes()[1].dispatchEvent(new Event('change'));
+	await tick();
+	send().click();
+	await vi.waitFor(() => expect(api.replyVideoTask).toHaveBeenCalledTimes(1));
+	const form = api.replyVideoTask.mock.calls[0][2];
+	expect([form.action, form.expectedRef]).toEqual(['again', 'round-2']);
+	expect(form.text).toContain('- 竖版 1:02.0 画面与旁白：对不上');
+	expect(form.text).not.toContain('画面静止');
+	await vi.waitFor(() => expect(document.querySelector('[data-video-task-review]')).toBeFalsy());
+});
+
+it('a review without findings says so, and a video that was not reviewed says nothing', async () => {
+	api.getVideoTask.mockResolvedValue({ ...reviewed, review: { ...reviewed.review, findings: [] } });
+	await mount('reply-2');
+	expect(document.querySelector('[data-video-task-review]')?.textContent).toContain('未发现需要返工的问题');
+	expect(document.querySelector('[data-video-task-findings-send]')).toBeFalsy();
+	app?.$destroy();
+	document.body.innerHTML = '';
+	api.getVideoTask.mockResolvedValue({ ...reviewed, review: null });
+	await mount('reply-2');
+	expect(document.querySelector('[data-video-task-review]')).toBeFalsy();
+	expect(document.querySelector('[data-video-task-revise-open]')).toBeTruthy();
+});

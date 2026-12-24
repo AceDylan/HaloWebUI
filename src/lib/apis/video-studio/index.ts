@@ -136,6 +136,8 @@ export const getMusicPage = async (token: string, q = '', before: string | null 
 		.then(parseJsonResponse<{ items: MusicFile[]; next: string | null }>);
 };
 
+export type VideoFinding = { at: number; end: number; sure: boolean; text: string; version: string };
+
 /** A video the workbench started (backend utils/video_tasks.py): its chat, as it stands now. */
 export type VideoTask = {
 	ideaNote?: string | null;
@@ -189,6 +191,13 @@ export type VideoTask = {
 		/** a poem's 「## 诗画对照」, plain lines ('' / absent: none) */
 		table?: string;
 	};
+	/** done: what 自动审片 found in this round's video (null: it was not reviewed). `sure`: measured;
+	 * otherwise a model's impression. `fileIds`: the library versions it is about. */
+	review?: {
+		findings: VideoFinding[];
+		checked: string;
+		fileIds: string[];
+	} | null;
 	/** The task shows 画面小样 first: sample (before the go-ahead) or batch (after it); null: no samples. */
 	samplePhase?: 'sample' | 'batch' | null;
 	/** background, but its runner is out of quota and goes on by itself once it resets

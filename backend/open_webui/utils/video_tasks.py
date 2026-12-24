@@ -356,6 +356,12 @@ _TABLE_END_RE = re.compile(r"^[ \t]{0,3}(?:#{1,6}[ \t]|-{3,}[ \t]*$|(?:\*\*)?QUE
 _TABLE_RULE_RE = re.compile(r"^\|?[\s:|-]*-[\s:|-]*\|?$")
 POEM_TABLE_MAX_LINES = 80
 POEM_TABLE_MAX_CHARS = 6000
+# 「## 自动审片」 in a delivery (skill video-studio scripts/review.py): one finding a line,
+# 「- 0:12.5–0:16.0 · 确定 · 画面静止：…」, then 「已查：…」. Several versions have one block each.
+_REVIEW_RE = re.compile(r"^[ \t]{0,3}#{1,6}[ \t]*自动审片[ \t]*(?:[:：][ \t]*(.*?))?[ \t#]*$", re.MULTILINE)
+_FINDING_RE = re.compile(
+    r"^\s*[-*]\s+(\d+):(\d{2}(?:\.\d+)?)(?:\s*[–—~-]\s*(\d+):(\d{2}(?:\.\d+)?))?\s*·\s*(确定|疑似)\s*·\s*(.+?)\s*$")
+REVIEW_FINDINGS_MAX = 24
 SAMPLES_MAX = 12
 SAMPLE_WORD = "画面小样"
 QUESTION_MAX_CHARS = 1500
@@ -422,6 +428,33 @@ def _poem_table(text: str) -> str:
         lines.append(line[:300])
     table = "\n".join(lines[:POEM_TABLE_MAX_LINES])
     return table[:POEM_TABLE_MAX_CHARS]
+
+
+def _review(text: str, videos: list[dict]) -> Optional[dict]:
+    """What 自动审片 found in the round's finished video(s), from the delivery's own block; None
+    when it has none. *videos*: the round's versions in the library (the ones it is about)."""
+    text = str(text or "")
+    findings: list[dict] = []
+    checked: list[str] = []
+    headings = list(_REVIEW_RE.finditer(text))
+    for heading in headings:
+        body = text[heading.end():]
+        end = _TABLE_END_RE.search(body)
+        for line in (body[: end.start()] if end else body).splitlines():
+            hit = _FINDING_RE.match(line)
+            if hit:
+                at = int(hit[1]) * 60 + float(hit[2])
+                until = int(hit[3]) * 60 + float(hit[4]) if hit[3] else at
+                row = {"at": round(at, 1), "end": round(max(at, until), 1), "sure": hit[5] == "确定",
+                       "text": hit[6][:300], "version": (heading[1] or "").strip()[:60]}
+                if row not in findings:
+                    findings.append(row)
+            elif line.strip().startswith("已查：") and line.strip()[:300] not in checked:
+                checked.append(line.strip()[:300])
+    if not findings and not checked:
+        return None
+    return {"findings": findings[:REVIEW_FINDINGS_MAX], "checked": " ".join(checked[:2]),
+            "fileIds": [str(v.get("fileId")) for v in videos if v.get("fileId")]}
 
 
 def _samples(text: str) -> dict:
@@ -868,6 +901,8 @@ def task_of(chat, user_id: str, videos: Optional[dict[str, list[dict]]] = None) 
         "waiting": None,
         "question": "",
         "samples": {"paths": [], "images": [], "videos": [], "table": ""},
+        # done: what 自动审片 found in this round's video, to tick and send back (None: not reviewed)
+        "review": None,
         # the task shows 画面小样 before the batch: sample (before the go-ahead), batch (after it)
         "samplePhase": None,
         # background, waiting for the runner's quota to reset: {"resumeAt": "22:41"} ("" unknown)
@@ -1006,6 +1041,9 @@ def task_of(chat, user_id: str, videos: Optional[dict[str, list[dict]]] = None) 
             task.update(waiting="question", now=_clip(f"在等你回复：{question}"))
         else:
             task["now"] = "已回复，但还没有成片：打开对话看看（可能在等你确认）"
+    if task["state"] == "done":
+        # a runner's report; Hermes' own reply when it made the video itself
+        task["review"] = _review((report or {}).get("content") or str(reply.get("content") or ""), fresh)
     if task["state"] == "done" and task["samplePhase"]:
         task["samplePhase"] = "batch"
     return task

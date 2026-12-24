@@ -27,6 +27,37 @@ export function readReviewNotes(raw: string | null): VideoReviewNote[] {
 export const noteTime = (seconds: number) =>
 	`${clockLabel(seconds)}.${Math.floor(seconds * 10) % 10}`;
 
+type Finding = { at: number; end: number; sure: boolean; text: string; version: string };
+
+const findingSpan = (row: Finding) =>
+	row.end - row.at >= 0.1 ? `${noteTime(row.at)}–${noteTime(row.end)}` : noteTime(row.at);
+
+/** One 自动审片 finding as a line: 「竖版 0:12.5–0:16.0 画面静止：…」. */
+export const findingLine = (row: Finding) =>
+	[row.version, findingSpan(row), row.text].filter(Boolean).join(' ');
+
+/** The ticked findings as the request for the next version (技能 video-studio「自动审片」). */
+export const findingsRequest = (rows: Finding[], extra = '') =>
+	[
+		'自动审片发现的这些地方，按下面返工，只重做相关片段和衔接处，其他不动：',
+		...rows.map((row) => `- ${findingLine(row)}`),
+		...(extra.trim() ? [`补充要求：${extra.trim()}`] : [])
+	].join('\n');
+
+/** Findings that are not among the notes yet, as notes (jump to the time, edit, send back). */
+export const findingNotes = (
+	rows: Finding[],
+	notes: VideoReviewNote[],
+	newId: () => string
+): VideoReviewNote[] =>
+	rows
+		.map((row) => ({
+			at: row.at,
+			text: `${row.sure ? '' : '（疑似）'}${row.end - row.at >= 0.1 ? `到 ${noteTime(row.end)}，` : ''}${row.version ? `${row.version}：` : ''}${row.text}`
+		}))
+		.filter((row) => !notes.some((note) => note.at === row.at && note.text === row.text))
+		.map((row) => ({ id: newId(), ...row }));
+
 export function revisionLines(
 	notes: VideoReviewNote[],
 	video: { name: string; fileId: string }

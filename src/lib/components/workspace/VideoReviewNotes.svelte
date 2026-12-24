@@ -6,6 +6,7 @@
 	import { copyToClipboard } from '$lib/utils/clipboard';
 	import {
 		appendRevisionLines,
+		findingNotes,
 		noteTime,
 		readReviewNotes,
 		revisionLines,
@@ -30,6 +31,11 @@
 	let busy = false;
 	let active = false;
 	$: taskDone = !!task && !!video.chatId && task.chatId === video.chatId && task.state === 'done';
+	// 自动审片 of the round this version belongs to, not added to the notes yet
+	$: found =
+		task?.review && task.review.fileIds.includes(video.fileId)
+			? findingNotes(task.review.findings, notes, uuid)
+			: [];
 	const key = () =>
 		`halo.videoStudio.notes.v1::${encodeURIComponent(owner)}::${encodeURIComponent(video.id)}::${encodeURIComponent(video.fileId)}`;
 	const read = () => readReviewNotes(localStorage.getItem(key()));
@@ -116,6 +122,17 @@
 			if (!original) choose([...selected, note.id]);
 			editing = null;
 			text = '';
+		}
+	};
+	const addFound = () => {
+		if (!owner || !task?.review) return;
+		try {
+			const rows = read();
+			const added = findingNotes(task.review.findings, rows, uuid);
+			localStorage.setItem(key(), JSON.stringify([...rows, ...added]));
+			showRows([...rows, ...added]);
+		} catch {
+			toast.error('批注没能保存，请稍后再试');
 		}
 	};
 	const jump = (seconds: number) => {
@@ -207,13 +224,25 @@
 <section class="sc-well space-y-2 text-sm" aria-label="时间码批注" data-video-notes>
 	<div class="flex flex-wrap items-center justify-between gap-2">
 		<span class="font-medium">时间码批注</span>
-		<button
-			type="button"
-			class="workspace-secondary-button text-xs"
-			disabled={!owner || !!editing || busy}
-			on:click={capture}
-			data-video-note-capture>记下当前时间</button
-		>
+		<span class="flex flex-wrap items-center gap-2">
+			{#if found.length}
+				<button
+					type="button"
+					class="workspace-secondary-button text-xs"
+					disabled={!owner || !!editing || busy}
+					title="把自动审片标出的时间点加进批注，点时间就能跳过去看"
+					on:click={addFound}
+					data-video-note-import>加入自动审片的 {found.length} 条</button
+				>
+			{/if}
+			<button
+				type="button"
+				class="workspace-secondary-button text-xs"
+				disabled={!owner || !!editing || busy}
+				on:click={capture}
+				data-video-note-capture>记下当前时间</button
+			>
+		</span>
 	</div>
 	{#if editing}
 		<div class="space-y-2">

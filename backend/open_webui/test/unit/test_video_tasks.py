@@ -1127,6 +1127,32 @@ def test_a_poem_sample_clip_is_a_sample_not_the_video_and_its_table_comes_with_i
     assert "pm-final" in [v["fileId"] for v in done["videos"]]
 
 
+def test_the_automatic_review_of_a_delivery_is_read_into_the_task_for_that_round_only():
+    run, user = "20261224-150000-abababab", "vt-review"
+    chat, at = _runner_task(user, run)
+    record_video(user, file_id="rv-1", name="番茄.mp4", size=10, content_type="video/mp4", chat_id=chat.id,
+                 created_at_ms=(at + 60) * 1000)
+    _report(chat.id, run, "✅ 做好了。审美自检：6 帧通过\n\n## 自动审片：横版\n\n"
+            "- 0:12.5–0:16.0 · 确定 · 画面静止：3.5 秒完全没有变化\n"
+            "- 1:02.0 · 疑似 · 画面与旁白：画面是海底，旁白在说跑车\n"
+            "- 1:02.0 · 疑似 · 画面与旁白：画面是海底，旁白在说跑车\n"
+            "- 这行不是审片结果 · 确定 · 不算\n\n已查：停滞、黑屏。没查成：语音识别没成功。\n\n"
+            "## 文件\n- 0:01.0 · 确定 · 别的段落不算\n[番茄.mp4](/api/v1/files/rv-1/content)",
+            parent="r1", at=at + 60, key="s1")
+    review = video_tasks.get_task(user, chat.id)["review"]
+    assert review["findings"] == [
+        {"at": 12.5, "end": 16.0, "sure": True, "text": "画面静止：3.5 秒完全没有变化", "version": "横版"},
+        {"at": 62.0, "end": 62.0, "sure": False, "text": "画面与旁白：画面是海底，旁白在说跑车", "version": "横版"}]
+    assert review["checked"].startswith("已查：停滞") and review["fileIds"] == ["rv-1"]
+    # the next round is being made: the old findings are gone with the old version
+    _answer_round(chat.id, "r2", parent="s1-r", at=at + 120, run={
+        "dispatch": "officlaude", "runner_run_id": f"{run}-a1", "continued_from": run, "fast_dispatch": True})
+    assert video_tasks.get_task(user, chat.id)["review"] is None
+    clean = video_tasks._review("## 自动审片\n\n未发现需要返工的问题。\n\n已查：停滞。", [])
+    assert clean == {"findings": [], "checked": "已查：停滞。", "fileIds": []}
+    assert video_tasks._review("做好了，没有审片", []) is None
+
+
 def test_a_sample_without_a_table_or_clip_reads_as_before():
     run = "20261217-150100-cdcdcdcd"
     chat, at = _runner_task("vt-poem-none", run)

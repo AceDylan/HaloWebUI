@@ -191,3 +191,22 @@ it('sends the selected notes to a finished task as 再改一版, and only for th
 	expect(action.goto).not.toHaveBeenCalled();
 });
 
+
+it('adds the 自动审片 findings of this version to the notes once', async () => {
+	const review = {
+		checked: '',
+		fileIds: ['file-A'],
+		findings: [{ at: 12.5, end: 16, sure: false, text: '镜头停留过久', version: '' }]
+	};
+	const done = { chatId: 'chat-A', messageId: 'round-1', state: 'done', review };
+	await mount('alice', base, { ...done, review: { ...review, fileIds: ['file-B'] } });
+	expect(rows('import')).toHaveLength(0); // another version's findings
+	end();
+	await mount('alice', base, done);
+	expect(rows('import')[0].textContent).toContain('1 条');
+	await click('import');
+	expect(rows('import')).toHaveLength(0);
+	const saved = JSON.parse(localStorage.getItem(key) ?? '[]');
+	expect(saved).toHaveLength(3);
+	expect(saved[2]).toMatchObject({ at: 12.5, text: '（疑似）到 0:16.0，镜头停留过久' });
+});

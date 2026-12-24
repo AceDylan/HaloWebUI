@@ -19,6 +19,7 @@
 		type VideoTask
 	} from '$lib/apis/video-studio';
 	import { copyToClipboard } from '$lib/utils';
+	import { findingLine, findingsRequest } from '$lib/utils/video-review-notes';
 	import ImagePreview from '$lib/components/common/ImagePreview.svelte';
 
 	export let task: VideoTask;
@@ -43,6 +44,23 @@
 	$: tableLines = (samples.table ?? '').split('\n').filter((line) => line.trim());
 	let tableAll = false;
 	$: canAgain = task.state === 'done';
+	// 自动审片: the findings of this round's video; the measured ones start ticked, a model's
+	// impressions are the user's to pick
+	const FINDINGS_SHOWN = 5;
+	$: review = canAgain ? (task.review ?? null) : null;
+	$: findings = review?.findings ?? [];
+	let picked: string[] = [];
+	let findingsAll = false;
+	let reviewed = '';
+	$: if (`${task.messageId}|${findings.length}` !== reviewed) {
+		reviewed = `${task.messageId}|${findings.length}`;
+		picked = findings.filter((row) => row.sure).map(findingLine);
+		findingsAll = false;
+	}
+	$: chosen = findings.filter((row) => picked.includes(findingLine(row)));
+	const pick = (line: string, on: boolean) => {
+		picked = on ? [...picked, line] : picked.filter((item) => item !== line);
+	};
 	// 继续 / 换 X 接手: only for a halted task, never next to the answers above
 	$: takeover =
 		!waiting && !canAgain && ['background', 'failed', 'stopped'].includes(task.state) ? (task.takeover ?? null) : null;
@@ -98,10 +116,23 @@
 		tableAll = false;
 	}
 
-	const send = async (action: VideoReplyAction, target?: { key: string; label: string }) => {
+	const sendFindings = () => {
+		if (!chosen.length) return;
+		return send('again', undefined, findingsRequest(chosen, revising ? text : ''));
+	};
+
+	const send = async (
+		action: VideoReplyAction,
+		target?: { key: string; label: string },
+		request?: string
+	) => {
 		if (sending) return;
 		// 继续 goes as it is; 换 X 接手 takes what was written in its confirmation (optional)
-		const said = action === 'resume' ? '' : text.trim();
+		const said = action === 'resume' ? '' : (request ?? text).trim();
+		if (said.length > 4000) {
+			error = '内容太长了，请少选几条或缩短补充要求';
+			return;
+		}
 		if (!['approve', 'resume', 'handoff'].includes(action) && !said) {
 			error = action === 'revise' ? '写下小样要怎么改' : action === 'again' ? '写下这一版要怎么改' : '写下你的回复';
 			return;
@@ -227,6 +258,44 @@
 			</p>
 		{/if}
 
+		{#if review}
+			<div class="flex flex-wrap items-baseline gap-x-2" data-video-task-review>
+				<span class="font-medium text-gray-900 dark:text-gray-100">自动审片</span>
+				<span class="text-2xs text-gray-500 dark:text-gray-400" title={review.checked}
+					>{findings.length ? `${findings.length} 处可能要改，勾选要返工的` : '未发现需要返工的问题'}</span
+				>
+			</div>
+			{#if findings.length}
+				<ul class="space-y-0.5">
+					{#each findingsAll ? findings : findings.slice(0, FINDINGS_SHOWN) as row, index (`${index}:${findingLine(row)}`)}
+						<li>
+							<label class="flex min-h-8 cursor-pointer items-start gap-2 rounded-lg px-1 py-1.5 leading-5 hover:bg-gray-500/10">
+								<input
+									type="checkbox"
+									class="mt-0.5 size-4 shrink-0 rounded accent-sky-600"
+									checked={picked.includes(findingLine(row))}
+									disabled={!!sending}
+									on:change={(event) => pick(findingLine(row), event.currentTarget.checked)}
+									data-video-task-finding={row.sure ? 'sure' : 'maybe'}
+								/>
+								<span class="min-w-0 flex-1 break-words text-gray-800 dark:text-gray-100">
+									{#if !row.sure}<span class="mr-1 text-gray-500 dark:text-gray-400" title="模型看关键帧得出的，可能看错，先自己看一眼">疑似</span>{/if}{findingLine(row)}
+								</span>
+							</label>
+						</li>
+					{/each}
+				</ul>
+				{#if findings.length > FINDINGS_SHOWN}
+					<button
+						type="button"
+						class="tm-btn-ghost !px-2 !py-0.5 !text-2xs"
+						on:click={() => (findingsAll = !findingsAll)}
+						data-video-task-findings-more>{findingsAll ? '收起' : `展开全部 ${findings.length} 条`}</button
+					>
+				{/if}
+			{/if}
+		{/if}
+
 		{#if waiting || revising}
 			<label class="sr-only" for="vtr-{task.chatId}">
 				{waiting === 'sample' ? '对小样的意见（可不写）' : waiting === 'question' ? '你的回复' : '这一版要怎么改'}
@@ -275,6 +344,15 @@
 					data-video-task-answer>{sending === 'answer' ? '发送中…' : '回复'}</button
 				>
 			{:else if revising}
+				{#if findings.length}
+					<button
+						type="button"
+						class="tm-btn-primary !px-3 !py-1.5 !text-xs"
+						disabled={!!sending || !chosen.length}
+						on:click={sendFindings}
+						data-video-task-findings-send>{sending === 'again' ? '发送中…' : `返工选中的 ${chosen.length} 处${text.trim() ? '，加上补充' : ''}`}</button
+					>
+				{/if}
 				<button
 					type="button"
 					class="tm-btn-primary !px-3 !py-1.5 !text-xs"
@@ -292,6 +370,16 @@
 					}}>取消</button
 				>
 			{:else}
+				{#if findings.length}
+					<button
+						type="button"
+						class="tm-btn-primary !px-3 !py-1.5 !text-xs"
+						disabled={!!sending || !chosen.length}
+						title="只重做这些片段，做好交付新的一版（旧的一版保留）"
+						on:click={sendFindings}
+						data-video-task-findings-send>{sending === 'again' ? '发送中…' : `返工选中的 ${chosen.length} 处`}</button
+					>
+				{/if}
 				<button
 					type="button"
 					class="tm-btn-ghost !px-3 !py-1.5 !text-xs"

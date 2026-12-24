@@ -108,7 +108,7 @@ def search_scope(
 
 _PHRASE_SPLIT_RE = re.compile(
     r"[^0-9a-z\u3400-\u9fff.+#-]+"
-    r"|对比|比较|区别|差异|以及|还有|分别|请问|帮我|查一下|查询|搜索|搜一下|看看|一下|告诉我|介绍|说说|总结|分析|推荐|梳理"
+    r"|对比|比较|区别|差异|以及|还有|分别|请问|帮我|查一下|查询|搜索|搜一下|看看|一下|告诉我|介绍|说说|总结|分析|推荐|梳理|版本"
     r"|什么时候|什么|怎么样|怎么|如何|为什么|哪些|哪个|哪款|哪家|哪里|多少|是谁|几个|有没有|是不是|能不能|可以|需要"
     r"|最新|最近|目前|现在|今天|当前|今年|关于|情况|问题|[和与跟及或的了吗呢吧啊是有在对把给我你他她它这那]"
 )
@@ -189,22 +189,25 @@ async def run_in_waves(
     judge: Callable[[list[Any]], Evidence],
 ) -> list[tuple[str, Any, str]]:
     """``run_one(number, query)`` for the tier's keywords, together; the remaining ones only when
-    ``judge`` finds their evidence weak. Returns ``(query, outcome, cut)`` for every keyword that
+    ``judge`` finds their evidence weak (it is given finished outcomes only). Returns ``(query, outcome, cut)`` for every keyword that
     was started: ``cut`` says why a slow one was left behind (its outcome is None).
 
     A keyword left behind is not awaited: its search sits in a thread that cannot be interrupted,
     and ends by itself at the scope's deadline."""
+    def found(outcomes: list) -> Evidence:
+        return judge([outcome for outcome in outcomes if outcome is not None])
+
     started = time.monotonic()
     done: list[tuple[str, Any, str]] = []
     first = max(1, tier.queries)
     for wave in (queries[:first], queries[first:]):
         left = tier.hard_seconds - (time.monotonic() - started)
-        if not wave or (done and (left < WAVE_MIN_SECONDS or not judge([o for _, o, _ in done]).is_weak(tier))):
+        if not wave or (done and (left < WAVE_MIN_SECONDS or not found([o for _, o, _ in done]).is_weak(tier))):
             break
         offset = len(done)
         tasks = [asyncio.ensure_future(run_one(offset + i, query)) for i, query in enumerate(wave, start=1)]
         try:
-            cut = await _wait_for_enough(tasks, tier, started, [o for _, o, _ in done], judge)
+            cut = await _wait_for_enough(tasks, tier, started, [o for _, o, _ in done], found)
         except asyncio.CancelledError:
             for task in tasks:
                 task.cancel()
@@ -221,6 +224,8 @@ async def run_in_waves(
 
 async def _wait_for_enough(tasks, tier: SearchTier, started: float, earlier: list, judge) -> str:
     """Until every task is done, or the slow ones are not worth it; says which."""
+    # Each wave gets its own soft wait: the second one starts because the first found too little.
+    soft_seconds = time.monotonic() - started + tier.soft_seconds
     while True:
         running = [task for task in tasks if not task.done()]
         if not running:
@@ -228,9 +233,9 @@ async def _wait_for_enough(tasks, tier: SearchTier, started: float, earlier: lis
         elapsed = time.monotonic() - started
         if elapsed >= tier.hard_seconds:
             return CUT_TIMEOUT
-        if elapsed >= tier.soft_seconds:
+        if elapsed >= soft_seconds:
             outcomes = [*earlier, *(task.result() for task in tasks if task.done())]
             if judge(outcomes).pages >= tier.enough:
                 return CUT_ENOUGH
-        limit = tier.soft_seconds if elapsed < tier.soft_seconds else tier.hard_seconds
+        limit = min(soft_seconds, tier.hard_seconds) if elapsed < soft_seconds else tier.hard_seconds
         await asyncio.wait(running, timeout=max(0.05, limit - elapsed), return_when=asyncio.FIRST_COMPLETED)

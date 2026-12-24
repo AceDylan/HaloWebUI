@@ -65,8 +65,12 @@ def _run_waves(queries, tier, results, delays=None):
         await asyncio.sleep((delays or {}).get(query, 0))
         return results[query]
 
+    def judge(found):
+        assert None not in found  # a keyword left behind has nothing to judge
+        return plan.judge_results("杭州天气", found)
+
     async def go():
-        return await plan.run_in_waves(queries, tier, run_one, lambda found: plan.judge_results("杭州天气", found))
+        return await plan.run_in_waves(queries, tier, run_one, judge)
 
     return asyncio.run(go()), asked
 
@@ -93,6 +97,15 @@ def test_nothing_is_waited_for_past_the_hard_deadline():
     found, _ = _run_waves(["快", "慢", "没机会"], tier, {"快": _pages("a"), "慢": None}, {"慢": 10})
     assert time.monotonic() - started < 3
     assert [cut for _, _, cut in found] == ["", plan.CUT_TIMEOUT]
+
+
+def test_a_keyword_left_behind_does_not_stop_the_next_ones():
+    # 2026-12-24: "今天有哪些 AI 圈的大新闻" answered 500 when one of its first keywords was cut.
+    tier = replace(plan.STANDARD, soft_seconds=0.1, hard_seconds=20, enough=1)
+    found, asked = _run_waves(
+        ["快", "慢", "下一个"], tier, {"快": _pages("a"), "慢": None, "下一个": _pages("b")}, {"慢": 10})
+    assert [number for number, _ in asked] == [1, 2, 3]
+    assert [cut for _, _, cut in found] == ["", plan.CUT_ENOUGH, ""]
 
 
 # ---------- what the CLI is told ----------

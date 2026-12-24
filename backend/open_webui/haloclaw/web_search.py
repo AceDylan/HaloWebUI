@@ -22,8 +22,6 @@ from open_webui.env import SRC_LOG_LEVELS
 log = logging.getLogger(__name__)
 log.setLevel(SRC_LOG_LEVELS["MODELS"])
 
-# 每条消息最多并行的搜索关键词数（与页面 chat_web_search_handler 保持一致）
-_QUERY_CONCURRENCY = 3
 # 注入上下文里每个来源正文的最大字符数，避免 prompt 过长
 _MAX_SOURCE_CHARS = 4000
 # 最多注入的来源条数
@@ -76,7 +74,8 @@ async def maybe_run_auto_web_search(
         return {"searched": False, "reason": "no_queries"}
 
     # 2) 并行检索（复用页面 process_web_search：同款搜索引擎 + 网页抓取）
-    results_list = await _search_queries(fake_request, queries, user)
+    question = _last_user_text(messages) or " ".join(queries)
+    queries, results_list = await _search_queries(fake_request, queries, user, question)
 
     # 3) 汇总成 files（镜像 chat_web_search_handler 的 files 结构）
     files = _build_files(queries, results_list)
@@ -100,23 +99,33 @@ async def maybe_run_auto_web_search(
     }
 
 
-async def _search_queries(fake_request: Any, queries: list[str], user: Any) -> list:
-    """对每个关键词并行调用页面同款的 process_web_search。"""
+def _last_user_text(messages: list[dict]) -> str:
+    from open_webui.utils.misc import get_last_user_message
+
+    return get_last_user_message(messages) or ""
+
+
+async def _search_queries(
+    fake_request: Any, queries: list[str], user: Any, question: str
+) -> tuple[list[str], list]:
+    """按问题的复杂度分批调用页面同款的 process_web_search，返回实际搜过的关键词和各自的结果。"""
+    from open_webui.retrieval.web.search_plan import judge_results, pick_tier, run_in_waves, search_scope
     from open_webui.routers.retrieval import process_web_search, SearchForm
 
-    semaphore = asyncio.Semaphore(_QUERY_CONCURRENCY)
+    tier = pick_tier(question)
 
-    async def _run(query: str):
-        async with semaphore:
-            try:
-                return await process_web_search(
-                    fake_request, SearchForm(query=query), user=user
-                )
-            except Exception as e:
-                log.warning(f"HaloClaw 联网搜索失败（{query}）: {e}")
-                return None
+    async def _run(_number: int, query: str):
+        try:
+            return await process_web_search(
+                fake_request, SearchForm(query=query), user=user
+            )
+        except Exception as e:
+            log.warning(f"HaloClaw 联网搜索失败（{query}）: {e}")
+            return None
 
-    return await asyncio.gather(*[_run(q) for q in queries])
+    with search_scope("haloclaw", tier=tier.name, pages=tier.pages, seconds=tier.hard_seconds):
+        searched = await run_in_waves(queries, tier, _run, lambda results: judge_results(question, results))
+    return [query for query, _, _ in searched], [results for _, results, _ in searched]
 
 
 def _build_files(queries: list[str], results_list: list) -> list[dict]:

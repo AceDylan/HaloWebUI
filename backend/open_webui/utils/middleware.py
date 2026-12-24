@@ -179,7 +179,15 @@ from open_webui.models.functions import Functions
 from open_webui.models.models import Models
 
 from open_webui.retrieval.utils import get_sources_from_files
+from open_webui.utils.mode_chats import relevant_excerpt, search_terms
 from open_webui.retrieval.runtime import get_safe_reranking_runtime
+from open_webui.retrieval.web.search_plan import (
+    Evidence,
+    judge_results,
+    pick_tier,
+    run_in_waves,
+    search_scope,
+)
 from open_webui.retrieval.document_processing import (
     DOCUMENT_PROVIDER_LOCAL_DEFAULT,
     FILE_PROCESSING_MODE_FULL_CONTEXT,
@@ -3625,93 +3633,112 @@ async def chat_web_search_handler(
     failed_queries = []
     emitted_loader_runtime_notices = set()
 
-    total_queries = len(queries)
-    query_concurrency = max(1, min(total_queries, 3))
-    query_semaphore = asyncio.Semaphore(query_concurrency)
+    tier = pick_tier(user_message)
+    # What the badge counts to: the keywords of the first wave, more only if they are needed.
+    total_queries = min(len(queries), tier.queries)
 
     async def _run_single_query(query_index: int, searchQuery: str):
-        async with query_semaphore:
+        nonlocal total_queries
+        if query_index > total_queries:
+            total_queries = len(queries)
+        await emit_web_search_status(
+            f"正在搜索第 {query_index}/{total_queries} 个关键词：{searchQuery}",
+            query=searchQuery,
+            query_index=query_index,
+            total_queries=total_queries,
+            done=False,
+        )
+
+        started_at = time.monotonic()
+        try:
+            results = await process_web_search_with_progress(
+                searchQuery,
+                query_index,
+                total_queries,
+            )
+        except Exception as e:
+            elapsed_ms = int((time.monotonic() - started_at) * 1000)
+            error_status = build_search_error_status(e)
+            if error_status.get("known"):
+                log.warning(
+                    "Web search skipped known failure (query=%s, code=%s): %s",
+                    searchQuery,
+                    error_status.get("code"),
+                    error_status.get("message"),
+                )
+            else:
+                log.exception(e)
+
             await emit_web_search_status(
-                f"正在搜索第 {query_index}/{total_queries} 个关键词：{searchQuery}",
+                error_status["message"],
                 query=searchQuery,
                 query_index=query_index,
                 total_queries=total_queries,
+                error=not error_status.get("warning"),
+                warning=bool(error_status.get("warning")),
+                error_code=error_status.get("code"),
                 done=False,
             )
-
-            started_at = time.monotonic()
-            try:
-                results = await process_web_search_with_progress(
-                    searchQuery,
-                    query_index,
-                    total_queries,
-                )
-            except Exception as e:
-                elapsed_ms = int((time.monotonic() - started_at) * 1000)
-                error_status = build_search_error_status(e)
-                if error_status.get("known"):
-                    log.warning(
-                        "Web search skipped known failure (query=%s, code=%s): %s",
-                        searchQuery,
-                        error_status.get("code"),
-                        error_status.get("message"),
-                    )
-                else:
-                    log.exception(e)
-
-                await emit_web_search_status(
-                    error_status["message"],
-                    query=searchQuery,
-                    query_index=query_index,
-                    total_queries=total_queries,
-                    error=not error_status.get("warning"),
-                    warning=bool(error_status.get("warning")),
-                    error_code=error_status.get("code"),
-                    done=False,
-                )
-                return {
-                    "query_index": query_index,
-                    "query": searchQuery,
-                    "results": None,
-                    "error_status": error_status,
-                    "elapsed_ms": elapsed_ms,
-                }
-
-            elapsed_ms = int((time.monotonic() - started_at) * 1000)
-            if results:
-                result_count = len(results.get("filenames") or []) + len(
-                    results.get("collection_names") or []
-                )
-                await emit_web_search_status(
-                    (
-                        f"第 {query_index}/{total_queries} 个关键词搜索完成，找到 {result_count} 个来源。"
-                        if result_count > 0
-                        else f"第 {query_index}/{total_queries} 个关键词搜索完成，但没有找到可用来源。"
-                    ),
-                    query=searchQuery,
-                    query_index=query_index,
-                    total_queries=total_queries,
-                    count=result_count,
-                    done=False,
-                    warning=result_count == 0,
-                )
-
             return {
                 "query_index": query_index,
                 "query": searchQuery,
-                "results": results,
-                "error_status": None,
+                "results": None,
+                "error_status": error_status,
                 "elapsed_ms": elapsed_ms,
             }
 
-    query_outcomes = await asyncio.gather(
-        *[
-            _run_single_query(query_index, searchQuery)
-            for query_index, searchQuery in enumerate(queries, start=1)
-        ]
-    )
+        elapsed_ms = int((time.monotonic() - started_at) * 1000)
+        if results:
+            result_count = len(results.get("filenames") or []) + len(
+                results.get("collection_names") or []
+            )
+            await emit_web_search_status(
+                (
+                    f"第 {query_index}/{total_queries} 个关键词搜索完成，找到 {result_count} 个来源。"
+                    if result_count > 0
+                    else f"第 {query_index}/{total_queries} 个关键词搜索完成，但没有找到可用来源。"
+                ),
+                query=searchQuery,
+                query_index=query_index,
+                total_queries=total_queries,
+                count=result_count,
+                done=False,
+                warning=result_count == 0,
+            )
 
-    query_outcomes.sort(key=lambda o: o["query_index"])
+        return {
+            "query_index": query_index,
+            "query": searchQuery,
+            "results": results,
+            "error_status": None,
+            "elapsed_ms": elapsed_ms,
+        }
+
+    def judge(outcomes: list) -> Evidence:
+        return judge_results(user_message, [outcome["results"] for outcome in outcomes if outcome])
+
+    with search_scope("chat", tier=tier.name, pages=tier.pages, seconds=tier.hard_seconds):
+        started = await run_in_waves(queries, tier, _run_single_query, judge)
+
+    query_outcomes = [
+        outcome
+        or {
+            "query_index": query_index,
+            "query": searchQuery,
+            "results": None,
+            "error_status": None,
+            "elapsed_ms": None,
+            "cut": cut,
+        }
+        for query_index, (searchQuery, outcome, cut) in enumerate(started, start=1)
+    ]
+    # The model is given the parts of each page that bear on the question, not whole pages.
+    terms = search_terms(user_message, *(outcome["query"] for outcome in query_outcomes))
+    for outcome in query_outcomes:
+        for doc in (outcome["results"] or {}).get("docs") or []:
+            doc["content"] = relevant_excerpt(
+                doc.get("content") or "", terms, tier.page_chars, keep_lines=True
+            )
 
     # Per keyword: which searches answered and how long it took, for the
     # "已联网" badge's detail view. Engines that do not name their upstream
@@ -3732,6 +3759,8 @@ async def chat_web_search_handler(
         }
         if outcome["error_status"] is not None:
             detail["error"] = str(outcome["error_status"].get("message") or "")[:200]
+        elif outcome.get("cut"):
+            detail["error"] = outcome["cut"]
         query_details.append(detail)
 
     for outcome in query_outcomes:
@@ -4442,6 +4471,9 @@ async def chat_completion_files_handler(
     if files:
         queries = []
         try:
+            if all(file.get("docs") for file in files):
+                # Web pages read in full: nothing to look up in the vector store.
+                raise ValueError("no retrieval queries needed")
             queries_response = await generate_queries(
                 request,
                 {
@@ -4647,8 +4679,10 @@ def _citation_context(sources: list, sources_for_ui: list) -> str:
                 key = _citation_key(source, doc_meta)
                 if key not in citation_index:
                     citation_index[key] = len(citation_index) + 1
+                published = str((doc_meta or {}).get("published") or "")
+                dated = f' published="{published}"' if re.fullmatch(r"[\d-]{10}", published) else ""
                 context_string += (
-                    f'<source id="{citation_index[key]}">{doc_context}</source>\n'
+                    f'<source id="{citation_index[key]}"{dated}>{doc_context}</source>\n'
                 )
     return context_string.strip()
 

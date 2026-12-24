@@ -66,6 +66,25 @@ async def test_a_page_two_keywords_found_counts_once(monkeypatch):
 
 
 @pytest.mark.asyncio
+async def test_a_plain_fact_is_looked_up_with_one_keyword_and_the_model_gets_the_relevant_part(monkeypatch):
+    long_page = "导航 菜单\n" * 3000 + "杭州周末天气：周六晴，周日小雨。\n" + "页脚\n" * 3000
+
+    def two_pages(query):
+        urls = [f"https://{name}.example.com/{query}" for name in "ab"]
+        return {"filenames": urls, "docs": [{"content": long_page, "metadata": {"source": url}} for url in urls]}
+
+    seen = {}
+    real = middleware.relevant_excerpt
+    monkeypatch.setattr(middleware, "relevant_excerpt",
+                        lambda *a, **k: seen.setdefault("excerpt", real(*a, **k)))
+    statuses, searched = await _run(monkeypatch, two_pages, queries=["杭州 天气", "杭州 周末", "Hangzhou weather"])
+
+    assert searched == ["杭州 天气"]
+    assert statuses[0]["total_queries"] == 1
+    assert "周六晴" in seen["excerpt"] and len(seen["excerpt"]) < 6000
+
+
+@pytest.mark.asyncio
 async def test_a_smart_search_failure_reads_in_chinese(monkeypatch):
     def fail(query):
         raise RuntimeError("smart-search CLI search failed (research: timeout; doctor: timeout)")

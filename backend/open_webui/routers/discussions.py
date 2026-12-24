@@ -573,6 +573,7 @@ async def _run_queries(
 ) -> tuple[list[dict], list[str]]:
     """The pages the app's own web search finds for the queries (run together), and the errors of
     the ones that failed."""
+    from open_webui.retrieval.web.search_plan import current_scope, search_scope
     from open_webui.routers.retrieval import SearchForm, process_web_search
 
     limit = QUERY_TIMEOUT_SECONDS if timeout_seconds is None else timeout_seconds
@@ -587,10 +588,13 @@ async def _run_queries(
             log.warning("discussion search: query timed out after %gs: %s", limit, query)
             raise TimeoutError(f"搜索词超时（>{limit:g}s）: {query}") from exc
 
-    results = await asyncio.gather(
-        *(_run_one(query) for query in queries),
-        return_exceptions=True,
-    )
+    # The searches end themselves a little before the timeout, so what they read by then is kept.
+    question = current_scope()
+    with search_scope(question.origin if question else "discuss", tier="research", seconds=limit - 1 if limit > 2 else None):
+        results = await asyncio.gather(
+            *(_run_one(query) for query in queries),
+            return_exceptions=True,
+        )
     docs, errors = [], []
     for result in results:
         if isinstance(result, asyncio.CancelledError):
@@ -636,6 +640,24 @@ async def _followup_queries(request: Request, user, moderator: str, question: st
 
 
 async def _search(
+    request: Request,
+    user,
+    moderator: str,
+    question: str,
+    history: list[dict],
+    *,
+    origin: str = "discuss",
+    **options,
+) -> dict:
+    """See _search_in_rounds; ``origin`` names the caller in the search statistics, where both
+    rounds count as one question."""
+    from open_webui.retrieval.web.search_plan import search_scope
+
+    with search_scope(origin, tier="research"):
+        return await _search_in_rounds(request, user, moderator, question, history, **options)
+
+
+async def _search_in_rounds(
     request: Request,
     user,
     moderator: str,

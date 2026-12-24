@@ -101,6 +101,7 @@ def test_research_uses_verified_evidence_and_filters_domains(monkeypatch):
             "favicon": None,
             "content": "First\n page content",
             "provider": None,
+            "published": None,
         }
     ]
     assert calls[0][0] == ["/opt/smart-search/bin/smart-search", "research", "--help"]

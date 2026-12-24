@@ -74,7 +74,7 @@ def _tools(request: Request, user, model_id: str, model_name: str, kind: str, fl
     async def search(text: str) -> dict:
         from open_webui.routers import discussions
 
-        return await discussions._search(request, user, model_id, text, [])
+        return await discussions._search(request, user, model_id, text, [], origin="studio")
 
     async def open_deeper(kind: str, question: str, context: str) -> str:
         from open_webui.routers import answers, discussions

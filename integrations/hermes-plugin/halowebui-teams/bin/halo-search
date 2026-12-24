@@ -3,8 +3,10 @@
 
 HaloWebUI looks the question up exactly as a chat with search on does (same keywords, same
 engine and page readers, same page text; ``/api/v1/remote/search``). This prints one JSON record:
-the keywords, and each source numbered once (``n``, ``url``, ``title``, ``query``, an excerpt of
-its page text). The whole text of every page is saved in the file named by ``full_json``.
+the keywords, and each source numbered once (``n``, ``url``, ``title``, ``query``, ``published``,
+the part of its page that bears on the question). The whole text of every page is saved in the
+file named by ``full_json``. ``possibly_missing`` lists what the question names and no page
+mentions: search for that alone, once or twice, when the answer needs it.
 
 Exit 0 with ``"ok": true`` when at least one page was read; otherwise exit 1 with ``"ok": false``
 and ``error``. Settings: ``~/.hermes/halo-teams.json`` (``halowebui.url``; the owner is
@@ -22,10 +24,11 @@ import urllib.request
 from pathlib import Path
 
 HERMES_HOME = Path(os.environ.get("HERMES_HOME") or Path.home() / ".hermes")
-EXCERPT_CHARS = 2000
+EXCERPT_CHARS = 2000  # from a HaloWebUI that does not pick the excerpt itself
 # a page shorter than this is a search snippet, not page text
 PAGE_MIN_CHARS = 200
-TIMEOUT = 170
+# HaloWebUI stops by itself well before this (search_plan.py: 35 s, plus writing the keywords)
+TIMEOUT = 75
 KEEP_SECONDS = 2 * 86400
 
 
@@ -108,6 +111,7 @@ def main() -> None:
         "searched_by": "HaloWebUI",
         "queries": record.get("queries") or [],
         "engine": record.get("engine") or "",
+        "tier": record.get("tier") or "",
         "elapsed_ms": record.get("elapsed_ms"),
     }
     # Only the keywords: their reasons (in full_json) would read as a failed search to the
@@ -116,20 +120,26 @@ def main() -> None:
         out["unanswered_queries"] = [f.get("query") for f in record["failed_queries"]]
     if not out["ok"]:
         fail(str(record.get("error") or "没有搜到可用的网页"))
+    if record.get("possibly_missing"):
+        out["possibly_missing"] = record["possibly_missing"]
     out["full_json"] = save(record)
     items = []
     for source in sources:
         text = str(source.get("content") or "")
+        excerpt = str(source.get("excerpt") or "")
+        if not excerpt:
+            excerpt = text[:EXCERPT_CHARS] + ("…" if len(text) > EXCERPT_CHARS else "")
         page = len(text) >= PAGE_MIN_CHARS
         items.append({
             "n": source.get("n"),
             "url": source.get("url") or "",
             "title": source.get("title") or "",
             "query": source.get("query") or "",
+            **({"published": source["published"]} if source.get("published") else {}),
             "source_type": "fetched_page" if page else "snippet",
             "verified": page,
             "chars": len(text),
-            "content": text[:EXCERPT_CHARS] + ("…" if len(text) > EXCERPT_CHARS else ""),
+            "content": excerpt,
         })
     out["evidence_items"] = items
     print(json.dumps(out, ensure_ascii=False))

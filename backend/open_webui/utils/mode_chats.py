@@ -209,17 +209,38 @@ def _passages(text: str) -> list[str]:
     return out
 
 
-def relevant_excerpt(text: str, terms: dict[str, int], budget: int) -> str:
+def _line_passages(text: str) -> list[str]:
+    """The page cut into passages of whole lines (code, tables and lists stay readable); a line
+    longer than two passages is cut at sentence ends."""
+    out, current = [], ""
+    for line in text.splitlines():
+        line = line.rstrip()
+        if not line.strip():
+            continue
+        pieces = [line] if len(line) <= 2 * PASSAGE_CHARS else _passages(line)
+        for piece in pieces:
+            if current and len(current) + len(piece) > PASSAGE_CHARS:
+                out.append(current)
+                current = ""
+            current = f"{current}\n{piece}" if current else piece
+    if current:
+        out.append(current)
+    return out
+
+
+def relevant_excerpt(text: str, terms: dict[str, int], budget: int, *, keep_lines: bool = False) -> str:
     """The parts of a page that bear on the question, within ``budget`` characters: the page's
     lead (title, date, what it is) when it is about the question, the passages with the most
     question terms and the text around them, kept in page
     order and joined with " … " where text was left out. A page that fits is kept whole; one
-    without any question term is cut from the top. Images and link addresses are left out."""
+    without any question term is cut from the top. Images and link addresses are left out.
+    ``keep_lines``: line breaks are kept, for a model that is to read code and tables."""
     text = _readable(text)
-    flat = re.sub(r"\s+", " ", text).strip()
+    flat = re.sub(r"\n{3,}", "\n\n", text).strip() if keep_lines else re.sub(r"\s+", " ", text).strip()
     if len(flat) <= budget:
         return flat
-    passages = _passages(text)
+    passages = _line_passages(text) if keep_lines else _passages(text)
+    near_joint, gap_joint = ("\n", "\n…\n") if keep_lines else (" ", " … ")
     if not passages or not terms:
         return flat[:budget]
 
@@ -253,7 +274,7 @@ def relevant_excerpt(text: str, terms: dict[str, int], budget: int) -> str:
     for index in sorted(picked):
         passage = passages[index][:LEAD_CHARS] if index == 0 else passages[index]
         if previous is not None:
-            parts.append(" " if index == previous + 1 else " … ")
+            parts.append(near_joint if index == previous + 1 else gap_joint)
         parts.append(passage)
         previous = index
     if previous is not None and previous < len(passages) - 1:

@@ -467,7 +467,7 @@ def _start(request: Request, user, chat, run: dict) -> desk.LiveAnswer:
 
         return await discussions._search(
             request, user, run["planner"]["model"], text, [],
-            budget=desk.RESEARCH_BUDGET_SECONDS, on_progress=on_progress,
+            budget=desk.RESEARCH_BUDGET_SECONDS, on_progress=on_progress, origin="answer",
         )
 
     async def inspect(text: str, background: str):

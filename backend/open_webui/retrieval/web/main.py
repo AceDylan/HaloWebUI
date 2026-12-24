@@ -31,3 +31,5 @@ class SearchResult(BaseModel):
     # Which upstream search found the page (Smart Search: zhipu, tavily,
     # exa, ...); shown with the search status.
     provider: Optional[str] = None
+    # The day the page says it was published or last changed, when known.
+    published: Optional[str] = None

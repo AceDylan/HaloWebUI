@@ -607,6 +607,30 @@ export type SmartSearchUsagePeriod = {
 	avg_ms: number;
 };
 
+export type SmartSearchQuestionStats = {
+	questions: number;
+	avg_ms: number;
+	p90_ms: number;
+	discovery_ms: number;
+	fetch_ms: number;
+	avg_pages: number;
+	cut: number;
+	empty: number;
+	calls_per_question?: number;
+};
+
+export type SmartSearchQuestion = {
+	origin: string;
+	tier: string;
+	queries: string[];
+	pages: number;
+	elapsed_ms: number;
+	cut: string;
+	providers: string[];
+	sources: string[];
+	at: number;
+};
+
 export type SmartSearchUsage = {
 	ok: boolean;
 	available: boolean;
@@ -618,13 +642,30 @@ export type SmartSearchUsage = {
 			today?: SmartSearchUsagePeriod;
 			month?: SmartSearchUsagePeriod;
 			window?: SmartSearchUsagePeriod;
-			free_allowance?: { period: 'day' | 'month'; allowance: number; used_here: number; note: string };
+			free_allowance?: {
+				period: 'day' | 'month';
+				allowance: number;
+				used_here: number;
+				note: string;
+				runs_out?: string;
+			};
 			paid_unit?: string;
 		}
 	>;
 	exhausted: Record<string, string>;
 	free_page_reads: Record<string, number>;
 	origins: Record<string, number>;
+	cache_hit_rate?: number;
+	scores?: Record<
+		string,
+		{ calls?: number; ok_rate?: number; avg_ms?: number; read_rate?: number; weak?: string }
+	>;
+	questions?: {
+		total?: SmartSearchQuestionStats;
+		origins?: Record<string, SmartSearchQuestionStats>;
+		tiers?: Record<string, SmartSearchQuestionStats>;
+		recent?: SmartSearchQuestion[];
+	};
 	live?: Record<
 		string,
 		{ used?: number | null; limit?: number | null; remaining?: number | null; error?: string }

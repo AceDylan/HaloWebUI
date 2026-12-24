@@ -3,8 +3,9 @@
 It routes the way Hermes's smart-search skill does: `research` first, and when
 research fetched pages, that evidence, carrying the page text so the web loader
 does not download the page again. When research fetched fewer pages than asked
-for (its web discovery stops at the first provider with any result, often a
-single page), providers that return page text themselves (Exa) top it up. The
+for, providers that return page text themselves (Exa) top it up, unless research
+already asked them. How many pages, how long it may take and who is asking come
+from the search scope (search_plan.py). The
 CLI's model-backed `search` is never run. Without evidence, research's unfetched
 candidates and the direct provider commands supply URLs for the web loader to
 fetch.
@@ -19,6 +20,7 @@ from urllib.parse import parse_qsl, unquote, urlparse
 
 import validators
 from open_webui.retrieval.web.main import SearchResult, get_filtered_results
+from open_webui.retrieval.web.search_plan import current_scope
 
 # Direct provider commands: subcommand, its count option, extra options, and the
 # result field holding the page text (None: the web loader downloads the page).
@@ -70,6 +72,12 @@ _research_probe_ok_at: dict[str, float] = {}
 # baked into the image or a fresh npm install rejects it (exit 2), which would
 # fail every research call.
 _research_pages_supported: dict[str, bool] = {}
+# `--deadline` came later still. It ends the run itself: killing the CLI at a
+# timeout only stops its Node wrapper, the search behind it keeps running.
+_research_deadline_supported: dict[str, bool] = {}
+RESEARCH_SECONDS = 45
+# Starting the CLI and reading its answer, on top of the deadline it is given.
+_CLI_OVERHEAD_SECONDS = 1.2
 _ERROR_TYPES = {
     "config_error",
     "parameter_error",
@@ -80,7 +88,32 @@ _ERROR_TYPES = {
 }
 
 
-def _run(command: str, args: list[str], timeout: int) -> subprocess.CompletedProcess:
+def _environment() -> dict[str, str] | None:
+    """Who is asking, for the CLI's usage ledger."""
+    scope = current_scope()
+    if scope is None:
+        return None
+    return {
+        **os.environ,
+        "SMART_SEARCH_ORIGIN": "halowebui" if scope.origin == "chat" else scope.origin,
+        "SMART_SEARCH_REQUEST": scope.request,
+        "SMART_SEARCH_TIER": scope.tier,
+    }
+
+
+def _seconds(at_most: float) -> float:
+    """What is left of the question's time, up to ``at_most``; past the deadline, a timeout."""
+    scope = current_scope()
+    left = scope.seconds_left() if scope is not None else None
+    if left is None:
+        return at_most
+    if left <= _CLI_OVERHEAD_SECONDS:
+        raise subprocess.TimeoutExpired("smart-search", 0)
+    return min(at_most, left)
+
+
+def _run(command: str, args: list[str], timeout: float) -> subprocess.CompletedProcess:
+    timeout = _seconds(timeout)
     try:
         return subprocess.run(
             [command, *args],
@@ -88,6 +121,7 @@ def _run(command: str, args: list[str], timeout: int) -> subprocess.CompletedPro
             text=True,
             timeout=timeout,
             check=False,
+            env=_environment(),
         )
     except FileNotFoundError as exc:
         raise RuntimeError(
@@ -194,6 +228,11 @@ def _url_key(url: str) -> tuple[str, str, str]:
     )
 
 
+def _published(item: dict) -> str | None:
+    date = str(item.get("published_date") or item.get("publishedDate") or "").strip()[:10]
+    return date if re.fullmatch(r"\d{4}-\d{2}-\d{2}", date) else None
+
+
 def _results_from_items(
     items: list,
     *,
@@ -258,6 +297,7 @@ def _results_from_items(
                 else "",
                 "content": page_text[:_MAX_CONTENT_CHARS] or None,
                 "provider": item_provider,
+                "published": _published(item),
             }
         )
     return results
@@ -356,6 +396,9 @@ def search_smart_search(
         raise RuntimeError("SMART_SEARCH_CLI must name an executable")
     if count <= 0:
         return []
+    scope = current_scope()
+    if scope is not None and scope.pages:
+        count = min(count, scope.pages)
 
     failures = []
     unavailable = []
@@ -417,9 +460,12 @@ def search_smart_search(
         if research_available:
             _research_probe_ok_at[command] = time.monotonic()
             _research_pages_supported[command] = "--pages" in (research_help.stdout or "")
+            _research_deadline_supported[command] = "--deadline" in (research_help.stdout or "")
 
+    asked_exa = False
     if research_available:
         try:
+            limit = _seconds(RESEARCH_SECONDS)
             completed = _run(
                 command,
                 [
@@ -434,18 +480,27 @@ def search_smart_search(
                         if _research_pages_supported.get(command)
                         else []
                     ),
+                    *(
+                        ["--deadline", f"{limit - _CLI_OVERHEAD_SECONDS:.1f}"]
+                        if _research_deadline_supported.get(command)
+                        else []
+                    ),
                     "--fallback",
                     "auto",
                     "--format",
                     "json",
                 ],
-                90,
+                RESEARCH_SECONDS if _research_deadline_supported.get(command) else 90,
             )
         except subprocess.TimeoutExpired:
             failures.append("research: timeout")
         else:
             payload, failure = _response(completed, "research")
             capability_status = _capability_status(payload)
+            asked_exa = any(
+                isinstance(attempt, dict) and attempt.get("provider") == "exa"
+                for attempt in (payload or {}).get("provider_attempts") or []
+            )
             failed_research_urls, failed_research_providers = _research_fetch_outcomes(
                 payload
             )
@@ -493,7 +548,7 @@ def search_smart_search(
     for options, text_key, provider in _source_commands(
         capability_status or {}, count, query
     ):
-        if topping_up and text_key is None:
+        if topping_up and (text_key is None or asked_exa):
             continue
         if text_key is None and provider in failed_research_providers:
             continue

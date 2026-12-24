@@ -25,6 +25,18 @@ const usage = (live = false) => ({
 	exhausted: { zhipu: '1113: 余额不足' },
 	free_page_reads: { direct: 20, cache: 3 },
 	origins: { hermes: 40, halowebui: 17 },
+	scores: { baidu: { calls: 6, ok_rate: 0.3, avg_ms: 2000, weak: 'mostly failing' }, exa: { calls: 9, ok_rate: 1 } },
+	questions: {
+		total: { questions: 5, avg_ms: 4200, p90_ms: 8100, discovery_ms: 2000, fetch_ms: 1500, avg_pages: 5.4, cut: 1, empty: 0, calls_per_question: 3.2 },
+		origins: {
+			hermes: { questions: 2, avg_ms: 5000, p90_ms: 8100, discovery_ms: 2000, fetch_ms: 1500, avg_pages: 6, cut: 0, empty: 0 },
+			halowebui: { questions: 3, avg_ms: 3600, p90_ms: 5000, discovery_ms: 2000, fetch_ms: 1500, avg_pages: 5, cut: 1, empty: 0 }
+		},
+		tiers: { quick: { questions: 1, avg_ms: 2500, p90_ms: 2500, discovery_ms: 1200, fetch_ms: 600, avg_pages: 2, cut: 0, empty: 0 } },
+		recent: [
+			{ origin: 'hermes', tier: 'quick', queries: ['Node.js LTS'], pages: 2, elapsed_ms: 2500, cut: '', providers: ['exa'], sources: ['https://www.nodejs.org/en'], at: 1798000000 }
+		]
+	},
 	...(live ? { live: { tavily: { used: 80, limit: 1000 } } } : {})
 });
 
@@ -60,6 +72,13 @@ describe('Smart Search usage panel', () => {
 		expect(text).toContain('额度用完、今天先跳过： 智谱');
 		expect(text).toContain('近 7 天免费读到网页 23 页');
 		expect(text).toContain('近 7 天调用次数：Hermes 40，HaloWebUI 17');
+		expect(text).toContain('最近表现差、已排到后面： 百度搜索（多数失败）');
+		expect(text).toContain('每个问题平均调用搜索服务 3.2 次');
+		expect(text).toContain('全部 5 4.2s 8.1s 2.0s / 1.5s 5.4 1');
+		expect(text).toContain('普通对话 3 3.6s');
+		expect(text).toContain('极速档 1 2.5s');
+		expect(text).toContain('Hermes · 极速 · 2.5s · 2 页 · Exa');
+		expect(target.querySelector('details a').textContent).toBe('nodejs.org');
 		// rows sort by calls: direct first
 		expect(target.querySelector('tbody tr td').textContent).toContain('本机直抓');
 

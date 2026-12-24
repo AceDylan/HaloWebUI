@@ -2866,6 +2866,7 @@ async def process_web_search(
                 metadata={
                     "source": str(result.link).strip(),
                     "title": result.title or str(result.link).strip(),
+                    **({"published": result.published} if result.published else {}),
                 },
             )
             for result in web_results

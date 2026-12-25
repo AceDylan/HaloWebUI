@@ -4,6 +4,7 @@ auto-deploy on completion (with acceptance unmet guard), progress stage, and Tel
 import json
 import os
 import subprocess
+import sys
 import time
 from pathlib import Path
 
@@ -176,8 +177,8 @@ def test_the_theme_is_released_when_the_page_shows_it(pkg, tmp_path, monkeypatch
     (fake / "curl").write_text("#!/bin/sh\n" + ("exit 22\n" if live == "down" else f"echo '{{\"source_sha\":\"{shas[live]}\"}}'\n"))
     (fake / "curl").chmod(0o755)
     monkeypatch.setenv("PATH", f"{fake}:{os.environ['PATH']}")
-    monkeypatch.setenv("THEME_VERIFY_TRIES", "2")
-    monkeypatch.setenv("THEME_VERIFY_WAIT", "0")
+    monkeypatch.setenv("LIVE_VERIFY_TRIES", "2")
+    monkeypatch.setenv("LIVE_VERIFY_WAIT", "0")
     monkeypatch.setattr(deploy, "_append_log", lambda *a: None)
     profile = deploy._normalize_profile({"verify_command": deploy.THEME_VERIFY}, "x")
 
@@ -186,6 +187,51 @@ def test_the_theme_is_released_when_the_page_shows_it(pkg, tmp_path, monkeypatch
 
     if passes:
         assert shas["same"][:8] in verify()
+    else:
+        with pytest.raises(projects.ProjectError, match="没有换到"):
+            verify()
+
+
+@pytest.mark.parametrize("name", ["HaloWebUI", "AICheckIn", "webobsidian", "llm-gateway"])
+@pytest.mark.parametrize("state, passes", [("live", True), ("old", False), ("unhealthy", False)])
+def test_a_release_is_checked_by_the_version_that_runs_not_by_a_running_container(
+        pkg, tmp_path, monkeypatch, name, state, passes):
+    import halowebui_teams.deploy as deploy
+    from halowebui_teams import projects
+
+    repo = _make_repo(tmp_path, name)
+    old = _git(repo, "rev-parse", "HEAD")
+    _git(repo, "commit", "-q", "--allow-empty", "-m", "release")
+    _git(repo, "push", "-q", "origin", "main")
+    sha = _git(repo, "rev-parse", "HEAD")
+    running = old if state == "old" else sha
+    down = state == "unhealthy"
+    fake = tmp_path / "bin"
+    fake.mkdir()
+    (fake / "curl").write_text("#!/bin/sh\n" + (
+        "exit 22\n" if down and name == "llm-gateway" else
+        f"echo '{{\"build\":\"{running}\",\"version\":\"{running}\"}}'\n"))
+    # HaloWebUI asks for the health alone, WebObsidian for the label of a healthy container.
+    (fake / "docker").write_text("#!/bin/sh\ncase \"$3\" in *Labels*) echo '%s';; *) echo '%s';; esac\n" % (
+        "" if down else running, "starting" if down else "healthy"))
+    # vpsctl prints a heading of its own above what the host said.
+    (fake / "python3").write_text(
+        "#!/bin/sh\ncase \"$1\" in */vpsctl.py) echo '===== hk-vps rc=0 ====='; echo '%s';; *) exec %s \"$@\";; esac\n" % (
+            "" if down else running, sys.executable))
+    for tool in fake.iterdir():
+        tool.chmod(0o755)
+    monkeypatch.setenv("PATH", f"{fake}:{os.environ['PATH']}")
+    monkeypatch.setenv("LIVE_VERIFY_TRIES", "1")
+    monkeypatch.setenv("LIVE_VERIFY_WAIT", "0")
+    monkeypatch.setenv("HALO_TEAMS_DEPLOY_CONFIG", str(tmp_path / "absent.json"))
+    monkeypatch.setattr(deploy, "_append_log", lambda *a: None)
+    profile = deploy.profile_for(str(repo))
+
+    def verify():
+        return deploy._run_verify_command("board", str(repo), sha, "main", "halo/x", profile)
+
+    if passes:
+        assert sha[:8] in verify()
     else:
         with pytest.raises(projects.ProjectError, match="没有换到"):
             verify()

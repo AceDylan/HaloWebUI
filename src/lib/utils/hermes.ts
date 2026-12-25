@@ -1,4 +1,5 @@
 import { parseModelSelectionId } from '$lib/utils/model-identity';
+import { parseRunSuggestions, type RunSuggestion } from '$lib/utils/run-suggestions';
 import { formatRunDuration } from '$lib/utils/tool-call-preview';
 
 export const DEFAULT_HERMES_AGENT_MODEL_IDS = ['hermes-agent'];
@@ -330,6 +331,29 @@ const CODEX_AUDIT_RE = /·\s*审计(?:通过|发现问题|受阻|结果待核验
 // "⏳ … 额度用完，暂停中，约 21:00 自动接着跑（不用管）": the run goes on by itself.
 const SCHEDULED_RESUME_RE = /自动接着跑/;
 
+// The report that ends the chat, and the digest its notice carries (the session copy).
+const reportTexts = (history: ChatHistoryLike): { reportText: string; noticeDigest: string } => {
+	const report = history?.currentId ? history.messages?.[history.currentId] : null;
+	const notice = report?.parentId ? history?.messages?.[report.parentId] : null;
+	const reportText = typeof report?.content === 'string' ? report.content : '';
+	const noticeText = typeof notice?.content === 'string' ? notice.content : '';
+	// The notice's own first lines name the run and tell hermes what to do; only a digest after
+	// them is the report.
+	const noticeDigest = noticeText.includes('\n\n') ? noticeText.slice(noticeText.indexOf('\n\n') + 2) : '';
+	return { reportText, noticeDigest };
+};
+
+/** The suggestion list of the run whose report ends the chat, to pick from ([] without one). */
+export const hermesSuggestions = (
+	continuation: HermesContinuation | null,
+	history: ChatHistoryLike
+): RunSuggestion[] => {
+	if (continuation?.status !== 'success' && continuation?.status !== 'question') return [];
+	const { reportText, noticeDigest } = reportTexts(history);
+	const items = parseRunSuggestions(reportText);
+	return items.length ? items : parseRunSuggestions(noticeDigest);
+};
+
 /**
  * The quick replies for the run whose report ends the chat (`continuation` from
  * findHermesContinuation on the same history). The report is the reply's text; a notice that
@@ -345,13 +369,7 @@ export const hermesQuickReplies = (
 	history: ChatHistoryLike
 ): HermesQuickReply[] => {
 	if (!continuation) return [];
-	const report = history?.currentId ? history.messages?.[history.currentId] : null;
-	const notice = report?.parentId ? history?.messages?.[report.parentId] : null;
-	const reportText = typeof report?.content === 'string' ? report.content : '';
-	const noticeText = typeof notice?.content === 'string' ? notice.content : '';
-	// The notice's own first lines name the run and tell hermes what to do; only a digest after
-	// them is the report.
-	const noticeDigest = noticeText.includes('\n\n') ? noticeText.slice(noticeText.indexOf('\n\n') + 2) : '';
+	const { reportText, noticeDigest } = reportTexts(history);
 	const head = (text: string) => text.trimStart().split('\n', 2).join('\n');
 	const status = continuation.status;
 	if (status === 'success' || status === 'question') {

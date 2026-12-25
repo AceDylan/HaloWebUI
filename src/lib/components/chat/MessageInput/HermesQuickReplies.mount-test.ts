@@ -82,4 +82,50 @@ describe('HermesQuickReplies', () => {
 			vi.useRealTimers();
 		}
 	});
+
+	it('sends the ticked suggestions, the recommended ones to begin with', async () => {
+		const { default: QuickReplies } = await import('./HermesQuickReplies.svelte');
+		const target = document.createElement('div');
+		document.body.appendChild(target);
+		const onSend = vi.fn();
+		const suggestions = [
+			{ n: 1, title: '加监控', detail: '掉线时提醒', on: true },
+			{ n: 2, title: '重构设置页', detail: '', on: false }
+		];
+		const mount = () =>
+			new QuickReplies({
+				target,
+				props: { replies: recommend, suggestions, runner: 'officlaude', runId: 'run-9', onSend }
+			});
+		app = mount();
+		await tick();
+		const labels = () =>
+			Array.from(target.querySelectorAll('button')).map((b) => b.textContent?.trim());
+		const boxes = () => Array.from(target.querySelectorAll('input')) as HTMLInputElement[];
+		const change = async (index: number, checked: boolean) => {
+			boxes()[index].checked = checked;
+			boxes()[index].dispatchEvent(new Event('change'));
+			await tick();
+		};
+		// In place of 按推荐做, which would leave out what is ticked here.
+		expect(labels()).toEqual(['收起清单', '做选中的 1 项', '做并发布 1 项']);
+		expect(boxes().map((box) => box.checked)).toEqual([true, false]);
+
+		await change(0, false);
+		const buttons = () => Array.from(target.querySelectorAll('button')) as HTMLButtonElement[];
+		expect(buttons().map((b) => b.disabled)).toEqual([false, true, true]);
+		await change(1, true);
+		expect(labels()).toEqual(['收起清单', '做选中的 1 项', '做并发布 1 项']);
+
+		// Typing hides the row; it comes back with the same ticks, folded or not as it was.
+		buttons()[0].click();
+		await tick();
+		app.$destroy();
+		app = mount();
+		await tick();
+		expect(labels()[0]).toBe('挑一挑（已选 1/2）');
+		expect(boxes()).toEqual([]);
+		buttons()[2].click();
+		expect(onSend).toHaveBeenCalledWith('做建议清单第 2 项，没选的先留着不做，按发布流程做');
+	});
 });

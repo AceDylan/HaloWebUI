@@ -83,17 +83,44 @@ def _load_config() -> dict:
 HALOWEBUI_DEPLOY_SCRIPT = "/root/halowebui/deploy.sh"
 PUSH_ONLY_NOTE = "只合并并推送了：这个项目没有配置部署，线上不会自动更新"
 GATEWAY_DEPLOY_SCRIPT = "/root/llm-gateway/deploy.sh"
-# The theme's CI ends green even when it published nothing ("Source superseded"): only the page itself says
-# which source it was built from. It takes up to two minutes to follow a promotion.
-THEME_VERIFY = """
-for i in $(seq 1 ${THEME_VERIFY_TRIES:-14}); do
-  live=$(curl -fsS -m 15 https://monitor.acedylan.us/assets/cfsm-release.json | python3 -c 'import json,sys; print(json.load(sys.stdin).get("source_sha",""))' 2>/dev/null)
-  if [ "$live" = {sha} ]; then echo "监控页线上已是 {short_sha}"; exit 0; fi
-  if [ -n "$live" ] && git fetch -q origin {base_branch} && git merge-base --is-ancestor {sha} "$live"; then echo "监控页线上是更新的 $live，已包含 {short_sha}"; exit 0; fi
-  sleep ${THEME_VERIFY_WAIT:-15}
+
+
+def _verify_live(name: str, read: str) -> str:
+    """The check after a release: the version that answers is this commit or one after it. A container
+    that runs, or a CI that ended green, may still be the old version (the theme's CI publishes nothing
+    when a newer push came in between, and its page takes up to two minutes to follow). *read* prints
+    the running commit, nothing while the service is not healthy."""
+    return f"""
+for i in $(seq 1 ${{LIVE_VERIFY_TRIES:-14}}); do
+  live=$({read})
+  if [ "$live" = {{sha}} ]; then echo "{name}线上已是 {{short_sha}}"; exit 0; fi
+  if [ -n "$live" ] && git fetch -q origin {{base_branch}} && git merge-base --is-ancestor {{sha}} "$live"; then echo "{name}线上是更新的 $live，已包含 {{short_sha}}"; exit 0; fi
+  sleep ${{LIVE_VERIFY_WAIT:-15}}
 done
-echo "监控页线上还是 ${live:-读不到的版本}，没有换到 {short_sha}"; exit 1
+echo "{name}线上还是 ${{live:-读不到的版本}}，没有换到 {{short_sha}}"; exit 1
 """.strip()
+
+
+def _json_field(url: str, key: str) -> str:
+    return f"""curl -fsS -m 15 {url} | python3 -c 'import json,sys; print(json.load(sys.stdin).get("{key}",""))' 2>/dev/null"""
+
+
+THEME_VERIFY = _verify_live("监控页", _json_field("https://monitor.acedylan.us/assets/cfsm-release.json", "source_sha"))
+HALOWEBUI_VERIFY = _verify_live(
+    "HaloWebUI ",
+    """[ "$(docker inspect -f '{{.State.Health.Status}}' halowebui 2>/dev/null)" = healthy ] && """
+    + _json_field("http://127.0.0.1:3000/api/version", "build"))
+GATEWAY_VERIFY = _verify_live("llm-gateway ", _json_field("http://127.0.0.1:8081/healthz", "version"))
+# The Hub's page does not say its version (/api/health answers {"ok": true} only, on purpose): it is the
+# checkout there, once the container runs the image last built from it.
+HUB_VERIFY = _verify_live(
+    "Hub ",
+    "python3 /root/vps/vpsctl.py run hk-vps 'cd /root/AICheckIn && "
+    """[ "$(docker inspect -f "{{.State.Health.Status}} {{.Image}}" aicheckin)" = "healthy $(docker image inspect -f "{{.Id}}" aicheckin:latest)" ] """
+    "&& git rev-parse HEAD' 2>/dev/null | grep -Eox '[0-9a-f]{40}'")
+WEBOBSIDIAN_VERIFY = _verify_live(
+    "WebObsidian ",
+    """docker inspect -f '{{if eq .State.Health.Status "healthy"}}{{index .Config.Labels "org.opencontainers.image.revision"}}{{end}}' webobsidian 2>/dev/null""")
 
 
 def _builtin_profiles() -> list[tuple[Callable[[str], bool], Callable[[str], list[str]], dict]]:
@@ -110,7 +137,8 @@ def _builtin_profiles() -> list[tuple[Callable[[str], bool], Callable[[str], lis
                 "ci_workflow": "Docker Image CI",
                 "ci_timeout": 1800,
                 "command": f"sh {HALOWEBUI_DEPLOY_SCRIPT} {{sha}}",
-                "verify_command": "test \"$(docker inspect -f '{{.State.Health.Status}}' halowebui 2>/dev/null)\" = healthy && curl -sf http://127.0.0.1:3000/health >/dev/null && echo 'HaloWebUI 线上健康检查通过'",
+                "verify_command": HALOWEBUI_VERIFY,
+                "verify_timeout": 420,
                 # deploy.sh may wait up to 5 minutes for running replies before it switches; killing
                 # it part-way through the switch would leave no rollback
                 "timeout": 900,
@@ -130,7 +158,8 @@ def _builtin_profiles() -> list[tuple[Callable[[str], bool], Callable[[str], lis
                     "'cd /root/AICheckIn && git pull --ff-only && docker compose up -d --build "
                     "&& docker image prune -f'"
                 ),
-                "verify_command": "python3 /root/vps/vpsctl.py run hk-vps 'cd /root/AICheckIn && docker compose ps --status running -q | grep -q . && echo AICheckIn 线上运行正常'",
+                "verify_command": HUB_VERIFY,
+                "verify_timeout": 420,
                 "timeout": 600,
                 "cleanup": True,
             },
@@ -145,7 +174,8 @@ def _builtin_profiles() -> list[tuple[Callable[[str], bool], Callable[[str], lis
                 "ci_workflow": "Docker Image CI",
                 "ci_timeout": 1800,
                 "command": "cd /opt/webobsidian && docker compose pull -q && docker compose up -d && docker image prune -f",
-                "verify_command": "cd /opt/webobsidian && docker compose ps --status running | grep -qi webobsidian && echo 'WebObsidian 线上运行正常'",
+                "verify_command": WEBOBSIDIAN_VERIFY,
+                "verify_timeout": 420,
                 "timeout": 600,
                 "cleanup": True,
             },
@@ -175,7 +205,8 @@ def _builtin_profiles() -> list[tuple[Callable[[str], bool], Callable[[str], lis
                 # checks the new version against the live configuration, waits for requests under way,
                 # and goes back by itself when the new one does not answer
                 "command": f"bash {GATEWAY_DEPLOY_SCRIPT} {{sha}}",
-                "verify_command": "curl -fsS -m 10 http://127.0.0.1:8081/healthz | grep -q '\"status\":\"ok\"' && echo 'llm-gateway 线上健康检查通过'",
+                "verify_command": GATEWAY_VERIFY,
+                "verify_timeout": 420,
                 "timeout": 1200,
                 "cleanup": True,
             },

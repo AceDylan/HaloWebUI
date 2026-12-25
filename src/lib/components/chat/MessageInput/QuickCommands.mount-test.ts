@@ -394,6 +394,7 @@ describe('Hermes commands in the chat prompt picker', () => {
 			'/work',
 			'/work 只读',
 			'/runs',
+			'/ideas',
 			'/ed',
 			'/server',
 			'/world-image'

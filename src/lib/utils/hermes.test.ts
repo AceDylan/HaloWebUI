@@ -22,6 +22,7 @@ import {
 	modeOptionsForRequest,
 	findHermesContinuation,
 	hermesQuickReplies,
+	hermesSuggestions,
 	reportHasNextStep,
 	hermesDispatchToRestore,
 	hermesOptionsForMessage,
@@ -784,6 +785,23 @@ describe('接着上次: a follow-up goes back to the run whose report ends the c
 		stored.messages.report.content = '建议部署';
 		expect(replies(stored)).toEqual([]);
 		expect(replies({ ...withReport('建议部署'), currentId: 'launch' })).toEqual([]);
+	});
+
+	it('finds the suggestion list in the report, or in the digest its notice carries', () => {
+		const list = '看过了。\n\n建议清单：\n- [x] 1. 加监控：掉线时提醒\n- [ ] 2. 重构设置页';
+		const titles = (history: ReturnType<typeof chat>) =>
+			hermesSuggestions(findHermesContinuation(history), history).map((item) => item.title);
+		const history = chat();
+		history.messages.report.content = list;
+		expect(titles(history)).toEqual(['加监控', '重构设置页']);
+		history.messages.report.content = '看过了。';
+		expect(titles(history)).toEqual([]);
+		history.messages.notice.content += `\n（下面的报告已由 runner 直接发给用户）\n\n${list}`;
+		expect(titles(history)).toEqual(['加监控', '重构设置页']);
+		// A run that broke off is taken up with 继续, not picked from.
+		const failed = chat({}, 'error');
+		failed.messages.report.content = list;
+		expect(titles(failed)).toEqual([]);
 	});
 
 	// Same cases as Hermes gateway/runner_buttons.py (has_next_step): both sides keep one rule, so a

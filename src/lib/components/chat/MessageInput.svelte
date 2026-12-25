@@ -8,6 +8,7 @@
 		dispatchForModel,
 		dispatchLabel,
 		hermesQuickReplies,
+		hermesSuggestions,
 		isModeDispatch,
 		normalizeHermesRunOptions,
 		type HermesContinuation,
@@ -313,6 +314,9 @@
 		!hermesOptions?.dispatch
 			? hermesQuickReplies(hermesContinuation, history)
 			: [];
+	// The report's own suggestion list, to pick from: in place of 按推荐做.
+	$: suggestions =
+		quickReplies.length > 0 ? hermesSuggestions(hermesContinuation, history) : [];
 	// The input says how the next message will be answered when a 方式 is picked.
 	const MODE_PLACEHOLDERS: Record<string, string> = {
 		answer: '用精答回答：挑最合适的助手…',
@@ -1660,6 +1664,7 @@
 								{:else if quickReplies.length > 0 && hermesContinuation}
 									<HermesQuickReplies
 										replies={quickReplies}
+										{suggestions}
 										runner={hermesContinuation.runner}
 										runId={hermesContinuation.runId}
 										onSend={(text) => dispatch('submit', text)}

@@ -55,7 +55,7 @@ import time
 import urllib.error
 import urllib.request
 
-SCRIPT_VERSION = "2026-12-19.2"
+SCRIPT_VERSION = "2026-12-25.1"
 CONFIG_FILE = "/root/.hermes/reclaude-runner.env"
 REQUIRED_CONFIG_KEYS = ("HALOWEBUI_NOTIFY_URL", "HALOWEBUI_NOTIFY_TOKEN")
 STATE_DB = "/root/.hermes/state.db"
@@ -785,8 +785,142 @@ def _format_run_model(agent, run_dir, summary):
     return re.sub(r"\[[^\]]*\]$", "", model) if model else ""
 
 
+# --- The short report for a phone -------------------------------------------------------------
+# Half of a week's reports on Telegram / QQ ran past 1500 characters while their first paragraph
+# (58 characters at the median) already said what happened. A run that changed something
+# (it has a RESULT block) is told in short there: its opening, what it says is risky or left, its
+# suggestions. Whole as before: answers and analyses (the text is the answer), questions,
+# failures. The whole text stays one tap away (delivery-full.md, 看全文) and on the web page.
+BRIEF_MIN_CHARS = 700      # shorter than this, the report is its own summary
+BRIEF_OPENING_CHARS = 450
+BRIEF_CAUTIONS = 4
+BRIEF_CAUTION_CHARS = 160
+RESULT_LINE_RE = re.compile(r"^\s*(?:#{1,6}\s+)?(?:\*\*)?RESULT\s*[:：]", re.MULTILINE)
+_FENCE_RE = re.compile(r"^\s*(?:```|~~~)")
+_ASKS_RE = re.compile(r"需要你|要你(?!说的)|请你|你来|你手动|得你")
+_CAUTION_RE = re.compile(
+    _ASKS_RE.pattern + r"|手动(?:执行|操作|跑|点|重启|处理)|风险|注意|未验证|没有?验证|未能验证|没测|未测|未完成|没有?完成|没做"
+    r"|没有做|未做|还没|尚未|未部署|未推送|没有?部署|没有?推送|没有?上线|未上线|待确认|遗留|剩余"
+    r"|(?:测试|部署|构建|验证|推送)失败")
+_NO_CAUTION_RE = re.compile(
+    r"(?:没有|无|无需|不需要|不用|不必)[^，。；]{0,8}(?:风险|遗留|剩余|手动|注意|未完成)"
+    r"|(?:风险|遗留|剩余|未完成|未验证)[^，。；]{0,8}[:：]?\s*(?:无|没有|很低|低)(?=$|[，。；）)*\s])|(?:不|无)需要?你|不用你")
+_LEAD_RE = re.compile(r"^\s*(?:[-*•]|\d{1,2}[.、)])\s+")
+_LABEL_RE = re.compile(r"[:：]\s*\**\s*$|^\*\*[^*]+\*\*$")
+
+
+def _sentences(text):
+    """The sentences of *text* outside code; a line that only announces what follows
+    ("还没实测：") goes with the deeper lines under it."""
+    lines, fenced = [], False
+    for line in text.splitlines():
+        if _FENCE_RE.match(line):
+            fenced = not fenced
+        elif not fenced and line.strip():
+            depth, words = len(line) - len(line.lstrip()), _LEAD_RE.sub("", line).strip()
+            if lines and lines[-1][2] and (depth > lines[-1][0] or lines[-1][1] == lines[-1][3]):
+                lines[-1][1] = lines[-1][1].rstrip("。；") + ("" if lines[-1][1] == lines[-1][3] else "；") + words
+                continue
+            lines.append([depth, words, bool(_LABEL_RE.search(words)), words])
+    return [part.strip() for _depth, words, label, _first in lines
+            for part in ([words] if label else re.split(r"(?<=。)", words)) if part.strip()]
+
+
+def _cautions(result, before=""):
+    """What the RESULT block says is risky, unverified or left, and what any part of the report
+    (*before* it) asks of the user, word for word; None when that is more than a short report
+    can carry."""
+    found = []
+    for text, wanted in ((before, _ASKS_RE), (result, _CAUTION_RE)):
+        for sentence in _sentences(text):
+            if wanted.search(_NO_CAUTION_RE.sub("", sentence)) and sentence not in found:
+                found.append(sentence)
+    if len(found) > BRIEF_CAUTIONS or any(len(sentence) > BRIEF_CAUTION_CHARS for sentence in found):
+        return None
+    return found
+
+
+def _opening(text):
+    """The report's first paragraphs, whole, up to its first heading, table or code: what the
+    writer put first. "" when the first one alone is too long to be an opening."""
+    kept, size = [], 0
+    for block in re.split(r"\n\s*\n", text.strip()):
+        block = block.strip("\n")
+        first = block.lstrip().split("\n", 1)[0]
+        if re.match(r"#{1,6}\s|-{3,}\s*$|\*\*[^*]+\*\*\s*$", first):
+            if kept:
+                break
+            block = block.split("\n", 1)[1].strip("\n") if "\n" in block else ""
+            if not block:
+                continue
+        if not block.strip():
+            continue
+        if _FENCE_RE.match(block) or block.lstrip().startswith("|") or size + len(block) > BRIEF_OPENING_CHARS:
+            break
+        kept.append(block)
+        size += len(block)
+    # "已上线，改了这些：" says nothing without the list that did not fit.
+    while kept and re.search(r"[:：]\**\s*$", kept[-1]):
+        kept.pop()
+    return "\n\n".join(kept)
+
+
+def suggestions_module():
+    """gateway/runner_suggestions.py (stdlib only), or None when it cannot be loaded."""
+    path = os.path.join(os.environ.get("HERMES_AGENT_DIR", "/usr/local/lib/hermes-agent"),
+                        "gateway", "runner_suggestions.py")
+    try:
+        import importlib.util
+
+        spec = importlib.util.spec_from_file_location("runner_suggestions", path)
+        module = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(module)
+        return module
+    except Exception as exc:  # never cost the report
+        log(f"suggestions: {type(exc).__name__}: {exc}")
+        return None
+
+
+def suggestion_lines(items):
+    """A suggestion list as a chat shows it: boxes instead of the Markdown "- [x]"."""
+    return [f"{'☑' if item['on'] else '☐'} {item['n']}. {item['title']}"
+            + (f"：{item['detail']}" if item["detail"] else "") for item in items]
+
+
+def without_list(body, suggestions):
+    """*body* less its suggestion list (said in its own place)."""
+    kept, inside = [], False
+    for line in body.splitlines():
+        if suggestions.HEADING_RE.match(line):
+            inside = True
+        elif inside and line.strip() and not suggestions.ITEM_RE.match(line) and line[:1] not in " \t":
+            inside = False
+        if not inside:
+            kept.append(line)
+    return "\n".join(kept)
+
+
+def brief_report(body, items=()):
+    """*body* (less its suggestion list, *items*) in short, or "" when it should go out whole."""
+    mark = RESULT_LINE_RE.search(body)
+    if mark is None or len(body) < BRIEF_MIN_CHARS:
+        return ""
+    result = body[mark.end():]
+    opening, cautions = _opening(body[:mark.start()] or result), _cautions(result, body[:mark.start()])
+    if not opening or cautions is None:
+        return ""
+    parts = [opening]
+    fresh = [sentence for sentence in cautions if sentence not in opening]
+    if fresh:
+        parts.append("⚠️ 留意：\n" + "\n".join(f"- {sentence}" for sentence in fresh))
+    if items:
+        parts.append("建议清单：\n" + "\n".join(suggestion_lines(items)))
+    brief = "\n\n".join(parts)
+    return brief if len(brief) < len(body) * 0.8 else ""
+
+
 def build_digest(run_id, status, run_dir, session_id, agent="reclaude", chat=False,
-                 max_chars=DIGEST_MAX_CHARS, followups="", web_link=""):
+                 max_chars=DIGEST_MAX_CHARS, followups="", web_link="", brief=False, picks=""):
     """The report as the user reads it: a status line, result.md, and what to do next.
 
     *chat* (a Telegram report): the next step is spelled as the command that goes straight
@@ -796,7 +930,9 @@ def build_digest(run_id, status, run_dir, session_id, agent="reclaude", chat=Fal
     session); result.md's own header, which repeats that, is left out. Capped at
     *max_chars* (DIGEST_MAX_CHARS for a chat, more for HaloWebUI); a longer result keeps its
     head and the quota footer and points at result.md for the rest. *web_link* (a Telegram /
-    QQ report): the same conversation in HaloWebUI, one line above the quota footer.
+    QQ report): the same conversation in HaloWebUI, one line above the quota footer. *brief*:
+    the short form for a phone where the report allows one (``brief_report``). *picks*: how the
+    suggestions are picked on this platform, said under a report that has some.
     """
     result_path = os.path.join(run_dir, "result.md")
     icon, label = STATUS_LABELS.get(status, ("❌", f"没有正常完成（{status}）"))
@@ -857,6 +993,15 @@ def build_digest(run_id, status, run_dir, session_id, agent="reclaude", chat=Fal
             # The quota helpers put a rule above their line; without the line it dangles.
             body = re.sub(r"\n+-{3,}\s*$", "", body).rstrip()
     full_body = body
+    suggestions = suggestions_module() if chat else None
+    items = suggestions.parse(body) if suggestions else []
+    short = brief_report(without_list(body, suggestions) if items else body, items) if brief and status == "success" and not review else ""
+    if short:
+        body = short
+    elif items:
+        # Markdown's "- [x]" is not drawn in a chat.
+        boxes = iter(suggestion_lines(items))
+        body = "\n".join(next(boxes, line) if suggestions.ITEM_RE.match(line) else line for line in body.splitlines())
     if len(body) > max_chars:
         rest = len(body) - max_chars
         body = (body[:max_chars].rstrip()
@@ -865,6 +1010,8 @@ def build_digest(run_id, status, run_dir, session_id, agent="reclaude", chat=Fal
     attachments = media_lines(full_body, body, run_dir)
     if attachments:
         lines += ["", *attachments]
+    if items and picks:
+        lines += ["", picks]
 
     # Telegram: the gateway hands a plain reply to this report straight back to the run
     # (runner_dispatch.awaited_report, up to an hour; the command works after that too).
@@ -1187,6 +1334,23 @@ def refresh_web_chat(args, record, save, session_id):
     save()
 
 
+PICK_HINTS = {
+    "telegram": "☑ 下面勾好再点「做选中的」；也可以直接回编号，例如「1 3 做，2 不要」。没选的会留着，发 /ideas 找回来。",
+    "qqbot": "☑ 直接回编号挑着做，例如「1 3 做，2 不要」。没选的会留着，发 /ideas 找回来。",
+}
+
+
+def keep_suggestions(args):
+    """The report's suggestion list goes on the open list (``/ideas``), whichever chat it is for."""
+    module = suggestions_module()
+    if module is None or args.status not in ("success", "question"):
+        return
+    body = _read_text(os.path.join(args.run_dir, "result.md"))
+    kept = module.record(args.run_dir, args.agent, args.run_id, body)
+    if kept:
+        log(f"kept {kept} suggestion(s)")
+
+
 def web_chat_url(session_id, config_path=None):
     """HaloWebUI's page for the Telegram / QQ conversation *session_id* ("" without a
     public_url, or for a cron session, which HaloWebUI does not import)."""
@@ -1205,11 +1369,24 @@ def web_chat_url(session_id, config_path=None):
 def deliver_direct(args, record, save, platform, chat_id, session_id, agent_session):
     """Report a detached run to its gateway chat, retrying like the HaloWebUI path."""
     digest = build_digest(args.run_id, args.status, args.run_dir, agent_session, agent=args.agent, chat=True,
-                          followups=getattr(args, "followups", ""), web_link=web_chat_url(session_id))
+                          followups=getattr(args, "followups", ""), web_link=web_chat_url(session_id),
+                          picks=PICK_HINTS.get(platform, ""))
     notice = build_session_notice(
         args.run_id, args.status, args.run_dir, agent_session, digest, agent=args.agent,
         answer_command=args.answer_command,
     )
+    # The session keeps the whole report (the next turn answers from it); the chat gets it short.
+    short = build_digest(args.run_id, args.status, args.run_dir, agent_session, agent=args.agent, chat=True,
+                         followups=getattr(args, "followups", ""), web_link=web_chat_url(session_id),
+                         brief=True, picks=PICK_HINTS.get(platform, ""))
+    if short != digest:
+        full_path = os.path.join(args.run_dir, "delivery-full.md")
+        with open(full_path, "w", encoding="utf-8") as handle:
+            # Its files went out with the short one.
+            handle.write("\n".join(line for line in digest.splitlines() if not line.startswith("MEDIA:")))
+        os.chmod(full_path, 0o600)
+        digest = short
+        record["brief"] = True
     record["attempted"] = True
     record["delivery"] = f"{platform}-direct"
     record["chat_id"] = chat_id
@@ -1496,6 +1673,11 @@ def notify(args):
     direct = (
         source in DIRECT_PLATFORMS and detached and direct_delivery_enabled()
     )
+    if not args.dry_run and (direct or source == "api_server"):
+        try:
+            keep_suggestions(args)
+        except Exception as exc:  # never cost the report
+            log(f"suggestions: {type(exc).__name__}: {exc}")
     chat_id = (meta.get("origin_chat_id") or os.environ.get("HERMES_SESSION_CHAT_ID") or "").strip()
     agent_session = meta.get("session_id", "") or meta.get("thread_id", "")
     if args.dry_run:

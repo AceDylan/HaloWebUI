@@ -5,7 +5,7 @@
  * and /new, /stop, /retry, /model, /approve, /steer… (the page's own buttons).
  * "/work [快速|深度] <需求>" starts a 协作台 team on the /work workflow in the backend
  * (agent_team_dispatch.work_command, the words of Telegram's /work); "只读" is a word of the goal.
- * /ed, /runs and /server are answered at once by hermes' /v1/runs fast path, no model round.
+ * /ed, /runs, /ideas and /server are answered at once by hermes' /v1/runs fast path, no model round.
  * `text` is what goes in the composer when it is not the command itself: /v1/runs does not
  * expand Telegram's message-type quick commands, so the page puts in their words.
  */
@@ -20,7 +20,16 @@ export const HERMES_COMMANDS: readonly HermesCommand[] = [
 		label: '工作流 · 只读',
 		hint: '只分析给结论，不改代码不发布；后面写要看什么'
 	},
-	{ command: '/runs', label: '运行进度', hint: '各执行者的后台任务：在跑的和最近结束的（只读）' },
+	{
+		command: '/runs',
+		label: '运行进度',
+		hint: '后台任务：在跑的、等我决定的、最近结束的，以及还没上线的项目（只读）'
+	},
+	{
+		command: '/ideas',
+		label: '留着的建议',
+		hint: '报告里没选的建议；后面可接「做 12 15」或「不要 12」'
+	},
 	{ command: '/ed', label: '剩余额度', hint: '官方 Claude、AGY、Codex 剩余额度（只读）' },
 	{ command: '/server', label: '服务器体检', hint: '本机、VPS、代理线路与证书（只读）' },
 	{

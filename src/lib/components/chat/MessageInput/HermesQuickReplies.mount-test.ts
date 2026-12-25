@@ -248,4 +248,28 @@ describe('HermesQuickReplies', () => {
 		expect(onSend).toHaveBeenCalledTimes(1);
 		expect(onSend).toHaveBeenCalledWith('/codex 复核 run-1', false);
 	});
+
+	it('still shows the side chat entry when a plain report has only onAsk', async () => {
+		const { default: QuickReplies } = await import('./HermesQuickReplies.svelte');
+		const target = document.createElement('div');
+		document.body.appendChild(target);
+		const onAsk = vi.fn();
+		app = new QuickReplies({
+			target,
+			props: {
+				replies: [],
+				reviews: [],
+				links: [],
+				runner: 'codex',
+				runId: 'run-plain',
+				onAsk
+			}
+		});
+		await tick();
+		const ask = target.querySelector('[data-halo-report-ask]') as HTMLButtonElement | null;
+		expect(ask).toBeTruthy();
+		expect(ask!.textContent?.trim()).toBe('旁聊');
+		ask!.click();
+		expect(onAsk).toHaveBeenCalledTimes(1);
+	});
 });

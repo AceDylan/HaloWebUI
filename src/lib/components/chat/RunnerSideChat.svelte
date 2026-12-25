@@ -12,20 +12,26 @@
 	// record (gateway/runner_sidechat.py) without telling it, and keeps the conversation with the
 	// run, so it is still here after a reload and in the task's next round.
 	//
-	// Beside the chat where there is room for both (the Fold's inner screen has), a sheet over its
-	// lower part on a phone, above the keyboard.
+	// Responsive presentation across form factors:
+	// - Phone (<600px): dimmed bottom sheet with grabber, rounded top, keyboard-aware height.
+	// - Foldable / small tablet (600-959px): floating right overlay drawer so the chat stays wide.
+	// - Compact & wide desktop (>=960px): docked right split pane beside the chat.
 
-	/** How much of the chat's width the panel takes; 0 when it is a sheet or closed. */
+	/** How much of the chat's width the panel takes; 0 when it is a sheet, drawer or closed. */
 	export let dockWidth = 0;
 
-	const DOCK_FROM = 700;
+	const DRAWER_FROM = 600;
+	const DOCK_FROM = 960;
 	const POLL_MS = 3000;
 	const STARTERS = ['现在做到哪一步了？', '用大白话说说它在做什么', '会影响我现有的数据吗？'];
+
+	type LayoutMode = 'sheet' | 'drawer' | 'dock';
 
 	let list: HTMLElement | null = null;
 	let field: HTMLTextAreaElement | null = null;
 	let available = 0;
 	let sheet = '';
+	let drawerStyle = '';
 
 	let thread: RunnerSideChat | null = null;
 	let loading = false;
@@ -39,8 +45,11 @@
 	let poll: ReturnType<typeof setTimeout> | null = null;
 
 	$: run = $runnerSideChat && $runnerSideChat.chat_id === $chatId ? $runnerSideChat : null;
-	$: docked = available >= DOCK_FROM;
-	$: dockWidth = run && docked ? Math.round(Math.min(400, Math.max(300, available * 0.36))) : 0;
+	$: mode = (
+		available >= DOCK_FROM ? 'dock' : available >= DRAWER_FROM ? 'drawer' : 'sheet'
+	) as LayoutMode;
+	$: docked = mode === 'dock';
+	$: dockWidth = run && docked ? Math.round(Math.min(420, Math.max(320, available * 0.34))) : 0;
 	$: if ((run?.run_id ?? '') !== shownFor) void show(run?.run_id ?? '');
 	$: exchanges = thread?.exchanges ?? [];
 	$: waiting = Boolean(asking) || unanswered(thread);
@@ -150,23 +159,30 @@
 		}
 	}
 
-	// The sheet stands on the keyboard, not under it: the keyboard takes part of the visual
-	// viewport and leaves the layout as it is.
+	// Keep the sheet and overlay drawer clear of the virtual keyboard on touch screens.
 	function place() {
 		const view = window.visualViewport;
 		const height = view?.height ?? window.innerHeight;
 		const below = Math.max(0, window.innerHeight - height - (view?.offsetTop ?? 0));
-		sheet = `bottom: ${Math.round(below)}px; height: ${Math.round(Math.min(height - 8, window.innerHeight * 0.68))}px;`;
+		const sheetMax = Math.round(Math.min(height - 20, window.innerHeight * 0.78));
+		sheet = `bottom: ${Math.round(below)}px; height: ${Math.max(260, sheetMax)}px;`;
+		const drawerWidth = Math.round(Math.min(420, Math.max(320, (available || window.innerWidth) - 48)));
+		const drawerBottom = Math.round(below + 12);
+		const drawerMaxH = Math.max(280, Math.round(height - 24));
+		drawerStyle = `width: ${drawerWidth}px; bottom: ${drawerBottom}px; max-height: ${drawerMaxH}px;`;
 	}
 
 	let observer: ResizeObserver | null = null;
+	let onWindowResize: (() => void) | null = null;
 	onMount(() => {
 		const container = document.getElementById('chat-container');
 		const measure = () => {
-			available = container?.getBoundingClientRect().width ?? window.innerWidth;
+			available = container?.getBoundingClientRect().width || window.innerWidth;
 			place();
 		};
 		measure();
+		onWindowResize = measure;
+		window.addEventListener('resize', measure);
 		if (container && typeof ResizeObserver !== 'undefined') {
 			observer = new ResizeObserver(measure);
 			observer.observe(container);
@@ -176,30 +192,67 @@
 	onDestroy(() => {
 		if (poll) clearTimeout(poll);
 		observer?.disconnect();
+		if (onWindowResize) window.removeEventListener('resize', onWindowResize);
 		listenViewport(false, place);
 	});
 </script>
 
 {#if run}
+	{#if mode !== 'dock'}
+		<button
+			type="button"
+			class="fixed inset-0 z-40 cursor-default bg-black/35 dark:bg-black/55"
+			aria-label="关闭旁聊遮罩"
+			data-halo-side-chat-backdrop
+			on:click={close}
+		></button>
+	{/if}
 	<!-- svelte-ignore a11y-no-noninteractive-element-interactions -->
 	<section
-		class="z-30 flex min-h-0 flex-col bg-[var(--surface-base)] dark:bg-[var(--surface-raised)] {docked
-			? 'absolute inset-y-0 right-0 border-l border-[var(--surface-border-strong)]'
-			: 'fixed inset-x-0 rounded-t-2xl border-t border-[var(--surface-border-strong)] shadow-2xl'}"
-		style={docked ? `width: ${dockWidth}px;` : sheet}
+		class="flex min-h-0 flex-col bg-[var(--surface-base)] dark:bg-[var(--surface-raised)] {mode === 'dock'
+			? 'absolute inset-y-0 right-0 z-30 border-l border-[var(--surface-border-strong)]'
+			: mode === 'drawer'
+				? 'fixed top-3 right-3 z-50 overflow-hidden rounded-2xl border border-[var(--surface-border-strong)] shadow-2xl'
+				: 'fixed inset-x-0 z-50 overflow-hidden rounded-t-[1.5rem] border-t border-[var(--surface-border-strong)] shadow-2xl'}"
+		style={mode === 'dock' ? `width: ${dockWidth}px;` : mode === 'drawer' ? drawerStyle : sheet}
 		aria-label="旁聊"
-		data-halo-side-chat={docked ? 'dock' : 'sheet'}
+		data-halo-side-chat={mode}
 		on:keydown={onKey}
 	>
-		<header class="flex shrink-0 items-center gap-2 px-4 pb-2 pt-3">
+		{#if mode === 'sheet'}
+			<div class="flex shrink-0 justify-center pt-2.5 pb-0.5" aria-hidden="true">
+				<span class="h-1 w-10 rounded-full bg-gray-400/45 dark:bg-white/20"></span>
+			</div>
+		{/if}
+		<header
+			class="flex shrink-0 items-center gap-2.5 border-b border-[var(--surface-border)] px-4 {mode ===
+			'sheet'
+				? 'pt-1.5 pb-3'
+				: 'py-3'}"
+		>
 			<div class="min-w-0 flex-1">
-				<h2 class="font-display text-sm font-semibold text-gray-900 dark:text-gray-50">旁聊</h2>
-				<p class="text-xs text-gray-500 dark:text-gray-400">
-					{backgroundRunnerLabel(run.agent)}{thread
-						? thread.running
-							? ' 正在执行'
-							: ' 这一轮已结束'
-						: ''}，这里说的话不会影响任务
+				<div class="flex items-center gap-2">
+					<span
+						class="size-2 shrink-0 rounded-full {thread
+							? thread.running
+								? 'bg-emerald-500'
+								: 'bg-gray-400 dark:bg-gray-500'
+							: 'bg-sky-500/80'}"
+						aria-hidden="true"
+					></span>
+					<h2 class="font-display text-sm font-semibold text-gray-900 dark:text-gray-50">旁聊</h2>
+					<span
+						class="truncate rounded-full bg-gray-500/10 px-2 py-0.5 text-[11px] font-medium text-gray-600 dark:bg-white/[0.07] dark:text-gray-300"
+					>
+						{backgroundRunnerLabel(run.agent)}{thread
+							? thread.running
+								? ' 正在执行'
+								: ' 这一轮已结束'
+							: ''}
+					</span>
+				</div>
+				<p class="mt-0.5 text-xs text-gray-500 dark:text-gray-400">
+					这里说的话不会影响任务本身
 				</p>
 			</div>
 			<button
@@ -214,46 +267,54 @@
 
 		<div
 			bind:this={list}
-			class="min-h-0 flex-1 space-y-5 overflow-y-auto overscroll-contain px-4 py-2"
+			class="min-h-0 flex-1 space-y-4 overflow-y-auto overscroll-contain px-4 py-3.5"
 			role="log"
 			aria-live="polite"
 			aria-busy={waiting}
 		>
 			{#each exchanges as entry (entry.id)}
-				<article class="space-y-2">
+				<article class="space-y-2.5">
 					<p class="side-question">{entry.question}</p>
 					{#if entry.answer}
-						<ReportMarkdown id={`side-${entry.id}`} content={entry.answer} />
+						<div class="side-answer">
+							<ReportMarkdown id={`side-${entry.id}`} content={entry.answer} />
+						</div>
 					{:else if entry.error}
-						<p class="text-sm text-amber-700 dark:text-amber-300">{entry.error}</p>
-						<button
-							type="button"
-							class="workspace-chip"
-							disabled={waiting}
-							on:click={() => ask(entry.question)}>再问一次</button
-						>
+						<div class="side-answer space-y-2">
+							<p class="text-sm text-amber-700 dark:text-amber-300">{entry.error}</p>
+							<button
+								type="button"
+								class="workspace-chip"
+								disabled={waiting}
+								on:click={() => ask(entry.question)}>再问一次</button
+							>
+						</div>
 					{:else}
-						<p class="text-sm text-gray-500 dark:text-gray-400">正在看任务的进度，马上回答…</p>
+						<p class="side-pending">正在看任务的进度，马上回答…</p>
 					{/if}
 				</article>
 			{/each}
 			{#if asking}
-				<article class="space-y-2">
+				<article class="space-y-2.5">
 					<p class="side-question">{asking}</p>
-					<p class="text-sm text-gray-500 dark:text-gray-400">正在看任务的进度，马上回答…</p>
+					<p class="side-pending">正在看任务的进度，马上回答…</p>
 				</article>
 			{:else if loading}
-				<p class="text-sm text-gray-500 dark:text-gray-400">读取中…</p>
+				<p class="side-pending">读取中…</p>
 			{:else if !exchanges.length && !problem}
-				<p class="text-sm leading-6 text-gray-700 dark:text-gray-200">
-					想到什么就问，可以接着追问。回答依据这个任务的进度和报告；要改任务的要求，用「补充」或「马上改」。
-				</p>
-				<div class="flex flex-wrap gap-1.5">
-					{#each STARTERS as starter (starter)}
-						<button type="button" class="workspace-chip" on:click={() => ask(starter)}
-							>{starter}</button
-						>
-					{/each}
+				<div
+					class="rounded-2xl border border-[var(--surface-border)] bg-gray-500/[0.04] p-3.5 dark:bg-white/[0.03]"
+				>
+					<p class="text-sm leading-6 text-gray-700 dark:text-gray-200">
+						想到什么就问，可以接着追问。回答依据这个任务的进度和报告；要改任务的要求，用「补充」或「马上改」。
+					</p>
+					<div class="mt-3 flex flex-wrap gap-1.5">
+						{#each STARTERS as starter (starter)}
+							<button type="button" class="workspace-chip side-starter" on:click={() => ask(starter)}
+								>{starter}</button
+							>
+						{/each}
+					</div>
 				</div>
 			{/if}
 		</div>
@@ -264,23 +325,26 @@
 			</p>
 		{/if}
 		<form
-			class="flex shrink-0 items-end gap-2 px-4 pt-2 pb-[max(1rem,env(safe-area-inset-bottom))]"
+			class="shrink-0 border-t border-[var(--surface-border)] px-3.5 pt-2.5 pb-[max(0.875rem,env(safe-area-inset-bottom))]"
 			on:submit|preventDefault={() => ask(draft)}
 		>
-			<textarea
-				bind:this={field}
-				bind:value={draft}
-				class="workspace-field max-h-32 min-h-10 flex-1 resize-none"
-				rows="2"
-				maxlength="4000"
-				placeholder="问问这个任务…"
-				aria-label="旁聊问题"
-			></textarea>
-			<button
-				type="submit"
-				class="workspace-primary-button min-h-10"
-				disabled={waiting || !draft.trim()}>{waiting ? '回答中' : '问'}</button
-			>
+			<div class="side-composer flex items-end gap-2 rounded-2xl border border-[var(--surface-border-strong)] bg-[var(--surface-overlay)] px-3 py-2 transition focus-within:border-primary-500/60 dark:bg-white/[0.04]">
+				<textarea
+					bind:this={field}
+					bind:value={draft}
+					class="max-h-28 min-h-6 flex-1 resize-none bg-transparent text-sm leading-6 text-gray-900 outline-none placeholder:text-gray-400 dark:text-gray-100 dark:placeholder:text-gray-500"
+					rows={mode === 'sheet' ? 1 : 2}
+					maxlength="4000"
+					placeholder="问问这个任务…"
+					aria-label="旁聊问题"
+				></textarea>
+				<button
+					type="submit"
+					class="workspace-primary-button side-send shrink-0 !rounded-xl !px-3 !py-1.5 text-xs"
+					disabled={waiting || !draft.trim()}
+					aria-label="发送旁聊问题">{waiting ? '回答中' : '发送'}</button
+				>
+			</div>
 		</form>
 	</section>
 {/if}
@@ -288,12 +352,12 @@
 <style>
 	.side-question {
 		width: fit-content;
-		max-width: 88%;
+		max-width: 86%;
 		margin-left: auto;
-		padding: 0.5rem 0.75rem;
-		border-radius: 0.875rem;
-		background: var(--surface-overlay);
-		box-shadow: inset 0 0 0 1px var(--surface-border-strong);
+		padding: 0.55rem 0.85rem;
+		border-radius: 1rem 1rem 0.35rem 1rem;
+		background: color-mix(in srgb, var(--color-primary-500, #3b82f6) 11%, var(--surface-overlay));
+		box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--color-primary-500, #3b82f6) 20%, transparent);
 		color: var(--color-gray-900);
 		font-size: 0.875rem;
 		line-height: 1.5;
@@ -301,12 +365,42 @@
 		overflow-wrap: anywhere;
 	}
 	:global(.dark) .side-question {
+		background: color-mix(in srgb, var(--color-primary-400, #60a5fa) 16%, transparent);
+		box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--color-primary-400, #60a5fa) 24%, transparent);
 		color: var(--color-gray-50);
+	}
+	.side-answer {
+		padding: 0.75rem 0.9rem;
+		border-radius: 0.4rem 1rem 1rem 1rem;
+		border: 1px solid var(--surface-border);
+		background: color-mix(in srgb, var(--surface-overlay) 75%, transparent);
+	}
+	:global(.dark) .side-answer {
+		background: rgb(255 255 255 / 0.03);
+	}
+	.side-pending {
+		font-size: 0.8125rem;
+		color: var(--color-gray-500);
+		padding-left: 0.25rem;
+	}
+	:global(.dark) .side-pending {
+		color: var(--color-gray-400);
+	}
+	.side-starter {
+		min-height: 2.125rem;
+		font-size: 0.75rem;
+	}
+	.side-send {
+		min-height: 2.125rem;
 	}
 	@media (hover: none) and (pointer: coarse) {
 		.side-close {
 			width: 2.5rem;
 			height: 2.5rem;
+		}
+		.side-starter,
+		.side-send {
+			min-height: 2.375rem;
 		}
 	}
 </style>

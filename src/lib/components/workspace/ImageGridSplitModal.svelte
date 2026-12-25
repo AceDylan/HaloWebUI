@@ -48,8 +48,10 @@
 	};
 
 	const setGrid = (r: number, c: number) => {
-		rows = Math.max(GRID_MIN_DIV, Math.min(GRID_MAX_DIV, Math.round(r)));
-		cols = Math.max(GRID_MIN_DIV, Math.min(GRID_MAX_DIV, Math.round(c)));
+		const safeR = Number.isFinite(r) ? r : rows;
+		const safeC = Number.isFinite(c) ? c : cols;
+		rows = Math.max(GRID_MIN_DIV, Math.min(GRID_MAX_DIV, Math.round(safeR)));
+		cols = Math.max(GRID_MIN_DIV, Math.min(GRID_MAX_DIV, Math.round(safeC)));
 		rowStops = evenStops(rows);
 		colStops = evenStops(cols);
 		resetSelection(rows, cols);
@@ -63,6 +65,7 @@
 		setGrid(2, 2);
 	}
 	$: if (!show) {
+		prevUrl = '';
 		dragging = null;
 	}
 
@@ -266,7 +269,11 @@
 						value={rows}
 						disabled={exporting}
 						class="w-12 rounded-lg border border-gray-300 bg-transparent px-1.5 py-0.5 text-center dark:border-gray-700"
-						on:change={(e) => setGrid(Number(e.currentTarget.value), cols)}
+						on:change={(e) => {
+							const raw = e.currentTarget.value.trim();
+							setGrid(raw === '' ? rows : Number(raw), cols);
+							e.currentTarget.value = String(rows);
+						}}
 					/>
 				</label>
 				<span>×</span>
@@ -279,7 +286,11 @@
 						value={cols}
 						disabled={exporting}
 						class="w-12 rounded-lg border border-gray-300 bg-transparent px-1.5 py-0.5 text-center dark:border-gray-700"
-						on:change={(e) => setGrid(rows, Number(e.currentTarget.value))}
+						on:change={(e) => {
+							const raw = e.currentTarget.value.trim();
+							setGrid(rows, raw === '' ? cols : Number(raw));
+							e.currentTarget.value = String(cols);
+						}}
 					/>
 				</label>
 				<button

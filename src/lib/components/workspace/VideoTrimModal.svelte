@@ -36,6 +36,7 @@
 	let segments: TrimSegment[] = [];
 	let titleInput = '';
 	let submitting = false;
+	let loadError = false;
 	let lastVideoId = '';
 
 	$: if (show && video && video.id !== lastVideoId) {
@@ -47,16 +48,28 @@
 		cutStart = 0;
 		cutEnd = 0;
 		segments = [];
+		loadError = false;
 		titleInput = `${video.title || video.name.replace(/\.[^.]+$/, '')}（裁切）`;
 	}
 	$: if (!show) {
 		lastVideoId = '';
+		loadError = false;
 	}
+
+	const syncOuterBounds = (list: TrimSegment[]) => {
+		if (!list.length) return;
+		head = list[0].start;
+		tail = list[list.length - 1].end;
+	};
 
 	const onMetadata = () => {
 		if (!player) return;
 		const d = Number(player.duration);
-		if (!Number.isFinite(d) || d <= 0) return;
+		if (!Number.isFinite(d) || d <= 0) {
+			loadError = true;
+			return;
+		}
+		loadError = false;
 		duration = Math.round(d * 1000) / 1000;
 		head = 0;
 		tail = duration;
@@ -87,18 +100,30 @@
 		segments = applyHeadTail(segments, head, tail, duration);
 	};
 
-	const onHeadChange = (raw: string) => {
-		const parsed = parseTimecode(raw);
-		if (parsed === null || parsed >= tail - MIN_TRIM_SEGMENT) return;
+	const onHeadChange = (input: HTMLInputElement) => {
+		const parsed = parseTimecode(input.value);
+		if (parsed === null || parsed >= tail - MIN_TRIM_SEGMENT) {
+			toast.info('入点格式无效，或不能晚于出点（需至少保留 0.2 秒）');
+			input.value = formatTimecode(head);
+			return;
+		}
 		head = parsed;
 		segments = applyHeadTail(segments, head, tail, duration);
+		syncOuterBounds(segments);
+		input.value = formatTimecode(head);
 	};
 
-	const onTailChange = (raw: string) => {
-		const parsed = parseTimecode(raw);
-		if (parsed === null || parsed <= head + MIN_TRIM_SEGMENT || parsed > duration) return;
+	const onTailChange = (input: HTMLInputElement) => {
+		const parsed = parseTimecode(input.value);
+		if (parsed === null || parsed <= head + MIN_TRIM_SEGMENT || parsed > duration) {
+			toast.info('出点格式无效，或超出视频范围（需晚于入点至少 0.2 秒）');
+			input.value = formatTimecode(tail);
+			return;
+		}
 		tail = parsed;
 		segments = applyHeadTail(segments, head, tail, duration);
+		syncOuterBounds(segments);
+		input.value = formatTimecode(tail);
 	};
 
 	const punchMiddleCut = () => {
@@ -112,6 +137,7 @@
 			return;
 		}
 		segments = next;
+		syncOuterBounds(segments);
 	};
 
 	const toggleMute = (id: string) => {
@@ -124,6 +150,7 @@
 			return;
 		}
 		segments = segments.filter((s) => s.id !== id);
+		syncOuterBounds(segments);
 	};
 
 	const resetAll = () => {
@@ -194,6 +221,7 @@
 				class="max-h-[42dvh] w-full rounded-xl bg-black"
 				on:loadedmetadata={onMetadata}
 				on:timeupdate={onTimeUpdate}
+				on:error={() => (loadError = true)}
 			/>
 
 			<!-- Visual timeline bar showing kept segments -->
@@ -230,7 +258,7 @@
 									value={formatTimecode(head)}
 									class="w-20 rounded-lg border border-gray-300 bg-transparent px-2 py-1 font-mono text-xs dark:border-gray-700"
 									data-trim-head-input
-									on:change={(e) => onHeadChange(e.currentTarget.value)}
+									on:change={(e) => onHeadChange(e.currentTarget)}
 								/>
 							</label>
 							<button type="button" class="sc-opt !min-h-7 !px-2 !py-0.5" on:click={setHeadNow}>
@@ -245,7 +273,7 @@
 									value={formatTimecode(tail)}
 									class="w-20 rounded-lg border border-gray-300 bg-transparent px-2 py-1 font-mono text-xs dark:border-gray-700"
 									data-trim-tail-input
-									on:change={(e) => onTailChange(e.currentTarget.value)}
+									on:change={(e) => onTailChange(e.currentTarget)}
 								/>
 							</label>
 							<button type="button" class="sc-opt !min-h-7 !px-2 !py-0.5" on:click={setTailNow}>
@@ -339,6 +367,10 @@
 						data-trim-title-input
 					/>
 				</label>
+			{:else if loadError}
+				<div class="rounded-xl border border-rose-500/30 bg-rose-50/70 px-3 py-4 text-center text-xs text-rose-700 dark:bg-rose-950/30 dark:text-rose-300" role="alert">
+					无法读取该视频，可能原文件已丢失或格式不被浏览器支持。
+				</div>
 			{:else}
 				<div class="py-4 text-center text-xs text-gray-500">正在读取视频时长…</div>
 			{/if}

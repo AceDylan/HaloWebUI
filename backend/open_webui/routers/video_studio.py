@@ -295,6 +295,7 @@ async def trim_library_video(
 
     Always creates a new library video and leaves the original untouched.
     """
+    import asyncio
     import os
     import tempfile
     import time
@@ -315,11 +316,23 @@ async def trim_library_video(
     if src_file is None or not src_file.path or (src_file.user_id != user.id and getattr(user, "role", "") != "admin"):
         raise HTTPException(404, "原视频文件不存在")
 
-    src_path = Storage.get_file(src_file.path)
+    try:
+        src_path = Storage.get_file(src_file.path)
+    except (FileNotFoundError, OSError) as exc:
+        raise HTTPException(404, "原视频文件不存在") from exc
+    if not src_path or not os.path.isfile(src_path):
+        raise HTTPException(404, "原视频文件不存在")
+
     base_title = str(form.title or "").strip() or f"{src_data.get('title') or os.path.splitext(src_data.get('name') or 'video')[0]}（裁切）"
     base_title = base_title[:160]
     safe_stem = re.sub(r"[^\u4e00-\u9fa5A-Za-z0-9._-]+", "_", base_title).strip("._-") or "trimmed"
     out_name = f"{safe_stem[:80]}.mp4"
+
+    def _store_trimmed(path: str, storage_name: str) -> tuple[int, str, str]:
+        with open(path, "rb") as handle:
+            digesting = DigestingUpload(handle)
+            uploaded_size, uploaded_path = Storage.upload_file(digesting, storage_name)
+            return uploaded_size, uploaded_path, digesting.digest.hexdigest()
 
     with tempfile.TemporaryDirectory(prefix="halo-trim-") as tmpdir:
         dst_path = os.path.join(tmpdir, "trimmed.mp4")
@@ -333,36 +346,53 @@ async def trim_library_video(
             raise HTTPException(exc.status_code, exc.detail) from exc
 
         file_id = str(uuid.uuid4())
-        with open(dst_path, "rb") as handle:
-            digesting = DigestingUpload(handle)
-            size, stored_path = Storage.upload_file(digesting, f"{file_id}_{out_name}")
-            sha256 = digesting.digest.hexdigest()
+        size, stored_path, sha256 = await asyncio.to_thread(
+            _store_trimmed, dst_path, f"{file_id}_{out_name}"
+        )
 
-    Files.insert_new_file(
-        user.id,
-        FileForm(
-            id=file_id,
-            filename=out_name,
-            path=stored_path,
-            meta={
-                "name": out_name,
-                "content_type": "video/mp4",
-                "size": size,
-                "data": {"source": "video-trim", "trimmed_from": item_id},
-            },
-        ),
-    )
-    new_id = record_video(
-        user.id,
-        file_id=file_id,
-        name=out_name,
-        size=size,
-        content_type="video/mp4",
-        origin=str(src_data.get("origin") or "hermes"),
-        created_at_ms=int(time.time() * 1000),
-        content_sha256=sha256,
-    )
+    def _cleanup_orphan(delete_db_row: bool) -> None:
+        if delete_db_row:
+            try:
+                Files.delete_file_by_id(file_id)
+            except Exception:  # noqa: BLE001 — best-effort rollback
+                log.warning("cleanup orphan file row %s failed", file_id, exc_info=True)
+        try:
+            Storage.delete_file(stored_path)
+        except Exception:  # noqa: BLE001 — best-effort rollback
+            log.warning("cleanup orphan trimmed file %s failed", stored_path, exc_info=True)
+
+    inserted = False
+    try:
+        Files.insert_new_file(
+            user.id,
+            FileForm(
+                id=file_id,
+                filename=out_name,
+                path=stored_path,
+                meta={
+                    "name": out_name,
+                    "content_type": "video/mp4",
+                    "size": size,
+                    "data": {"source": "video-trim", "trimmed_from": item_id},
+                },
+            ),
+        )
+        inserted = True
+        new_id = record_video(
+            user.id,
+            file_id=file_id,
+            name=out_name,
+            size=size,
+            content_type="video/mp4",
+            origin=str(src_data.get("origin") or "hermes"),
+            created_at_ms=int(time.time() * 1000),
+            content_sha256=sha256,
+        )
+    except Exception:
+        _cleanup_orphan(inserted)
+        raise
     if not new_id:
+        _cleanup_orphan(inserted)
         raise HTTPException(500, "裁切完成但写入视频库失败")
     set_video_fields(user.id, new_id, {"title": base_title})
     if video_cover.may_cover(request, user):

@@ -149,6 +149,7 @@
 	import ImageAnnotateModal from './ImageAnnotateModal.svelte';
 	import AssetCardModal from './AssetCardModal.svelte';
 	import AssetCardPickerModal from './AssetCardPickerModal.svelte';
+	import ConfirmDialog from '$lib/components/common/ConfirmDialog.svelte';
 	import {
 		ASSET_CARD_CATEGORIES,
 		categoryLabel,
@@ -490,6 +491,8 @@
 	let assetPickerOpen = false;
 	let assetSearchQuery = '';
 	let assetCategoryFilter: '' | AssetCardCategory = '';
+	let assetDeleteTarget: StudioAssetCard | null = null;
+	let assetDeleteConfirmOpen = false;
 
 	$: selectedAssetCards = assetCards.filter((card) => selectedAssetCardIds.includes(card.id));
 	$: visibleAssetCards = assetCards.filter((card) => {
@@ -619,6 +622,11 @@
 			: [card, ...assetCards];
 	};
 
+	const requestDeleteAssetCard = (card: StudioAssetCard) => {
+		assetDeleteTarget = card;
+		assetDeleteConfirmOpen = true;
+	};
+
 	const deleteAssetCard = async (card: StudioAssetCard) => {
 		try {
 			await deleteImageStudioItem(localStorage.token, card.id);
@@ -628,6 +636,8 @@
 		} catch (error) {
 			console.warn('Failed to delete asset card', error);
 			toast.error('删除资产卡失败');
+		} finally {
+			assetDeleteTarget = null;
 		}
 	};
 
@@ -1421,6 +1431,7 @@
 			historyNext = history.next;
 		} catch (error) {
 			console.warn('Failed to load image studio data', error);
+			assetCardsLoaded = true;
 			// Keep the page usable with whatever this browser still holds.
 			applyStudioData(readLegacyStudioData());
 			toast.error(
@@ -4772,7 +4783,7 @@
 										type="button"
 										class="ig-action hover:!text-rose-600 dark:hover:!text-rose-400"
 										data-asset-card-delete={card.id}
-										on:click={() => void deleteAssetCard(card)}
+										on:click={() => requestDeleteAssetCard(card)}
 									>
 										删除
 									</button>
@@ -5222,6 +5233,16 @@
 	loading={!assetCardsLoaded}
 	on:confirm={(e) => applySelectedAssetCards(e.detail.ids)}
 	on:create={() => openNewAssetCard()}
+/>
+
+<ConfirmDialog
+	bind:show={assetDeleteConfirmOpen}
+	title={assetDeleteTarget ? `删除资产卡「${assetDeleteTarget.name}」？` : '删除资产卡？'}
+	message="删除后不会删掉原参考图文件，但该资产卡的固定设定与音色偏好将无法恢复。"
+	confirmLabel="删除"
+	onConfirm={() => {
+		if (assetDeleteTarget) void deleteAssetCard(assetDeleteTarget);
+	}}
 />
 
 <Modal bind:show={showFlowSetting} size="md">

@@ -59,9 +59,14 @@
 		loadError = false;
 	}
 	$: if (!show) {
+		prevUrl = '';
+		history = emptyAnnotationHistory();
 		draft = null;
 		pendingTextPos = null;
 		pendingTextValue = '';
+		naturalWidth = 0;
+		naturalHeight = 0;
+		loadError = false;
 	}
 
 	const nextId = () => `ann_${Date.now()}_${++strokeCounter}`;

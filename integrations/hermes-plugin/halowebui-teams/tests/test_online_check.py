@@ -95,3 +95,36 @@ def test_a_run_cut_off_by_a_restart_is_started_once_more_then_given_up(pkg, ship
 def test_the_reviewer_is_told_to_only_look(shipped):
     prompt = online._prompt(shipped.team(), online._open(shipped.team()))
     assert "只读核验" in prompt and "readonly_web.py" in prompt and "2. 收到推送" in prompt
+
+
+def test_key_unverified_keeps_grade_and_duplicate_titles_match_by_slot(pkg, shipped):
+    items, _ = report.parse(
+        {"project": {"branch": "b"}},
+        {"items": [PASS, {**LIVE, "title": "检查页面", "key": True}, {**LIVE, "title": "检查页面", "key": False}]},
+    )
+    pkg.common.update_team(
+        shipped.slug,
+        lambda rec: rec["conclusion"]["acceptance"].update(report.summarize(items)),
+    )
+    shipped.answer([
+        {"n": 1, "result": "unverified", "evidence": "需要真机"},
+        {"n": 2, "result": "pass", "evidence": "桌面打开正常"},
+    ])
+    online.tick_board(shipped.slug, shipped.team())
+    entry = shipped.acceptance()
+    assert entry["items"][1]["grade"] == "unverified"
+    assert entry["items"][2]["result"] == "pass"
+    assert entry["verdict"] == "partial"
+
+
+def test_stale_round_does_not_write_online_checked_event(pkg, shipped, monkeypatch):
+    def _run_and_advance(team, rows):
+        pkg.common.update_team(shipped.slug, lambda rec: rec.update(round=int(rec.get("round") or 0) + 1))
+        return json.dumps({"items": [{"n": 1, "result": "pass", "evidence": "ok"}, {"n": 2, "result": "pass", "evidence": "ok"}]}), "codex"
+
+    events = []
+    monkeypatch.setattr(online, "_run", _run_and_advance)
+    monkeypatch.setattr(online, "append_event", lambda conn, kind, actor, payload: events.append(payload))
+    online.tick_board(shipped.slug, shipped.team())
+    assert events == []
+    assert shipped.acceptance()["online"]["status"] == "running"

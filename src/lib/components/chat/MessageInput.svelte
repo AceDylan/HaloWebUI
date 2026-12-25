@@ -1476,7 +1476,7 @@
 			<div
 				class="{($settings?.widescreenMode ?? null)
 					? 'max-w-full'
-					: 'max-w-5xl'} px-2.5 sm:pl-[calc(2rem+54px)] sm:pr-9 mx-auto inset-x-0"
+					: 'max-w-5xl'} px-2.5 md:pl-[calc(2rem+54px)] md:pr-9 mx-auto inset-x-0"
 			>
 				{#if cloudDraft}
 					<div class="mb-2">
@@ -1687,7 +1687,7 @@
 										{:else if hermesOptions.dispatch}本次 · {dispatchLabel(hermesOptions.dispatch)}
 										{:else if hermesContinuation}接着上次 · {hermesContinuation.runner}{/if}
 									</div>
-								{:else if reportRun && (quickReplies.length > 0 || reviewReplies.length > 0 || reportLinks.length > 0)}
+								{:else if reportRun}
 									<HermesQuickReplies
 										replies={quickReplies}
 										suggestions={runSuggestions}

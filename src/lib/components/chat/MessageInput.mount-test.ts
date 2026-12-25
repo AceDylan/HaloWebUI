@@ -360,4 +360,36 @@ describe('MessageInput focus, submit and stop interactions', () => {
 		await sleep(20);
 		expect(submitted).toEqual(['回答你的问题：\n1. 旧配置？\n   → A. 保留']);
 	});
+
+	it('still offers side chat under a plain finished report with no quick replies or links', async () => {
+		const { get } = await import('svelte/store');
+		const { runnerSideChat, chatId } = await import('$lib/stores');
+		chatId.set('chat-1');
+		runnerSideChat.set(null);
+		const { root } = await mountInput({
+			history: {
+				currentId: 'r',
+				messages: {
+					r: {
+						id: 'r',
+						parentId: null,
+						role: 'assistant',
+						done: true,
+						childrenIds: [],
+						content: '检查完毕，一切正常。'
+					}
+				}
+			},
+			showHermesOptions: true,
+			hermesContinuation: { runner: 'offiagy', runId: '20261225-231534-844e714b', status: 'success' }
+		});
+		const ask = root.querySelector('[data-halo-report-ask]') as HTMLButtonElement | null;
+		expect(ask).toBeTruthy();
+		ask!.click();
+		expect(get(runnerSideChat)).toMatchObject({
+			agent: 'offiagy',
+			run_id: '20261225-231534-844e714b',
+			chat_id: 'chat-1'
+		});
+	});
 });

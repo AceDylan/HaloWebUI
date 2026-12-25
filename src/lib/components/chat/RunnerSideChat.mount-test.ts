@@ -61,14 +61,27 @@ afterEach(() => {
 });
 
 describe('RunnerSideChat', () => {
-	it('stands beside a wide chat, over the lower part of a narrow one', async () => {
-		await mount(771);
+	it('uses a dock on desktop, an overlay drawer on foldables, and a bottom sheet on phones', async () => {
+		await mount(1200);
 		expect(panel()!.getAttribute('data-halo-side-chat')).toBe('dock');
-		expect(panel()!.getAttribute('style')).toContain('300px');
+		expect(panel()!.getAttribute('style')).toContain('408px');
+		expect(container.querySelector('[data-halo-side-chat-backdrop]')).toBeFalsy();
 		app!.$destroy();
 		document.body.innerHTML = '';
+
+		const foldStores = await mount(771);
+		expect(panel()!.getAttribute('data-halo-side-chat')).toBe('drawer');
+		expect(container.querySelector('[data-halo-side-chat-backdrop]')).toBeTruthy();
+		(container.querySelector('[data-halo-side-chat-backdrop]') as HTMLElement).click();
+		await sleep();
+		expect(get(foldStores.runnerSideChat)).toBeNull();
+		expect(panel()).toBeFalsy();
+		app!.$destroy();
+		document.body.innerHTML = '';
+
 		await mount(390);
 		expect(panel()!.getAttribute('data-halo-side-chat')).toBe('sheet');
+		expect(container.querySelector('[data-halo-side-chat-backdrop]')).toBeTruthy();
 	});
 
 	it('asks, goes on asking, and keeps the conversation when closed', async () => {

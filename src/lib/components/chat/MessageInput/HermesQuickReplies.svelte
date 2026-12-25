@@ -131,9 +131,9 @@
 	onDestroy(release);
 </script>
 
-{#if replies.length > 0 || reviews.length > 0 || links.length > 0}
+{#if replies.length > 0 || questions.length > 0 || reviews.length > 0 || links.length > 0 || Boolean(onAsk)}
 	<div
-		class="flex min-w-0 flex-wrap items-center gap-1.5 px-3 pt-2"
+		class="halo-composer-card -mx-1 -mt-1 mb-1 flex min-w-0 flex-col gap-2 rounded-t-[1.35rem] border-b border-[var(--surface-border)] bg-gray-500/[0.04] px-3 py-2.5 dark:bg-white/[0.03]"
 		role="group"
 		aria-label="快捷回复，交回 {runner} 上次的任务"
 		data-halo-quick-replies
@@ -146,102 +146,127 @@
 				{sending}
 				onSend={(text) => send({ label: '', text }, true)}
 			/>
-		{:else}
-			<span class="text-xs text-gray-500 dark:text-gray-400">接着上次 · {runner}</span>
-			{#if suggestions.length > 0}
-				<button
-					type="button"
-					class="workspace-chip quick-reply"
-					aria-expanded={open}
-					aria-controls="halo-run-suggestions"
-					on:click={toggleList}
-					data-halo-suggestions-toggle
-					>{open
-						? '收起清单'
-						: `挑一挑（已选 ${chosen.length}/${suggestions.length}${note.trim() ? '，有补充' : ''}）`}</button
+		{:else if replies.length > 0 || suggestions.length > 0}
+			<div class="flex min-w-0 flex-wrap items-center gap-1.5">
+				<span
+					class="inline-flex items-center gap-1.5 rounded-full bg-gray-500/10 px-2 py-0.5 text-[11px] font-medium text-gray-600 dark:bg-white/[0.07] dark:text-gray-300"
 				>
-			{/if}
-			{#each actions as reply (reply.label)}
-				<button
-					type="button"
-					class="workspace-chip quick-reply max-w-full"
-					title="发送「{reply.text}」{reply.release ? '：等于同意按发布流程发布' : ''}"
-					aria-label="发送「{reply.text}」{reply.release ? '（同意发布）' : ''}"
-					data-release={reply.release ? '' : undefined}
-					disabled={sending || (suggestions.length > 0 && chosen.length === 0 && !reply.all)}
-					aria-busy={sending}
-					on:click={() => send(reply, suggestions.length > 0)}
-				>
-					<span class="truncate">{reply.label}</span>
-				</button>
-			{/each}
+					<span class="size-1.5 rounded-full bg-primary-500/80" aria-hidden="true"></span>
+					接着上次 · {runner}
+				</span>
+				{#if suggestions.length > 0}
+					<button
+						type="button"
+						class="workspace-chip quick-reply"
+						aria-expanded={open}
+						aria-controls="halo-run-suggestions"
+						on:click={toggleList}
+						data-halo-suggestions-toggle
+						>{open
+							? '收起清单'
+							: `挑一挑（已选 ${chosen.length}/${suggestions.length}${note.trim() ? '，有补充' : ''}）`}</button
+					>
+				{/if}
+				{#each actions as reply (reply.label)}
+					<button
+						type="button"
+						class="{reply.release ? 'quick-reply-release' : ''} workspace-chip quick-reply max-w-full"
+						title="发送「{reply.text}」{reply.release ? '：等于同意按发布流程发布' : ''}"
+						aria-label="发送「{reply.text}」{reply.release ? '（同意发布）' : ''}"
+						data-release={reply.release ? '' : undefined}
+						disabled={sending || (suggestions.length > 0 && chosen.length === 0 && !reply.all)}
+						aria-busy={sending}
+						on:click={() => send(reply, suggestions.length > 0)}
+					>
+						<span class="truncate">{reply.label}</span>
+					</button>
+				{/each}
+			</div>
 			{#if suggestions.length > 0 && open}
-				<ul
-					id="halo-run-suggestions"
-					class="max-h-[min(16rem,30dvh)] w-full space-y-0.5 overflow-y-auto overscroll-contain"
-					aria-label="建议清单，勾选要做的"
-				>
-					{#each suggestions as item (item.n)}
-						<li>
-							<label
-								class="quick-reply flex min-h-8 cursor-pointer items-start gap-2 rounded-lg px-1.5 py-1.5 text-sm leading-5 hover:bg-gray-500/10"
-							>
-								<input
-									type="checkbox"
-									class="mt-0.5 size-4 shrink-0 rounded accent-sky-600"
-									checked={ticks.includes(item.n)}
-									disabled={sending}
-									on:change={(event) => tick(item.n, event.currentTarget.checked)}
-								/>
-								<span class="min-w-0 flex-1 break-words text-gray-800 dark:text-gray-100">
-									{item.n}. {item.title}{#if item.detail}<span
-											class="text-gray-500 dark:text-gray-400">：{item.detail}</span
-										>{/if}
-								</span>
-							</label>
-						</li>
-					{/each}
-				</ul>
-				<textarea
-					class="workspace-field max-h-28 w-full resize-none"
-					rows="2"
-					maxlength="2000"
-					aria-label="补充要求，和选中的一起发出"
-					placeholder="补充要求（可不填）：例如第 2 项只改手机端"
-					disabled={sending}
-					bind:value={note}
-					on:input={() => saveSuggestionDraft(runId, { note })}
-					data-halo-suggestions-note
-				></textarea>
 				<div
-					class="flex w-full min-w-0 flex-wrap items-center gap-1.5"
-					role="group"
-					aria-label="谁来做"
+					class="space-y-2 rounded-xl border border-[var(--surface-border)] bg-[var(--surface-overlay)]/80 p-2 dark:bg-white/[0.025]"
 				>
-					<span class="px-1.5 text-xs text-gray-500 dark:text-gray-400">谁来做</span>
-					{#each ['', ...hermesHandoffRunners(runner)] as to (to)}
-						<button
-							type="button"
-							class="workspace-chip quick-reply"
-							aria-pressed={doer === to}
-							title={to
-								? '换人接手：带上选中的条目、补充要求和原报告'
-								: '接着写这份报告的那次任务做'}
-							disabled={sending}
-							on:click={() => choose(to)}>{dispatchLabel(to || runner)}</button
-						>
-					{/each}
+					<ul
+						id="halo-run-suggestions"
+						class="max-h-[min(16rem,30dvh)] w-full space-y-1 overflow-y-auto overscroll-contain"
+						aria-label="建议清单，勾选要做的"
+					>
+						{#each suggestions as item (item.n)}
+							<li>
+								<label
+									class="quick-reply flex min-h-8 cursor-pointer items-start gap-2 rounded-lg px-2 py-1.5 text-sm leading-5 transition hover:bg-gray-500/10 has-checked:bg-primary-500/8"
+								>
+									<input
+										type="checkbox"
+										class="mt-0.5 size-4 shrink-0 rounded accent-sky-600"
+										checked={ticks.includes(item.n)}
+										disabled={sending}
+										on:change={(event) => tick(item.n, event.currentTarget.checked)}
+									/>
+									<span class="min-w-0 flex-1 break-words text-gray-800 dark:text-gray-100">
+										<span class="font-medium">{item.n}. {item.title}</span>{#if item.detail}<span
+												class="text-gray-500 dark:text-gray-400">：{item.detail}</span
+											>{/if}
+									</span>
+								</label>
+							</li>
+						{/each}
+					</ul>
+					<textarea
+						class="workspace-field max-h-28 w-full resize-none"
+						rows="2"
+						maxlength="2000"
+						aria-label="补充要求，和选中的一起发出"
+						placeholder="补充要求（可不填）：例如第 2 项只改手机端"
+						disabled={sending}
+						bind:value={note}
+						on:input={() => saveSuggestionDraft(runId, { note })}
+						data-halo-suggestions-note
+					></textarea>
+					<div
+						class="flex w-full min-w-0 flex-wrap items-center gap-1.5"
+						role="group"
+						aria-label="谁来做"
+					>
+						<span class="px-1 text-xs text-gray-500 dark:text-gray-400">谁来做</span>
+						{#each ['', ...hermesHandoffRunners(runner)] as to (to)}
+							<button
+								type="button"
+								class="workspace-chip quick-reply"
+								aria-pressed={doer === to}
+								title={to
+									? '换人接手：带上选中的条目、补充要求和原报告'
+									: '接着写这份报告的那次任务做'}
+								disabled={sending}
+								on:click={() => choose(to)}>{dispatchLabel(to || runner)}</button
+							>
+						{/each}
+						<span class="ml-auto px-1 text-[11px] text-gray-500 dark:text-gray-400">
+							没选的会留着，发 /ideas 找回来。
+						</span>
+					</div>
 				</div>
-				<p class="w-full px-1.5 text-xs text-gray-500 dark:text-gray-400">
-					没选的会留着，发 /ideas 找回来。
-				</p>
 			{/if}
 		{/if}
 		{#if reviews.length > 0 || links.length > 0 || onAsk}
-			<div class="flex w-full min-w-0 flex-wrap items-center gap-1.5" data-halo-report-extras>
+			<div
+				class="flex w-full min-w-0 flex-wrap items-center gap-1.5 {questions.length > 0 ||
+				replies.length > 0 ||
+				suggestions.length > 0
+					? 'border-t border-[var(--surface-border)]/70 pt-2'
+					: ''}"
+				data-halo-report-extras
+			>
+				{#if questions.length === 0 && replies.length === 0 && suggestions.length === 0 && runner}
+					<span
+						class="inline-flex items-center gap-1.5 rounded-full bg-gray-500/10 px-2 py-0.5 text-[11px] font-medium text-gray-600 dark:bg-white/[0.07] dark:text-gray-300"
+					>
+						{runner} 报告
+					</span>
+				{/if}
 				{#each links as link (link.url)}
 					<a
-						class="workspace-chip quick-reply max-w-full"
+						class="workspace-chip quick-reply quick-reply-quiet max-w-full"
 						href={link.url}
 						target="_blank"
 						rel="noopener noreferrer"
@@ -253,7 +278,7 @@
 				{#each reviews as reply (reply.text)}
 					<button
 						type="button"
-						class="workspace-chip quick-reply"
+						class="workspace-chip quick-reply quick-reply-quiet"
 						title="发送「{reply.text}」：只读，不会改东西"
 						disabled={sending}
 						aria-busy={sending}
@@ -263,7 +288,7 @@
 				{#if onAsk}
 					<button
 						type="button"
-						class="workspace-chip quick-reply"
+						class="workspace-chip quick-reply quick-reply-quiet"
 						title="在旁边问这次任务的事，不会交给 {runner} 去做"
 						on:click={onAsk}
 						data-halo-report-ask>旁聊</button
@@ -275,6 +300,23 @@
 {/if}
 
 <style>
+	.quick-reply {
+		min-height: 2rem;
+		padding-block: 0.3rem;
+	}
+	.quick-reply-release {
+		border-color: color-mix(in srgb, var(--color-primary-500, #3b82f6) 38%, transparent);
+		background: color-mix(in srgb, var(--color-primary-500, #3b82f6) 10%, var(--surface-overlay));
+		color: var(--color-primary-700, #1d4ed8);
+	}
+	:global(.dark) .quick-reply-release {
+		border-color: color-mix(in srgb, var(--color-primary-400, #60a5fa) 38%, transparent);
+		background: color-mix(in srgb, var(--color-primary-400, #60a5fa) 14%, transparent);
+		color: var(--color-primary-200, #bfdbfe);
+	}
+	.quick-reply-quiet {
+		background: transparent;
+	}
 	/* 40px to tap on touch screens. Scoped, so it outranks .workspace-chip's own min-h-9 (an
 	   unlayered class in app.css that a Tailwind min-h-10 utility cannot override). */
 	@media (hover: none) and (pointer: coarse) {

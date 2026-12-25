@@ -179,30 +179,39 @@ def _check(slug: str) -> None:
     found = _answers(text, len(items))
     if not found:
         raise RuntimeError("no answer to read")
-    answers = {item["title"]: found.get(n) for n, item in enumerate(items, 1)}
     outcome = {"failed": 0, "open": 0}
+    applied = False
 
     def mutate(rec: dict) -> None:
+        nonlocal applied
         acceptance = (rec.get("conclusion") or {}).get("acceptance")
         if not isinstance(acceptance, dict) or int(rec.get("round") or 0) != release_round:
             return  # new work since: its own check judges the requirements again
+        applied = True
+        slot = 0
         for item in acceptance.get("items") or []:
             if item.get("grade") != "after_release":
                 continue
-            answer = answers.get(item["title"]) or {"result": "unverified", "evidence": "核验者没有给出这一条的结果"}
+            slot += 1
+            answer = found.get(slot) or {"result": "unverified", "evidence": "核验者没有给出这一条的结果"}
             item.update(result=answer["result"], online=True)
             if answer["result"] == "pass":
                 item["evidence"] = [{"kind": "result", "text": f"上线后核验：{answer['evidence']}"}]
                 item.pop("grade", None)
                 item.pop("detail", None)
             else:
-                item["grade"] = "missing" if answer["result"] == "fail" else "minor"
+                if answer["result"] == "fail":
+                    item["grade"] = "missing"
+                else:
+                    item["grade"] = "unverified" if item.get("key") else "minor"
                 item["detail"] = f"上线后核验：{answer['evidence'] or '没有说明原因'}"
                 outcome["failed" if answer["result"] == "fail" else "open"] += 1
         acceptance.update(report.summarize(acceptance.get("items") or []))
         acceptance["online"] = {**(acceptance.get("online") or {}), "status": "done", "runner": runner, "at": now(), **outcome}
 
     update_team(slug, mutate)
+    if not applied:
+        return
     with board_conn(slug) as conn:
         append_event(conn, TEAM_EVENT_TASK, "halo_team", {"action": "online_checked", "runner": runner, **outcome})
     logger.info("halowebui-teams: online check of %s: %s", slug, outcome)

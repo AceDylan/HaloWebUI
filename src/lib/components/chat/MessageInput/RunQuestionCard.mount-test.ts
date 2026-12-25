@@ -122,4 +122,18 @@ describe('RunQuestionCard', () => {
 			vi.unstubAllGlobals();
 		}
 	});
+
+	it('does not reset edits when the parent passes a fresh questions array for the same run', async () => {
+		const onSend = await mount();
+		await choose(1);
+		await write(3, '/srv/new');
+		window.localStorage.clear();
+		// Parent re-renders with a newly parsed array for the same runId/questions.
+		app!.$set({ questions: parseRunQuestions(REPORT) });
+		await tick();
+		button('确认并继续').click();
+		expect(onSend).toHaveBeenCalledTimes(1);
+		expect(onSend.mock.calls[0][0]).toContain('→ B. 清理\n');
+		expect(onSend.mock.calls[0][0]).toContain('→ /srv/new');
+	});
 });

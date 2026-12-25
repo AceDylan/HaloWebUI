@@ -18,7 +18,12 @@
 	let own: string[] = [];
 	let note = '';
 	let open = true;
-	$: restore(runId, questions);
+	let restoredKey = '';
+	$: questionsKey = `${runId}:${questions.map((item) => `${item.n}:${item.options.length}`).join(',')}`;
+	$: if (questionsKey !== restoredKey) {
+		restoredKey = questionsKey;
+		restore(runId, questions);
+	}
 	$: missing = questions.filter((_, i) => !picks[i]?.length && !own[i]?.trim());
 
 	// What was chosen before (typing hides the card, a reload drops the page), else what the run

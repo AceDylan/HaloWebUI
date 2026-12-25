@@ -294,7 +294,7 @@
 					{/if}
 				</article>
 			{/each}
-			{#if asking}
+			{#if asking && !unanswered(thread)}
 				<article class="space-y-2.5">
 					<p class="side-question">{asking}</p>
 					<p class="side-pending">正在看任务的进度，马上回答…</p>

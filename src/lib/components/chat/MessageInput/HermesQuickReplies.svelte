@@ -48,7 +48,12 @@
 	// runner that takes over with the picked items.
 	let note = '';
 	let doer = '';
-	$: restore(runId, suggestions);
+	let restoredKey = '';
+	$: suggestionsKey = `${runId}:${suggestions.map((item) => item.n).join(',')}`;
+	$: if (suggestionsKey !== restoredKey) {
+		restoredKey = suggestionsKey;
+		restore(runId, suggestions);
+	}
 	$: chosen = suggestions.filter((item) => ticks.includes(item.n)).map((item) => item.n);
 	let actions: (HermesQuickReply & { all?: boolean })[] = [];
 	$: actions = suggestions.length

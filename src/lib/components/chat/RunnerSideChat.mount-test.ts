@@ -147,4 +147,29 @@ describe('RunnerSideChat', () => {
 			vi.useRealTimers();
 		}
 	});
+
+	it('does not duplicate the pending question when reopened while still answering', async () => {
+		const stores = await mount(1200);
+		let finishAsk: (value: unknown) => void = () => {};
+		api.runnerSideChatThread.mockReturnValueOnce(
+			new Promise((resolve) => (finishAsk = resolve))
+		);
+		await submit('还要多久？');
+		expect(container.querySelectorAll('article')).toHaveLength(1);
+
+		// Close and reopen while the POST is still in flight; GET returns the server's pending row.
+		stores.runnerSideChat.set(null);
+		await sleep();
+		api.runnerSideChatThread.mockResolvedValueOnce(
+			thread([{ id: 'p1', at: 1, question: '还要多久？' }])
+		);
+		stores.runnerSideChat.set(RUN);
+		await sleep();
+		expect(container.querySelectorAll('article')).toHaveLength(1);
+
+		finishAsk(thread([{ id: 'p1', at: 1, question: '还要多久？', answer: '快好了。' }]));
+		await sleep();
+		expect(container.querySelectorAll('article')).toHaveLength(1);
+		expect(panel()!.textContent).toContain('快好了。');
+	});
 });

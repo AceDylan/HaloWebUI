@@ -39,7 +39,8 @@ const NUMBER_RE = /^(\s*)(\d{1,2})[.．、)）]\s*(\S.*)$/;
 const REPLY_RE = /(?:回复|回答|回一句|回我|回|发)\s*「([^「」]{1,20})」/;
 // What makes a numbered list the choices of the sentence before it, not steps or rules.
 const ASKS_RE = /[？?]|哪|怎么|如何|还是|选/;
-const RECOMMENDED_RE = /\s*[（(](?!不)[^（）()]{0,6}推荐(?!度)[^（）()]*[)）]/g;
+// Only explicit positive marks can preselect an answer. Preserve warnings like 暂不推荐.
+const RECOMMENDED_RE = /\s*[（(]\s*(?:我|我们|当前|目前|优先|最|更|强烈|个人)?推荐(?:这个|此项|方案)?\s*[)）]/g;
 const MULTI_MARK_RE = /\s*[（(](?:可以?)?多选[)）]/g;
 // Not the colon of a URL or a time.
 const TITLE_END_RE = /\s*(?:：|:(?!\/\/|\d)|——|。(?=.))\s*/;
@@ -57,7 +58,7 @@ const option = (key: string, said: string, mark = ''): RunQuestionOption => {
 		key,
 		title: (title || words).replace(/[。；;]+$/, ''),
 		detail: end && title ? words.slice(end.index + end[0].length) : '',
-		on: words !== said.trim() || /(?:^|[^不])推荐/.test(mark)
+		on: words !== said.trim() || `（${mark}）`.replace(RECOMMENDED_RE, '') === ''
 	};
 };
 

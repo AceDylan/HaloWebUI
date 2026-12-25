@@ -115,3 +115,14 @@ describe('run questions', () => {
 		expect(answerQuestionsText(reply, [[0]], { release: true })).toBe('按发布流程做');
 	});
 });
+
+it.each(['暂不推荐', '暂时不推荐', '不太推荐', '目前不推荐', '并非推荐', '不推荐', '未推荐', '推荐度低'])(
+	'never preselects a choice marked %s',
+	(mark) => {
+		const questions = parseRunQuestions(
+			`QUESTION:\n1. 怎么处理？\n- A. 清理（${mark}）\n- B（${mark}）. 重建\n- C. 保留（推荐）`
+		);
+		expect(recommendedPicks(questions)).toEqual([[2]]);
+		expect(questions[0].options[0].title).toContain(mark);
+	}
+);

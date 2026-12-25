@@ -376,3 +376,51 @@ def test_the_away_push_drops_every_runners_quota_footer():
     for runner, footer in (("官方 Claude", "官方 Claude"), ("offiagy", "offiagy"), ("codex", "Hermes Codex")):
         report = f"✅ {runner} 运行 r · 已完成\nx · 3m\n\n都改好了。\n\n**{footer} 额度**：剩余 61%"
         assert hermes_notify.report_push_text(report) == f"✅ {runner} 运行 r · 已完成\n\n都改好了。"
+
+
+def _answered_twice():
+    """One question answered twice on the page: a run in each version, the second on show."""
+    chat = _chat()
+    messages = chat["history"]["messages"]
+    messages["a1"]["hermes_run"] = {"runner_run_id": "r-a1"}
+    messages["u1"]["childrenIds"].append("a2")
+    messages["a2"] = {
+        **messages["a1"],
+        "id": "a2",
+        "childrenIds": [],
+        "timestamp": 3,
+        "hermes_run": {"runner_run_id": "r-a2"},
+    }
+    chat["history"]["currentId"] = "a2"
+    return chat
+
+
+def _report(chat, run_id):
+    return hermes_notify.append_report_turn(chat, "通知", "✅", find_chat_model(chat), run_id=run_id)
+
+
+def test_a_report_goes_to_the_answer_version_its_run_was_started_in():
+    chat = _answered_twice()
+    messages = chat["history"]["messages"]
+    notice, report = _report(chat, "r-a1")
+    assert messages[notice]["parentId"] == "a1"
+    assert messages["a1"]["childrenIds"] == [notice]
+    assert chat["history"]["currentId"] == report
+    # The other version's own report, and the next round of the first (which has no message).
+    second, _ = _report(chat, "r-a2")
+    assert messages[second]["parentId"] == "a2"
+    third, _ = _report(chat, "r-a1-a1")
+    assert messages[third]["parentId"] == report
+
+
+def test_a_report_follows_the_conversation_that_went_on_after_its_run():
+    chat = _answered_twice()
+    messages = chat["history"]["messages"]
+    chat["history"]["currentId"] = "a1"
+    _, later = append_follow_up_turn(chat, "顺便问一句", find_chat_model(chat))
+    notice, _ = _report(chat, "r-a1")
+    assert messages[notice]["parentId"] == later
+    # Not started in this chat: where the reader is, as before.
+    chat["history"]["currentId"] = "a2"
+    other, _ = _report(chat, "elsewhere-a1")
+    assert messages[other]["parentId"] == "a2"

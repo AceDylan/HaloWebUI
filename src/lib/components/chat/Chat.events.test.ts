@@ -139,6 +139,15 @@ describe('chat socket listener', () => {
 		}
 	);
 
+	it('remembers which message a report came as, to say so when it is not on show', async () => {
+		const { context, handler } = fixture();
+		context.arrivedReport = null;
+		const data = { reason: 'hermes_notification', message_id: 'report' };
+		await handler({ chat_id: 'current-chat', data: { type: 'chat:reload', data } });
+		expect(context.arrivedReport).toEqual({ chatId: 'current-chat', messageId: 'report' });
+		expect(context.liveChatSync.request).toHaveBeenCalledTimes(1);
+	});
+
 	it('ignores notifications for another chat', async () => {
 		const { context, handler } = fixture();
 		await handler({ chat_id: 'other-chat', data: { type: 'chat:reload' } });

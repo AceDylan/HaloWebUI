@@ -5,6 +5,7 @@ import {
 	createChatSync,
 	createEventDeduplicator,
 	isChatGone,
+	isOnShownBranch,
 	reconcileChatHistory,
 	subscribeChatSync
 } from './live-chat-sync';
@@ -402,4 +403,20 @@ describe('isChatGone', () => {
 		expect(isChatGone(new TypeError('Failed to fetch'))).toBe(false);
 		expect(isChatGone(undefined)).toBe(false);
 	});
+});
+
+it('knows whether a message is on the answer version on show', () => {
+	const history = {
+		currentId: 'report-2',
+		messages: {
+			question: { parentId: null },
+			first: { parentId: 'question' },
+			second: { parentId: 'question' },
+			'report-1': { parentId: 'first' },
+			'report-2': { parentId: 'second' }
+		}
+	};
+	expect(['report-2', 'second', 'question'].every((id) => isOnShownBranch(history, id))).toBe(true);
+	expect(['report-1', 'first', 'gone'].some((id) => isOnShownBranch(history, id))).toBe(false);
+	expect(isOnShownBranch({ ...history, currentId: null }, 'question')).toBe(false);
 });

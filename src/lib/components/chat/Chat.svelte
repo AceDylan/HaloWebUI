@@ -30,6 +30,7 @@
 		createChatSync,
 		createEventDeduplicator,
 		isChatGone,
+		isOnShownBranch,
 		reconcileChatHistory,
 		subscribeChatSync
 	} from '$lib/utils/live-chat-sync';
@@ -3037,6 +3038,25 @@
 	// read a 401, and kept showing it. Stop, say so, and go to a new chat - as opening
 	// a deleted chat does.
 	let goneChatId = '';
+	// A run's report goes under the answer version it was started in. The reader stays on the
+	// version they picked, and is told when the report came to another one.
+	let arrivedReport: { chatId: string; messageId: string } | null = null;
+	const announceReportElsewhere = () => {
+		const arrived = arrivedReport;
+		if (arrived && arrived.chatId === $chatId && !history.messages[arrived.messageId]) return;
+		arrivedReport = null;
+		if (!arrived || arrived.chatId !== $chatId || isOnShownBranch(history, arrived.messageId)) return;
+		toast.info('新内容到了这段对话的另一个回答版本里', {
+			duration: 15000,
+			action: {
+				label: '去看',
+				onClick: () => {
+					const message = $chatId === arrived.chatId && history.messages[arrived.messageId];
+					if (message) void showMessage(message);
+				}
+			}
+		});
+	};
 	const liveChatSync = createChatSync({
 		getKey: () =>
 			$user?.id && !loading && !pendingHistorySaves && !$temporaryChatEnabled &&
@@ -3066,6 +3086,7 @@
 				history: structuredClone(snapshot.chat.history)
 			};
 			chatTitle.set(snapshot.chat.title);
+			announceReportElsewhere();
 			if (context) {
 				tags = context.tags ?? [];
 				taskIds = context.task_ids ?? [];
@@ -3103,6 +3124,9 @@
 			await tick();
 			if (eventChatId !== $chatId || eventLoadToken !== activeChatLoadToken) return;
 			if (event?.data?.type === 'chat:reload') {
+				if (event.data.data?.reason === 'hermes_notification') {
+					arrivedReport = { chatId: eventChatId, messageId: event.data.data.message_id };
+				}
 				liveChatSync.request();
 				return;
 			}

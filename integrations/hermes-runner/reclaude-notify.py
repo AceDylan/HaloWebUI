@@ -58,7 +58,7 @@ import time
 import urllib.error
 import urllib.request
 
-SCRIPT_VERSION = "2026-12-25.3"
+SCRIPT_VERSION = "2026-12-25.4"
 CONFIG_FILE = "/root/.hermes/reclaude-runner.env"
 REQUIRED_CONFIG_KEYS = ("HALOWEBUI_NOTIFY_URL", "HALOWEBUI_NOTIFY_TOKEN")
 STATE_DB = "/root/.hermes/state.db"
@@ -1408,6 +1408,25 @@ def refresh_web_chat(args, record, save, session_id, key="web_refresh"):
     save()
 
 
+def said_on_the_page(run_dir):
+    """Whether the chat was told once that a page round of the task *run_dir* is over: by any of
+    the answers given on the page to that same round, not only the one this run goes on from."""
+    root, name = os.path.split(os.path.normpath(run_dir))
+    try:
+        later = [entry for entry in os.listdir(root) if re.fullmatch(re.escape(name) + r"(?:-a\d+)+", entry)]
+    except OSError:
+        return False
+    for entry in later:
+        path = os.path.join(root, entry)
+        if not (_json_object(_read_text(os.path.join(path, "notify.json"))).get("chat_note") or {}).get("sent"):
+            continue
+        asked = next((earlier for earlier, meta in earlier_rounds(path)
+                      if meta.get("origin_platform") in DIRECT_PLATFORMS), "")
+        if os.path.basename(asked) == name:
+            return True
+    return False
+
+
 def note_in_chats(args, record, save, session_id, agent_session):
     """A report shown on the page: the Telegram / QQ conversations the task was worked on from
     get it in their record (going back there, the next turn knows it), and a QQ chat that
@@ -1421,11 +1440,9 @@ def note_in_chats(args, record, save, session_id, agent_session):
         if args.status == "success" and record.get("delivered_at") and not getattr(args, "followups", ""):
             for run_dir, meta in earlier_rounds(args.run_dir):
                 if meta.get("origin_platform") in DIRECT_PLATFORMS:
-                    if meta["origin_platform"] == "qqbot":
+                    if meta["origin_platform"] == "qqbot" and not said_on_the_page(run_dir):
                         platform, chat_id = "qqbot", str(meta.get("origin_chat_id") or "").strip()
                     break
-                if (_json_object(_read_text(os.path.join(run_dir, "notify.json"))).get("chat_note") or {}).get("sent"):
-                    break  # said once since the task moved to the page
         digest = build_digest(args.run_id, args.status, args.run_dir, agent_session, agent=args.agent, chat=True,
                               web_link=web_chat_url(session_id))
         notice = build_session_notice(args.run_id, args.status, args.run_dir, agent_session, digest,
@@ -1435,6 +1452,12 @@ def note_in_chats(args, record, save, session_id, agent_session):
                 + (f"\n🌐 网页查看：{link}" if link else ""))
         result = deliver_to_chat(platform, chat_id, sessions, args.run_dir, line, notice, name="chat-note",
                                  sender=False, record_only=not chat_id)
+        if chat_id and not result.get("success") and not result.get("mirror_sessions"):
+            # The line did not go out, and runner-deliver.py records only what did: the report
+            # still belongs in those conversations.
+            kept = deliver_to_chat(platform, "", sessions, args.run_dir, line, notice, name="chat-note",
+                                   sender=False, record_only=True)
+            result["mirror_sessions"] = kept.get("mirror_sessions") or []
         record["chat_note"] = {"sent": bool(chat_id and result.get("success")), "platform": platform,
                                **{key: result[key] for key in ("message_id", "mirror_sessions", "error") if key in result}}
         save()

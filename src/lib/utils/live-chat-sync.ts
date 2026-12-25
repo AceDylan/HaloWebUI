@@ -89,6 +89,18 @@ export const reconcileChatHistory = (
 	return { ...local, messages, currentId };
 };
 
+/** Whether `id` is on the branch shown: `currentId` or something it follows from. */
+export const isOnShownBranch = (history: History, id: string): boolean => {
+	const seen = new Set<string>();
+	let cursor = history.currentId;
+	while (cursor && !seen.has(cursor)) {
+		if (cursor === id) return true;
+		seen.add(cursor);
+		cursor = history.messages[cursor]?.parentId;
+	}
+	return false;
+};
+
 // Coalesce reload bursts, retry on the next trigger after a failed request, and
 // discard responses after navigation/unmount. No routing or persistence here.
 // The detail the server answers for a chat that does not exist (for this user):

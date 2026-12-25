@@ -161,23 +161,63 @@ def build_conversation_messages(
     return messages
 
 
+_AUTO_ROUND_RE = re.compile(r"-a\d+$")
+
+
+def report_leaf(chat_dict: dict[str, Any], run_id: str) -> Optional[str]:
+    """The message a run's report goes under: the end of the answer version the run was started
+    in, which need not be the one on show when it ends (the question was edited or answered
+    again meanwhile). The current leaf for a run this chat did not start."""
+    history = _history(chat_dict)
+    messages, leaf_id = history["messages"], history.get("currentId")
+    shown = {message.get("id") for message in message_chain(chat_dict, leaf_id)}
+    run_id = (run_id or "").strip()
+    while run_id:
+        launches = [
+            message_id
+            for message_id, message in messages.items()
+            if isinstance(message, dict)
+            and isinstance(message.get("hermes_run"), dict)
+            and message["hermes_run"].get("runner_run_id") == run_id
+        ]
+        if launches:
+            if shown.intersection(launches):
+                return leaf_id
+            cursor = max(launches, key=lambda message_id: messages[message_id].get("timestamp") or 0)
+            seen: set[str] = set()
+            while cursor not in seen:
+                seen.add(cursor)
+                children = [child for child in messages[cursor].get("childrenIds") or [] if child in messages]
+                if not children:
+                    break
+                cursor = children[-1]  # as the page does on going to another version
+            return cursor
+        # A round the runner went on with by itself has no message of its own.
+        parent = _AUTO_ROUND_RE.sub("", run_id)
+        if parent == run_id:
+            break
+        run_id = parent
+    return leaf_id
+
+
 def append_follow_up_turn(
     chat_dict: dict[str, Any],
     prompt: str,
     model_info: dict[str, Any],
     *,
     now: Optional[int] = None,
+    leaf_id: Optional[str] = None,
 ) -> tuple[str, str]:
     """Append a user message plus an empty assistant placeholder to the chat.
 
-    Both messages hang off the current branch leaf (``history.currentId``), and
+    Both messages hang off ``leaf_id`` (the current branch leaf, ``history.currentId``), and
     ``currentId`` moves to the placeholder, exactly like the web client does when
     the user sends a prompt. Returns ``(user_message_id, assistant_message_id)``.
     """
     history = _history(chat_dict)
     messages = history["messages"]
     timestamp = int(now if now is not None else time.time())
-    leaf_id = history.get("currentId")
+    leaf_id = leaf_id or history.get("currentId")
     leaf = messages.get(leaf_id) if leaf_id else None
 
     user_id = str(uuid.uuid4())
@@ -231,14 +271,17 @@ def append_report_turn(
 ) -> tuple[str, str]:
     """Append the notice as a user message and the report as a finished reply.
 
-    Same branch handling as :func:`append_follow_up_turn`; the assistant message is
+    It goes to the answer version the run was started in (:func:`report_leaf`), which
+    becomes the one on show; the assistant message is
     complete (``done``) instead of a placeholder for a model turn to fill. The notice
     stays a user message (hermes reads the run id and session from it on the next
     turn) but carries ``hermes_notice``, so the page shows it as a system line
     instead of something the person said.
     """
     timestamp = int(now if now is not None else time.time())
-    user_id, assistant_id = append_follow_up_turn(chat_dict, notice, model_info, now=timestamp)
+    user_id, assistant_id = append_follow_up_turn(
+        chat_dict, notice, model_info, now=timestamp, leaf_id=report_leaf(chat_dict, run_id)
+    )
     messages = _history(chat_dict)["messages"]
     messages[user_id]["hermes_notice"] = {
         key: value for key, value in {"source": source, "run_id": run_id}.items() if value

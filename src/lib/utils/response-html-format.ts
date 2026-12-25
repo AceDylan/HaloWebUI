@@ -686,7 +686,13 @@ const parseBlocks = (content: string): ParsedBlock[] => {
 			const start = ordered ? getOrderedListStart(line) : undefined;
 			const items: string[] = [];
 			while (i < lines.length && (ordered ? isOrderedList(lines[i]) : isUnorderedList(lines[i]))) {
-				items.push(lines[i].replace(/^\s*(?:[-*+]|\d+[.)])\s+/, '').trim());
+				items.push(
+					lines[i]
+						.replace(/^\s*(?:[-*+]|\d+[.)])\s+/, '')
+						// A task item's box, not its source ("- [x] …", a report's 建议清单).
+						.replace(/^\[([ xX])\]\s+/, (_box, mark) => (mark === ' ' ? '☐ ' : '☑ '))
+						.trim()
+				);
 				i += 1;
 			}
 			blocks.push({ type: 'list', ordered, start, items });

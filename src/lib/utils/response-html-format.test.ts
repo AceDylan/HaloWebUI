@@ -324,6 +324,16 @@ Closes #
 		expect(codeMatch![1]).toContain('- [ ] 本地测试通过');
 	});
 
+	it('draws the box of a task item, not its source', () => {
+		const html = renderResponseHtmlFormat(
+			'建议清单：\n- [x] 1. 加监控：掉线时提醒\n- [ ] 2. 重构设置页\n- [x](https://a.b) 是链接'
+		);
+		expect(html).toContain('☑ 1. 加监控');
+		expect(html).toContain('☐ 2. 重构设置页');
+		expect(html).not.toMatch(/\[[ x]\] /);
+		expect(html).toContain('href="https://a.b"');
+	});
+
 	it('renders the copy button as a real <button> element instead of mangled text', () => {
 		const html = renderResponseHtmlFormat('```bash\necho hi\n```');
 

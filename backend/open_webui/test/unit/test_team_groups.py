@@ -577,3 +577,56 @@ def test_what_waits_for_the_user():
     assert at("plan_ready") and at("rejected") and at("release_failed") and at("accepted")
     assert not at("accepted", auto_release=True) and not at("rejected", paused=True)
     assert not at("running") and not at("done")
+
+
+def stored(title, status, at, user_id="u1", **fields):
+    """A group as it was left at *at*."""
+    group = AgentTeamGroups.insert(user_id, f"目标 {title}", title, fields.pop("settings", {}))
+    with engine.begin() as conn:
+        conn.execute(sa.text("UPDATE agent_team_group SET status = :s, updated_at = :at WHERE id = :id"),
+                     {"s": status, "at": at, "id": group.id})
+    if fields:
+        assert AgentTeamGroups.update(AgentTeamGroups.get(group.id, user_id), **fields)
+    return group.id
+
+
+def test_the_list_has_all_that_go_on_and_the_ended_ones_by_the_page(world):
+    old = [stored(f"等你 {i}", "plan_ready", 10 + i) for i in range(35)]
+    ended = [stored(f"旧的 {i}", ("done", "stopped", "cancelled", "rolled_back")[i % 4], 1000 + i // 2) for i in range(25)]
+    stored("别人的", "done", 5000, user_id="u2")
+    first = ok(world.client.get("/g/"))
+    assert [g["id"] for g in first["groups"][:35]] == old[::-1] and first["total"] == 60
+    seen, page = [g["id"] for g in first["groups"][35:]], first
+    assert len(seen) == 10
+    while page["next"]:
+        page = ok(world.client.get("/g/", params={"before": page["next"]}))
+        assert page["total"] is None
+        seen += [g["id"] for g in page["groups"]]
+    assert len(seen) == 25 and set(seen) == set(ended)
+
+
+def test_the_list_leaves_the_plan_out_and_says_the_same(world):
+    gid = approved(world)
+    row, whole = ok(world.client.get("/g/"))["groups"][0], groups.public_group(AgentTeamGroups.get(gid, "u1"))
+    assert "plan" not in row and "goal" not in row
+    assert {k: row[k] for k in ("id", "title", "status", "paused", "label", "error", "updated_at")} == {
+        k: whole[k] for k in ("id", "title", "status", "paused", "label", "error", "updated_at")}
+    assert [(p["key"], p["name"], p["state"]) for p in row["projects"]] == [(p["key"], p["name"], p["state"]) for p in whole["projects"]]
+
+
+def test_the_search_looks_in_title_and_goal_whatever_became_of_them(world):
+    a, b, _ = stored("统一登录", "running", 1), stored("登录回滚", "done", 2), stored("100% 换肤", "done", 3)
+    got = ok(world.client.get("/g/", params={"q": " 登录 "}))
+    assert [g["id"] for g in got["groups"]] == [a, b] and got["total"] == 2
+    assert ok(world.client.get("/g/", params={"q": "%"}))["total"] == 1
+    assert ok(world.client.get("/g/", params={"q": "目标"}))["total"] == 3
+
+
+def test_what_waits_for_the_user_takes_no_room_in_a_sweep(world):
+    for i in range(3):
+        stored(f"暂停 {i}", "running", i, state={"items": {}, "paused": True})
+        stored(f"等发布 {i}", "accepted", i, settings={"auto_release": False})
+    moving = [stored("在做", "running", 100), stored("继续了", "releasing", 101, state={"items": {}, "paused": False}),
+              stored("自动发布", "accepted", 102, settings={"auto_release": True}),
+              stored("规划中暂停", "planning", 103, state={"items": {}, "paused": True})]
+    assert {g.id for g in AgentTeamGroups.working(limit=4)} == set(moving)

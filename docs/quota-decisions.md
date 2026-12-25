@@ -70,6 +70,8 @@
 
 一个仓库的发布也可以在它自己的「变更」里回滚。
 
+协作台首页的「跨项目协作」始终列出全部没结束的；已结束的先显示最近几个，点「看全部」后按页加载。「我的协作」的搜索框在「全部」筛选下也搜跨项目协作的标题和目标，结果排在协作任务前面。
+
 跨项目协作停下来等你时（计划待批准或没做出来、联合验收有结果、发布停住），侧栏的「运行中」和任务收件箱会列出它；页面没开着时，绑定的 Telegram 私聊也会收到一条带打开按钮的提醒，全部完成时同样。不想收就把 `~/.hermes/halo-teams.json` 的 `telegram.notify_web_teams` 设为 `false`，和网页发起的团队共用这个开关。
 
 ## 上线
@@ -86,9 +88,9 @@
 
 插件（`/v1/halo-teams`）：`GET /quota/holds`、`GET /quota/runners`、`POST /{team}/quota/decide`、`GET|PUT /quota-policy`、`POST /groups/plan`、`POST /groups/check`、`POST /groups/acceptance`、`POST /notify`（带 `group`：跨项目协作的提醒）、`POST /{team}/changes/rollback`。
 
-HaloWebUI：`/api/v1/teams` 下对应的额度接口和 `/{team}/changes/rollback`，`/api/v1/team-groups` 管跨项目协作和项目组，`/api/v1/hermes/quota-policy` 管设置（仅管理员）。
+HaloWebUI：`/api/v1/teams` 下对应的额度接口和 `/{team}/changes/rollback`，`/api/v1/team-groups` 管跨项目协作和项目组（列表 `GET /?limit&before&q` 返回 `{groups, next, total}`：没结束的全部，加一页已结束的；只有概要，完整计划看 `GET /{id}`），`/api/v1/hermes/quota-policy` 管设置（仅管理员）。
 
 ## 代码
 
 - 插件：`quota.py` 策略和额度读取，`quota_holds.py` 暂停和决定，`release_quota.py` 发布阶段，`quota_notice.py` Telegram 和 QQ，`handoff.py` 交接摘要，`groups.py` 统一计划和联合验收，`release_rollback.py` 回滚。
-- HaloWebUI：`utils/team_groups.py` 每 15 秒推进一次跨项目协作，`models/agent_team_groups.py`、`routers/team_groups.py`；网页在 `src/lib/components/teams/quota.ts`、`QuotaCard.svelte` 和 `src/lib/components/teams/group/`。
+- HaloWebUI：`utils/team_groups.py` 每 15 秒推进一次跨项目协作（一次最多 50 个，已暂停和等你发布的不占名额），`models/agent_team_groups.py`、`routers/team_groups.py`；网页在 `src/lib/components/teams/quota.ts`、`QuotaCard.svelte` 和 `src/lib/components/teams/group/`。

@@ -145,6 +145,14 @@ export type TeamGroup = {
 	finished_at: number | null;
 };
 
+/** A row of the list: how it stands, without the plan (`getGroup` has the whole of it). */
+export type GroupBrief = Pick<TeamGroup, 'id' | 'title' | 'status' | 'paused' | 'label' | 'error' | 'updated_at'> & {
+	settings: Pick<TeamGroup['settings'], 'auto_release'>;
+	projects: Pick<GroupPart, 'key' | 'name' | 'state' | 'quota_holds'>[];
+};
+/** Every group that is not over and a page of the ended ones; `total` comes with the first page. */
+export type GroupPage = { groups: GroupBrief[]; next: string | null; total: number | null };
+
 /** 项目组: repositories often worked on together, saved under a name. */
 export type ProjectSet = { id: string; name: string; projects: string[] };
 
@@ -173,8 +181,11 @@ const request = async <T>(token: string, method: string, path: string, body?: un
 };
 const id = (value: string) => encodeURIComponent(value);
 
-export const listGroups = (token: string) =>
-	request<{ groups: TeamGroup[] }>(token, 'GET', '/');
+/** `before`: the `next` of the page before, for the ended ones after it. */
+export const listGroups = (token: string, { q = '', before = '' }: { q?: string; before?: string } = {}) => {
+	const params = new URLSearchParams({ ...(q ? { q } : {}), ...(before ? { before } : {}) }).toString();
+	return request<GroupPage>(token, 'GET', params ? `/?${params}` : '/');
+};
 
 export const getGroup = (token: string, groupId: string) =>
 	request<TeamGroup>(token, 'GET', `/${id(groupId)}`);

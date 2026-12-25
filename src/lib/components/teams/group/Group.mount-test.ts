@@ -147,7 +147,7 @@ beforeAll(async () => {
 beforeEach(() => {
 	localStorage.token = 'tok';
 	for (const fn of [...Object.values(api), ...Object.values(toast), goto, teams.createTeam]) fn.mockReset();
-	api.listGroups.mockResolvedValue({ groups: [] });
+	api.listGroups.mockResolvedValue({ groups: [], next: null, total: 0 });
 	api.listProjectSets.mockResolvedValue({ sets: [] });
 	teams.getQuotaRunners.mockResolvedValue({ runners: [] });
 	teams.listTeams.mockResolvedValue({ teams: [], next: null, total: 0, counts: { all: 0, active: 0, review: 0, done: 0, ended: 0 } });
@@ -382,6 +382,52 @@ describe('starting one', () => {
 		expect(text(q('[data-group-row="g1"]'))).toContain('额度受限，等你决定');
 		expect(q('[data-group-row="g1"]').getAttribute('href')).toBe('/teams/group/g1');
 		expect(text(q('[data-group-row="g2"]'))).toContain('已完成');
+	});
+
+	// a row as the server lists it: no plan, order or acceptance
+	const row = (id: string, status: TeamGroup['status'], updated_at: number) => ({
+		id, title: `协作 ${id}`, status, paused: false, label: status, error: null, updated_at,
+		settings: { auto_release: false },
+		projects: status === 'planning' ? [] : [{ key: 'hub', name: 'hub', state: 'released' as const, quota_holds: [] }]
+	});
+	const rows = (within = '[data-group-list=""]') => Array.from(target.querySelectorAll(`${within} [data-group-row]`)).map((r) => (r as HTMLElement).dataset.groupRow);
+
+	it('shows every one going on, and reads the ended ones a page at a time', async () => {
+		const going = [row('a1', 'planning', 5), row('a2', 'accepted', 4)];
+		api.listGroups.mockImplementation(async (_t: string, { before = '' } = {}) =>
+			before
+				? { groups: [row('e3', 'done', 97), row('a2', 'done', 96)], next: null, total: null }
+				: { groups: [...going, row('e1', 'done', 99), row('e2', 'stopped', 98)], next: '98:e2', total: 5 }
+		);
+		await mount('../TeamsHome.svelte', {});
+		await until(() => q('[data-group-row="a1"]'), 'groups listed');
+		expect(rows()).toEqual(['a1', 'a2', 'e1']);
+		expect(text(q('[data-group-more]'))).toBe('看全部 5 个');
+		await press('[data-group-more]');
+		expect(rows()).toEqual(['a1', 'a2', 'e1', 'e2']);
+		expect(api.listGroups).toHaveBeenCalledTimes(1);
+		await press('[data-group-list] [data-load-more-button]');
+		expect(api.listGroups).toHaveBeenLastCalledWith('tok', { q: '', before: '98:e2' });
+		// one that is going on again is not listed twice
+		expect(rows()).toEqual(['a1', 'a2', 'e1', 'e2', 'e3']);
+		expect(q('[data-group-list] [data-load-more-button]')).toBeFalsy();
+	});
+
+	it('the search finds them too, and leaves the ones above alone', async () => {
+		api.listGroups.mockImplementation(async (_t: string, { q: wanted = '' } = {}) =>
+			wanted
+				? { groups: wanted === '登录' ? ['s1', 's2', 's3', 's4'].map((id, i) => row(id, 'done', 50 - i)) : [], next: null, total: 4 }
+				: { groups: [row('e1', 'done', 99)], next: null, total: 1 }
+		);
+		await mount('../TeamsHome.svelte', {});
+		await until(() => q('[data-group-row="e1"]'), 'groups listed');
+		await type('input[type="search"]', '登录');
+		await until(() => q('[data-group-list="found"]'), 'the search found some');
+		expect(rows('[data-group-list="found"]')).toEqual(['s1', 's2', 's3', 's4']);
+		expect(rows()).toEqual(['e1']);
+		await type('input[type="search"]', '没有的');
+		await until(() => !q('[data-group-list="found"]'), 'nothing matches');
+		expect(rows()).toEqual(['e1']);
 	});
 });
 

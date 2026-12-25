@@ -12,6 +12,8 @@
 	/** What the list holds, for the line at its end ("共 120 条"); null: not known. */
 	export let total: number | null = null;
 	export let shown = 0;
+	/** false: only the button reads on (a list with something else below it). */
+	export let auto = true;
 
 	let sentinel: HTMLDivElement;
 	let observer: IntersectionObserver | null = null;
@@ -28,7 +30,7 @@
 		);
 		observer.observe(node);
 	};
-	$: observe(more ? sentinel : undefined);
+	$: observe(auto && more ? sentinel : undefined);
 	onDestroy(() => observer?.disconnect());
 </script>
 

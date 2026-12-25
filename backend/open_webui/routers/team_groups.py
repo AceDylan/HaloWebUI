@@ -15,6 +15,7 @@ from open_webui.utils.team_groups import (
     ACCEPTANCE,
     MAX_PARALLEL,
     _save,
+    brief_group,
     items_of,
     keep,
     kick,
@@ -28,6 +29,7 @@ from open_webui.utils.team_groups import (
     release_order,
 )
 from open_webui.utils.vault_notes import TeamVaultMode
+from open_webui.routers.answers import cursor_of, parse_cursor
 from open_webui.routers.teams import _enabled, _raise, clean_runner_prefs
 from pydantic import BaseModel, Field
 
@@ -36,6 +38,7 @@ router = APIRouter(dependencies=[Depends(_enabled)])
 
 MAX_PROJECTS = 8
 MAX_SETS = 20
+PAGE_SIZE = 10
 
 
 class CreateGroupForm(BaseModel):
@@ -169,8 +172,19 @@ async def delete_set(set_id: str, user=Depends(get_verified_user)):
 # --- groups --------------------------------------------------------------------------------------------------
 
 @router.get("/")
-async def list_groups(user=Depends(get_verified_user)):
-    return {"groups": [public_group(group) for group in AgentTeamGroups.list_for_user(user.id)]}
+async def list_groups(limit: int = PAGE_SIZE, before: Optional[str] = None, q: Optional[str] = None,
+                      user=Depends(get_verified_user)):
+    """``{groups, next, total}``: every group that is not over, then a page of the ended ones, newest first;
+    with ``before`` (the ``next`` of the page before, null at the end) only the ended ones after it.
+    ``q`` looks in the title and the goal. ``total`` comes with the first page."""
+    at = parse_cursor(before)
+    ended, more = AgentTeamGroups.ended_page_for_user(user.id, limit=max(1, min(limit, 100)), before=at, query=q)
+    unfinished = AgentTeamGroups.open_for_user(user.id, query=q) if at is None else []
+    return {
+        "groups": [brief_group(group) for group in (*unfinished, *ended)],
+        "next": cursor_of({"id": ended[-1].id, "updated_at": ended[-1].updated_at}) if more else None,
+        "total": len(unfinished) + AgentTeamGroups.count_ended_for_user(user.id, query=q) if at is None else None,
+    }
 
 
 @router.post("/")

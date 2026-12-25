@@ -11,7 +11,7 @@
 	import { toast } from 'svelte-sonner';
 
 	import { listTeams, type Team } from '$lib/apis/teams';
-	import { listGroups, type GroupStatus, type TeamGroup } from '$lib/apis/team-groups';
+	import { listGroups, type GroupBrief, type GroupStatus } from '$lib/apis/team-groups';
 	import { APP_NAME, WEBUI_BASE_URL } from '$lib/constants';
 	import { isLastActiveTab, settings } from '$lib/stores';
 	import NotificationToast from '$lib/components/NotificationToast.svelte';
@@ -77,7 +77,7 @@
 		done: '全部完成',
 		rolled_back: '已发布的改动都撤回了'
 	};
-	const announceGroup = (group: TeamGroup) => {
+	const announceGroup = (group: GroupBrief) => {
 		const text = group.status === 'accepted' && group.settings.auto_release ? '' : GROUP_NEWS[group.status];
 		if (text) say(`跨项目协作 · ${group.title}`, text, `group:${group.id}`, `/teams/group/${group.id}`, `/teams/group/${group.id}`);
 	};

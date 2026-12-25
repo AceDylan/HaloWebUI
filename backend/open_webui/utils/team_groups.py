@@ -615,8 +615,13 @@ STATUS_LABEL = {
 }
 
 
+def _seen_state(project: dict, item: dict) -> str:
+    """Where a repository stood when it was last looked at."""
+    return item.get("seen") or ("skipped" if project.get("skip") else "waiting")
+
+
 def public_item(project: dict, item: dict, view: Optional[dict]) -> dict:
-    view = view or {"state": item.get("seen") or ("skipped" if project.get("skip") else "waiting"), "note": ""}
+    view = view or {"state": _seen_state(project, item), "note": ""}
     team, live = view.get("team"), ((view.get("snap") or {}).get("team") or {})
     progress = (team.meta or {}).get("progress") if team is not None else None
     return {
@@ -632,6 +637,24 @@ def public_item(project: dict, item: dict, view: Optional[dict]) -> dict:
     }
 
 
+def _label(group: AgentTeamGroupModel) -> str:
+    paused = bool((group.state or {}).get("paused")) and group.status in WORKING
+    return ("已暂停 · " if paused else "") + STATUS_LABEL.get(group.status, group.status)
+
+
+def brief_group(group: AgentTeamGroupModel) -> dict:
+    """A row of the list: how it stands, without the plan and what each repository was asked to do."""
+    items = items_of(group)
+    return {
+        "id": group.id, "title": group.title, "status": group.status, "paused": bool((group.state or {}).get("paused")),
+        "label": _label(group), "error": group.error,
+        "settings": {"auto_release": (group.settings or {}).get("auto_release")},
+        "projects": [{"key": p["key"], "name": p.get("name") or p["key"], "state": _seen_state(p, items.get(p["key"]) or {}),
+                      "quota_holds": []} for p in projects_of(group)],
+        "updated_at": group.updated_at,
+    }
+
+
 def public_group(group: AgentTeamGroupModel, views: Optional[dict[str, dict]] = None) -> dict:
     state, settings, items = group.state or {}, group.settings or {}, items_of(group)
     check = state.get("acceptance") or {}
@@ -641,7 +664,7 @@ def public_group(group: AgentTeamGroupModel, views: Optional[dict[str, dict]] = 
     paused = bool(state.get("paused"))
     return {
         "id": group.id, "title": group.title, "goal": group.goal, "status": group.status, "paused": paused,
-        "label": ("已暂停 · " if paused and group.status in WORKING else "") + STATUS_LABEL.get(group.status, group.status),
+        "label": _label(group),
         "error": group.error, "plan": group.plan, "revision": group.revision,
         "settings": {**{k: settings.get(k) for k in ("projects", "auto_release", "workflow", "work_preset")}, "max_parallel": _room(settings)},
         "projects": rows, "order": release_order(projects_of(group)),

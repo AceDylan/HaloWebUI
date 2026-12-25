@@ -106,9 +106,9 @@ def _bucket_condition(bucket: str):
     return not_(or_(review, done, ended))
 
 
-def _search_condition(query: str):
+def title_or_goal_has(model, query: str):
     needle = f"%{_like_escape(query.strip()[:200])}%"
-    return or_(AgentTeam.title.ilike(needle, escape="\\"), AgentTeam.goal.ilike(needle, escape="\\"))
+    return or_(model.title.ilike(needle, escape="\\"), model.goal.ilike(needle, escape="\\"))
 
 
 class AgentTeamsTable:
@@ -200,7 +200,7 @@ class AgentTeamsTable:
             if bucket in TEAM_BUCKETS:
                 q = q.filter(_bucket_condition(bucket))
             if (query or "").strip():
-                q = q.filter(_search_condition(query))
+                q = q.filter(title_or_goal_has(AgentTeam, query))
             if before is not None:
                 at, last_id = before
                 q = q.filter(or_(AgentTeam.updated_at < at, and_(AgentTeam.updated_at == at, AgentTeam.id < last_id)))
@@ -214,7 +214,7 @@ class AgentTeamsTable:
             q = db.query(AgentTeam.status, AgentTeam.phase, func.count(AgentTeam.id)).filter(
                 AgentTeam.user_id == user_id)
             if (query or "").strip():
-                q = q.filter(_search_condition(query))
+                q = q.filter(title_or_goal_has(AgentTeam, query))
             for status, phase, n in q.group_by(AgentTeam.status, AgentTeam.phase).all():
                 counts[bucket_of(status, phase)] += int(n)
                 counts["all"] += int(n)

@@ -1,4 +1,5 @@
 import type {
+	GroupBrief,
 	GroupPart,
 	GroupPlan,
 	GroupPlanProject,
@@ -53,19 +54,22 @@ export const PART_TONE: Record<PartState, Tone> = {
 	skipped: 'idle'
 };
 
+/** A group as its page has it, or as a row of the list (without order and acceptance). */
+type Listed = GroupBrief & Partial<Pick<TeamGroup, 'order' | 'acceptance'>>;
+
 /** Repositories stopped on a spent quota that wait for the user (the list has no holds: the state says it). */
-const askingParts = (parts: GroupPart[]) =>
+const askingParts = (parts: GroupBrief['projects']) =>
 	parts.filter((p) => p.state === 'quota' && (!p.quota_holds.length || p.quota_holds.some((h) => h.state !== 'waiting')));
-const asksQuota = (group: TeamGroup) =>
+const asksQuota = (group: Listed) =>
 	!isOver(group.status) &&
 	(askingParts(group.projects).length > 0 || groupHolds(group).some((h) => h.state !== 'waiting'));
 
 /** The status in words; a quota that waits for the user is said instead of the stage. */
-export const groupLabel = (group: TeamGroup): string =>
+export const groupLabel = (group: Listed): string =>
 	!group.paused && asksQuota(group) ? '额度受限，等你决定' : group.label;
 
 /** The status key StatusChip draws a group's state with. */
-export const groupChip = (group: TeamGroup): string => {
+export const groupChip = (group: Listed): string => {
 	if (group.paused && !isOver(group.status)) return 'paused';
 	if (asksQuota(group)) return 'quota_ask';
 	return (
@@ -96,13 +100,13 @@ export const isMoving = (group: TeamGroup) =>
 	(group.status === 'accepted' && !!group.settings.auto_release);
 
 /** It stands still until the user says what next (a spent quota is asked for by its team). */
-export const asksUser = (group: TeamGroup) =>
+export const asksUser = (group: Listed) =>
 	!group.paused &&
 	(['plan_ready', 'plan_failed', 'rejected', 'release_failed'].includes(group.status) ||
 		(group.status === 'accepted' && !group.settings.auto_release));
 
 /** Every quota pause of the group, its joint acceptance included. */
-export const groupHolds = (group: TeamGroup | null | undefined): QuotaHold[] => [
+export const groupHolds = (group: Listed | null | undefined): QuotaHold[] => [
 	...(group?.projects ?? []).flatMap((p) => p.quota_holds ?? []),
 	...(group?.acceptance?.quota_holds ?? [])
 ];
@@ -153,7 +157,7 @@ const FACTS: [PartState[], string][] = [
 	[['skipped'], '跳过']
 ];
 /** 「5 个仓库 · 2 个在做 · 1 个额度受限」 */
-export const tally = (parts: GroupPart[]): string =>
+export const tally = (parts: Pick<GroupPart, 'state'>[]): string =>
 	[
 		`${parts.length} 个仓库`,
 		...FACTS.map(([states, word]) => [parts.filter((p) => states.includes(p.state)).length, word] as const)
@@ -162,11 +166,11 @@ export const tally = (parts: GroupPart[]): string =>
 	].join(' · ');
 
 /** One sentence: what happens now, and what it waits for. */
-export const nowLine = (group: TeamGroup): string => {
+export const nowLine = (group: Listed): string => {
 	const parts = group.projects;
 	const asking = askingParts(parts);
 	const stuck = parts.filter((p) => ['attention', 'failed', 'stopped'].includes(p.state));
-	const names = (rows: GroupPart[]) => rows.map((p) => p.name).join('、');
+	const names = (rows: Pick<GroupPart, 'name'>[]) => rows.map((p) => p.name).join('、');
 	if (group.paused && !isOver(group.status)) return '整个协作已暂停：不会开始新的仓库，验收和发布也不会进行。';
 	switch (group.status) {
 		case 'planning':
@@ -182,7 +186,7 @@ export const nowLine = (group: TeamGroup): string => {
 			return '各仓库在自己的工作区里进行，全部做好后联合验收。';
 		}
 		case 'accepting':
-			return group.acceptance.quota_holds.some((h) => h.state !== 'waiting')
+			return group.acceptance?.quota_holds.some((h) => h.state !== 'waiting')
 				? '联合验收额度受限，等你决定。'
 				: '各仓库都做好了，正在把改动放在一起验收。';
 		case 'accepted':
@@ -190,11 +194,11 @@ export const nowLine = (group: TeamGroup): string => {
 				? '联合验收已过，马上按依赖顺序发布。'
 				: '联合验收已过，等你开始发布。';
 		case 'rejected':
-			return group.acceptance.verdict === 'unclear'
+			return group.acceptance?.verdict === 'unclear'
 				? '联合验收没有写清结论，看一下再决定。'
 				: '联合验收没通过，还没有发布任何仓库。';
 		case 'releasing':
-			return `按依赖顺序一个一个发布：${group.order.join(' → ')}。`;
+			return `按依赖顺序一个一个发布：${(group.order ?? []).join(' → ')}。`;
 		case 'release_failed':
 			return '发布停在没成功的仓库，后面的还没发布；已发布的可以保留，也可以回滚。';
 		case 'rolling_back':

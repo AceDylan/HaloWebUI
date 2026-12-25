@@ -14,8 +14,9 @@ import uuid
 from typing import Optional
 
 from open_webui.internal.db import Base, get_db
+from open_webui.models.agent_teams import title_or_goal_has
 from pydantic import BaseModel, ConfigDict
-from sqlalchemy import JSON, BigInteger, Column, Index, Integer, String, Text
+from sqlalchemy import JSON, BigInteger, Column, Index, Integer, String, Text, and_, or_
 
 # planning → plan_ready | plan_failed → (approve) running → accepting → accepted | rejected → releasing → done |
 # release_failed; rolling_back → rolled_back; stopped; cancelled
@@ -115,22 +116,46 @@ class AgentTeamGroupsTable:
             row = db.query(AgentTeamGroup).filter_by(id=group_id, user_id=user_id).first()
             return AgentTeamGroupModel.model_validate(row) if row else None
 
-    def list_for_user(self, user_id: str, limit: int = 30) -> list[AgentTeamGroupModel]:
+    @staticmethod
+    def _of(db, user_id: str, over: bool, query: Optional[str] = None):
+        q = db.query(AgentTeamGroup).filter(
+            AgentTeamGroup.user_id == user_id,
+            AgentTeamGroup.status.in_(OVER) if over else AgentTeamGroup.status.notin_(OVER))
+        return q.filter(title_or_goal_has(AgentTeamGroup, query)) if (query or "").strip() else q
+
+    def open_for_user(self, user_id: str, limit: Optional[int] = None, query: Optional[str] = None) -> list[AgentTeamGroupModel]:
+        """What is not over, all of it unless *limit* says otherwise: one that waits for the user stays in sight."""
         with get_db() as db:
-            rows = (db.query(AgentTeamGroup).filter_by(user_id=user_id)
-                    .order_by(AgentTeamGroup.updated_at.desc()).limit(limit).all())
+            rows = (self._of(db, user_id, False, query)
+                    .order_by(AgentTeamGroup.updated_at.desc(), AgentTeamGroup.id.desc()).limit(limit).all())
             return [AgentTeamGroupModel.model_validate(row) for row in rows]
 
-    def open_for_user(self, user_id: str, limit: int = 10) -> list[AgentTeamGroupModel]:
+    def ended_page_for_user(self, user_id: str, *, limit: int = 10, before: Optional[tuple[int, str]] = None,
+                            query: Optional[str] = None) -> tuple[list[AgentTeamGroupModel], bool]:
+        """One page of what is over, newest first, after ``before`` (the last row of the page before).
+        Returns (groups, whether more follow)."""
         with get_db() as db:
-            rows = (db.query(AgentTeamGroup).filter_by(user_id=user_id).filter(AgentTeamGroup.status.notin_(OVER))
-                    .order_by(AgentTeamGroup.updated_at.desc()).limit(limit).all())
-            return [AgentTeamGroupModel.model_validate(row) for row in rows]
+            q = self._of(db, user_id, True, query)
+            if before is not None:
+                at, last_id = before
+                q = q.filter(or_(AgentTeamGroup.updated_at < at,
+                                 and_(AgentTeamGroup.updated_at == at, AgentTeamGroup.id < last_id)))
+            rows = q.order_by(AgentTeamGroup.updated_at.desc(), AgentTeamGroup.id.desc()).limit(limit + 1).all()
+            return [AgentTeamGroupModel.model_validate(row) for row in rows[:limit]], len(rows) > limit
+
+    def count_ended_for_user(self, user_id: str, query: Optional[str] = None) -> int:
+        with get_db() as db:
+            return self._of(db, user_id, True, query).count()
 
     def working(self, limit: int = 50) -> list[AgentTeamGroupModel]:
-        """What a sweep moves on, the ones it has not touched longest first."""
+        """What a sweep moves on, the ones it has not touched longest first. Paused ones and those that wait for
+        the user to release them stand still: they take none of the *limit* (a paused plan can still time out)."""
+        moves = or_(
+            AgentTeamGroup.status == "planning",
+            and_(AgentTeamGroup.state["paused"].as_boolean().isnot(True),
+                 or_(AgentTeamGroup.status != "accepted", AgentTeamGroup.settings["auto_release"].as_boolean().is_(True))))
         with get_db() as db:
-            rows = (db.query(AgentTeamGroup).filter(AgentTeamGroup.status.in_(WORKING))
+            rows = (db.query(AgentTeamGroup).filter(AgentTeamGroup.status.in_(WORKING), moves)
                     .order_by(AgentTeamGroup.updated_at.asc()).limit(limit).all())
             return [AgentTeamGroupModel.model_validate(row) for row in rows]
 

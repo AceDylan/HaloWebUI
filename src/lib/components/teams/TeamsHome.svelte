@@ -28,11 +28,10 @@
 	import ModeHero from '$lib/components/starcore/ModeHero.svelte';
 	import { clearModeDraft, setModeDraft } from '$lib/components/scifi/mode-relay';
 	import { warp } from '$lib/components/scifi/scifi';
-	import { createGroup, listGroups, type TeamGroup } from '$lib/apis/team-groups';
+	import { createGroup } from '$lib/apis/team-groups';
 	import RunnerStatus from './RunnerStatus.svelte';
 	import GroupList from './group/GroupList.svelte';
 	import GroupPicker from './group/GroupPicker.svelte';
-	import { isOver } from './group/group';
 	import QuotaDecision from './QuotaDecision.svelte';
 	import StatusChip from './StatusChip.svelte';
 	import TeamAvatar from './TeamAvatar.svelte';
@@ -113,14 +112,10 @@
 	let repos: string[] = [];
 	let maxParallel = 3;
 	let autoRelease = false;
-	let groups: TeamGroup[] = [];
-	const loadGroups = async () => {
-		try {
-			groups = (await listGroups(localStorage.token)).groups;
-		} catch {
-			// their repositories are in the list below as well
-		}
-	};
+	// 跨项目协作 above the list, and the ones a search finds: each reads its own pages
+	let groupList: GroupList | null = null;
+	let foundGroups: GroupList | null = null;
+	let groupsGoing = false;
 	let deliveryPolicy:'analysis'|'manual'|'auto'='auto';
 	// Collaboration workflow preset: free-form lead planning vs unified /work.
 	let workflow: TeamWorkflow = 'auto';
@@ -399,7 +394,7 @@
 		const q = searched;
 		const f = filtered;
 		void loadChatTeams();
-		void loadGroups();
+		if (loaded && !afresh) for (const list of [groupList, foundGroups]) void list?.load();
 		try {
 			const page = await listTeams(localStorage.token, { limit: PAGE, q, bucket: bucketParam(f) });
 			if (q !== searched || f !== filtered) return;
@@ -624,7 +619,7 @@
 	const startRefresh = () => {
 		if (refreshTimer) return;
 		refreshTimer = setInterval(() => {
-			if (document.visibilityState === 'visible' && (activeCount > 0 || settling || groups.some((g) => !isOver(g.status)))) load();
+			if (document.visibilityState === 'visible' && (activeCount > 0 || settling || groupsGoing)) load();
 		}, 15000);
 	};
 
@@ -1372,7 +1367,7 @@
 				</section>
 			{/if}
 
-			<GroupList {groups} />
+			<GroupList bind:this={groupList} bind:going={groupsGoing} />
 
 			<!-- the list -->
 			<section class="mt-8" aria-label="我的协作任务">
@@ -1396,7 +1391,7 @@
 								stroke-linecap="round"
 							/></svg
 						>
-						<span class="sr-only">搜索协作任务</span>
+						<span class="sr-only">搜索协作任务和跨项目协作</span>
 						<input
 							type="search"
 							bind:value={query}
@@ -1423,6 +1418,10 @@
 							{/each}
 						</div>
 					</div>
+				{/if}
+
+				{#if searched && filter === 'all'}
+					<GroupList bind:this={foundGroups} q={searched} />
 				{/if}
 
 				{#if !loaded}

@@ -103,7 +103,7 @@ describe('HermesQuickReplies', () => {
 		await tick();
 		const labels = () =>
 			Array.from(target.querySelectorAll('button'))
-				.slice(0, 3)
+				.slice(0, 4)
 				.map((b) => b.textContent?.trim());
 		const boxes = () => Array.from(target.querySelectorAll('input')) as HTMLInputElement[];
 		const change = async (index: number, checked: boolean) => {
@@ -112,18 +112,19 @@ describe('HermesQuickReplies', () => {
 			await tick();
 		};
 		// In place of 按推荐做, which would leave out what is ticked here.
-		expect(labels()).toEqual(['收起清单', '做选中的 1 项', '做并发布 1 项']);
+		const all = '全部做并发布 2 项';
+		expect(labels()).toEqual(['收起清单', '做选中的 1 项', '做并发布 1 项', all]);
 		expect(boxes().map((box) => box.checked)).toEqual([true, false]);
 
 		await change(0, false);
 		const buttons = () => Array.from(target.querySelectorAll('button')) as HTMLButtonElement[];
 		expect(
 			buttons()
-				.slice(0, 3)
+				.slice(0, 4)
 				.map((b) => b.disabled)
-		).toEqual([false, true, true]);
+		).toEqual([false, true, true, false]);
 		await change(1, true);
-		expect(labels()).toEqual(['收起清单', '做选中的 1 项', '做并发布 1 项']);
+		expect(labels()).toEqual(['收起清单', '做选中的 1 项', '做并发布 1 项', all]);
 
 		// Typing hides the row; it comes back with the same ticks, folded or not as it was.
 		buttons()[0].click();
@@ -134,10 +135,37 @@ describe('HermesQuickReplies', () => {
 		expect(labels()[0]).toBe('挑一挑（已选 1/2）');
 		expect(boxes()).toEqual([]);
 		buttons()[2].click();
+		expect(onSend).toHaveBeenCalledWith('做建议清单第 2 项，没选的先留着不做，按发布流程做', true);
+	});
+
+	it('does and publishes the whole list in one tap, offered while not all of it is ticked', async () => {
+		const { default: QuickReplies } = await import('./HermesQuickReplies.svelte');
+		const target = document.createElement('div');
+		document.body.appendChild(target);
+		const onSend = vi.fn();
+		const suggestions = [
+			{ n: 1, title: '加监控', detail: '', on: false },
+			{ n: 3, title: '重构设置页', detail: '', on: false }
+		];
+		app = new QuickReplies({
+			target,
+			props: { replies: recommend, suggestions, runner: 'codex', runId: 'run-11', onSend }
+		});
+		await tick();
+		const all = () =>
+			Array.from(target.querySelectorAll('button')).find((b) =>
+				b.textContent?.includes('全部做并发布 2 项')
+			) as HTMLButtonElement;
+		expect(all().disabled).toBe(false);
+		expect(all().hasAttribute('data-release')).toBe(true);
+		all().click();
 		expect(onSend).toHaveBeenCalledWith(
-			'做建议清单第 2 项，没选的先留着不做，按发布流程做',
+			'做建议清单第 1、3 项，没选的先留着不做，按发布流程做',
 			true
 		);
+		app.$set({ suggestions: suggestions.map((item) => ({ ...item, on: true })), runId: 'run-12' });
+		await tick();
+		expect(all()).toBeUndefined();
 	});
 
 	it('sends what was added with the picks, and hands them to another runner when asked', async () => {

@@ -432,7 +432,8 @@ def test_web_question_follows_its_chat_not_the_stale_runner_status(monkeypatch):
 
     result = asyncio.run(task_inbox.get_task_inbox(SimpleNamespace(), SimpleNamespace(id="u1", role="admin"), days=7))
 
-    assert sorted(i["id"] for i in result["attention"]) == ["runner-stat:live", "runner-stat:tg"]
+    # The web question opens its chat; the Telegram one is imported from its session.
+    assert {i["id"]: i["href"] for i in result["attention"]} == {"runner-stat:live": "/c/c-live", "runner-stat:tg": None}
     assert [i["id"] for i in result["ended"]] == ["video:c-video-done"]
     # the chat the video item already shows is not looked up again
     assert asked == [["c-deleted", "c-live"]]

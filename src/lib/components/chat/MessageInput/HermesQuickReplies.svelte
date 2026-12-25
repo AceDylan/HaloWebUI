@@ -44,6 +44,7 @@
 	let doer = '';
 	$: restore(runId, suggestions);
 	$: chosen = suggestions.filter((item) => ticks.includes(item.n)).map((item) => item.n);
+	let actions: (HermesQuickReply & { all?: boolean })[] = [];
 	$: actions = suggestions.length
 		? [
 				{
@@ -54,7 +55,26 @@
 					label: `${handed}做并发布 ${chosen.length} 项`,
 					text: addressed(pickSuggestionsText(chosen, true, note), doer, runId),
 					release: true
-				}
+				},
+				// The whole list is what is sent most: one tap, whatever is ticked.
+				...(chosen.length < suggestions.length
+					? [
+							{
+								label: `${handed}全部做并发布 ${suggestions.length} 项`,
+								text: addressed(
+									pickSuggestionsText(
+										suggestions.map((item) => item.n),
+										true,
+										note
+									),
+									doer,
+									runId
+								),
+								release: true,
+								all: true
+							}
+						]
+					: [])
 			]
 		: replies;
 	$: handed = doer ? `让 ${dispatchLabel(doer)} ` : '';
@@ -133,7 +153,7 @@
 				title="发送「{reply.text}」{reply.release ? '：等于同意按发布流程发布' : ''}"
 				aria-label="发送「{reply.text}」{reply.release ? '（同意发布）' : ''}"
 				data-release={reply.release ? '' : undefined}
-				disabled={sending || (suggestions.length > 0 && chosen.length === 0)}
+				disabled={sending || (suggestions.length > 0 && chosen.length === 0 && !reply.all)}
 				aria-busy={sending}
 				on:click={() => send(reply, suggestions.length > 0)}
 			>

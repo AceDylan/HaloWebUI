@@ -873,7 +873,8 @@ async def _collect_upstream_hermes(
 
         if status == "question":
             asked_in = str(r.get("origin_session_id") or "").strip()
-            if str(r.get("origin") or "").strip().lower() == "api_server" and asked_in and asked_in not in live_chats:
+            from_chat = bool(asked_in) and str(r.get("origin") or "").strip().lower() == "api_server"
+            if from_chat and asked_in not in live_chats:
                 continue
             attention.append({
                 "id": f"runner-stat:{rid}",
@@ -884,7 +885,7 @@ async def _collect_upstream_hermes(
                 "status": "question",
                 "status_label": "等你回答",
                 "summary": " · ".join(p for p in (agent, project, "任务在等你决定") if p),
-                "href": None,
+                "href": f"/c/{asked_in}" if from_chat else None,
                 "session_id": session_id,
                 "run_id": rid,
                 "agent": agent,

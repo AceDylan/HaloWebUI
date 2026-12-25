@@ -7,6 +7,8 @@ from urllib.parse import parse_qsl, urlparse, urlunparse
 import requests
 from open_webui.config import WEBUI_FAVICON_URL
 from open_webui.env import SRC_LOG_LEVELS, VERSION
+from open_webui.utils.telegram_markdown import Entity, render, telegram_entities
+from open_webui.utils.telegram_markdown import cut as cut_entities
 
 log = logging.getLogger(__name__)
 log.setLevel(SRC_LOG_LEVELS["WEBHOOK"])
@@ -16,6 +18,9 @@ TELEGRAM_MESSAGE_MAX_CHARS = 4096
 # A longer push goes out as several messages of at most this many characters (Telegram counts
 # UTF-16 units; this leaves room for emoji and a link line), split at line breaks where it can.
 TELEGRAM_CHUNK_CHARS = 3800
+# Telegram shows a message's first 100 formats and silently drops the rest; the links it finds
+# by itself count too.
+TELEGRAM_CHUNK_FORMATS = 90
 # Past this many messages the rest of a push is left to the page its link opens.
 TELEGRAM_MAX_MESSAGES = 10
 # Bot API upload limits: any file 50MB, a photo 10MB (bigger pictures go as documents).
@@ -93,23 +98,77 @@ def link_line(url: str) -> str:
     return f"🌐 {url}" if url else ""
 
 
-def telegram_chunks(message: str) -> list[str]:
-    """*message* in parts Telegram takes, at paragraph or line breaks where it can."""
-    text = message or ""
-    parts: list[str] = []
-    while len(text) > TELEGRAM_CHUNK_CHARS:
-        if len(parts) == TELEGRAM_MAX_MESSAGES - 1:
-            text = text[: TELEGRAM_CHUNK_CHARS - 20].rstrip() + "\n…（后面的在网页看）"
-            break
-        cut = text.rfind("\n\n", 0, TELEGRAM_CHUNK_CHARS)
-        if cut < TELEGRAM_CHUNK_CHARS // 2:
-            cut = text.rfind("\n", 0, TELEGRAM_CHUNK_CHARS)
-        if cut < TELEGRAM_CHUNK_CHARS // 2:
-            cut = TELEGRAM_CHUNK_CHARS
-        parts.append(text[:cut].rstrip())
-        text = text[cut:].lstrip("\n")
-    parts.append(text)
-    return [p for p in parts if p.strip()] or [text]
+def _chunk_spans(text: str, entities: list) -> list[tuple[int, int]]:
+    """Where *text* is cut into parts Telegram takes, at paragraph or line breaks where it can."""
+    formats = sorted(entity.start for entity in entities)
+
+    def limit(start: int) -> int:
+        ahead = [at for at in formats if at >= start][TELEGRAM_CHUNK_FORMATS:]
+        return min([start + TELEGRAM_CHUNK_CHARS, *[at for at in ahead if at > start][:1]])
+
+    spans: list[tuple[int, int]] = []
+    start = 0
+    while (end := limit(start)) < len(text) and len(spans) < TELEGRAM_MAX_MESSAGES:
+        half = start + (end - start) // 2
+        cut = text.rfind("\n\n", start, end)
+        if cut < half:
+            cut = text.rfind("\n", start, end)
+        if cut < half:
+            cut = end
+        spans.append((start, start + len(text[start:cut].rstrip())))
+        start = cut + len(text[cut:]) - len(text[cut:].lstrip("\n"))
+    spans.append((start, len(text)))
+    return [(s, e) for s, e in spans if text[s:e].strip()] or [(0, len(text))]
+
+
+def telegram_chunks(message: str, entities: list | None = None) -> list[tuple[str, list]]:
+    """*message* in parts Telegram takes, each with the formats (telegram_markdown.Entity) over it."""
+    text, entities = message or "", entities or []
+    spans = _chunk_spans(text, entities)
+    more = len(spans) > TELEGRAM_MAX_MESSAGES
+    parts = []
+    for index, (start, end) in enumerate(spans[:TELEGRAM_MAX_MESSAGES]):
+        tail = ""
+        if more and index == TELEGRAM_MAX_MESSAGES - 1:
+            tail = "\n…（后面的在网页看）"
+            end = min(end, start + TELEGRAM_CHUNK_CHARS - 20)
+        parts.append((text[start:end] + tail, cut_entities(entities, start, end)))
+    return parts
+
+
+def _telegram_text(message: str, event_data: dict | None) -> tuple[str, list]:
+    """*message* as Telegram shows it, with its formats. Only the event's own text under a heading
+    (``标题 - <link>``, a blank line, a reply or a report) is Markdown; a push that is all one
+    text, like a command approval, stays as written: the ``*`` and ``_`` of a command are its own."""
+    body = str((event_data or {}).get("message") or "")
+    title = str((event_data or {}).get("title") or "")
+    if not body or not message.endswith(f"\n\n{body}"):
+        return message, []
+    head = message[: -len(body)]
+    try:
+        text, entities = render(body)
+    except Exception as e:
+        log.warning(f"post_webhook: Markdown not rendered, sent as written: {type(e).__name__}")
+        return message, []
+    entities = [e._replace(start=e.start + len(head), end=e.end + len(head)) for e in entities]
+    if title.strip() and head.startswith(title):
+        entities.insert(0, Entity("bold", 0, len(title.rstrip())))
+    return head + text, entities
+
+
+def _post_telegram(url: str, payload: dict, text: str, entities: list, link: str = ""):
+    """One message, with *link* on a last line of its own. Formats Telegram will not take are
+    dropped rather than the message."""
+    payload = {**payload, "text": f"{text}\n\n{link}" if link else text}
+    formats = telegram_entities(text, entities)
+    response = requests.post(
+        url, json={**payload, "entities": formats} if formats else payload, timeout=(10, 30)
+    )
+    if formats and response.status_code == 400:
+        log.warning("post_webhook: Telegram refused the formatted text, sending it plain")
+        response = requests.post(url, json=payload, timeout=(10, 30))
+    response.raise_for_status()
+    return response
 
 
 _BOT_TOKEN_RE = re.compile(r"/bot[^/\s]+")
@@ -136,20 +195,19 @@ def post_webhook(
             if not chat_id:
                 log.error("post_webhook: Telegram webhook URL needs ?chat_id=<id>")
                 return False
-            chunks = telegram_chunks(message)
             link = link_line(str((event_data or {}).get("url") or ""))
-            if link:
-                # only the first part has the heading with the chat's link
-                chunks = chunks[:1] + [f"{chunk}\n\n{link}" for chunk in chunks[1:]]
-            payload = {
-                "chat_id": chat_id,
-                "text": chunks[0],
-                "disable_web_page_preview": True,
-            }
+            payload = {"chat_id": chat_id, "disable_web_page_preview": True}
             if thread_id:
                 payload["message_thread_id"] = thread_id
+            # a long push goes out as several messages, in order
+            for index, (text, entities) in enumerate(telegram_chunks(*_telegram_text(message, event_data))):
+                # only the first part has the heading with the chat's link
+                _post_telegram(url, payload, text, entities, link if index else "")
+            if media:
+                _send_telegram_media(url, chat_id, thread_id, media, link)
+            return True
         # Slack and Google Chat Webhooks
-        elif "https://hooks.slack.com" in url or "https://chat.googleapis.com" in url:
+        if "https://hooks.slack.com" in url or "https://chat.googleapis.com" in url:
             payload["text"] = message
         # Discord Webhooks
         elif "https://discord.com/api/webhooks" in url:
@@ -195,12 +253,6 @@ def post_webhook(
         r = requests.post(url, json=payload, timeout=(10, 30))
         r.raise_for_status()
         log.debug(f"r.text: {r.text}")
-        if telegram is not None:
-            # the rest of a long push, in order, as messages of their own
-            for chunk in chunks[1:]:
-                requests.post(url, json={**payload, "text": chunk}, timeout=(10, 30)).raise_for_status()
-        if telegram is not None and media:
-            _send_telegram_media(url, payload["chat_id"], payload.get("message_thread_id"), media, link)
         return True
     except Exception as e:
         # requests puts the URL (a Telegram bot token in its path) into HTTP errors

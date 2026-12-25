@@ -28,6 +28,7 @@ def test_telegram_webhook_posts_chat_id_and_text_without_the_query():
         "chat_id": "5231512201",
         "text": "title - https://x/c/1\n\nbody",
         "disable_web_page_preview": True,
+        "entities": [{"type": "bold", "offset": 0, "length": 5}],
     }
 
 
@@ -53,11 +54,11 @@ def test_telegram_webhook_sends_a_long_push_whole_in_several_messages():
 
 def test_telegram_chunks_cut_a_very_long_line_and_stop_at_the_message_cap():
     chunks = webhook.telegram_chunks("x" * (webhook.TELEGRAM_CHUNK_CHARS * 2 + 5))
-    assert [len(c) for c in chunks] == [webhook.TELEGRAM_CHUNK_CHARS, webhook.TELEGRAM_CHUNK_CHARS, 5]
+    assert [len(c) for c, _ in chunks] == [webhook.TELEGRAM_CHUNK_CHARS, webhook.TELEGRAM_CHUNK_CHARS, 5]
     many = webhook.telegram_chunks("y" * (webhook.TELEGRAM_CHUNK_CHARS * (webhook.TELEGRAM_MAX_MESSAGES + 3)))
     assert len(many) == webhook.TELEGRAM_MAX_MESSAGES
-    assert many[-1].endswith("后面的在网页看）") and all(len(c) <= webhook.TELEGRAM_CHUNK_CHARS for c in many)
-    assert webhook.telegram_chunks("短") == ["短"]
+    assert many[-1][0].endswith("后面的在网页看）") and all(len(c) <= webhook.TELEGRAM_CHUNK_CHARS for c, _ in many)
+    assert webhook.telegram_chunks("短") == [("短", [])]
 
 
 def test_telegram_webhook_without_chat_id_fails_before_posting():

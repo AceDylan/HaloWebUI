@@ -70,7 +70,26 @@ def pick_tier(question: str) -> SearchTier:
 
 # ---------- links in the question ----------
 
-_LINK_RE = re.compile(r"https?://[^\s<>\"'`，。；、！？（）【】《》「」\u3400-\u9fff]+", re.I)
+_LINK_RE = re.compile(
+    r"https?://[^\s/?#<>\"'`，。；、！？（）【】《》「」\u3400-\u9fff]+"
+    r"(?:[/?#][^\s<>\"'`，。；、！？【】《》「」]*)?", re.I
+)
+_LINK_PAIRS = {"(": ")", "[": "]", "{": "}", "（": "）"}
+
+
+def _link_text(raw: str) -> str:
+    # Stop at a surrounding Markdown/prose delimiter, keeping balanced parts of the URL.
+    expected = []
+    for i, char in enumerate(raw):
+        if char in _LINK_PAIRS:
+            expected.append(_LINK_PAIRS[char])
+        elif char in _LINK_PAIRS.values():
+            if not expected or expected.pop() != char:
+                raw = raw[:i]
+                break
+    return raw.rstrip(".,;:!?*")
+
+
 MAX_LINKS = 3
 LINK_PAGE_CHARS = 12000  # of a linked page, for the model that answers
 
@@ -84,7 +103,7 @@ def links_in(question: str) -> list[str]:
     may not know the page at all."""
     links: list[str] = []
     for link in _LINK_RE.findall(str(question or "")):
-        link = link.rstrip(".,;:!?*_)]}")
+        link = _link_text(link)
         try:
             host = urlparse(link).hostname or ""
         except ValueError:

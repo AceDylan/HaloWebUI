@@ -259,3 +259,16 @@ def test_the_models_own_search_tool_gets_the_page_text_already_read(monkeypatch)
     assert seen == [("chat", "quick")]
     assert "多云" in first["page"] and len(first["page"]) < 2500 and "content" not in first
     assert "page" not in second
+
+
+@pytest.mark.parametrize("url", [
+    "https://zh.wikipedia.org/wiki/折叠屏手机",
+    "https://example.org/post?id=中文标题&lang=zh#章节",
+    "https://en.wikipedia.org/wiki/Java_(programming_language)",
+    "https://example.org/词条（含括号）",
+    "https://example.org/文档_(甲(乙))?q=测试(a)&lang=zh_",
+])
+def test_direct_links_preserve_the_page_inside_prose_and_markdown(url):
+    assert plan.is_link(url)
+    assert plan.links_in(f"读一下（{url}）。") == [url]
+    assert plan.with_links(f"[原文]({url})的摘要", [url, "摘要"]) == [url, "摘要"]

@@ -469,7 +469,7 @@
 	// from them). Uploaded like chat attachments; gallery images can be added as they are.
 	const MAX_REFERENCE_IMAGES = 4;
 	// progress: 0–100 while the file goes out (100 = sent, the server is storing it).
-	type ReferenceImage = { url: string; preview?: string; uploading?: boolean; progress?: number };
+	type ReferenceImage = { url: string; fromAsset?: boolean; preview?: string; uploading?: boolean; progress?: number };
 	let referenceImages: ReferenceImage[] = [];
 	// Grid split & doodle annotate modals (#111)
 	let gridSplitOpen = false;
@@ -620,6 +620,7 @@
 		assetCards = exists
 			? assetCards.map((c) => (c.id === card.id ? card : c)).sort((a, b) => b.updatedAt - a.updatedAt)
 			: [card, ...assetCards];
+		if (selectedAssetCardIds.includes(card.id)) syncAssetReferences(selectedAssetCardIds);
 	};
 
 	const requestDeleteAssetCard = (card: StudioAssetCard) => {
@@ -631,7 +632,7 @@
 		try {
 			await deleteImageStudioItem(localStorage.token, card.id);
 			assetCards = assetCards.filter((c) => c.id !== card.id);
-			selectedAssetCardIds = selectedAssetCardIds.filter((id) => id !== card.id);
+			detachAssetCard(card.id);
 			toast.success(`已删除资产卡「${card.name}」`);
 		} catch (error) {
 			console.warn('Failed to delete asset card', error);
@@ -641,11 +642,22 @@
 		}
 	};
 
-	const applySelectedAssetCards = (ids: string[]) => {
+	// Keep uploads, explicit references and images still used by another selected card.
+	const syncAssetReferences = (ids: string[], addMissing = true) => {
 		selectedAssetCardIds = ids;
 		const chosen = assetCards.filter((c) => ids.includes(c.id));
-		const newUrls = collectAssetImageUrls(chosen, referenceUrls, MAX_REFERENCE_IMAGES);
-		for (const url of newUrls) addReferenceUrl(url);
+		const wanted = new Set(chosen.flatMap((card) => card.images.map((img) => img.url)));
+		const kept = referenceImages.filter((ref) => !ref.fromAsset || wanted.has(ref.url));
+		const newUrls = addMissing
+			? collectAssetImageUrls(chosen, kept.map((ref) => ref.url), MAX_REFERENCE_IMAGES)
+					.slice(0, Math.max(0, MAX_REFERENCE_IMAGES - kept.length))
+			: [];
+		referenceImages = [...kept, ...newUrls.map((url) => ({ url, fromAsset: true }))];
+		return { chosen, newUrls };
+	};
+
+	const applySelectedAssetCards = (ids: string[]) => {
+		const { chosen, newUrls } = syncAssetReferences(ids);
 		if (chosen.length) {
 			toast.success(
 				`已带入 ${chosen.length} 张资产卡${newUrls.length ? `，附带 ${newUrls.length} 张参考图` : ''}`
@@ -654,7 +666,7 @@
 	};
 
 	const detachAssetCard = (id: string) => {
-		selectedAssetCardIds = selectedAssetCardIds.filter((item) => item !== id);
+		syncAssetReferences(selectedAssetCardIds.filter((item) => item !== id), false);
 	};
 	let referenceInput: HTMLInputElement;
 	$: referenceUploading = referenceImages.some((ref) => ref.uploading);
@@ -707,7 +719,15 @@
 	};
 
 	const addReferenceUrl = (url: string) => {
-		if (!url || referenceImages.some((ref) => ref.url === url)) return;
+		if (!url) return;
+		const existing = referenceImages.find((ref) => ref.url === url);
+		if (existing) {
+			if (existing.fromAsset) {
+				delete existing.fromAsset;
+				referenceImages = referenceImages;
+			}
+			return;
+		}
 		if (referenceImages.length >= MAX_REFERENCE_IMAGES) {
 			toast.info($i18n.t('Up to {{count}} reference images', { count: MAX_REFERENCE_IMAGES }));
 			return;

@@ -85,9 +85,9 @@ def test_when_there_is_nothing_to_look_at(pkg, shipped, change):
 
 def test_a_run_cut_off_by_a_restart_is_started_once_more_then_given_up(pkg, shipped):
     shipped.answer([{"n": 1, "result": "pass", "evidence": "ok"}, {"n": 2, "result": "pass", "evidence": "ok"}])
-    online._set(shipped.slug, status="running", attempts=1)
+    online._set(shipped.slug, online._release(shipped.team()), status="running", attempts=1)
     assert online.tick_board(shipped.slug, shipped.team()) is True
-    online._set(shipped.slug, status="running", attempts=online.MAX_ATTEMPTS)
+    online._set(shipped.slug, online._release(shipped.team()), status="running", attempts=online.MAX_ATTEMPTS)
     assert online.tick_board(shipped.slug, shipped.team()) is False
     assert shipped.acceptance()["online"]["status"] == "failed"
 
@@ -128,3 +128,23 @@ def test_stale_round_does_not_write_online_checked_event(pkg, shipped, monkeypat
     online.tick_board(shipped.slug, shipped.team())
     assert events == []
     assert shipped.acceptance()["online"]["status"] == "running"
+
+
+@pytest.mark.parametrize("advance_round", [True, False])
+def test_failed_old_check_cannot_poison_new_release(pkg, shipped, monkeypatch, advance_round):
+    def broken(team, rows):
+        def advance(rec):
+            rec["round"] = int(rec.get("round") or 0) + int(advance_round)
+            rec["project"]["deploy"].update(round=rec["round"], sha="b" * 40)
+            rec["conclusion"]["acceptance"].pop("online")
+
+        pkg.common.update_team(shipped.slug, advance)
+        raise RuntimeError("old check timed out")
+
+    monkeypatch.setattr(online, "_run", broken)
+    assert online.tick_board(shipped.slug, shipped.team())
+    assert "online" not in shipped.acceptance()
+    assert shipped.sent == []
+    shipped.answer([{"n": n, "result": "pass", "evidence": "ok"} for n in (1, 2)])
+    assert online.tick_board(shipped.slug, shipped.team())
+    assert shipped.acceptance()["online"]["status"] == "done"

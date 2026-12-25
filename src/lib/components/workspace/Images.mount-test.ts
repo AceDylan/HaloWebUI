@@ -1055,6 +1055,38 @@ describe('Image studio gallery and history tiles', () => {
 			next: null
 		}));
 
+	it('removing asset cards keeps manual and shared references until the last owner is gone', async () => {
+		const manual = galleryRow('manual', 1000);
+		withRows([manual]);
+		studio.getImageStudioItems.mockImplementation(async (_token, kind) =>
+			kind === 'asset_card'
+				? [
+						{ id: 'a', name: 'A', images: [{ url: manual.data.url }, { url: '/shared' }, { url: '/a' }] },
+						{ id: 'b', name: 'B', images: [{ url: '/shared' }] }
+					]
+				: []
+		);
+		const target = await mount();
+		const click = async (selector: string) => {
+			await until(() => !!target.querySelector(selector), 3000);
+			target.querySelector<HTMLButtonElement>(selector)!.click();
+			await sleep(10);
+		};
+		const refs = () => Array.from(target.querySelectorAll('[data-image-studio-references] img'),
+			(img) => img.getAttribute('src'));
+		await openTab(target, 'Gallery');
+		await click('[data-image-gallery-reference]');
+		for (const id of ['a', 'b']) {
+			await click('[data-image-tab-assets]');
+			await click(`[data-asset-card-use="${id}"]`);
+		}
+		expect(refs()).toEqual([manual.data.url, '/shared', '/a']);
+		await click('[aria-label="移除资产卡 A"]');
+		expect(refs()).toEqual([manual.data.url, '/shared']);
+		await click('[aria-label="移除资产卡 B"]');
+		expect(refs()).toEqual([manual.data.url]);
+	});
+
 	it('reusing history replaces references, negative prompt and optional inputs rather than inheriting from the prior entry', async () => {
 		images.getImageGenerationModels.mockResolvedValue([{id:'custom-sd', selection_id:'sd', size_mode:'exact', provider:'automatic1111'}]);
 		const rich = historyRow('portrait', 1000), plain = historyRow('landscape', 2000);

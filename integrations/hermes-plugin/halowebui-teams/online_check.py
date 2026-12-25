@@ -46,6 +46,19 @@ def _open(team: dict) -> list[dict]:
     return [i for i in acceptance.get("items") or [] if i.get("grade") == "after_release"]
 
 
+def _release(team: dict) -> tuple[int, str]:
+    deploy = (team.get("project") or {}).get("deploy") or {}
+    return int(team.get("round") or 0), str(deploy.get("sha") or "")
+
+
+def _current(team: dict, expected: tuple[int, str]) -> bool:
+    project = team.get("project") or {}
+    deploy = project.get("deploy") or {}
+    return (team.get("state") == "completed" and _release(team) == expected
+            and deploy.get("status") == "succeeded" and int(deploy.get("round") or 0) == expected[0]
+            and not (project.get("rollback") or {}).get("status"))
+
+
 def tick_board(slug: str, team: dict) -> bool:
     items = _due(team)
     if not items:
@@ -56,11 +69,15 @@ def tick_board(slug: str, team: dict) -> bool:
             return False
         _running.add(slug)
     try:
-        _set(slug, status="running", started_at=now(), attempts=_attempts(team) + 1)
+        expected = _release(team)
+        if not _set(slug, expected, status="running", started_at=now(), attempts=_attempts(team) + 1):
+            with _lock:
+                _running.discard(slug)
+            return False
         if os.environ.get("HALO_TEAMS_ONLINE_CHECK_SYNC") == "1":  # tests
-            _guarded(slug)
+            _guarded(slug, expected)
         else:
-            threading.Thread(target=_guarded, args=(slug,), name=f"halo-online-{slug[-8:]}", daemon=True).start()
+            threading.Thread(target=_guarded, args=(slug, expected), name=f"halo-online-{slug[-8:]}", daemon=True).start()
         return True
     except Exception:
         with _lock:
@@ -77,36 +94,43 @@ def _give_up(slug: str, team: dict) -> None:
     """A run cut off for the last time does not stay 「核验中」 for good."""
     online = ((team.get("conclusion") or {}).get("acceptance") or {}).get("online") or {}
     if online.get("status") == "running" and slug not in _running:
-        _set(slug, status="failed", error="核验被网关重启打断", at=now())
+        _set(slug, _release(team), status="failed", error="核验被网关重启打断", at=now())
 
 
-def _set(slug: str, **fields) -> None:
+def _set(slug: str, expected: tuple[int, str], **fields) -> bool:
+    applied = False
+
     def mutate(rec: dict) -> None:
+        nonlocal applied
+        if not _current(rec, expected):
+            return
         acceptance = (rec.get("conclusion") or {}).get("acceptance")
         if isinstance(acceptance, dict):
             acceptance["online"] = {**(acceptance.get("online") or {}), **fields}
+            applied = True
 
     update_team(slug, mutate)
+    return applied
 
 
-def _guarded(slug: str) -> None:
+def _guarded(slug: str, expected: tuple[int, str]) -> None:
     from . import release_quota
 
     try:
-        _check(slug)
+        _check(slug, expected)
     except release_quota.QuotaStop as stop:
-        _failed(slug, f"{stop.runner} 额度受限，没能核验")
+        _failed(slug, expected, f"{stop.runner} 额度受限，没能核验")
     except Exception as exc:  # noqa: BLE001
         logger.warning("halowebui-teams: online check of %s failed", slug, exc_info=True)
-        _failed(slug, redact(getattr(exc, "message", "") or f"{type(exc).__name__}", 200))
+        _failed(slug, expected, redact(getattr(exc, "message", "") or f"{type(exc).__name__}", 200))
     finally:
         with _lock:
             _running.discard(slug)
 
 
-def _failed(slug: str, why: str) -> None:
-    _set(slug, status="failed", error=why, at=now())
-    _notify(slug)
+def _failed(slug: str, expected: tuple[int, str], why: str) -> None:
+    if _set(slug, expected, status="failed", error=why, at=now()):
+        _notify(slug, expected)
 
 
 def _prompt(team: dict, items: list[dict]) -> str:
@@ -167,14 +191,13 @@ def _answers(text: str, count: int) -> dict[int, dict]:
     return out
 
 
-def _check(slug: str) -> None:
+def _check(slug: str, expected: tuple[int, str]) -> None:
     from . import acceptance as report
 
     team = read_team(slug) or {}
     items = _open(team)
-    if not items:
+    if not items or not _current(team, expected):
         return
-    release_round = int(team.get("round") or 0)
     text, runner = _run(team, items)
     found = _answers(text, len(items))
     if not found:
@@ -185,7 +208,7 @@ def _check(slug: str) -> None:
     def mutate(rec: dict) -> None:
         nonlocal applied
         acceptance = (rec.get("conclusion") or {}).get("acceptance")
-        if not isinstance(acceptance, dict) or int(rec.get("round") or 0) != release_round:
+        if not isinstance(acceptance, dict) or not _current(rec, expected):
             return  # new work since: its own check judges the requirements again
         applied = True
         slot = 0
@@ -216,14 +239,15 @@ def _check(slug: str) -> None:
         append_event(conn, TEAM_EVENT_TASK, "halo_team", {"action": "online_checked", "runner": runner, **outcome})
     logger.info("halowebui-teams: online check of %s: %s", slug, outcome)
     if outcome["failed"] or outcome["open"]:
-        _notify(slug)
+        _notify(slug, expected)
 
 
-def _notify(slug: str) -> Optional[int]:
+def _notify(slug: str, expected: tuple[int, str]) -> Optional[int]:
     from . import notify
 
     try:
-        return notify.online_notice(slug, read_team(slug) or {})
+        team = read_team(slug) or {}
+        return notify.online_notice(slug, team) if _current(team, expected) else None
     except Exception:  # noqa: BLE001 — the page shows it all the same
         logger.warning("halowebui-teams: online check notice of %s failed", slug, exc_info=True)
         return None

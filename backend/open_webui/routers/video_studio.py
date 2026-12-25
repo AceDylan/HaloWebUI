@@ -350,20 +350,21 @@ async def trim_library_video(
             _store_trimmed, dst_path, f"{file_id}_{out_name}"
         )
 
-    def _cleanup_orphan(delete_db_row: bool) -> None:
-        if delete_db_row:
-            try:
-                Files.delete_file_by_id(file_id)
-            except Exception:  # noqa: BLE001 — best-effort rollback
-                log.warning("cleanup orphan file row %s failed", file_id, exc_info=True)
+    def _cleanup_orphan() -> None:
+        # insert_new_file can return None even after commit (refresh failed).
+        # This UUID belongs only to this attempt; deleting an absent row is safe.
+        try:
+            if not Files.delete_file_by_id(file_id):
+                log.warning("cleanup orphan file row %s failed", file_id)
+        except Exception:  # noqa: BLE001 — best-effort rollback
+            log.warning("cleanup orphan file row %s failed", file_id, exc_info=True)
         try:
             Storage.delete_file(stored_path)
         except Exception:  # noqa: BLE001 — best-effort rollback
             log.warning("cleanup orphan trimmed file %s failed", stored_path, exc_info=True)
 
-    inserted = False
     try:
-        Files.insert_new_file(
+        stored = Files.insert_new_file(
             user.id,
             FileForm(
                 id=file_id,
@@ -377,7 +378,8 @@ async def trim_library_video(
                 },
             ),
         )
-        inserted = True
+        if stored is None:
+            raise HTTPException(500, "裁切完成但保存文件记录失败")
         new_id = record_video(
             user.id,
             file_id=file_id,
@@ -388,12 +390,11 @@ async def trim_library_video(
             created_at_ms=int(time.time() * 1000),
             content_sha256=sha256,
         )
+        if not new_id:
+            raise HTTPException(500, "裁切完成但写入视频库失败")
     except Exception:
-        _cleanup_orphan(inserted)
+        _cleanup_orphan()
         raise
-    if not new_id:
-        _cleanup_orphan(inserted)
-        raise HTTPException(500, "裁切完成但写入视频库失败")
     set_video_fields(user.id, new_id, {"title": base_title})
     if video_cover.may_cover(request, user):
         try:

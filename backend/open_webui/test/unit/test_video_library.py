@@ -599,3 +599,32 @@ def test_a_sample_clip_stays_in_the_chat_and_out_of_the_library(monkeypatch):
     rows = ImageStudioItems.get_items_by_user_id("vid-sample", kind="video")
     assert len(rows) == 1 and rows[0].data["name"] == "静夜思.mp4" and rows[0].data["url"] in done
     assert covers == [rows[0].id]
+
+
+def test_trim_failed_file_record_leaves_only_the_source(monkeypatch):
+    from open_webui.models.files import Files
+    from open_webui.utils import video_trim
+
+    user = "trim-write-failure"
+    source = Path(_stored(user, "trim-original", "original.mp4"))
+    item = record_video(user, file_id="trim-original", name="original.mp4", size=2048, content_type="video/mp4")
+    before = set(source.parent.iterdir())
+    insert = Files.insert_new_file
+    attempted = []
+
+    def failed_insert(uid, form):
+        # A failed refresh after commit also returns None.
+        assert insert(uid, form) is not None
+        attempted.append(form.id)
+        return None
+
+    async def render(src, dst, segments):
+        Path(dst).write_bytes(b"rendered")
+
+    monkeypatch.setattr(video_trim, "trim_video", render)
+    monkeypatch.setattr(Files, "insert_new_file", failed_insert)
+    res = _client(user).post(f"/api/v1/video-studio/items/{item}/trim", json={"segments": [{"start": 0, "end": 1}]})
+    assert res.status_code == 500 and "保存文件记录失败" in res.json()["detail"]
+    assert len(attempted) == 1 and Files.get_file_by_id(attempted[0]) is None
+    assert set(source.parent.iterdir()) == before and source.is_file()
+    assert [row.id for row in ImageStudioItems.get_items_by_user_id(user, kind="video")] == [item]

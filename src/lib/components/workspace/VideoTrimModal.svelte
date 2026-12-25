@@ -29,8 +29,6 @@
 	let player: HTMLVideoElement | null = null;
 	let duration = 0;
 	let currentTime = 0;
-	let head = 0;
-	let tail = 0;
 	let cutStart = 0;
 	let cutEnd = 0;
 	let segments: TrimSegment[] = [];
@@ -43,8 +41,6 @@
 		lastVideoId = video.id;
 		duration = 0;
 		currentTime = 0;
-		head = 0;
-		tail = 0;
 		cutStart = 0;
 		cutEnd = 0;
 		segments = [];
@@ -56,11 +52,10 @@
 		loadError = false;
 	}
 
-	const syncOuterBounds = (list: TrimSegment[]) => {
-		if (!list.length) return;
-		head = list[0].start;
-		tail = list[list.length - 1].end;
-	};
+	// Bounds come from the exact segments sent to the server, even when a
+	// requested time falls inside a gap or would leave a fragment too short.
+	$: head = segments[0]?.start ?? 0;
+	$: tail = segments[segments.length - 1]?.end ?? duration;
 
 	const onMetadata = () => {
 		if (!player) return;
@@ -71,8 +66,6 @@
 		}
 		loadError = false;
 		duration = Math.round(d * 1000) / 1000;
-		head = 0;
-		tail = duration;
 		cutStart = Math.round(Math.min(duration * 0.3, Math.max(0, duration - 1)) * 10) / 10;
 		cutEnd = Math.round(Math.min(duration * 0.6, duration) * 10) / 10;
 		segments = initialSegments(duration);
@@ -90,14 +83,12 @@
 
 	const setHeadNow = () => {
 		const next = Math.min(currentTime, Math.max(0, tail - MIN_TRIM_SEGMENT));
-		head = Math.round(next * 10) / 10;
-		segments = applyHeadTail(segments, head, tail, duration);
+		segments = applyHeadTail(segments, Math.round(next * 10) / 10, tail, duration);
 	};
 
 	const setTailNow = () => {
 		const next = Math.max(currentTime, Math.min(duration, head + MIN_TRIM_SEGMENT));
-		tail = Math.round(next * 10) / 10;
-		segments = applyHeadTail(segments, head, tail, duration);
+		segments = applyHeadTail(segments, head, Math.round(next * 10) / 10, duration);
 	};
 
 	const onHeadChange = (input: HTMLInputElement) => {
@@ -107,10 +98,8 @@
 			input.value = formatTimecode(head);
 			return;
 		}
-		head = parsed;
-		segments = applyHeadTail(segments, head, tail, duration);
-		syncOuterBounds(segments);
-		input.value = formatTimecode(head);
+		segments = applyHeadTail(segments, parsed, tail, duration);
+		input.value = formatTimecode(segments[0]?.start ?? 0);
 	};
 
 	const onTailChange = (input: HTMLInputElement) => {
@@ -120,10 +109,8 @@
 			input.value = formatTimecode(tail);
 			return;
 		}
-		tail = parsed;
-		segments = applyHeadTail(segments, head, tail, duration);
-		syncOuterBounds(segments);
-		input.value = formatTimecode(tail);
+		segments = applyHeadTail(segments, head, parsed, duration);
+		input.value = formatTimecode(segments[segments.length - 1]?.end ?? duration);
 	};
 
 	const punchMiddleCut = () => {
@@ -137,7 +124,6 @@
 			return;
 		}
 		segments = next;
-		syncOuterBounds(segments);
 	};
 
 	const toggleMute = (id: string) => {
@@ -150,12 +136,9 @@
 			return;
 		}
 		segments = segments.filter((s) => s.id !== id);
-		syncOuterBounds(segments);
 	};
 
 	const resetAll = () => {
-		head = 0;
-		tail = duration;
 		segments = initialSegments(duration);
 	};
 

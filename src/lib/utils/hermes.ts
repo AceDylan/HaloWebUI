@@ -407,7 +407,8 @@ export const hermesQuickReplies = (
 
 // A report that was itself a second opinion, or put several together, and the run it was about:
 // "🔍 codex 运行 <id> · 复核完成（对象 officlaude 运行 <id>）", "🧩 … · 复核汇总完成（对象 …）".
-const REVIEW_REPORT_RE = /·\s*复核(汇总)?完成(?:（对象 ([a-z]+) 运行 ([\w-]+)）)?/;
+// One of a 联合复核 says so too ("…，等另一份）", "…，正在汇总）"): the rest comes by itself.
+const REVIEW_REPORT_RE = /·\s*复核(汇总)?完成(?:（对象 ([a-z]+) 运行 ([\w-]+)(，(?:等另一份|正在汇总))?）)?/;
 // The model behind each runner, and the runners offered to judge another model's report. Same as
 // Hermes gateway/runner_review.py (MODELS, REVIEWERS).
 const RUNNER_MODEL: Record<string, string> = {
@@ -437,7 +438,14 @@ const reviewIn = (history: ChatHistoryLike, id = history?.currentId) => {
 	const { reportText, noticeDigest } = reportTexts(history, id);
 	const match =
 		REVIEW_REPORT_RE.exec(head(reportText)) ?? REVIEW_REPORT_RE.exec(head(noticeDigest));
-	return match ? { summary: Boolean(match[1]), runner: match[2] ?? '', runId: match[3] ?? '' } : null;
+	return match
+		? {
+				summary: Boolean(match[1]),
+				runner: match[2] ?? '',
+				runId: match[3] ?? '',
+				going: Boolean(match[4])
+			}
+		: null;
 };
 
 /** The runners whose second opinions on `judged` this branch of the chat holds, one per review. */
@@ -461,9 +469,10 @@ const reviewersOf = (history: ChatHistoryLike, judged: string): string[] => {
 
 /**
  * 「让 Codex 复核」 under a finished report that proposes, changed or asks something: another
- * model reads the same request, report and code and judges by itself, read-only. Under a second
+ * model reads the same request, report and code and judges by itself, read-only. 「联合复核」 asks
+ * both others at once and has them summed up (Hermes gateway/runner_joint.py). Under a second
  * opinion: the model still to be asked about the same report, and 「汇总 2 份复核」 once two models
- * gave theirs. None under a plain answer, a codex audit, or such a summary.
+ * gave theirs. None under a plain answer, a codex audit, such a summary, or while a 联合复核 goes on.
  */
 export const hermesReviewReplies = (
 	continuation: HermesContinuation | null,
@@ -474,7 +483,7 @@ export const hermesReviewReplies = (
 	const texts = [reportText, noticeDigest];
 	const review = reviewIn(history);
 	if (review) {
-		if (review.summary || !review.runId) return [];
+		if (review.summary || review.going || !review.runId) return [];
 		const given = reviewersOf(history, review.runId);
 		const models = new Set(given.map((runner) => RUNNER_MODEL[runner]));
 		const others = REVIEWERS.filter(
@@ -500,10 +509,17 @@ export const hermesReviewReplies = (
 		reportHasNextStep(text);
 	if (texts.some((text) => CODEX_AUDIT_RE.test(head(text))) || !texts.some(worth)) return [];
 	const own = RUNNER_MODEL[continuation.runner];
-	return REVIEWERS.filter((runner) => RUNNER_MODEL[runner] !== own).map((runner) => ({
-		label: `让 ${RUNNER_MODEL[runner]} 复核`,
-		text: `/${runner} 复核 ${continuation.runId}`
-	}));
+	const others = REVIEWERS.filter((runner) => RUNNER_MODEL[runner] !== own);
+	return [
+		{
+			label: `🔍 联合复核（${others.map((runner) => RUNNER_MODEL[runner]).join(' + ')}）`,
+			text: `/${SUMMARIZER} 联合复核 ${continuation.runId}`
+		},
+		...others.map((runner) => ({
+			label: `让 ${RUNNER_MODEL[runner]} 复核`,
+			text: `/${runner} 复核 ${continuation.runId}`
+		}))
+	];
 };
 
 /** The pages the report's usage card says to open. */

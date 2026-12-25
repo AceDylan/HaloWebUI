@@ -1,12 +1,3 @@
-<script context="module" lang="ts">
-	// What was ticked, added and chosen and whether the list is open, by run: typing a message hides
-	// the row, and it comes back as it was when the composer is emptied. Only for this page's lifetime.
-	const ticksOf = new Map<string, number[]>();
-	const openOf = new Map<string, boolean>();
-	const noteOf = new Map<string, string>();
-	const doerOf = new Map<string, string>();
-</script>
-
 <script lang="ts">
 	import { onDestroy } from 'svelte';
 	import {
@@ -20,6 +11,7 @@
 		type RunCardLink,
 		type RunSuggestion
 	} from '$lib/utils/run-suggestions';
+	import { readSuggestionDraft, saveSuggestionDraft } from '$lib/utils/suggestion-drafts';
 
 	/** From hermesQuickReplies: what to offer under the run's report. */
 	export let replies: HermesQuickReply[] = [];
@@ -33,7 +25,8 @@
 	export let runner = '';
 	/** The run the replies belong to: a new run's replies are ready to send again. */
 	export let runId = '';
-	export let onSend: (text: string) => void = () => {};
+	/** `picked`: the text carries what was ticked and added in the list. */
+	export let onSend: (text: string, picked: boolean) => void = () => {};
 
 	// One tap sends: a second tap before the message shows up would send it twice. Released
 	// when the replies are for another run (the message went out and a new report came back)
@@ -69,28 +62,30 @@
 	const addressed = (text: string, to: string, run: string) =>
 		to ? hermesHandoffText(to, run, text) : text;
 
-	// The recommended ones are ticked to begin with. Folded on a phone, where the list would
+	// What was ticked, added and chosen before (typing hides the row, a reload drops the page), or
+	// the recommended ones ticked and nothing else. Folded on a phone, where the list would
 	// push the report off the screen.
 	function restore(run: string, items: RunSuggestion[]) {
-		ticks = ticksOf.get(run) ?? items.filter((item) => item.on).map((item) => item.n);
-		open = openOf.get(run) ?? !window.matchMedia?.('(max-width: 599px)').matches;
-		note = noteOf.get(run) ?? '';
-		doer = doerOf.get(run) ?? '';
+		const draft = items.length ? readSuggestionDraft(run) : {};
+		ticks = draft.ticks ?? items.filter((item) => item.on).map((item) => item.n);
+		open = draft.open ?? !window.matchMedia?.('(max-width: 599px)').matches;
+		note = draft.note ?? '';
+		doer = draft.doer && hermesHandoffRunners(runner).includes(draft.doer) ? draft.doer : '';
 	}
 
 	function choose(to: string) {
 		doer = to;
-		doerOf.set(runId, to);
+		saveSuggestionDraft(runId, { doer });
 	}
 
 	function tick(n: number, on: boolean) {
 		ticks = on ? [...ticks, n] : ticks.filter((other) => other !== n);
-		ticksOf.set(runId, ticks);
+		saveSuggestionDraft(runId, { ticks });
 	}
 
 	function toggleList() {
 		open = !open;
-		openOf.set(runId, open);
+		saveSuggestionDraft(runId, { open });
 	}
 
 	function release() {
@@ -99,12 +94,12 @@
 		releaseTimer = null;
 	}
 
-	function send(reply: HermesQuickReply) {
+	function send(reply: HermesQuickReply, picked = false) {
 		if (sending) return;
 		sending = true;
 		sentFor = runId;
 		releaseTimer = setTimeout(release, 5000);
-		onSend(reply.text);
+		onSend(reply.text, picked);
 	}
 
 	onDestroy(release);
@@ -140,7 +135,7 @@
 				data-release={reply.release ? '' : undefined}
 				disabled={sending || (suggestions.length > 0 && chosen.length === 0)}
 				aria-busy={sending}
-				on:click={() => send(reply)}
+				on:click={() => send(reply, suggestions.length > 0)}
 			>
 				<span class="truncate">{reply.label}</span>
 			</button>
@@ -180,7 +175,7 @@
 				placeholder="补充要求（可不填）：例如第 2 项只改手机端"
 				disabled={sending}
 				bind:value={note}
-				on:input={() => noteOf.set(runId, note)}
+				on:input={() => saveSuggestionDraft(runId, { note })}
 				data-halo-suggestions-note
 			></textarea>
 			<div

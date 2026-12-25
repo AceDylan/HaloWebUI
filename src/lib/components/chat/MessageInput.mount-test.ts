@@ -64,7 +64,6 @@ vi.mock('lucide-svelte', async () => {
 vi.mock('./MessageInput/QuickCommands.svelte', async () => import('$lib/test-support/PassThrough.svelte'));
 vi.mock('./MessageInput/Commands.svelte', async () => import('$lib/test-support/PassThrough.svelte'));
 vi.mock('./MessageInput/HermesRunOptions.svelte', async () => import('$lib/test-support/PassThrough.svelte'));
-vi.mock('./MessageInput/HermesQuickReplies.svelte', async () => import('$lib/test-support/PassThrough.svelte'));
 vi.mock('./MessageInput/ImageGenerationPanel.svelte', async () => import('$lib/test-support/PassThrough.svelte'));
 vi.mock('./MessageInput/InputVariablesModal.svelte', async () => import('$lib/test-support/PassThrough.svelte'));
 vi.mock('./MessageInput/ModePicker.svelte', async () => import('$lib/test-support/PassThrough.svelte'));
@@ -280,5 +279,49 @@ describe('MessageInput focus, submit and stop interactions', () => {
 		expect(stopBtn.getAttribute('data-halo-stop-armed')).toBeNull();
 		expect(submitted).toEqual([]);
 		expect(textarea.value).toBe('保留这条草稿');
+	});
+
+	it('keeps what was picked under a report until the reply stands in the chat', async () => {
+		const { readSuggestionDraft } = await import('$lib/utils/suggestion-drafts');
+		const run = '20261225-172401-2b1a7b5a';
+		const history = {
+			currentId: 'r',
+			messages: {
+				r: {
+					id: 'r',
+					parentId: null,
+					role: 'assistant',
+					done: true,
+					childrenIds: [] as string[],
+					content: '✅ 已完成\n\n建议清单：\n- [x] 1. 加监控\n- [ ] 2. 重构设置页'
+				}
+			} as Record<string, unknown>
+		};
+		const { root, submitted } = await mountInput({
+			history,
+			showHermesOptions: true,
+			hermesContinuation: { runner: 'codex', runId: run, status: 'success' }
+		});
+		const note = root.querySelector('[data-halo-suggestions-note]') as HTMLTextAreaElement;
+		note.value = '只改手机端';
+		note.dispatchEvent(new Event('input'));
+		await sleep(10);
+		const button = Array.from(root.querySelectorAll('button')).find(
+			(b) => b.textContent?.trim() === '做选中的 1 项'
+		) as HTMLButtonElement;
+		button.click();
+		await sleep(20);
+		expect(submitted).toEqual(['做建议清单第 1 项，没选的先留着不做\n补充要求：只改手机端']);
+		// Asked for, not sent yet (no model picked, …): still there.
+		app!.$set({ history });
+		await sleep(10);
+		expect(readSuggestionDraft(run).note).toBe('只改手机端');
+
+		(history.messages.r as { childrenIds: string[] }).childrenIds.push('u');
+		history.messages.u = { id: 'u', parentId: 'r', role: 'user', content: submitted[0] };
+		history.currentId = 'u';
+		app!.$set({ history });
+		await sleep(10);
+		expect(readSuggestionDraft(run)).toEqual({});
 	});
 });

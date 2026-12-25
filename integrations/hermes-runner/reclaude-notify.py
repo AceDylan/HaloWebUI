@@ -58,7 +58,7 @@ import time
 import urllib.error
 import urllib.request
 
-SCRIPT_VERSION = "2026-12-25.5"
+SCRIPT_VERSION = "2026-12-25.6"
 CONFIG_FILE = "/root/.hermes/reclaude-runner.env"
 REQUIRED_CONFIG_KEYS = ("HALOWEBUI_NOTIFY_URL", "HALOWEBUI_NOTIFY_TOKEN")
 STATE_DB = "/root/.hermes/state.db"
@@ -931,6 +931,48 @@ def is_summary(run_dir):
         return False
 
 
+JOINT_SETTLE_TIMEOUT_SECONDS = 180
+
+
+def settle_joint(args):
+    """A review of a report that both other models judge (联合复核) ended: the last one starts the
+    summary. What gateway/runner_joint.py says about it, {} for any other run."""
+    meta = read_meta(args.run_dir)
+    agent, _, judged = str(meta.get("review_of") or "").partition("/")
+    judged_dir = os.path.join(os.path.dirname(os.path.dirname(os.path.normpath(args.run_dir))), f"{agent}-runs", judged)
+    group = _json_object(_read_text(os.path.join(judged_dir, "joint-review.json"))) if judged else {}
+    task = re.sub(r"(?:-a\d+)+$", "", args.run_id)
+    if not any(re.sub(r"(?:-a\d+)+$", "", str(member.get("run") or "")) == task for member in group.get("members") or ()):
+        return {}
+    script = os.path.join(os.environ.get("HERMES_AGENT_DIR", "/usr/local/lib/hermes-agent"), "gateway", "runner_joint.py")
+    try:
+        proc = subprocess.run([sys.executable, script, "settle", judged_dir], stdin=subprocess.DEVNULL, stdout=subprocess.PIPE,
+                              stderr=subprocess.PIPE, text=True, timeout=JOINT_SETTLE_TIMEOUT_SECONDS)
+        said = json.loads((proc.stdout or "").strip().splitlines()[-1])
+        log(f"joint review: {said}" + (f"; {proc.stderr.strip()[-300:]}" if said.get("state") == "failed" else ""))
+        return {**said, "judged": judged, "runner": str(group.get("runner") or "officlaude")}
+    except Exception as exc:  # never cost the report
+        log(f"joint review: {type(exc).__name__}: {exc}")
+        return {}
+
+
+def joint_line(joint, status):
+    """What comes after this review of a 联合复核; "" for any other report."""
+    state = joint.get("state")
+    if state == "waiting":
+        return (f"🧩 {joint.get('waiting')} 还在复核，到齐后自动汇总，不用再点。" if status == "success"
+                else f"🧩 {joint.get('waiting')} 还在复核，做完照样发过来，只是没有汇总了。")
+    if state == "summing":
+        return f"🧩 两份复核到齐，正在自动汇总（运行编号 `{joint.get('summary')}`），结论直接发到这里。"
+    if state == "failed":
+        return f"🧩 两份复核到齐了，但汇总没能启动；发 /{joint.get('runner')} 汇总复核 {joint.get('judged')} 再试。"
+    if state == "single":
+        if status == "success":
+            return f"🧩 这次只有这一份，没有汇总（{joint.get('missing')}）。"
+        return "🧩 另一家的复核已经做完，照常可用，只是没有汇总。" if joint.get("done") else "🧩 两家都没做成，这次没有复核结果。"
+    return ""
+
+
 def given_back_line(run_id):
     """The picked suggestions this run did not get done: open again, and said so; "" for none."""
     module = suggestions_module()
@@ -986,8 +1028,16 @@ def brief_report(body, items=(), card=""):
     return brief if len(brief) < len(body) * 0.8 else ""
 
 
+def brief_review(body, items=()):
+    """A review whose summary is on its way: what it says first, and its list. "" for the whole."""
+    opening = _opening(body) if len(body) >= BRIEF_MIN_CHARS else ""
+    parts = [opening] + (["建议清单：\n" + "\n".join(suggestion_lines(items))] if items else [])
+    brief = "\n\n".join(parts)
+    return brief if opening and len(brief) < len(body) * 0.8 else ""
+
+
 def build_digest(run_id, status, run_dir, session_id, agent="reclaude", chat=False,
-                 max_chars=DIGEST_MAX_CHARS, followups="", web_link="", brief=False, picks="", given_back=""):
+                 max_chars=DIGEST_MAX_CHARS, followups="", web_link="", brief=False, picks="", given_back="", joint=None):
     """The report as the user reads it: a status line, result.md, and what to do next.
 
     *chat* (a Telegram report): the next step is spelled as the command that goes straight
@@ -1000,7 +1050,8 @@ def build_digest(run_id, status, run_dir, session_id, agent="reclaude", chat=Fal
     QQ report): the same conversation in HaloWebUI, one line above the quota footer. *brief*:
     the short form for a phone where the report allows one (``brief_report``). *picks*: how the
     suggestions are picked on this platform, said under a report that has some. *given_back*: the
-    line of ``given_back_line``.
+    line of ``given_back_line``. *joint*: from ``settle_joint``; a review that is summed up with another
+    one goes out short too.
     """
     result_path = os.path.join(run_dir, "result.md")
     icon, label = STATUS_LABELS.get(status, ("❌", f"没有正常完成（{status}）"))
@@ -1028,7 +1079,8 @@ def build_digest(run_id, status, run_dir, session_id, agent="reclaude", chat=Fal
         if judged and not chat:
             # HaloWebUI offers the next model, and 「汇总」 once two gave their opinion, by this
             # (src/lib/utils/hermes.ts). Its pill leaves out what is in brackets.
-            label += f"（对象 {judged}）"
+            coming = {"waiting": "，等另一份", "summing": "，正在汇总"}.get((joint or {}).get("state"), "")
+            label += f"（对象 {judged}{coming}）"
     figures = report_figures(run_dir)
     details = []
     model_label = _format_run_model(agent, run_dir, summary)
@@ -1075,6 +1127,8 @@ def build_digest(run_id, status, run_dir, session_id, agent="reclaude", chat=Fal
     if brief and status == "success" and not review:
         plain = without_list(body, suggestions) if items else body
         short = brief_report(cards.without(plain), items, cards.block(plain)) if cards else brief_report(plain, items)
+        if not short and (joint or {}).get("state") in ("waiting", "summing"):
+            short = brief_review(plain, items)
     else:
         short = ""
     if short:
@@ -1095,6 +1149,8 @@ def build_digest(run_id, status, run_dir, session_id, agent="reclaude", chat=Fal
         lines += ["", picks]
     if given_back:
         lines += ["", given_back]
+    if joint and joint_line(joint, status):
+        lines += ["", joint_line(joint, status)]
 
     # Telegram: the gateway hands a plain reply to this report straight back to the run
     # (runner_dispatch.awaited_report, up to an hour; the command works after that too).
@@ -1520,7 +1576,7 @@ def deliver_direct(args, record, save, platform, chat_id, session_id, agent_sess
     given_back = given_back_line(args.run_id)
     digest = build_digest(args.run_id, args.status, args.run_dir, agent_session, agent=args.agent, chat=True,
                           followups=getattr(args, "followups", ""), web_link=web_chat_url(session_id),
-                          picks=PICK_HINTS.get(platform, ""), given_back=given_back)
+                          picks=PICK_HINTS.get(platform, ""), given_back=given_back, joint=getattr(args, "joint", None))
     notice = build_session_notice(
         args.run_id, args.status, args.run_dir, agent_session, digest, agent=args.agent,
         answer_command=args.answer_command,
@@ -1528,7 +1584,8 @@ def deliver_direct(args, record, save, platform, chat_id, session_id, agent_sess
     # The session keeps the whole report (the next turn answers from it); the chat gets it short.
     short = build_digest(args.run_id, args.status, args.run_dir, agent_session, agent=args.agent, chat=True,
                          followups=getattr(args, "followups", ""), web_link=web_chat_url(session_id),
-                         brief=True, picks=PICK_HINTS.get(platform, ""), given_back=given_back)
+                         brief=True, picks=PICK_HINTS.get(platform, ""), given_back=given_back,
+                         joint=getattr(args, "joint", None))
     if short != digest:
         full_path = os.path.join(args.run_dir, "delivery-full.md")
         with open(full_path, "w", encoding="utf-8") as handle:
@@ -1689,6 +1746,7 @@ def main():
             args.followups = send_followups(args)
         except Exception as exc:  # never cost the report
             log(f"followups: {exc}")
+        args.joint = settle_joint(args)
         return notify(args)
 
 
@@ -1891,7 +1949,7 @@ def notify(args):
         # turn; an older one ignores these keys and runs the prompt above.
         digest = build_digest(args.run_id, args.status, args.run_dir, agent_session, agent=args.agent,
                               max_chars=HALOWEBUI_DIGEST_MAX_CHARS, followups=getattr(args, "followups", ""),
-                              given_back=given_back_line(args.run_id))
+                              given_back=given_back_line(args.run_id), joint=getattr(args, "joint", None))
         payload["mode"] = "display"
         payload["content"] = digest
         # The user turn HaloWebUI shows above the report: the notice's first line.

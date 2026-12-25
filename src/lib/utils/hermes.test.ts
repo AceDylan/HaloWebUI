@@ -880,6 +880,12 @@ describe('接着上次: a follow-up goes back to the run whose report ends the c
 		// Another version of the first one was about another report: not counted.
 		history.messages.r0.content = history.messages.r0.content.replace(runId, ids[2]);
 		expect(reviews()).toEqual([{ label: '再让 Codex 复核', text: `/codex 复核 ${runId}` }]);
+		// The two of a 联合复核: the second one and the summary come by themselves.
+		const going = (end: string) => `复核完成${about.replace('）', `，${end}）`)}`;
+		add('codex', 0, going('等另一份'));
+		expect(reviews()).toEqual([]);
+		add('offiagy', 1, going('正在汇总'));
+		expect(reviews()).toEqual([]);
 		add('officlaude', 2, `复核汇总完成${about}`);
 		expect(reviews()).toEqual([]);
 	});
@@ -898,11 +904,12 @@ describe('接着上次: a follow-up goes back to the run whose report ends the c
 		const report = (text: string) => (history.messages.report.content = text);
 		report('✅ reclaude 运行 x · 已完成\n\n建议清单：\n- [x] 1. 加监控：掉线时提醒');
 		expect(reviews()).toEqual([
+			{ label: '🔍 联合复核（Codex + Gemini）', text: `/officlaude 联合复核 ${runId}` },
 			{ label: '让 Codex 复核', text: `/codex 复核 ${runId}` },
 			{ label: '让 Gemini 复核', text: `/offiagy 复核 ${runId}` }
 		]);
 		report('✅ 已完成\n\nRESULT: 改好并上线了。\n\n使用说明：\n- 反馈\n  - 打开：https://chat.example.com/');
-		expect(reviews()).toHaveLength(2);
+		expect(reviews()).toHaveLength(3);
 		expect(hermesReportLinks(findHermesContinuation(history), history)).toEqual([
 			{ title: '反馈', url: 'https://chat.example.com/' }
 		]);

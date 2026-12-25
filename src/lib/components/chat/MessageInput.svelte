@@ -16,6 +16,7 @@
 		type HermesContinuation,
 		type HermesRunOptions as HermesRunOptionsValue
 	} from '$lib/utils/hermes';
+	import { clearSuggestionDraft } from '$lib/utils/suggestion-drafts';
 	import type { SavedWork } from '$lib/apis/personal';
 	import type { PromptAttachment, PromptRecord } from '$lib/apis/prompts';
 	import { restoreFilesFromSaved } from '$lib/utils/chat-cloud-draft';
@@ -320,8 +321,22 @@
 	$: reviewReplies = hermesReviewReplies(reportRun, history);
 	$: reportLinks = hermesReportLinks(reportRun, history);
 	// The report's own suggestion list, to pick from: in place of 按推荐做.
-	$: suggestions =
+	$: runSuggestions =
 		quickReplies.length > 0 ? hermesSuggestions(reportRun, history) : [];
+	// What was picked in it is kept (suggestion-drafts.ts) until the reply stands in the chat under
+	// the report: a send that stopped short (no model picked, …) loses nothing.
+	let pickedReply: { run: string; report: string; had: number } | null = null;
+	const repliesTo = (report: string) => history?.messages?.[report]?.childrenIds?.length ?? 0;
+	const sendQuickReply = (text: string, picked: boolean) => {
+		const report = history?.currentId ?? '';
+		pickedReply =
+			picked && reportRun ? { run: reportRun.runId, report, had: repliesTo(report) } : null;
+		dispatch('submit', text);
+	};
+	$: if (history && pickedReply && repliesTo(pickedReply.report) > pickedReply.had) {
+		clearSuggestionDraft(pickedReply.run);
+		pickedReply = null;
+	}
 	// The input says how the next message will be answered when a 方式 is picked.
 	const MODE_PLACEHOLDERS: Record<string, string> = {
 		answer: '用精答回答：挑最合适的助手…',
@@ -1669,12 +1684,12 @@
 								{:else if reportRun && (quickReplies.length > 0 || reviewReplies.length > 0 || reportLinks.length > 0)}
 									<HermesQuickReplies
 										replies={quickReplies}
-										{suggestions}
+										suggestions={runSuggestions}
 										reviews={reviewReplies}
 										links={reportLinks}
 										runner={reportRun.runner}
 										runId={reportRun.runId}
-										onSend={(text) => dispatch('submit', text)}
+										onSend={sendQuickReply}
 									/>
 								{/if}
 								<!-- The box stops growing at 40% of the viewport (the frame's own height when

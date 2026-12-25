@@ -1,6 +1,7 @@
 import type { SvelteComponent } from 'svelte';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { installDominoDom } from '$lib/test-support/domino-dom';
+import { clearSuggestionDraft, readSuggestionDraft } from '$lib/utils/suggestion-drafts';
 
 installDominoDom('http://localhost/c/1');
 
@@ -10,6 +11,7 @@ afterEach(() => {
 	app?.$destroy();
 	app = null;
 	document.body.innerHTML = '';
+	window.localStorage?.clear();
 });
 
 const recommend = [
@@ -43,7 +45,7 @@ describe('HermesQuickReplies', () => {
 		buttons()[0].click();
 		await tick();
 		expect(onSend).toHaveBeenCalledTimes(1);
-		expect(onSend).toHaveBeenCalledWith('按你推荐的做，按发布流程做');
+		expect(onSend).toHaveBeenCalledWith('按你推荐的做，按发布流程做', false);
 		expect(buttons().every((b) => b.disabled)).toBe(true);
 
 		// The next report (another run): tappable again.
@@ -51,7 +53,7 @@ describe('HermesQuickReplies', () => {
 		await tick();
 		expect(buttons().map((b) => b.disabled)).toEqual([false]);
 		buttons()[0].click();
-		expect(onSend).toHaveBeenLastCalledWith('继续');
+		expect(onSend).toHaveBeenLastCalledWith('继续', false);
 
 		// Nothing to offer: no row at all.
 		app.$set({ replies: [] });
@@ -132,7 +134,10 @@ describe('HermesQuickReplies', () => {
 		expect(labels()[0]).toBe('挑一挑（已选 1/2）');
 		expect(boxes()).toEqual([]);
 		buttons()[2].click();
-		expect(onSend).toHaveBeenCalledWith('做建议清单第 2 项，没选的先留着不做，按发布流程做');
+		expect(onSend).toHaveBeenCalledWith(
+			'做建议清单第 2 项，没选的先留着不做，按发布流程做',
+			true
+		);
 	});
 
 	it('sends what was added with the picks, and hands them to another runner when asked', async () => {
@@ -170,8 +175,21 @@ describe('HermesQuickReplies', () => {
 		expect(button('挑一挑（已选 1/1，有补充）')).toBeTruthy();
 		button('让 官方 Claude 做并发布 1 项').click();
 		expect(onSend).toHaveBeenCalledWith(
-			'/officlaude 接手 run-10 做建议清单第 1 项，没选的先留着不做，按发布流程做\n补充要求：只改手机端'
+			'/officlaude 接手 run-10 做建议清单第 1 项，没选的先留着不做，按发布流程做\n补充要求：只改手机端',
+			true
 		);
+		// Kept in this browser until the message is in the chat (MessageInput.svelte clears it).
+		expect(readSuggestionDraft('run-10')).toMatchObject({
+			note: '只改手机端',
+			doer: 'officlaude',
+			open: false
+		});
+		clearSuggestionDraft('run-10');
+		app.$destroy();
+		app = mount();
+		await tick();
+		expect(button('codex').getAttribute('aria-pressed')).toBe('true');
+		expect((target.querySelector('textarea') as HTMLTextAreaElement).value).toBe('');
 	});
 
 	it('offers a second opinion and the pages to open, also with nothing else to answer', async () => {
@@ -200,6 +218,6 @@ describe('HermesQuickReplies', () => {
 		button.click();
 		button.click();
 		expect(onSend).toHaveBeenCalledTimes(1);
-		expect(onSend).toHaveBeenCalledWith('/codex 复核 run-1');
+		expect(onSend).toHaveBeenCalledWith('/codex 复核 run-1', false);
 	});
 });

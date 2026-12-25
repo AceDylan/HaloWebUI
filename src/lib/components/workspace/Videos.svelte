@@ -61,6 +61,21 @@
 	} from '$lib/apis/video-studio';
 	import { loadVideoTaskSnapshot } from './video-task-snapshot';
 	import { uploadFileReliably } from '$lib/utils/reliable-upload';
+	import { getImageStudioItems, upsertImageStudioItems } from '$lib/apis/image-studio';
+	import { toImageStudioItemForms, type GalleryImage } from '$lib/utils/image-studio-storage';
+	import { studioUrlForImage } from '$lib/utils/image-handoff';
+	import { scaleForCanvas } from '$lib/utils/image-canvas-tools';
+	import { formatTimecode } from '$lib/utils/video-trim';
+	import {
+		categoryLabel,
+		collectAssetVideoFiles,
+		normalizeAssetCardRows,
+		type AssetCardImage,
+		type StudioAssetCard
+	} from '$lib/utils/studio-assets';
+	import AssetCardModal from './AssetCardModal.svelte';
+	import AssetCardPickerModal from './AssetCardPickerModal.svelte';
+	import VideoTrimModal from './VideoTrimModal.svelte';
 	import ConfirmDialog from '$lib/components/common/ConfirmDialog.svelte';
 	import { isHermesAgentModel } from '$lib/utils/hermes';
 	import { formatFileSize } from '$lib/utils';
@@ -298,9 +313,15 @@
 	$: prepSettings = {
 		...settings,
 		attachments: ready.map((a) => ({ name: a.name, kind: a.kind })),
+		assetCards: selectedAssetCards,
 		music: musicReady ? { name: musicReady.name, seconds: musicReady.seconds } : null
 	};
-	$: prepFingerprint = JSON.stringify([videoSettingsText(prepSettings), ready.map((a) => a.id), musicReady?.id]);
+	$: prepFingerprint = JSON.stringify([
+		videoSettingsText(prepSettings),
+		ready.map((a) => a.id),
+		selectedAssetCardIds,
+		musicReady?.id
+	]);
 	$: prepStale = !!prepared && prepared.fingerprint !== prepFingerprint;
 	$: briefOptions = {
 		...prepSettings,
@@ -317,10 +338,15 @@
 			: null
 	};
 	$: brief = fitVideoBrief({ ...briefOptions, idea: isMv ? idea.trim() : idea.trim() || '（在左边写下想要的视频）' }, HANDOFF_TEXT_MAX);
-	$: sentFiles = [
+	$: baseSentFiles = [
 		...ready.map((a) => ({ id: a.id, name: a.name, type: a.kind === 'image' ? 'image' as const : 'file' as const })),
 		...(musicReady ? [{ id: musicReady.id, name: musicReady.name, type: 'file' as const }] : [])
 	];
+	$: assetSentFiles = collectAssetVideoFiles(
+		selectedAssetCards,
+		baseSentFiles.map((f) => f.id)
+	).map((f) => ({ id: f.id, name: f.name, type: 'image' as const }));
+	$: sentFiles = [...baseSentFiles, ...assetSentFiles];
 	$: originalKey = JSON.stringify([brief, sentFiles, ideaNote]);
 	$: if (reviewedOriginal && reviewedOriginal !== originalKey) reviewedOriginal = '';
 	$: lengthSummary = followsMusic
@@ -1036,6 +1062,124 @@
 	let playing: LibraryVideo | null = null;
 	let playerOpen = false;
 	let player: HTMLVideoElement;
+	// Reusable asset cards (#112)
+	let assetCards: StudioAssetCard[] = [];
+	let assetCardsLoaded = false;
+	let assetCardsLoading = false;
+	let selectedAssetCardIds: string[] = [];
+	let assetPickerOpen = false;
+	let assetModalOpen = false;
+	let assetModalInitImage: AssetCardImage | null = null;
+	let assetModalInitDesc = '';
+	$: selectedAssetCards = assetCards.filter((card) => selectedAssetCardIds.includes(card.id));
+
+	const ensureAssetCards = async () => {
+		if (assetCardsLoaded || assetCardsLoading) return;
+		assetCardsLoading = true;
+		try {
+			const rows = await getImageStudioItems(localStorage.token, 'asset_card');
+			assetCards = normalizeAssetCardRows(rows);
+			assetCardsLoaded = true;
+		} catch (error) {
+			console.warn('Failed to load asset cards', error);
+		} finally {
+			assetCardsLoading = false;
+		}
+	};
+
+	const openAssetPicker = () => {
+		assetPickerOpen = true;
+		void ensureAssetCards();
+	};
+
+	const onAssetCardSaved = (event: CustomEvent<StudioAssetCard>) => {
+		const card = event.detail;
+		const exists = assetCards.some((c) => c.id === card.id);
+		assetCards = exists
+			? assetCards.map((c) => (c.id === card.id ? card : c)).sort((a, b) => b.updatedAt - a.updatedAt)
+			: [card, ...assetCards];
+		if (!selectedAssetCardIds.includes(card.id)) {
+			selectedAssetCardIds = [...selectedAssetCardIds, card.id];
+		}
+	};
+
+	// Frame capture & server-side trim (#113)
+	let capturingFrame = false;
+	let capturedFrame: { url: string; fileId: string; stamp: string; studioHref: string } | null = null;
+	let trimOpen = false;
+	let trimTarget: LibraryVideo | null = null;
+
+	const openTrim = (video: LibraryVideo) => {
+		trimTarget = video;
+		trimOpen = true;
+	};
+
+	const onVideoTrimmed = (event: CustomEvent<LibraryVideo>) => {
+		const created = event.detail;
+		if (!created?.id) return;
+		videos = [created, ...videos.filter((v) => v.id !== created.id)];
+		playing = created;
+		playerOpen = true;
+	};
+
+	const captureCurrentFrame = async () => {
+		if (!playing || !player || capturingFrame) return;
+		const vw = player.videoWidth || 0;
+		const vh = player.videoHeight || 0;
+		if (!vw || !vh) {
+			toast.error('请等视频画面加载出来后再截帧');
+			return;
+		}
+		capturingFrame = true;
+		try {
+			const stamp = formatTimecode(player.currentTime || 0);
+			const scaled = scaleForCanvas(vw, vh);
+			const canvas = document.createElement('canvas');
+			canvas.width = scaled.width;
+			canvas.height = scaled.height;
+			const ctx = canvas.getContext('2d');
+			if (!ctx) throw new Error('浏览器不支持截帧导出');
+			ctx.drawImage(player, 0, 0, scaled.width, scaled.height);
+			const blob = await new Promise<Blob | null>((resolve) =>
+				canvas.toBlob((b) => resolve(b), 'image/png')
+			);
+			if (!blob) throw new Error('截帧导出失败');
+			const title = videoTitle(playing);
+			const safeBase = title.replace(/[^\u4e00-\u9fa5A-Za-z0-9_-]+/g, '_').slice(0, 24) || 'frame';
+			const file = new File([blob], `${safeBase}_${stamp.replace(/[:.]/g, '-')}.png`, {
+				type: 'image/png'
+			});
+			const { file: uploaded } = await uploadFileReliably(localStorage.token, file, {
+				process: false
+			});
+			if (!uploaded?.id) throw new Error('上传截帧失败');
+			const url = `${WEBUI_API_BASE_URL}/files/${uploaded.id}/content`;
+			const now = Date.now();
+			const entry: GalleryImage = {
+				id: `gallery_vframe_${now}_${Math.random().toString(36).slice(2, 6)}`,
+				url,
+				title: `${title} · ${stamp}`,
+				prompt: `来自视频《${title}》${stamp} 截帧`,
+				model: '视频截帧',
+				size: `${scaled.width}x${scaled.height}`,
+				createdAt: now,
+				tags: ['视频截帧']
+			};
+			await upsertImageStudioItems(localStorage.token, toImageStudioItemForms('gallery', [entry]));
+			capturedFrame = {
+				url,
+				fileId: uploaded.id,
+				stamp,
+				studioHref: studioUrlForImage(url, `基于视频《${title}》${stamp} 画面继续创作`) || '/workspace/images?tab=workbench'
+			};
+			toast.success(`已截取 ${stamp} 画面并存入生图图库`);
+		} catch (error) {
+			console.warn('Video frame capture failed', error);
+			toast.error(error instanceof Error ? error.message : '截帧失败');
+		} finally {
+			capturingFrame = false;
+		}
+	};
 	// Track portrait (9:16 Douyin) video posters so their big titles are never cropped in 16:9 tiles
 	let portraitIds: Record<string, boolean> = {};
 	const markPosterShape = (id: string, event: Event) => {
@@ -1044,9 +1188,13 @@
 			portraitIds = { ...portraitIds, [id]: true };
 		}
 	};
-	$: if (!playerOpen) playing = null;
+	$: if (!playerOpen) {
+		playing = null;
+		capturedFrame = null;
+	}
 	const play = (video: LibraryVideo) => {
 		playing = video;
+		capturedFrame = null;
 		playerOpen = true;
 	};
 
@@ -1728,6 +1876,24 @@
 				</div>
 			{/if}
 
+			{#if selectedAssetCards.length}
+				<div class="flex flex-wrap items-center gap-1.5 px-4 pb-2" data-video-selected-assets>
+					{#each selectedAssetCards as card (card.id)}
+						<span class="inline-flex items-center gap-1.5 rounded-full border border-sky-500/35 bg-sky-500/10 px-2.5 py-0.5 text-xs text-sky-800 dark:text-sky-200">
+							<span>[{categoryLabel(card.category)}] {card.name}{card.voiceNote ? ` · ${card.voiceNote}` : ''}</span>
+							<button
+								type="button"
+								class="rounded-full p-0.5 hover:bg-sky-500/20"
+								aria-label="移除资产卡 {card.name}"
+								on:click={() => (selectedAssetCardIds = selectedAssetCardIds.filter((id) => id !== card.id))}
+							>
+								<XMark className="size-3" />
+							</button>
+						</span>
+					{/each}
+				</div>
+			{/if}
+
 			<div class="vs-bar">
 				<input
 					bind:this={fileInput}
@@ -1753,6 +1919,15 @@
 						>{isMv && !isPoem ? '歌词文件' : '参考附件'}{attachments.length ? ` ${attachments.length}` : ''}
 					</button>
 				{/if}
+				<button
+					type="button"
+					class="sc-opt {selectedAssetCards.length ? 'is-on' : ''}"
+					title="带入角色/画风资产卡，自动附带参考图、设定锚点与音色偏好"
+					on:click={openAssetPicker}
+					data-video-pick-assets
+				>
+					<span>资产卡{selectedAssetCards.length ? ` ${selectedAssetCards.length}` : ''}</span>
+				</button>
 				{#if idea.trim() && !isMv && !useOriginal}
 					<button
 						type="button"
@@ -2116,6 +2291,7 @@
 									{:else if runSource(video)}
 										<span class="rounded-full px-2 py-0.5" title="在 {runSource(video)} 发起的 {video.runner ?? ''} 运行 {video.runId}" data-video-run={video.runId}>{runSource(video)}</span>
 									{/if}
+									<button type="button" class="rounded-full px-2 py-0.5 hover:bg-gray-100 hover:text-gray-800 dark:hover:bg-gray-800 dark:hover:text-gray-200" title="头尾裁切或删掉中间一段" on:click={() => openTrim(video)} data-video-trim={video.id}>裁切</button>
 									<a href={video.url} download={video.name} class="rounded-lg p-1 hover:bg-gray-100 hover:text-gray-800 dark:hover:bg-gray-800 dark:hover:text-gray-200" aria-label="下载" title="下载 {video.name}">
 										<ArrowDownTray className="size-3.5" />
 									</a>
@@ -2181,6 +2357,27 @@
 			</div>
 			<!-- svelte-ignore a11y-media-has-caption -->
 			<video bind:this={player} src={playing.url} poster={videoPoster(playing) || undefined} controls autoplay playsinline class="max-h-[70vh] w-full rounded-xl bg-black" />
+			{#if capturedFrame}
+				<div class="flex flex-wrap items-center gap-2.5 rounded-xl border border-emerald-500/30 bg-emerald-50/70 px-3 py-2 text-xs dark:bg-emerald-950/30" data-video-captured-frame>
+					<img src={capturedFrame.url} alt="截取帧" class="size-10 rounded-lg object-cover ring-1 ring-black/10" />
+					<span class="font-medium text-emerald-800 dark:text-emerald-200">
+						已截取 {capturedFrame.stamp} 帧并存入生图图库
+					</span>
+					<div class="ml-auto flex flex-wrap items-center gap-1.5">
+						<a class="workspace-secondary-button text-xs" href={capturedFrame.studioHref} data-video-frame-to-images>去生图作参考</a>
+						<button
+							type="button"
+							class="workspace-secondary-button text-xs"
+							on:click={() => {
+								if (!capturedFrame || !playing) return;
+								assetModalInitImage = { url: capturedFrame.url, fileId: capturedFrame.fileId, name: `${videoTitle(playing)}-${capturedFrame.stamp}.png` };
+								assetModalInitDesc = `来自视频《${videoTitle(playing)}》${capturedFrame.stamp} 关键帧`;
+								assetModalOpen = true;
+							}}
+						>存为资产卡</button>
+					</div>
+				</div>
+			{/if}
 			{#key JSON.stringify([draftOwner, playing.id, playing.fileId])}
 				<VideoReviewNotes
 					owner={draftOwner}
@@ -2205,6 +2402,26 @@
 					<button
 						type="button"
 						class="workspace-secondary-button text-xs"
+						disabled={capturingFrame}
+						title="截取当前播放画面存入生图图库，可直接作参考图或资产卡"
+						on:click={captureCurrentFrame}
+						data-video-capture-frame
+					>{capturingFrame ? '截帧中…' : '截当前帧'}</button>
+					<button
+						type="button"
+						class="workspace-secondary-button text-xs"
+						title="头尾裁切或删掉中间某段，后端 ffmpeg 生成新版"
+						on:click={() => {
+							if (!playing) return;
+							const target = playing;
+							playerOpen = false;
+							openTrim(target);
+						}}
+						data-video-player-trim
+					>裁切 / 删段</button>
+					<button
+						type="button"
+						class="workspace-secondary-button text-xs"
 						disabled={playing.coverStatus === 'generating' || redrawing === playing.id}
 						title={playing.coverStatus === 'failed' && playing.coverError ? `上次失败：${playing.coverError}` : '按首帧重画封面（gpt-image，失败时 offiagy 兜底）'}
 						on:click={() => playing && redrawCover(playing)}
@@ -2217,6 +2434,30 @@
 		</div>
 	</Modal>
 {/if}
+
+<VideoTrimModal bind:show={trimOpen} video={trimTarget} on:trimmed={onVideoTrimmed} />
+
+<AssetCardPickerModal
+	bind:show={assetPickerOpen}
+	cards={assetCards}
+	selectedIds={selectedAssetCardIds}
+	loading={assetCardsLoading}
+	title="带入角色 / 风格资产卡到视频"
+	on:confirm={(e) => (selectedAssetCardIds = e.detail.ids)}
+	on:create={() => {
+		assetModalInitImage = null;
+		assetModalInitDesc = '';
+		assetModalOpen = true;
+	}}
+/>
+
+<AssetCardModal
+	bind:show={assetModalOpen}
+	editing={null}
+	initialImage={assetModalInitImage}
+	initialDescription={assetModalInitDesc}
+	on:saved={onAssetCardSaved}
+/>
 
 <ConfirmDialog bind:show={discardOpen} title="丢弃本标签页的剧本草稿？" message="已上传的素材不会被删除。" confirmLabel="丢弃" onConfirm={discardDraft} />
 

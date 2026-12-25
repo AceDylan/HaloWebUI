@@ -23,8 +23,9 @@ from sqlalchemy.exc import IntegrityError
 log = logging.getLogger(__name__)
 
 # "video": the video library (utils/video_library.py), which shares this table and its paging.
-ImageStudioKind = Literal["template", "gallery", "history", "video"]
-IMAGE_STUDIO_KINDS: tuple[str, ...] = ("template", "gallery", "history", "video")
+# "asset_card": reusable character / style / scene reference cards shared across image & video studios.
+ImageStudioKind = Literal["template", "gallery", "history", "video", "asset_card"]
+IMAGE_STUDIO_KINDS: tuple[str, ...] = ("template", "gallery", "history", "video", "asset_card")
 
 # Newest history rows kept per user; older ones are trimmed on write.
 IMAGE_STUDIO_HISTORY_LIMIT = 200

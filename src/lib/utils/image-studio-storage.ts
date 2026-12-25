@@ -10,7 +10,7 @@ import {
 	type ImageTemplate
 } from './image-templates';
 
-export type ImageStudioKind = 'template' | 'gallery' | 'history';
+export type ImageStudioKind = 'template' | 'gallery' | 'history' | 'asset_card';
 
 export const IMAGE_STUDIO_KINDS: ImageStudioKind[] = ['template', 'gallery', 'history'];
 
@@ -229,7 +229,7 @@ export const partitionImageStudioItems = (
 	items: unknown,
 	now: number = Date.now()
 ): ImageStudioData => {
-	const buckets: Record<ImageStudioKind, Record<string, unknown>[]> = {
+	const buckets: Record<'template' | 'gallery' | 'history', Record<string, unknown>[]> = {
 		template: [],
 		gallery: [],
 		history: []
@@ -242,7 +242,7 @@ export const partitionImageStudioItems = (
 			if (!row || !data || !(kind in buckets)) continue;
 			const id = asText(row.id) || asText(data.id);
 			if (!id) continue;
-			buckets[kind as ImageStudioKind].push({ ...data, id });
+			buckets[kind as 'template' | 'gallery' | 'history'].push({ ...data, id });
 		}
 	}
 	return normalizeImageStudioData(

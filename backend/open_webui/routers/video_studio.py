@@ -273,6 +273,109 @@ async def get_video_thumb(file_id: str, user=Depends(get_verified_user)):
     )
 
 
+class TrimSegmentForm(BaseModel):
+    start: float = Field(ge=0)
+    end: float = Field(gt=0)
+    mute: bool = False
+
+
+class VideoTrimForm(BaseModel):
+    segments: list[TrimSegmentForm] = Field(min_length=1, max_length=20)
+    title: Optional[str] = Field(default=None, max_length=160)
+
+
+@router.post("/items/{item_id}/trim", response_model=ImageStudioItemModel)
+async def trim_library_video(
+    request: Request,
+    item_id: str,
+    form: VideoTrimForm,
+    user=Depends(get_verified_user),
+):
+    """Lightweight head/tail trim or multi-segment cut of an owned library video.
+
+    Always creates a new library video and leaves the original untouched.
+    """
+    import os
+    import tempfile
+    import time
+    import uuid
+
+    from open_webui.models.files import FileForm, Files
+    from open_webui.storage.provider import Storage
+    from open_webui.utils import video_cover
+    from open_webui.utils.video_library import DigestingUpload, record_video, set_video_fields
+    from open_webui.utils.video_trim import TrimSegment, VideoTrimError, trim_video
+
+    row = ImageStudioItems.get_item(user.id, item_id, kind=VIDEO_KIND)
+    if row is None:
+        raise HTTPException(404, "视频不存在")
+    src_data = row.data or {}
+    src_file_id = str(src_data.get("fileId") or "").strip()
+    src_file = Files.get_file_by_id(src_file_id) if src_file_id else None
+    if src_file is None or not src_file.path or (src_file.user_id != user.id and getattr(user, "role", "") != "admin"):
+        raise HTTPException(404, "原视频文件不存在")
+
+    src_path = Storage.get_file(src_file.path)
+    base_title = str(form.title or "").strip() or f"{src_data.get('title') or os.path.splitext(src_data.get('name') or 'video')[0]}（裁切）"
+    base_title = base_title[:160]
+    safe_stem = re.sub(r"[^\u4e00-\u9fa5A-Za-z0-9._-]+", "_", base_title).strip("._-") or "trimmed"
+    out_name = f"{safe_stem[:80]}.mp4"
+
+    with tempfile.TemporaryDirectory(prefix="halo-trim-") as tmpdir:
+        dst_path = os.path.join(tmpdir, "trimmed.mp4")
+        try:
+            await trim_video(
+                src_path,
+                dst_path,
+                [TrimSegment(start=s.start, end=s.end, mute=s.mute) for s in form.segments],
+            )
+        except VideoTrimError as exc:
+            raise HTTPException(exc.status_code, exc.detail) from exc
+
+        file_id = str(uuid.uuid4())
+        with open(dst_path, "rb") as handle:
+            digesting = DigestingUpload(handle)
+            size, stored_path = Storage.upload_file(digesting, f"{file_id}_{out_name}")
+            sha256 = digesting.digest.hexdigest()
+
+    Files.insert_new_file(
+        user.id,
+        FileForm(
+            id=file_id,
+            filename=out_name,
+            path=stored_path,
+            meta={
+                "name": out_name,
+                "content_type": "video/mp4",
+                "size": size,
+                "data": {"source": "video-trim", "trimmed_from": item_id},
+            },
+        ),
+    )
+    new_id = record_video(
+        user.id,
+        file_id=file_id,
+        name=out_name,
+        size=size,
+        content_type="video/mp4",
+        origin=str(src_data.get("origin") or "hermes"),
+        created_at_ms=int(time.time() * 1000),
+        content_sha256=sha256,
+    )
+    if not new_id:
+        raise HTTPException(500, "裁切完成但写入视频库失败")
+    set_video_fields(user.id, new_id, {"title": base_title})
+    if video_cover.may_cover(request, user):
+        try:
+            video_cover.start(request, user, new_id)
+        except Exception:  # noqa: BLE001 — cover is optional
+            log.info("skip cover trigger for trimmed video %s", new_id)
+    created = ImageStudioItems.get_item(user.id, new_id, kind=VIDEO_KIND)
+    if created is None:
+        raise HTTPException(500, "读取裁切后的视频记录失败")
+    return created
+
+
 @router.post("/items/{item_id}/cover", response_model=ImageStudioItemModel)
 async def redraw_cover(request: Request, item_id: str, user=Depends(get_verified_user)):
     """重新生成封面: draws a new cover for one of the user's videos (in the background; the row's

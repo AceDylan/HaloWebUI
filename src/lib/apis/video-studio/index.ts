@@ -105,6 +105,21 @@ export const redrawVideoCover = async (token: string, id: string): Promise<Libra
 	return { ...res.data, id: res.id, createdAt: res.data.createdAt || res.created_at * 1000 };
 };
 
+/** 裁切 / 删段: trims head/tail or removes middle sections on the server via ffmpeg,
+ * producing a new library video while keeping the original intact. */
+export const trimLibraryVideo = async (
+	token: string,
+	id: string,
+	payload: { segments: { start: number; end: number; mute?: boolean }[]; title?: string }
+): Promise<LibraryVideo> => {
+	const res = await fetch(`${VIDEO_STUDIO_API_BASE_URL}/items/${encodeURIComponent(id)}/trim`, {
+		method: 'POST',
+		headers: jsonHeaders(token),
+		body: JSON.stringify(payload)
+	}).then(parseJsonResponse<{ id: string; data: LibraryVideo; created_at: number }>);
+	return { ...res.data, id: res.id, createdAt: res.data.createdAt || res.created_at * 1000 };
+};
+
 /** 家里电脑 (生成位置): whether the home PC is on, as the host last saw it (every 30 s). */
 export type PcState = 'ready' | 'off' | 'on-no-ssh' | 'on-untrusted' | 'on-wsl-hung' | 'unknown';
 export type PcStatus = { state: PcState; checkedAt: number | null };

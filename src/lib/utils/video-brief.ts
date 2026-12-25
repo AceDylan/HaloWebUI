@@ -9,6 +9,7 @@
 // 60/30/10 colour).
 
 import { artDirectionLines, artLines } from './video-styles';
+import { buildVideoAssetLines, type StudioAssetCard } from './studio-assets';
 
 export type VideoSubtitleStyle = 'cinema' | 'box';
 export const VIDEO_SUBTITLE_STYLES: { key: VideoSubtitleStyle; label: string }[] = [
@@ -245,6 +246,7 @@ export type VideoBriefOptions = {
 	musicFit: VideoMusicFit;
 	place: VideoPlace;
 	attachments?: { name: string; kind: 'image' | 'video' | 'audio' | 'file' }[];
+	assetCards?: StudioAssetCard[];
 	music?: VideoMusic | null;
 	prep?: VideoPrep | null;
 	/** This submission intentionally uses the script as written, without a writer pass. */
@@ -508,6 +510,10 @@ export const videoSettingsText = (opts: Omit<VideoBriefOptions, 'idea'>): string
 		lines.push(
 			`- 参考附件：${attachmentCounts(attachments)}（${attachments.map((a) => plainName(a.name).slice(0, 14)).join('、')}）`
 		);
+	if (opts.assetCards?.length)
+		lines.push(
+			`- 复用资产卡：${opts.assetCards.map((c) => `${c.name}${c.voiceNote ? `（音色：${c.voiceNote}）` : ''}`).join('、')}`
+		);
 	return lines.join('\n');
 };
 
@@ -650,6 +656,7 @@ export const buildMvBrief = (opts: VideoBriefOptions, compact = false): string =
 		if (attachments.some((a) => a.kind === 'video')) lines.push(REFERENCE_VIDEO_LINE);
 	}
 	if (lyrics) lines.push('', '## 歌词', lyrics);
+	if (opts.assetCards?.length) lines.push(...buildVideoAssetLines(opts.assetCards));
 	lines.push(...artLines(compact), ...publishLines(opts.place, compact), '', '## 怎么做', `先读技能 video-studio（${VIDEO_SKILL_PATH}）。`, deliveryLine(opts.place));
 	const brief = lines.join('\n');
 	return opts.maker ? `/${opts.maker} ${brief}` : brief;
@@ -675,6 +682,7 @@ const buildPoemBrief = (opts: VideoBriefOptions, compact: boolean): string => {
 		if (attachments.some((a) => a.kind === 'video')) lines.push(REFERENCE_VIDEO_LINE);
 	}
 	if (poem) lines.push('', '## 诗文', poem);
+	if (opts.assetCards?.length) lines.push(...buildVideoAssetLines(opts.assetCards));
 	lines.push(
 		...artLines(compact),
 		...publishLines(opts.place, compact, true),
@@ -746,6 +754,9 @@ export const buildVideoBrief = (opts: VideoBriefOptions, compact = false): strin
 				`- 成片必须小于 ${DELIVERY_MAX_MB} MB（HaloWebUI 收片上限）：film.py 出片后若超出，用 ffmpeg 重新压一遍（libx264 -b:v ${kbps}k -maxrate ${kbps}k -bufsize ${kbps * 2}k，音频 aac 128k，+faststart），再做一次 --check-music`
 			);
 		}
+	}
+	if (opts.assetCards?.length) {
+		lines.push(...buildVideoAssetLines(opts.assetCards));
 	}
 	lines.push(
 		...douyinLines(opts, true),

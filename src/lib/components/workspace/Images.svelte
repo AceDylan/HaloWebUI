@@ -145,6 +145,21 @@
 		type CompareCell
 	} from '$lib/utils/image-compare';
 	import ImageCompareResults from './ImageCompareResults.svelte';
+	import ImageGridSplitModal from './ImageGridSplitModal.svelte';
+	import ImageAnnotateModal from './ImageAnnotateModal.svelte';
+	import AssetCardModal from './AssetCardModal.svelte';
+	import AssetCardPickerModal from './AssetCardPickerModal.svelte';
+	import {
+		ASSET_CARD_CATEGORIES,
+		categoryLabel,
+		collectAssetImageUrls,
+		composeImagePromptWithAssets,
+		fileIdFromUrl,
+		normalizeAssetCardRows,
+		type AssetCardCategory,
+		type AssetCardImage,
+		type StudioAssetCard
+	} from '$lib/utils/studio-assets';
 	import {
 		createImageRuns,
 		type GeneratedImage,
@@ -189,7 +204,7 @@
 
 	type ViewState = 'loading' | 'ready' | 'disabled' | 'denied' | 'error';
 
-	type TabKey = 'workbench' | 'prompts' | 'gallery' | 'history';
+	type TabKey = 'workbench' | 'prompts' | 'assets' | 'gallery' | 'history';
 
 	type ImageGenerationTemplate = ImageTemplate;
 
@@ -455,6 +470,182 @@
 	// progress: 0–100 while the file goes out (100 = sent, the server is storing it).
 	type ReferenceImage = { url: string; preview?: string; uploading?: boolean; progress?: number };
 	let referenceImages: ReferenceImage[] = [];
+	// Grid split & doodle annotate modals (#111)
+	let gridSplitOpen = false;
+	let gridSplitUrl = '';
+	let gridSplitTitle = '';
+	let gridSplitPrompt = '';
+	let annotateOpen = false;
+	let annotateUrl = '';
+	let annotateTitle = '';
+	let annotateReplaceIndex: number | null = null;
+	// Reusable character / style / scene asset cards (#112)
+	let assetCards: StudioAssetCard[] = [];
+	let assetCardsLoaded = false;
+	let selectedAssetCardIds: string[] = [];
+	let assetCardModalOpen = false;
+	let editingAssetCard: StudioAssetCard | null = null;
+	let assetCardInitImage: AssetCardImage | null = null;
+	let assetCardInitDesc = '';
+	let assetPickerOpen = false;
+	let assetSearchQuery = '';
+	let assetCategoryFilter: '' | AssetCardCategory = '';
+
+	$: selectedAssetCards = assetCards.filter((card) => selectedAssetCardIds.includes(card.id));
+	$: visibleAssetCards = assetCards.filter((card) => {
+		if (assetCategoryFilter && card.category !== assetCategoryFilter) return false;
+		const q = assetSearchQuery.trim().toLowerCase();
+		if (!q) return true;
+		return (
+			card.name.toLowerCase().includes(q) ||
+			card.description.toLowerCase().includes(q) ||
+			(card.voiceNote || '').toLowerCase().includes(q)
+		);
+	});
+
+	const openGridSplit = (url: string, title = '', sourcePrompt = '') => {
+		if (!url) return;
+		gridSplitUrl = url;
+		gridSplitTitle = title;
+		gridSplitPrompt = sourcePrompt;
+		gridSplitOpen = true;
+	};
+
+	const openAnnotate = (url: string, title = '', replaceIndex: number | null = null) => {
+		if (!url) return;
+		annotateUrl = url;
+		annotateTitle = title;
+		annotateReplaceIndex = replaceIndex;
+		annotateOpen = true;
+	};
+
+	const handleGridSavedGallery = async (
+		event: CustomEvent<{ urls: { url: string; width: number; height: number; index: number }[] }>
+	) => {
+		const list = event.detail?.urls ?? [];
+		if (!list.length) return;
+		const now = Date.now();
+		const created: GalleryImage[] = list.map((item, i) => ({
+			id: `gallery_split_${now}_${i}_${Math.random().toString(36).slice(2, 6)}`,
+			url: item.url,
+			title: gridSplitTitle ? `${gridSplitTitle} · 宫格 ${item.index}` : `宫格切分 ${item.index}`,
+			prompt: gridSplitPrompt || '宫格切分',
+			model: '宫格切分',
+			size: `${item.width}x${item.height}`,
+			createdAt: now + i,
+			tags: ['宫格切分']
+		}));
+		try {
+			await upsertImageStudioItems(localStorage.token, toImageStudioItemForms('gallery', created));
+			galleryWriteRevision++;
+			galleryImages = [...created.reverse(), ...galleryImages];
+			toast.success(`已切分并存入图库（${created.length} 张）`);
+		} catch (error) {
+			console.warn('Failed to save split cells to gallery', error);
+			toast.error('切分图已上传，但写入图库记录失败');
+		}
+	};
+
+	const handleGridUseReferences = (event: CustomEvent<{ urls: string[] }>) => {
+		const urls = event.detail?.urls ?? [];
+		if (!urls.length) return;
+		for (const url of urls) addReferenceUrl(url);
+		activeTab = 'workbench';
+		toast.success(`已带入 ${urls.length} 张切分图作为参考图`);
+	};
+
+	const handleAnnotateUseReference = (
+		event: CustomEvent<{ url: string; replaceIndex: number | null }>
+	) => {
+		const { url, replaceIndex } = event.detail;
+		if (!url) return;
+		if (replaceIndex !== null && replaceIndex >= 0 && replaceIndex < referenceImages.length) {
+			const prev = referenceImages[replaceIndex];
+			if (prev?.preview) URL.revokeObjectURL(prev.preview);
+			referenceImages = referenceImages.map((item, i) => (i === replaceIndex ? { url } : item));
+		} else {
+			addReferenceUrl(url);
+		}
+		activeTab = 'workbench';
+		toast.success('已将标注图设为参考图，可直接描述修改要求');
+	};
+
+	const handleAnnotateSaveGallery = async (
+		event: CustomEvent<{ url: string; width: number; height: number }>
+	) => {
+		const { url, width, height } = event.detail;
+		if (!url) return;
+		const now = Date.now();
+		const entry: GalleryImage = {
+			id: `gallery_annotate_${now}_${Math.random().toString(36).slice(2, 6)}`,
+			url,
+			title: annotateTitle ? `${annotateTitle}（标注）` : '涂鸦标注图',
+			prompt: annotateTitle || '涂鸦标注',
+			model: '涂鸦标注',
+			size: `${width}x${height}`,
+			createdAt: now,
+			tags: ['涂鸦标注']
+		};
+		try {
+			await upsertImageStudioItems(localStorage.token, toImageStudioItemForms('gallery', [entry]));
+			galleryWriteRevision++;
+			galleryImages = [entry, ...galleryImages];
+			toast.success('标注图已存入图库');
+		} catch (error) {
+			console.warn('Failed to save annotated image to gallery', error);
+			toast.error('标注图已上传，但写入图库失败');
+		}
+	};
+
+	const openNewAssetCard = (initialImage: AssetCardImage | null = null, initialDesc = '') => {
+		editingAssetCard = null;
+		assetCardInitImage = initialImage;
+		assetCardInitDesc = initialDesc;
+		assetCardModalOpen = true;
+	};
+
+	const openEditAssetCard = (card: StudioAssetCard) => {
+		editingAssetCard = card;
+		assetCardInitImage = null;
+		assetCardInitDesc = '';
+		assetCardModalOpen = true;
+	};
+
+	const onAssetCardSaved = (event: CustomEvent<StudioAssetCard>) => {
+		const card = event.detail;
+		const exists = assetCards.some((c) => c.id === card.id);
+		assetCards = exists
+			? assetCards.map((c) => (c.id === card.id ? card : c)).sort((a, b) => b.updatedAt - a.updatedAt)
+			: [card, ...assetCards];
+	};
+
+	const deleteAssetCard = async (card: StudioAssetCard) => {
+		try {
+			await deleteImageStudioItem(localStorage.token, card.id);
+			assetCards = assetCards.filter((c) => c.id !== card.id);
+			selectedAssetCardIds = selectedAssetCardIds.filter((id) => id !== card.id);
+			toast.success(`已删除资产卡「${card.name}」`);
+		} catch (error) {
+			console.warn('Failed to delete asset card', error);
+			toast.error('删除资产卡失败');
+		}
+	};
+
+	const applySelectedAssetCards = (ids: string[]) => {
+		selectedAssetCardIds = ids;
+		const chosen = assetCards.filter((c) => ids.includes(c.id));
+		const newUrls = collectAssetImageUrls(chosen, referenceUrls, MAX_REFERENCE_IMAGES);
+		for (const url of newUrls) addReferenceUrl(url);
+		if (chosen.length) {
+			toast.success(
+				`已带入 ${chosen.length} 张资产卡${newUrls.length ? `，附带 ${newUrls.length} 张参考图` : ''}`
+			);
+		}
+	};
+
+	const detachAssetCard = (id: string) => {
+		selectedAssetCardIds = selectedAssetCardIds.filter((item) => item !== id);
+	};
 	let referenceInput: HTMLInputElement;
 	$: referenceUploading = referenceImages.some((ref) => ref.uploading);
 	// Why the generate button waits: all uploading references together, in whole percent.
@@ -1217,12 +1408,15 @@
 	const loadStudioData = async () => {
 		let server: ImageStudioData;
 		try {
-			const [templates, gallery, history] = await Promise.all([
+			const [templates, gallery, history, rawAssets] = await Promise.all([
 				getImageStudioItems(localStorage.token, 'template'),
 				getImageStudioItemPage(localStorage.token, 'gallery', { limit: GALLERY_PAGE }),
-				getImageStudioItemPage(localStorage.token, 'history', { limit: HISTORY_PAGE })
+				getImageStudioItemPage(localStorage.token, 'history', { limit: HISTORY_PAGE }),
+				getImageStudioItems(localStorage.token, 'asset_card').catch(() => [])
 			]);
 			server = partitionImageStudioItems([...templates, ...gallery.items, ...history.items]);
+			assetCards = normalizeAssetCardRows(rawAssets);
+			assetCardsLoaded = true;
 			galleryNext = gallery.next;
 			historyNext = history.next;
 		} catch (error) {
@@ -2139,9 +2333,10 @@
 			else toast.info(trText('上一组对比还在等待结果。', 'The previous comparison is still pending.'));
 			return;
 		}
-		lastPrompt = trimmedPrompt;
+		const effectivePrompt = composeImagePromptWithAssets(trimmedPrompt, selectedAssetCards);
+		lastPrompt = effectivePrompt;
 		if (compareMode) {
-			startCompare(trimmedPrompt);
+			startCompare(effectivePrompt);
 			return;
 		}
 		const runId = newImageRunId();
@@ -2150,7 +2345,7 @@
 			id: runId,
 			startedAt: Date.now(),
 			payload: buildImageRequest(runId, selectedModel, selectedModelMeta, selectedModelRawId, {
-				prompt: trimmedPrompt,
+				prompt: effectivePrompt,
 				references: referenceUrls,
 				n: parseInt(numberOfImages) || 1,
 				frame: frameRequest,
@@ -2912,6 +3107,7 @@
 		if (
 			requested === 'workbench' ||
 			requested === 'prompts' ||
+			requested === 'assets' ||
 			requested === 'gallery' ||
 			requested === 'history'
 		) {
@@ -2939,6 +3135,7 @@
 		if (
 			requestedTab === 'workbench' ||
 			requestedTab === 'prompts' ||
+			requestedTab === 'assets' ||
 			requestedTab === 'gallery' ||
 			requestedTab === 'history'
 		) {
@@ -3089,6 +3286,9 @@
 									: ''
 					]),
 			referenceImages.length ? `- 参考图：${referenceImages.length} 张（在参考图上修改）` : '',
+			selectedAssetCards.length
+				? `- 复用资产卡：${selectedAssetCards.map((c) => `${c.name}（${c.description.slice(0, 120)}）`).join('；')}`
+				: '',
 			loadedTemplate ? `- 用了模板：${loadedTemplate.name}` : ''
 		]
 			.filter(Boolean)
@@ -3201,6 +3401,17 @@
 			>
 				<Sparkles className="size-4" />
 				<span>{$i18n.t('Prompt Management')}</span>
+			</button>
+			<button
+				type="button"
+				role="tab"
+				aria-selected={activeTab === 'assets'}
+				class="tab-button {activeTab === 'assets' ? 'active' : ''}"
+				data-image-tab-assets
+				on:click={() => (activeTab = 'assets')}
+			>
+				<PhotoSolid className="size-4" />
+				<span>{trText('资产卡', 'Assets')}{assetCards.length ? ` (${assetCards.length})` : ''}</span>
 			</button>
 			<button
 				type="button"
@@ -3430,6 +3641,16 @@
 											progress={ref.progress}
 											className="absolute inset-0 rounded-xl bg-black/50 text-white pointer-events-none"
 										/>
+									{:else if ref.url}
+										<button
+											type="button"
+											class="absolute bottom-0.5 left-0.5 rounded bg-black/70 px-1 py-0.5 text-[10px] leading-none text-white transition hover:bg-black"
+											title="涂鸦标注（红框批注改图）"
+											data-image-ref-annotate={index}
+											on:click={() => openAnnotate(ref.url, `参考图 ${index + 1}`, index)}
+										>
+											标注
+										</button>
 									{/if}
 									<button
 										type="button"
@@ -3451,6 +3672,24 @@
 										: $i18n.t('Processing...')
 									: $i18n.t('Generates from these images (edit)')}
 							</span>
+						</div>
+					{/if}
+
+					{#if selectedAssetCards.length}
+						<div class="flex flex-wrap items-center gap-1.5 px-4 pb-2" data-image-studio-selected-assets>
+							{#each selectedAssetCards as card (card.id)}
+								<span class="inline-flex items-center gap-1.5 rounded-full border border-sky-500/35 bg-sky-500/10 px-2.5 py-0.5 text-xs text-sky-800 dark:text-sky-200">
+									<span>[{categoryLabel(card.category)}] {card.name}</span>
+									<button
+										type="button"
+										class="rounded-full p-0.5 hover:bg-sky-500/20"
+										aria-label="移除资产卡 {card.name}"
+										on:click={() => detachAssetCard(card.id)}
+									>
+										<XMark className="size-3" />
+									</button>
+								</span>
+							{/each}
 						</div>
 					{/if}
 
@@ -3520,6 +3759,15 @@
 								<PhotoSolid className="size-3.5" />{trText('参考图', 'Reference')}{referenceImages.length ? ` ${referenceImages.length}` : ''}
 							</button>
 						{/if}
+						<button
+							type="button"
+							class="sc-opt {selectedAssetCards.length ? 'is-on' : ''}"
+							title="带入可复用的角色、画风或场景资产卡（自动附参考图与设定）"
+							on:click={() => (assetPickerOpen = true)}
+							data-image-studio-pick-assets
+						>
+							<span>{trText('资产卡', 'Assets')}{selectedAssetCards.length ? ` ${selectedAssetCards.length}` : ''}</span>
+						</button>
 						{#if prompt.trim()}
 							<button
 								type="button"
@@ -4113,6 +4361,20 @@
 								<button
 									type="button"
 									class="sc-slot-pill"
+									data-image-result-split={index}
+									on:click|stopPropagation={() => openGridSplit(item.image.url, '', item.image.prompt || lastPrompt)}
+									title="宫格切分（四视图/九宫格切开入库或作参考）"
+								>切分</button>
+								<button
+									type="button"
+									class="sc-slot-pill"
+									data-image-result-annotate={index}
+									on:click|stopPropagation={() => openAnnotate(item.image.url, `结果 ${index + 1}`)}
+									title="涂鸦标注（画红框批注改图）"
+								>标注</button>
+								<button
+									type="button"
+									class="sc-slot-pill"
 									data-icon
 									data-image-result-download
 									on:click|stopPropagation={() => downloadImage(item.image.url, index)}
@@ -4397,6 +4659,139 @@
 				{/if}
 			</div>
 		</div>
+	{:else if activeTab === 'assets'}
+		<div class="w-full" data-image-assets-tab>
+			<div class="glass-card p-4 sm:p-5">
+				<div class="mb-4 flex flex-wrap items-center justify-between gap-2">
+					<div>
+						<div class="text-sm font-semibold text-gray-900 dark:text-gray-100">角色与风格资产卡</div>
+						<div class="text-xs text-gray-500 dark:text-gray-400">
+							绑定参考图、音色与固定设定，在生图和视频工作台跨作品一键复用
+						</div>
+					</div>
+					<button
+						type="button"
+						class="workspace-primary-button text-xs"
+						data-image-assets-create
+						on:click={() => openNewAssetCard()}
+					>
+						+ 新建资产卡
+					</button>
+				</div>
+
+				<div class="mb-4 flex flex-wrap items-center gap-2">
+					<div class="workspace-search-pill min-w-[180px] flex-1">
+						<MagnifyingGlass className="size-4 text-gray-400" />
+						<input
+							type="text"
+							bind:value={assetSearchQuery}
+							placeholder="搜索资产卡名称、设定或音色…"
+							class="flex-1 bg-transparent text-sm outline-none"
+						/>
+					</div>
+					<div class="flex flex-wrap gap-1.5">
+						<button
+							type="button"
+							class="sc-opt min-h-8 {assetCategoryFilter === '' ? 'is-on' : ''}"
+							on:click={() => (assetCategoryFilter = '')}
+						>
+							全部
+						</button>
+						{#each ASSET_CARD_CATEGORIES as item (item.key)}
+							<button
+								type="button"
+								class="sc-opt min-h-8 {assetCategoryFilter === item.key ? 'is-on' : ''}"
+								on:click={() => (assetCategoryFilter = item.key)}
+							>
+								{item.label}
+							</button>
+						{/each}
+					</div>
+				</div>
+
+				{#if visibleAssetCards.length > 0}
+					<div class="grid gap-3 sm:grid-cols-2 lg:grid-cols-3" data-image-assets-grid>
+						{#each visibleAssetCards as card (card.id)}
+							<div class="glass-item flex flex-col gap-2.5 p-3" data-asset-card-item={card.id}>
+								<div class="flex items-start gap-3">
+									<div class="size-16 shrink-0 overflow-hidden rounded-xl bg-gray-100 dark:bg-gray-900">
+										{#if card.images[0]?.url}
+											<img
+												src={imageThumbUrl(card.images[0].url)}
+												alt={card.name}
+												class="size-full object-cover"
+												loading="lazy"
+											/>
+										{:else}
+											<div class="grid size-full place-items-center text-xs text-gray-400">
+												{categoryLabel(card.category)}
+											</div>
+										{/if}
+									</div>
+									<div class="min-w-0 flex-1 space-y-1">
+										<div class="flex items-center gap-1.5">
+											<span class="truncate text-sm font-semibold text-gray-900 dark:text-gray-100">{card.name}</span>
+											<span class="shrink-0 rounded-full bg-gray-100 px-2 py-0.5 text-[10px] text-gray-600 dark:bg-gray-800 dark:text-gray-300">
+												{categoryLabel(card.category)}
+											</span>
+										</div>
+										<div class="text-2xs text-gray-500 dark:text-gray-400">
+											{card.images.length} 张参考图{card.voiceNote ? ` · 音色：${card.voiceNote}` : ''}
+										</div>
+									</div>
+								</div>
+								{#if card.description}
+									<p class="line-clamp-3 text-xs leading-relaxed text-gray-600 dark:text-gray-300">
+										{card.description}
+									</p>
+								{/if}
+								<div class="mt-auto flex flex-wrap items-center gap-1.5 pt-1">
+									<button
+										type="button"
+										class="ig-action"
+										data-asset-card-use={card.id}
+										on:click={() => {
+											const next = selectedAssetCardIds.includes(card.id)
+												? selectedAssetCardIds
+												: [...selectedAssetCardIds, card.id];
+											applySelectedAssetCards(next);
+											activeTab = 'workbench';
+										}}
+									>
+										带入工作台
+									</button>
+									<button
+										type="button"
+										class="ig-action"
+										data-asset-card-edit={card.id}
+										on:click={() => openEditAssetCard(card)}
+									>
+										编辑
+									</button>
+									<button
+										type="button"
+										class="ig-action hover:!text-rose-600 dark:hover:!text-rose-400"
+										data-asset-card-delete={card.id}
+										on:click={() => void deleteAssetCard(card)}
+									>
+										删除
+									</button>
+								</div>
+							</div>
+						{/each}
+					</div>
+				{:else}
+					<div class="workspace-empty-state">
+						<div class="mt-2 text-base font-semibold text-gray-900 dark:text-gray-100">
+							{assetCardsLoaded ? (assetCards.length ? '没有匹配的资产卡' : '还没有资产卡') : '正在读取资产卡…'}
+						</div>
+						<div class="mt-2 text-sm text-gray-500 dark:text-gray-400">
+							把常用的主角三视图、画风样图和音色偏好存成资产卡，生图与做视频时可一键复用。
+						</div>
+					</div>
+				{/if}
+			</div>
+		</div>
 	{:else if activeTab === 'gallery'}
 		<!-- 图库标签页 -->
 		<div class="space-y-4">
@@ -4568,6 +4963,31 @@
 												activeTab = 'workbench';
 											}}
 										>{trText('参考图', 'Reference')}</button>
+										<button
+											type="button"
+											class="ig-action"
+											data-image-gallery-split={image.id}
+											title="宫格切分（四视图/九宫格切开）"
+											on:click={() => openGridSplit(image.url, image.title || '', image.prompt || '')}
+										>切分</button>
+										<button
+											type="button"
+											class="ig-action"
+											data-image-gallery-annotate={image.id}
+											title="涂鸦标注（红框批注改图）"
+											on:click={() => openAnnotate(image.url, image.title || '')}
+										>标注</button>
+										<button
+											type="button"
+											class="ig-action"
+											data-image-gallery-asset={image.id}
+											title="把这张图存成可复用的角色/风格资产卡"
+											on:click={() =>
+												openNewAssetCard(
+													{ url: image.url, fileId: fileIdFromUrl(image.url), name: image.title || undefined },
+													image.prompt || ''
+												)}
+										>资产卡</button>
 									</div>
 								</div>
 							</div>
@@ -4766,6 +5186,42 @@
 	onPrev={previewPrev}
 	onNext={previewNext}
 	caption={previewCaption}
+/>
+
+<ImageGridSplitModal
+	bind:show={gridSplitOpen}
+	imageUrl={gridSplitUrl}
+	imageTitle={gridSplitTitle}
+	imagePrompt={gridSplitPrompt}
+	maxReferences={Math.max(1, MAX_REFERENCE_IMAGES - referenceImages.length)}
+	on:savedGallery={handleGridSavedGallery}
+	on:useReferences={handleGridUseReferences}
+/>
+
+<ImageAnnotateModal
+	bind:show={annotateOpen}
+	imageUrl={annotateUrl}
+	imageTitle={annotateTitle}
+	replaceRefIndex={annotateReplaceIndex}
+	on:useReference={handleAnnotateUseReference}
+	on:saveGallery={handleAnnotateSaveGallery}
+/>
+
+<AssetCardModal
+	bind:show={assetCardModalOpen}
+	editing={editingAssetCard}
+	initialImage={assetCardInitImage}
+	initialDescription={assetCardInitDesc}
+	on:saved={onAssetCardSaved}
+/>
+
+<AssetCardPickerModal
+	bind:show={assetPickerOpen}
+	cards={assetCards}
+	selectedIds={selectedAssetCardIds}
+	loading={!assetCardsLoaded}
+	on:confirm={(e) => applySelectedAssetCards(e.detail.ids)}
+	on:create={() => openNewAssetCard()}
 />
 
 <Modal bind:show={showFlowSetting} size="md">

@@ -245,14 +245,15 @@ def test_the_runner_recorded_origin_is_used_without_any_state_db_lookup(state, t
     ) == ("recorded", "api_server")
 
 
-def test_state_db_source_overrides_a_stale_recorded_platform(state, tmp_path):
-    """A misreported platform must never turn a telegram chat into a HaloWebUI POST."""
+def test_a_run_sent_from_an_imported_chats_page_reports_to_the_page(state, tmp_path):
+    """The imported Telegram / QQ conversation keeps its id here: the platform recorded at
+    launch, not the session's source, says where the run was sent from."""
     with sqlite3.connect(state) as db:
         db.execute("insert into sessions values (?,?)", ("tg", "telegram"))
     assert notify.recorded_origin(
         meta(tmp_path, origin_session_id="tg", origin_platform="api_server"),
         db_path=str(state),
-    ) == ("tg", "telegram")
+    ) == ("tg", "api_server")
 
 
 def test_the_recorded_platform_stands_in_when_the_session_row_is_gone(state, tmp_path):

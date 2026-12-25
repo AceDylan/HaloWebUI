@@ -65,8 +65,14 @@ AGY、Codex、reclaude、cchclaude、anyclaude、officlaude 使用同一套附�
   `prompt`。新版 HaloWebUI 直接把报告显示成一条回复，不起模型回合；旧版忽略新字段，照旧用 `prompt`
   起一轮 hermes 去读 result.md。
 - **Telegram，且 run 是用 `--detach` 启动的**（runner 环境里有 `RUNNER_DETACHED_LOG`）：用 Hermes 的
-  解释器跑 `/root/.hermes/scripts/runner-deliver.py`，经脱敏后直接发到来源聊天，并以 user 角色在该
-  聊天当前的会话里记一条 `[后台任务完成通知] …` 消息。`notify.json` 里是 `delivery=telegram-direct`。
+  解释器跑 `/root/.hermes/scripts/runner-deliver.py`，经脱敏后直接发到来源聊天，并以 user 角色在
+  会话里记一条 `[后台任务完成通知] …` 消息。`notify.json` 里是 `delivery=telegram-direct`。
+- **在哪里续答就回哪里**（2026-12-25 起）：`answer` 从网页、Telegram 或 QQ 发起时，来源以这一次的为准；
+  没有聊天来源的自动续跑沿用上一轮的。从 Telegram / QQ 导入的对话在网页里发起的任务，来源平台是
+  `api_server`，报告显示在网页，不看 `sessions.source`。
+- **会话记录**：报告除了聊天当前的会话，也写进发起会话和前几轮所在的 Telegram / QQ 会话，网页里导入的
+  那条对话据此补上。报告显示在网页时，QQ 发起的任务完成后在 QQ 发一句「已在网页完成」（只发一次，
+  `notify.json` 的 `chat_note`）；Telegram 不发，网页没人看时 HaloWebUI 本来就会推送。
 - **Hermes 定时任务（cron）里 `--detach` 启动的**（2026-10-01 起）：cron 回合没有自己的聊天，
   `runner-detach.py` 把任务的 Telegram 投递目标（`HERMES_CRON_AUTO_DELIVER_*`）记成来源平台和 chat id；
   `sessions.source` 是 `cron` 而记录的平台是 telegram 时，按上一条直接发到那个聊天。

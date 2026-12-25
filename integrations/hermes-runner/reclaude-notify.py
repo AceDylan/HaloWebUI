@@ -12,6 +12,9 @@ It finds the hermes session that launched this run, then:
   * Telegram and QQ, for a run started with --detach (RUNNER_DETACHED_LOG is set): sends
     the report straight to the chat through runner-deliver.py and records it in the chat's
     session. Nothing else would: a detached run has no gateway watcher.
+The chat is the one the run (or this round of it, `answer`) was sent from; every Telegram / QQ
+conversation an earlier round came from gets the report in its record, and a QQ chat whose
+task was finished on the page one line saying so.
   * Telegram or QQ without --detach, CLI: left alone; the gateway's background-process
     notice delivers those.
 RUNNER_DIRECT_DELIVERY=0 turns both report paths off (HaloWebUI gets only the prompt,
@@ -55,7 +58,7 @@ import time
 import urllib.error
 import urllib.request
 
-SCRIPT_VERSION = "2026-12-25.1"
+SCRIPT_VERSION = "2026-12-25.2"
 CONFIG_FILE = "/root/.hermes/reclaude-runner.env"
 REQUIRED_CONFIG_KEYS = ("HALOWEBUI_NOTIFY_URL", "HALOWEBUI_NOTIFY_TOKEN")
 STATE_DB = "/root/.hermes/state.db"
@@ -402,7 +405,40 @@ def recorded_origin(meta, session_id="", platform="", db_path=STATE_DB):
         # A cron job's turn has no chat; runner-detach.py recorded the job's Telegram
         # delivery target as the platform, and that chat is where the report goes.
         return session_id, platform
+    if platform == "api_server" and source in DIRECT_PLATFORMS:
+        # A Telegram / QQ conversation imported into HaloWebUI (same id there), and this run was
+        # sent from the page: "qqbot" here once sent the report to the page's id as a QQ number.
+        return session_id, platform
     return session_id, (platform if source is None else source)
+
+
+PARENT_ROUNDS_MAX = 50
+RUN_ID_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_-]*$")
+
+
+def earlier_rounds(run_dir):
+    """(run directory, meta.json) of every round this run continues (parent_run), newest first."""
+    rounds, seen = [], set()
+    run_dir = os.path.normpath(run_dir)
+    for _ in range(PARENT_ROUNDS_MAX):
+        parent = str(read_meta(run_dir).get("parent_run") or "")
+        if not RUN_ID_RE.match(parent) or parent in seen:
+            break
+        seen.add(parent)
+        run_dir = os.path.join(os.path.dirname(run_dir), parent)
+        meta = read_meta(run_dir)
+        if not meta:
+            break
+        rounds.append((run_dir, meta))
+    return rounds
+
+
+def chat_sessions(session_id, run_dir, db_path=STATE_DB):
+    """The Telegram / QQ conversations this task was worked on from: this round's own, then
+    those of the earlier rounds. A HaloWebUI chat of its own is not one (it has no such row)."""
+    ids = [session_id] + [str(meta.get("origin_session_id") or "").strip() for _dir, meta in earlier_rounds(run_dir)]
+    return [sid for sid in dict.fromkeys(ids)
+            if sid and not CRON_SESSION_RE.match(sid) and session_source(sid, db_path) in DIRECT_PLATFORMS]
 
 
 QUOTA_FOOTER_MARKER = "reclaude 额度"
@@ -1131,26 +1167,33 @@ def wait_for_cron_delivery(job_id, db_path, timeout=None):
         time.sleep(LAUNCH_REPLY_POLL_SECONDS)
 
 
-def deliver_to_chat(platform, chat_id, session_id, run_dir, digest, notice, run=()):
-    """Send *digest* to the chat through runner-deliver.py; record *notice* in its session.
+def deliver_to_chat(platform, chat_id, sessions, run_dir, digest, notice, run=(), name="delivery", sender=True,
+                    record_only=False):
+    """Send *digest* to the chat through runner-deliver.py; record *notice* in its session and
+    in *sessions*. *sender*: the run was sent from this chat, so its user and thread are in the
+    environment. *record_only*: nothing is sent.
 
     Returns the helper's JSON result (``success`` True/False). A send is never repeated
     once the helper exited 0, even if its output cannot be parsed. *run* (agent, run id,
     status): the helper puts the report's buttons under it.
     """
-    message_file = os.path.join(run_dir, "delivery.md")
-    notice_file = os.path.join(run_dir, "delivery-notice.md")
+    message_file = os.path.join(run_dir, f"{name}.md")
+    notice_file = os.path.join(run_dir, f"{name}-notice.md")
     for path, text in ((message_file, digest), (notice_file, notice)):
         with open(path, "w", encoding="utf-8") as handle:
             handle.write(text)
         os.chmod(path, 0o600)
     command = [
         os.environ.get("HERMES_PYTHON", HERMES_PYTHON), DELIVER_SCRIPT,
-        "--platform", platform, "--chat-id", chat_id, "--session-id", session_id or "",
-        "--user-id", os.environ.get("HERMES_SESSION_USER_ID", ""),
-        "--thread-id", os.environ.get("HERMES_SESSION_THREAD_ID", ""),
+        "--platform", platform, "--chat-id", chat_id,
+        "--user-id", os.environ.get("HERMES_SESSION_USER_ID", "") if sender else "",
+        "--thread-id", os.environ.get("HERMES_SESSION_THREAD_ID", "") if sender else "",
         "--message-file", message_file, "--mirror-file", notice_file,
     ]
+    for session_id in sessions:
+        command += ["--session-id", session_id]
+    if record_only:
+        command.append("--record-only")
     if run:
         command += ["--run-dir", run_dir, "--run-agent", run[0], "--run-id", run[1], "--run-status", run[2]]
     try:
@@ -1309,7 +1352,7 @@ def file_run_videos(args, record, save, platform):
 WEB_REFRESH_TIMEOUT_SECONDS = 10
 
 
-def refresh_web_chat(args, record, save, session_id):
+def refresh_web_chat(args, record, save, session_id, key="web_refresh"):
     """After the report reached Telegram / QQ: tell HaloWebUI the run is over (mode=progress,
     finished, for the conversation's session id). It drops the run's progress bar and, when
     that conversation is imported there, brings the report in. Best effort."""
@@ -1326,12 +1369,48 @@ def refresh_web_chat(args, record, save, session_id):
                    "source": args.agent, "status": "finished", "runner_status": args.status}
         status, body = post_notification(url, token, payload, user_agent=f"{args.runner_name}/1.0",
                                          timeout=WEB_REFRESH_TIMEOUT_SECONDS)
-        record["web_refresh"] = {"http_status": status}
+        record[key] = {"http_status": status}
     except urllib.error.HTTPError as exc:
-        record["web_refresh"] = {"http_status": exc.code}
+        record[key] = {"http_status": exc.code}
     except Exception as exc:  # never let HaloWebUI cost the report
-        record["web_refresh"] = {"error": str(exc)[:200]}
+        record[key] = {"error": str(exc)[:200]}
     save()
+
+
+def note_in_chats(args, record, save, session_id, agent_session):
+    """A report shown on the page: the Telegram / QQ conversations the task was worked on from
+    get it in their record (going back there, the next turn knows it), and a QQ chat that
+    started the task one line saying it is done. Telegram gets none: HaloWebUI already tells it
+    when nobody has the page open. Best effort."""
+    try:
+        sessions = chat_sessions(session_id, args.run_dir, args.state_db)
+        if not sessions:
+            return
+        platform, chat_id = session_source(sessions[0], args.state_db), ""
+        if args.status == "success" and record.get("delivered_at") and not getattr(args, "followups", ""):
+            for run_dir, meta in earlier_rounds(args.run_dir):
+                if meta.get("origin_platform") in DIRECT_PLATFORMS:
+                    if meta["origin_platform"] == "qqbot":
+                        platform, chat_id = "qqbot", str(meta.get("origin_chat_id") or "").strip()
+                    break
+                if (_json_object(_read_text(os.path.join(run_dir, "notify.json"))).get("chat_note") or {}).get("sent"):
+                    break  # said once since the task moved to the page
+        digest = build_digest(args.run_id, args.status, args.run_dir, agent_session, agent=args.agent, chat=True,
+                              web_link=web_chat_url(session_id))
+        notice = build_session_notice(args.run_id, args.status, args.run_dir, agent_session, digest,
+                                      agent=args.agent, answer_command=args.answer_command)
+        link = web_chat_url(session_id)
+        line = (f"✅ {args.agent} 运行 {args.run_id} · 已在网页完成\n\n报告在网页的对话里，要接着做，在网页说或引用这条回复都行。"
+                + (f"\n🌐 网页查看：{link}" if link else ""))
+        result = deliver_to_chat(platform, chat_id, sessions, args.run_dir, line, notice, name="chat-note",
+                                 sender=False, record_only=not chat_id)
+        record["chat_note"] = {"sent": bool(chat_id and result.get("success")), "platform": platform,
+                               **{key: result[key] for key in ("message_id", "mirror_sessions", "error") if key in result}}
+        save()
+        if not record.get("delivered_at"):
+            refresh_web_chat(args, record, save, session_id)  # the page takes it from the record
+    except Exception as exc:  # never cost the report
+        log(f"chat note: {type(exc).__name__}: {exc}")
 
 
 PICK_HINTS = {
@@ -1366,7 +1445,7 @@ def web_chat_url(session_id, config_path=None):
     return f"{base}/c/{session_id}" if base.startswith(("https://", "http://")) else ""
 
 
-def deliver_direct(args, record, save, platform, chat_id, session_id, agent_session):
+def deliver_direct(args, record, save, platform, chat_id, session_id, agent_session, sessions):
     """Report a detached run to its gateway chat, retrying like the HaloWebUI path."""
     digest = build_digest(args.run_id, args.status, args.run_dir, agent_session, agent=args.agent, chat=True,
                           followups=getattr(args, "followups", ""), web_link=web_chat_url(session_id),
@@ -1411,11 +1490,11 @@ def deliver_direct(args, record, save, platform, chat_id, session_id, agent_sess
     attempt = 0
     while True:
         attempt += 1
-        result = deliver_to_chat(platform, chat_id, session_id, args.run_dir, digest, notice,
+        result = deliver_to_chat(platform, chat_id, sessions, args.run_dir, digest, notice,
                                  run=(args.agent, args.run_id, args.status))
         if result.get("success"):
             record["delivered_at"] = datetime.datetime.now().isoformat(timespec="seconds")
-            for key in ("message_id", "mirrored", "mirror_target"):
+            for key in ("message_id", "mirrored", "mirror_target", "mirror_sessions"):
                 if key in result:
                     record[key] = result[key]
             log(f"sent the report to {platform} chat {chat_id} (session record: "
@@ -1693,9 +1772,13 @@ def notify(args):
                 log(f"notify skipped: {record['skipped']}")
                 save()
                 return 0
-            result = deliver_direct(args, record, save, source, chat_id, session_id, agent_session)
+            # The launching session, then the ones earlier rounds came from.
+            sessions = list(dict.fromkeys([session_id, *chat_sessions(session_id, args.run_dir, args.state_db)]))
+            result = deliver_direct(args, record, save, source, chat_id, session_id, agent_session, sessions)
             if record.get("delivered_at") or record.get("uncertain"):
-                refresh_web_chat(args, record, save, session_id)
+                for sid in sessions:
+                    refresh_web_chat(args, record, save, sid,
+                                     "web_refresh" if sid == session_id else f"web_refresh {sid}")
             file_run_videos(args, record, save, source)
             return result
         record["skipped"] = f"origin is {source}; gateway delivers"
@@ -1762,6 +1845,7 @@ def notify(args):
             )
             log(f"notified HaloWebUI chat {session_id}: HTTP {status} {body[:160]}")
             save()
+            note_in_chats(args, record, save, session_id, agent_session)
             return 0
         except urllib.error.HTTPError as exc:
             body = exc.read().decode("utf-8", "replace")[:300] if exc.fp else ""
@@ -1795,6 +1879,7 @@ def notify(args):
         "the user can ask Hermes for the run result by run id"
     )
     save()
+    note_in_chats(args, record, save, session_id, agent_session)
     return 0
 
 

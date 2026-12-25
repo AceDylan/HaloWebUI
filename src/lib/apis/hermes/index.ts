@@ -484,6 +484,48 @@ export const stopHermesBackgroundRunner = async (
 	return res.json();
 };
 
+export type RunnerSideExchange = {
+	id: string;
+	/** Unix seconds. */
+	at: number;
+	question: string;
+	/** Neither while it is being answered. */
+	answer?: string;
+	error?: string;
+};
+
+export type RunnerSideChat = {
+	runner: string;
+	/** The task's current round. */
+	run_id: string;
+	running: boolean;
+	exchanges: RunnerSideExchange[];
+};
+
+/**
+ * 旁聊: what a chat asked about its background run, or with `question` one more, answered (up to
+ * two minutes). The run is not told. The answer is kept even when this page goes away meanwhile.
+ */
+export const runnerSideChatThread = async (
+	token: string,
+	run: { run_id: string; agent: string; chat_id: string },
+	question?: string
+): Promise<RunnerSideChat> => {
+	const { run_id, agent, chat_id } = run;
+	const url = `${WEBUI_API_BASE_URL}/hermes/runners/${encodeURIComponent(run_id)}/side-chat`;
+	const res = await (question === undefined
+		? fetch(`${url}?${new URLSearchParams({ agent, chat_id })}`, { headers: jsonHeaders(token) })
+		: fetch(url, {
+				method: 'POST',
+				headers: jsonHeaders(token),
+				body: JSON.stringify({ agent, chat_id, question })
+			}));
+	if (!res.ok) {
+		throw await detailOf(res);
+	}
+	return res.json();
+};
+
 export type HermesModelProvider = {
 	slug: string;
 	name: string;

@@ -94,6 +94,9 @@ export const hermesUnreadChatIds: Writable<Set<string>> = writable(new Set());
 // Background runners (reclaude / codex / agy) a chat launched, from their own
 // progress reports: the sidebar lists them, the chat shows a banner.
 export const hermesBackgroundRuns: Writable<HermesBackgroundRun[]> = writable([]);
+// 旁聊: the background run whose side chat is open beside its chat (RunnerSideChat.svelte)
+export const runnerSideChat: Writable<{ run_id: string; agent: string; chat_id: string } | null> =
+	writable(null);
 // Everything else at work for the user (same poll): a chat writing its reply or
 // drawing, 精答, 讨论台, 协作台, 自动分流, the image studio. 运行中 lists them.
 export const workActivity: Writable<

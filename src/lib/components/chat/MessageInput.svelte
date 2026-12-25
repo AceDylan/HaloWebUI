@@ -11,6 +11,7 @@
 		hermesReportLinks,
 		hermesReviewReplies,
 		hermesSuggestions,
+		hermesQuestions,
 		isModeDispatch,
 		normalizeHermesRunOptions,
 		type HermesContinuation,
@@ -43,6 +44,7 @@
 		tools,
 		user as _user,
 		showControls,
+		runnerSideChat,
 		TTSWorker
 	} from '$lib/stores';
 
@@ -323,6 +325,8 @@
 	// The report's own suggestion list, to pick from: in place of 按推荐做.
 	$: runSuggestions =
 		quickReplies.length > 0 ? hermesSuggestions(reportRun, history) : [];
+	// What the run asked before it can go on, as choices: in place of both.
+	$: runQuestions = hermesQuestions(reportRun, history);
 	// What was picked in it is kept (suggestion-drafts.ts) until the reply stands in the chat under
 	// the report: a send that stopped short (no model picked, …) loses nothing.
 	let pickedReply: { run: string; report: string; had: number } | null = null;
@@ -1351,7 +1355,9 @@
 					? 'max-w-full'
 					: 'max-w-5xl'} w-full"
 			>
-				<div class="relative">
+				<!-- Placed from the top of Chat.svelte's bottom block: over the notices there (a
+				     background run's bar) it covered their buttons. -->
+				<div>
 					{#if autoScroll === false && history?.currentId}
 						<div
 							class=" absolute -top-12 left-0 right-0 flex justify-center z-30 pointer-events-none"
@@ -1685,11 +1691,18 @@
 									<HermesQuickReplies
 										replies={quickReplies}
 										suggestions={runSuggestions}
+										questions={runQuestions}
 										reviews={reviewReplies}
 										links={reportLinks}
 										runner={reportRun.runner}
 										runId={reportRun.runId}
 										onSend={sendQuickReply}
+										onAsk={() =>
+											runnerSideChat.set({
+												run_id: reportRun?.runId ?? '',
+												agent: reportRun?.runner ?? '',
+												chat_id: $chatId
+											})}
 									/>
 								{/if}
 								<!-- The box stops growing at 40% of the viewport (the frame's own height when

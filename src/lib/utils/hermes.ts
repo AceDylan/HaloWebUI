@@ -5,6 +5,7 @@ import {
 	type RunCardLink,
 	type RunSuggestion
 } from '$lib/utils/run-suggestions';
+import { parseRunQuestions, type RunQuestion } from './run-questions';
 import { formatRunDuration } from '$lib/utils/tool-call-preview';
 
 export const DEFAULT_HERMES_AGENT_MODEL_IDS = ['hermes-agent'];
@@ -363,6 +364,17 @@ export const hermesSuggestions = (
 	const { reportText, noticeDigest } = reportTexts(history);
 	const items = parseRunSuggestions(reportText);
 	return items.length ? items : parseRunSuggestions(noticeDigest);
+};
+
+/** What the run whose report ends the chat asked, as choices ([] when there is nothing to tap). */
+export const hermesQuestions = (
+	continuation: HermesContinuation | null,
+	history: ChatHistoryLike
+): RunQuestion[] => {
+	if (continuation?.status !== 'question') return [];
+	const { reportText, noticeDigest } = reportTexts(history);
+	const questions = parseRunQuestions(reportText);
+	return questions.length ? questions : parseRunQuestions(noticeDigest);
 };
 
 /**

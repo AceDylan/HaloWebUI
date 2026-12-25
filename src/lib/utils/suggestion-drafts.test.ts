@@ -42,6 +42,8 @@ describe('suggestion drafts', () => {
 		saveSuggestionDraft('b', { doer: 'codex', open: false });
 		expect(readSuggestionDraft('a')).toMatchObject({ ticks: [2], note: '只改手机端' });
 		expect(readSuggestionDraft('b')).toMatchObject({ doer: 'codex', open: false });
+		saveSuggestionDraft('b', { picks: [[0], [1, 2]], own: ['', '自己写'] });
+		expect(readSuggestionDraft('b')).toMatchObject({ picks: [[0], [1, 2]], own: ['', '自己写'] });
 		clearSuggestionDraft('a');
 		expect(readSuggestionDraft('a')).toEqual({});
 		expect(readSuggestionDraft('b').doer).toBe('codex');

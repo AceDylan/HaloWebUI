@@ -1,6 +1,6 @@
 /**
  * What was picked under a runner's report and not sent yet, by run: ticks, 补充要求, who does it,
- * and whether the list is open. Kept in this browser, so it is still there after a reload or a
+ * the answers to its questions, and whether the list is open. Kept in this browser, so it is still there after a reload or a
  * closed tab; gone once the reply went out (MessageInput.svelte), after two weeks, or when KEEP
  * newer ones came. Without localStorage it lasts as long as the page does.
  */
@@ -11,6 +11,9 @@ export type SuggestionDraft = {
 	note?: string;
 	doer?: string;
 	open?: boolean;
+	/** The answers to the run's questions, per question: chosen options by index, own words. */
+	picks?: number[][];
+	own?: string[];
 };
 
 export const SUGGESTION_DRAFTS_KEY = 'halo.suggestion-drafts';
@@ -34,7 +37,13 @@ const clean = (value: unknown): Stored | null => {
 		...(typeof draft.doer === 'string' && /^[a-z]{0,20}$/.test(draft.doer)
 			? { doer: draft.doer }
 			: {}),
-		...(typeof draft.open === 'boolean' ? { open: draft.open } : {})
+		...(typeof draft.open === 'boolean' ? { open: draft.open } : {}),
+		...(Array.isArray(draft.picks) && draft.picks.every(Array.isArray)
+			? { picks: draft.picks.map((row) => row.filter((n) => Number.isInteger(n) && n >= 0)) }
+			: {}),
+		...(Array.isArray(draft.own)
+			? { own: draft.own.map((words) => String(words ?? '').slice(0, NOTE_MAX)) }
+			: {})
 	};
 };
 

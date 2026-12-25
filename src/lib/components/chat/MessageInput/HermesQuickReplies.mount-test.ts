@@ -100,7 +100,9 @@ describe('HermesQuickReplies', () => {
 		app = mount();
 		await tick();
 		const labels = () =>
-			Array.from(target.querySelectorAll('button')).map((b) => b.textContent?.trim());
+			Array.from(target.querySelectorAll('button'))
+				.slice(0, 3)
+				.map((b) => b.textContent?.trim());
 		const boxes = () => Array.from(target.querySelectorAll('input')) as HTMLInputElement[];
 		const change = async (index: number, checked: boolean) => {
 			boxes()[index].checked = checked;
@@ -113,7 +115,11 @@ describe('HermesQuickReplies', () => {
 
 		await change(0, false);
 		const buttons = () => Array.from(target.querySelectorAll('button')) as HTMLButtonElement[];
-		expect(buttons().map((b) => b.disabled)).toEqual([false, true, true]);
+		expect(
+			buttons()
+				.slice(0, 3)
+				.map((b) => b.disabled)
+		).toEqual([false, true, true]);
 		await change(1, true);
 		expect(labels()).toEqual(['收起清单', '做选中的 1 项', '做并发布 1 项']);
 
@@ -127,6 +133,45 @@ describe('HermesQuickReplies', () => {
 		expect(boxes()).toEqual([]);
 		buttons()[2].click();
 		expect(onSend).toHaveBeenCalledWith('做建议清单第 2 项，没选的先留着不做，按发布流程做');
+	});
+
+	it('sends what was added with the picks, and hands them to another runner when asked', async () => {
+		const { default: QuickReplies } = await import('./HermesQuickReplies.svelte');
+		const target = document.createElement('div');
+		document.body.appendChild(target);
+		const onSend = vi.fn();
+		const suggestions = [{ n: 1, title: '加监控', detail: '', on: true }];
+		const mount = () =>
+			new QuickReplies({
+				target,
+				props: { replies: recommend, suggestions, runner: 'codex', runId: 'run-10', onSend }
+			});
+		app = mount();
+		await tick();
+		const button = (label: string) =>
+			Array.from(target.querySelectorAll('button')).find(
+				(b) => b.textContent?.trim() === label
+			) as HTMLButtonElement;
+		// The run that wrote the list, unless another is picked.
+		expect(button('codex').getAttribute('aria-pressed')).toBe('true');
+		const note = target.querySelector('textarea') as HTMLTextAreaElement;
+		note.value = '只改手机端';
+		note.dispatchEvent(new Event('input'));
+		button('官方 Claude').click();
+		await tick();
+		expect(button('官方 Claude').getAttribute('aria-pressed')).toBe('true');
+		expect(button('codex').getAttribute('aria-pressed')).toBe('false');
+
+		// Folded and mounted again: kept, and the folded row says there is a note and who does it.
+		button('收起清单').click();
+		app.$destroy();
+		app = mount();
+		await tick();
+		expect(button('挑一挑（已选 1/1，有补充）')).toBeTruthy();
+		button('让 官方 Claude 做并发布 1 项').click();
+		expect(onSend).toHaveBeenCalledWith(
+			'/officlaude 接手 run-10 做建议清单第 1 项，没选的先留着不做，按发布流程做\n补充要求：只改手机端'
+		);
 	});
 
 	it('offers a second opinion and the pages to open, also with nothing else to answer', async () => {

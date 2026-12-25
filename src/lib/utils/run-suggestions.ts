@@ -58,10 +58,18 @@ export const parseRunSuggestions = (text: string | null | undefined): RunSuggest
 		: [];
 };
 
-/** What picking `numbers` says to the run. */
-export const pickSuggestionsText = (numbers: readonly number[], release = false): string =>
+/**
+ * What picking `numbers` says to the run. `note` (what the person added about them) goes on a line
+ * of its own: Hermes reads the picks back from the first one.
+ */
+export const pickSuggestionsText = (
+	numbers: readonly number[],
+	release = false,
+	note = ''
+): string =>
 	`做建议清单第 ${[...new Set(numbers)].sort((a, b) => a - b).join('、')} 项，没选的先留着不做` +
-	(release ? '，按发布流程做' : '');
+	(release ? '，按发布流程做' : '') +
+	(note.trim() ? `\n补充要求：${note.trim()}` : '');
 
 /**
  * The usage card of a report that put something new live (使用说明：), in the form every runner

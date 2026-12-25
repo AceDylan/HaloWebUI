@@ -331,14 +331,20 @@ export const reportHasNextStep = (text: string): boolean =>
 			(line) => !REPORT_FOOT_RE.test(line) && REPORT_PEND_RE.test(line.replace(REPORT_PAST_RE, ''))
 		);
 
+// A report's own first lines, which name the run and how it ended.
+const head = (text: string) => text.trimStart().split('\n', 2).join('\n');
 // A codex review's report line ("✅ codex 运行 <id> · 审计通过"): a verdict, nothing to carry out.
 const CODEX_AUDIT_RE = /·\s*审计(?:通过|发现问题|受阻|结果待核验)/;
 // "⏳ … 额度用完，暂停中，约 21:00 自动接着跑（不用管）": the run goes on by itself.
 const SCHEDULED_RESUME_RE = /自动接着跑/;
 
-// The report that ends the chat, and the digest its notice carries (the session copy).
-const reportTexts = (history: ChatHistoryLike): { reportText: string; noticeDigest: string } => {
-	const report = history?.currentId ? history.messages?.[history.currentId] : null;
+// The report that ends the chat (or the one in reply `id`), and the digest its notice carries
+// (the session copy).
+const reportTexts = (
+	history: ChatHistoryLike,
+	id = history?.currentId
+): { reportText: string; noticeDigest: string } => {
+	const report = id ? history?.messages?.[id] : null;
 	const notice = report?.parentId ? history?.messages?.[report.parentId] : null;
 	const reportText = typeof report?.content === 'string' ? report.content : '';
 	const noticeText = typeof notice?.content === 'string' ? notice.content : '';
@@ -375,7 +381,6 @@ export const hermesQuickReplies = (
 ): HermesQuickReply[] => {
 	if (!continuation) return [];
 	const { reportText, noticeDigest } = reportTexts(history);
-	const head = (text: string) => text.trimStart().split('\n', 2).join('\n');
 	const status = continuation.status;
 	if (status === 'success' || status === 'question') {
 		if (
@@ -400,8 +405,9 @@ export const hermesQuickReplies = (
 	return [{ label: '继续', text: '继续' }];
 };
 
-// A report that was itself a second opinion ("🔍 codex 运行 <id> · 复核完成").
-const REVIEW_REPORT_RE = /·\s*复核完成/;
+// A report that was itself a second opinion, or put several together, and the run it was about:
+// "🔍 codex 运行 <id> · 复核完成（对象 officlaude 运行 <id>）", "🧩 … · 复核汇总完成（对象 …）".
+const REVIEW_REPORT_RE = /·\s*复核(汇总)?完成(?:（对象 ([a-z]+) 运行 ([\w-]+)）)?/;
 // The model behind each runner, and the runners offered to judge another model's report. Same as
 // Hermes gateway/runner_review.py (MODELS, REVIEWERS).
 const RUNNER_MODEL: Record<string, string> = {
@@ -414,11 +420,50 @@ const RUNNER_MODEL: Record<string, string> = {
 	offiagy: 'Gemini'
 };
 const REVIEWERS = ['officlaude', 'codex', 'offiagy'];
+// SUMMARIZER, SUMMED_UP there.
+const SUMMARIZER = 'officlaude';
+const SUMMED_UP = 4;
+
+/** Who can carry out picked suggestions in place of `runner` (Hermes runner_dispatch.py, HANDOFF_RUNNERS). */
+export const hermesHandoffRunners = (runner: string): string[] =>
+	['officlaude', 'offiagy', 'codex'].filter((other) => other !== runner);
+
+/** Sends `text` about the run to another runner, which takes it over. */
+export const hermesHandoffText = (runner: string, runId: string, text: string): string =>
+	`/${runner} 接手 ${runId} ${text}`;
+
+/** The run a second opinion in reply `id` was about; `summary`: it put several together. */
+const reviewIn = (history: ChatHistoryLike, id = history?.currentId) => {
+	const { reportText, noticeDigest } = reportTexts(history, id);
+	const match =
+		REVIEW_REPORT_RE.exec(head(reportText)) ?? REVIEW_REPORT_RE.exec(head(noticeDigest));
+	return match ? { summary: Boolean(match[1]), runner: match[2] ?? '', runId: match[3] ?? '' } : null;
+};
+
+/** The runners whose second opinions on `judged` this branch of the chat holds, one per review. */
+const reviewersOf = (history: ChatHistoryLike, judged: string): string[] => {
+	const found = new Map<string, string>();
+	const seen = new Set<string>();
+	let id = history?.currentId;
+	while (id && !seen.has(id)) {
+		seen.add(id);
+		const message = history?.messages?.[id];
+		const review = message?.role === 'assistant' ? reviewIn(history, id) : null;
+		if (review && !review.summary && review.runId === judged) {
+			const notice = parseHermesRunNotice(history?.messages?.[message.parentId]);
+			if (notice?.status === 'success')
+				found.set(notice.runId, notice.agent.toLowerCase().replace(/-runner$/, ''));
+		}
+		id = message?.parentId;
+	}
+	return [...found.values()];
+};
 
 /**
  * 「让 Codex 复核」 under a finished report that proposes, changed or asks something: another
- * model reads the same request, report and code and judges by itself, read-only. None under a
- * plain answer, a codex audit, or a second opinion.
+ * model reads the same request, report and code and judges by itself, read-only. Under a second
+ * opinion: the model still to be asked about the same report, and 「汇总 2 份复核」 once two models
+ * gave theirs. None under a plain answer, a codex audit, or such a summary.
  */
 export const hermesReviewReplies = (
 	continuation: HermesContinuation | null,
@@ -427,15 +472,33 @@ export const hermesReviewReplies = (
 	if (continuation?.status !== 'success' && continuation?.status !== 'question') return [];
 	const { reportText, noticeDigest } = reportTexts(history);
 	const texts = [reportText, noticeDigest];
-	const judged = (text: string) => {
-		const head = text.trimStart().split('\n', 2).join('\n');
-		return REVIEW_REPORT_RE.test(head) || CODEX_AUDIT_RE.test(head);
-	};
+	const review = reviewIn(history);
+	if (review) {
+		if (review.summary || !review.runId) return [];
+		const given = reviewersOf(history, review.runId);
+		const models = new Set(given.map((runner) => RUNNER_MODEL[runner]));
+		const others = REVIEWERS.filter(
+			(runner) =>
+				RUNNER_MODEL[runner] !== RUNNER_MODEL[review.runner] && !models.has(RUNNER_MODEL[runner])
+		).map((runner) => ({
+			label: `再让 ${RUNNER_MODEL[runner]} 复核`,
+			text: `/${runner} 复核 ${review.runId}`
+		}));
+		return models.size > 1
+			? [
+					{
+						label: `汇总 ${Math.min(given.length, SUMMED_UP)} 份复核`,
+						text: `/${SUMMARIZER} 汇总复核 ${review.runId}`
+					},
+					...others
+				]
+			: others;
+	}
 	const worth = (text: string) =>
 		parseRunSuggestions(text).length > 0 ||
 		/^\s*(?:\*\*)?(?:RESULT|QUESTION)[:：]/m.test(text) ||
 		reportHasNextStep(text);
-	if (texts.some(judged) || !texts.some(worth)) return [];
+	if (texts.some((text) => CODEX_AUDIT_RE.test(head(text))) || !texts.some(worth)) return [];
 	const own = RUNNER_MODEL[continuation.runner];
 	return REVIEWERS.filter((runner) => RUNNER_MODEL[runner] !== own).map((runner) => ({
 		label: `让 ${RUNNER_MODEL[runner]} 复核`,

@@ -58,7 +58,7 @@ import time
 import urllib.error
 import urllib.request
 
-SCRIPT_VERSION = "2026-12-25.4"
+SCRIPT_VERSION = "2026-12-25.5"
 CONFIG_FILE = "/root/.hermes/reclaude-runner.env"
 REQUIRED_CONFIG_KEYS = ("HALOWEBUI_NOTIFY_URL", "HALOWEBUI_NOTIFY_TOKEN")
 STATE_DB = "/root/.hermes/state.db"
@@ -921,6 +921,16 @@ def suggestions_module():
     return gateway_module("runner_suggestions")
 
 
+def is_summary(run_dir):
+    """Whether this review put other reviews together (汇总复核)."""
+    module = suggestions_module()
+    try:
+        return bool(module and module.is_summary(run_dir))
+    except Exception as exc:  # never cost the report
+        log(f"suggestions: {type(exc).__name__}: {exc}")
+        return False
+
+
 def given_back_line(run_id):
     """The picked suggestions this run did not get done: open again, and said so; "" for none."""
     module = suggestions_module()
@@ -1011,8 +1021,14 @@ def build_digest(run_id, status, run_dir, session_id, agent="reclaude", chat=Fal
             summary.get("review_failure_class"))
         if reason:
             label += f"（{reason}）"
-    if status == "success" and read_meta(run_dir).get("mode") == "review":
-        icon, label = "🔍", "复核完成"
+    meta = read_meta(run_dir)
+    if status == "success" and meta.get("mode") == "review":
+        icon, label = ("🧩", "复核汇总完成") if is_summary(run_dir) else ("🔍", "复核完成")
+        judged = str(meta.get("review_of") or "").replace("/", " 运行 ", 1)
+        if judged and not chat:
+            # HaloWebUI offers the next model, and 「汇总」 once two gave their opinion, by this
+            # (src/lib/utils/hermes.ts). Its pill leaves out what is in brackets.
+            label += f"（对象 {judged}）"
     figures = report_figures(run_dir)
     details = []
     model_label = _format_run_model(agent, run_dir, summary)

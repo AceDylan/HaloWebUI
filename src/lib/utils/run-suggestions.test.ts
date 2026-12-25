@@ -49,6 +49,11 @@ describe('run suggestions', () => {
 			'做建议清单第 1、3 项，没选的先留着不做，按发布流程做'
 		);
 		expect(pickSuggestionsText([2])).toBe('做建议清单第 2 项，没选的先留着不做');
+		expect(pickSuggestionsText([2], false, ' \n')).toBe(pickSuggestionsText([2]));
+		// On its own line, so the first one reads back as before.
+		expect(pickSuggestionsText([2], true, ' 只改手机端\n别动接口 ')).toBe(
+			'做建议清单第 2 项，没选的先留着不做，按发布流程做\n补充要求：只改手机端\n别动接口'
+		);
 	});
 });
 

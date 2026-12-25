@@ -1,13 +1,20 @@
 <script context="module" lang="ts">
-	// What was ticked and whether the list is open, by run: typing a message hides the row, and
-	// it comes back as it was when the composer is emptied. Only for this page's lifetime.
+	// What was ticked, added and chosen and whether the list is open, by run: typing a message hides
+	// the row, and it comes back as it was when the composer is emptied. Only for this page's lifetime.
 	const ticksOf = new Map<string, number[]>();
 	const openOf = new Map<string, boolean>();
+	const noteOf = new Map<string, string>();
+	const doerOf = new Map<string, string>();
 </script>
 
 <script lang="ts">
 	import { onDestroy } from 'svelte';
-	import type { HermesQuickReply } from '$lib/utils/hermes';
+	import {
+		dispatchLabel,
+		hermesHandoffRunners,
+		hermesHandoffText,
+		type HermesQuickReply
+	} from '$lib/utils/hermes';
 	import {
 		pickSuggestionsText,
 		type RunCardLink,
@@ -38,24 +45,42 @@
 
 	let ticks: number[] = [];
 	let open = false;
+	// What to mind while doing them, and who does them: the run that wrote the list, or another
+	// runner that takes over with the picked items.
+	let note = '';
+	let doer = '';
 	$: restore(runId, suggestions);
 	$: chosen = suggestions.filter((item) => ticks.includes(item.n)).map((item) => item.n);
 	$: actions = suggestions.length
 		? [
-				{ label: `做选中的 ${chosen.length} 项`, text: pickSuggestionsText(chosen) },
 				{
-					label: `做并发布 ${chosen.length} 项`,
-					text: pickSuggestionsText(chosen, true),
+					label: `${handed}做选中的 ${chosen.length} 项`,
+					text: addressed(pickSuggestionsText(chosen, false, note), doer, runId)
+				},
+				{
+					label: `${handed}做并发布 ${chosen.length} 项`,
+					text: addressed(pickSuggestionsText(chosen, true, note), doer, runId),
 					release: true
 				}
 			]
 		: replies;
+	$: handed = doer ? `让 ${dispatchLabel(doer)} ` : '';
+
+	const addressed = (text: string, to: string, run: string) =>
+		to ? hermesHandoffText(to, run, text) : text;
 
 	// The recommended ones are ticked to begin with. Folded on a phone, where the list would
 	// push the report off the screen.
 	function restore(run: string, items: RunSuggestion[]) {
 		ticks = ticksOf.get(run) ?? items.filter((item) => item.on).map((item) => item.n);
 		open = openOf.get(run) ?? !window.matchMedia?.('(max-width: 599px)').matches;
+		note = noteOf.get(run) ?? '';
+		doer = doerOf.get(run) ?? '';
+	}
+
+	function choose(to: string) {
+		doer = to;
+		doerOf.set(runId, to);
 	}
 
 	function tick(n: number, on: boolean) {
@@ -101,7 +126,9 @@
 				aria-controls="halo-run-suggestions"
 				on:click={toggleList}
 				data-halo-suggestions-toggle
-				>{open ? '收起清单' : `挑一挑（已选 ${chosen.length}/${suggestions.length}）`}</button
+				>{open
+					? '收起清单'
+					: `挑一挑（已选 ${chosen.length}/${suggestions.length}${note.trim() ? '，有补充' : ''}）`}</button
 			>
 		{/if}
 		{#each actions as reply (reply.label)}
@@ -145,6 +172,34 @@
 					</li>
 				{/each}
 			</ul>
+			<textarea
+				class="workspace-field max-h-28 w-full resize-none"
+				rows="2"
+				maxlength="2000"
+				aria-label="补充要求，和选中的一起发出"
+				placeholder="补充要求（可不填）：例如第 2 项只改手机端"
+				disabled={sending}
+				bind:value={note}
+				on:input={() => noteOf.set(runId, note)}
+				data-halo-suggestions-note
+			></textarea>
+			<div
+				class="flex w-full min-w-0 flex-wrap items-center gap-1.5"
+				role="group"
+				aria-label="谁来做"
+			>
+				<span class="px-1.5 text-xs text-gray-500 dark:text-gray-400">谁来做</span>
+				{#each ['', ...hermesHandoffRunners(runner)] as to (to)}
+					<button
+						type="button"
+						class="workspace-chip quick-reply"
+						aria-pressed={doer === to}
+						title={to ? '换人接手：带上选中的条目、补充要求和原报告' : '接着写这份报告的那次任务做'}
+						disabled={sending}
+						on:click={() => choose(to)}>{dispatchLabel(to || runner)}</button
+					>
+				{/each}
+			</div>
 			<p class="w-full px-1.5 text-xs text-gray-500 dark:text-gray-400">
 				没选的会留着，发 /ideas 找回来。
 			</p>
@@ -166,7 +221,7 @@
 					<button
 						type="button"
 						class="workspace-chip quick-reply"
-						title="发送「{reply.text}」：另一个模型独立判断这份报告，只读，不会改东西"
+						title="发送「{reply.text}」：只读，不会改东西"
 						disabled={sending}
 						aria-busy={sending}
 						on:click={() => send(reply)}>{reply.label}</button

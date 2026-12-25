@@ -21,6 +21,8 @@ import {
 	modeOptionsForMessage,
 	modeOptionsForRequest,
 	findHermesContinuation,
+	hermesHandoffRunners,
+	hermesHandoffText,
 	hermesQuickReplies,
 	hermesSuggestions,
 	hermesReviewReplies,
@@ -843,6 +845,53 @@ describe('接着上次: a follow-up goes back to the run whose report ends the c
 		expect(replies()).toBe(2);
 	});
 
+	it('offers the model still to be asked, and one summary once two gave an opinion', () => {
+		const about = `（对象 officlaude 运行 ${runId}）`;
+		const ids = ['20260927-010000-aaaaaaaa', '20260927-020000-bbbbbbbb', '20260927-030000-cccccccc'];
+		const history: {
+			currentId: string;
+			messages: Record<string, { content: string; [key: string]: unknown }>;
+		} = { currentId: '', messages: {} };
+		const add = (runner: string, n: number, end: string, status = 'success') => {
+			const parentId = history.currentId || null;
+			history.messages[`n${n}`] = {
+				id: `n${n}`,
+				parentId,
+				role: 'user',
+				content: `[后台任务完成通知] ${runner} 运行 ${ids[n]} 已结束，状态：${status}。`,
+				hermes_notice: { source: `${runner}-runner`, run_id: ids[n] }
+			};
+			history.messages[`r${n}`] = {
+				id: `r${n}`,
+				parentId: `n${n}`,
+				role: 'assistant',
+				done: true,
+				content: `🔍 ${runner} 运行 ${ids[n]} · ${end}\n\n建议清单：\n- [x] 1. 加监控`
+			};
+			history.currentId = `r${n}`;
+		};
+		const reviews = () => hermesReviewReplies(findHermesContinuation(history), history);
+		add('codex', 0, `复核完成${about}`);
+		expect(reviews()).toEqual([{ label: '再让 Gemini 复核', text: `/offiagy 复核 ${runId}` }]);
+		add('offiagy', 1, `复核完成${about}`);
+		expect(reviews()).toEqual([
+			{ label: '汇总 2 份复核', text: `/officlaude 汇总复核 ${runId}` }
+		]);
+		// Another version of the first one was about another report: not counted.
+		history.messages.r0.content = history.messages.r0.content.replace(runId, ids[2]);
+		expect(reviews()).toEqual([{ label: '再让 Codex 复核', text: `/codex 复核 ${runId}` }]);
+		add('officlaude', 2, `复核汇总完成${about}`);
+		expect(reviews()).toEqual([]);
+	});
+
+	it('hands picked suggestions to another runner', () => {
+		expect(hermesHandoffRunners('codex')).toEqual(['officlaude', 'offiagy']);
+		expect(hermesHandoffRunners('reclaude')).toHaveLength(3);
+		expect(hermesHandoffText('codex', runId, '做建议清单第 1 项')).toBe(
+			`/codex 接手 ${runId} 做建议清单第 1 项`
+		);
+	});
+
 	it('offers other models for a second opinion, and the pages the report says to open', () => {
 		const history = chat();
 		const reviews = () => hermesReviewReplies(findHermesContinuation(history), history);
@@ -861,6 +910,8 @@ describe('接着上次: a follow-up goes back to the run whose report ends the c
 		report('✅ reclaude 运行 x · 已完成\n\n现在是 25 度。');
 		expect(reviews()).toEqual([]);
 		report('🔍 reclaude 运行 x · 复核完成\n\n建议清单：\n- [x] 1. 加监控');
+		expect(reviews()).toEqual([]);
+		report('🔍 reclaude 运行 x · 审计通过\n\n建议清单：\n- [x] 1. 加监控');
 		expect(reviews()).toEqual([]);
 		const failed = chat({}, 'error');
 		failed.messages.report.content = 'RESULT: 没做完';

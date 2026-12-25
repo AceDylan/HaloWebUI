@@ -9,6 +9,8 @@ GET /api/v1/hermes/runs — the signed-in user's hermes runs executing right now
 POST /api/v1/hermes/runners/{run_id}/stop — stop a background runner (reclaude /
 codex / agy) that one of the user's chats launched (hermes
 ``POST /v1/runners/{runner}/{run_id}/stop``).
+GET/POST /api/v1/hermes/runners/{run_id}/side-chat — 旁聊: questions about such a run that it
+does not notice, and their answers.
 
 GET/POST/PATCH/DELETE /api/v1/hermes/jobs[/{id}[/pause|resume|run|outputs]] — hermes 定时任务
 (cron jobs), admin only: a job runs on the hermes host with its tools.
@@ -89,6 +91,7 @@ from open_webui.utils.hermes_sessions import (
     list_sessions,
     schedule_imported_session_refresh,
     search_sessions,
+    runner_side_chat,
     stop_background_runner,
     validate_session_id,
 )
@@ -365,6 +368,41 @@ async def stop_hermes_background_runner(
     launched; the chat then shows a short "已停止" report."""
     try:
         return await stop_background_runner(request, user, run_id)
+    except HermesSessionsError as e:
+        raise HTTPException(status_code=e.status_code, detail=e.detail)
+
+
+class RunnerSideChatForm(BaseModel):
+    agent: str = Field(min_length=1, max_length=32)
+    chat_id: str = Field(min_length=1, max_length=128)
+    question: str = Field(min_length=1, max_length=4000)
+
+
+@router.get("/runners/{run_id}/side-chat")
+async def get_hermes_runner_side_chat(
+    request: Request,
+    run_id: str,
+    agent: str = Query(max_length=32),
+    chat_id: str = Query(max_length=128),
+    user=Depends(get_verified_user),
+):
+    """What the chat asked about this background run's task so far."""
+    try:
+        return await runner_side_chat(request, user, run_id, agent=agent, chat_id=chat_id)
+    except HermesSessionsError as e:
+        raise HTTPException(status_code=e.status_code, detail=e.detail)
+
+
+@router.post("/runners/{run_id}/side-chat")
+async def ask_hermes_runner_side_chat(
+    request: Request, run_id: str, form_data: RunnerSideChatForm, user=Depends(get_verified_user)
+):
+    """Ask about a background run while it works; the run is not told."""
+    try:
+        return await runner_side_chat(
+            request, user, run_id,
+            agent=form_data.agent, chat_id=form_data.chat_id, question=form_data.question,
+        )
     except HermesSessionsError as e:
         raise HTTPException(status_code=e.status_code, detail=e.detail)
 

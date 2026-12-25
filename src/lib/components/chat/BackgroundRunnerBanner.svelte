@@ -1,7 +1,7 @@
 <script lang="ts">
 	import { onDestroy, onMount } from 'svelte';
 
-	import { chatId, hermesBackgroundRuns } from '$lib/stores';
+	import { chatId, hermesBackgroundRuns, runnerSideChat } from '$lib/stores';
 	import { describeBackgroundRun, runnerModelLabel } from '$lib/utils/run-activity';
 	import { backgroundRunnerLabel as runnerLabel, createRunStopper } from '$lib/utils/runner-stop';
 
@@ -25,6 +25,10 @@
 		window.dispatchEvent(
 			new CustomEvent('chat:set-input', { detail: { prompt: `/${agent} ${word} `, before: true } })
 		);
+
+	// "旁聊": questions about the run that it does not notice, beside the chat.
+	const ask = ({ run_id, agent, chat_id }: { run_id: string; agent: string; chat_id: string }) =>
+		runnerSideChat.update((open) => (open?.run_id === run_id ? null : { run_id, agent, chat_id }));
 
 	onMount(() => {
 		clock = setInterval(() => {
@@ -98,6 +102,17 @@
 			<button
 				type="button"
 				class="halo-runner__stop shrink-0 rounded-full px-3 py-1 text-xs font-medium transition max-sm:px-3.5 max-sm:py-2"
+				data-halo-background-runner-ask={run.run_id}
+				title="在旁边问这个任务的事，不影响它执行"
+				aria-label={`旁聊 ${runnerLabel(run.agent)} 的任务，不影响执行`}
+				aria-expanded={$runnerSideChat?.run_id === run.run_id}
+				on:click={() => ask(run)}
+			>
+				旁聊
+			</button>
+			<button
+				type="button"
+				class="halo-runner__stop shrink-0 rounded-full px-3 py-1 text-xs font-medium transition max-sm:px-3.5 max-sm:py-2"
 				data-halo-background-runner-add={run.run_id}
 				title="补充要求，这一轮跑完自动接着做，不用停"
 				aria-label={`给 ${runnerLabel(run.agent)} 补充要求`}
@@ -143,6 +158,12 @@
 	}
 	.runner-actions {
 		margin-left: auto;
+	}
+	/* The Fold's inner screen is wider than max-sm and still tapped. */
+	@media (hover: none) and (pointer: coarse) {
+		.halo-runner__stop {
+			min-height: 2.25rem;
+		}
 	}
 	@media (prefers-reduced-motion: reduce), (max-width: 767px), (hover: none) and (pointer: coarse) {
 		.halo-runner .halo-runner__ring::before,

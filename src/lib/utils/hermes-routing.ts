@@ -40,6 +40,7 @@ export const AUX_TASKS: Record<string, { label: string; hint: string }> = {
 	kanban_decomposer: { label: '任务拆解', hint: '把大任务拆成子任务' },
 	goal_judge: { label: '目标判定', hint: '判断目标是否已完成' },
 	monitor: { label: '后台监控', hint: '监控类任务的判断' },
+	runner_side_chat: { label: '任务旁聊', hint: '任务执行时在旁边答疑，不影响任务' },
 	background_review: { label: '后台复盘', hint: '对话结束后的自我复盘' },
 	review: { label: '审查', hint: '' },
 	curator: { label: '整理', hint: '' }

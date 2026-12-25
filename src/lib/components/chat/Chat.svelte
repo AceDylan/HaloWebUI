@@ -296,6 +296,7 @@
 	import { stripNonSpoken } from '$lib/utils/speech-text';
 	import EventConfirmDialog from '../common/ConfirmDialog.svelte';
 	import BackgroundRunnerBanner from './BackgroundRunnerBanner.svelte';
+	import RunnerSideChat from './RunnerSideChat.svelte';
 	import AssistantVersionNotice from './AssistantVersionNotice.svelte';
 	import ContextHandoffNotice from './ContextHandoffNotice.svelte';
 	import Placeholder from './Placeholder.svelte';
@@ -332,6 +333,7 @@
 	export let chatIdProp = '';
 
 	let loading = false;
+	let sideChatWidth = 0;
 
 	const eventTarget = new EventTarget();
 	type PendingGeminiImage = {
@@ -7210,7 +7212,13 @@
 	}}
 />
 
-<div class="h-screen max-h-[100dvh] w-full max-w-full flex flex-col relative" id="chat-container">
+<!-- The side chat takes its width from the chat, so both are read side by side. -->
+<div
+	class="h-screen max-h-[100dvh] w-full max-w-full flex flex-col relative"
+	id="chat-container"
+	style:padding-right={sideChatWidth ? `${sideChatWidth}px` : null}
+>
+	<RunnerSideChat bind:dockWidth={sideChatWidth} />
 	{#if !loading}
 		{#if $settings?.backgroundImageUrl ?? null}
 			<div
@@ -7306,7 +7314,7 @@
 						</div>
 
 						<!-- Clear of the iPhone home indicator when the page runs edge to edge. -->
-						<div class="pb-[max(1rem,env(safe-area-inset-bottom))]">
+						<div class="relative pb-[max(1rem,env(safe-area-inset-bottom))]">
 							<BackgroundRunnerBanner />
 							<AssistantVersionNotice chatId={$chatId} />
 							<ContextHandoffNotice

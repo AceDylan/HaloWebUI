@@ -324,4 +324,40 @@ describe('MessageInput focus, submit and stop interactions', () => {
 		await sleep(10);
 		expect(readSuggestionDraft(run)).toEqual({});
 	});
+
+	it('answers a run that stopped to ask with taps, and opens its side chat', async () => {
+		const { get } = await import('svelte/store');
+		const { runnerSideChat, chatId } = await import('$lib/stores');
+		chatId.set('chat-1');
+		const { root, submitted } = await mountInput({
+			history: {
+				currentId: 'r',
+				messages: {
+					r: {
+						id: 'r',
+						parentId: null,
+						role: 'assistant',
+						done: true,
+						childrenIds: [],
+						content:
+							'要你定一下。\n\nQUESTION:\n1. 旧配置？\n   - A. 保留（推荐）\n   - B. 清理\n\n建议清单：\n- [x] 1. 加监控'
+					}
+				}
+			},
+			showHermesOptions: true,
+			hermesContinuation: { runner: 'codex', runId: '20261225-172401-aaaa1111', status: 'question' }
+		});
+		const button = (label: string) =>
+			Array.from(root.querySelectorAll('button')).find(
+				(b) => b.textContent?.trim() === label
+			) as HTMLButtonElement;
+		expect(button('按推荐做')).toBeUndefined();
+		expect(root.querySelector('#halo-run-suggestions')).toBeFalsy();
+		button('旁聊').click();
+		expect(get(runnerSideChat)).toMatchObject({ agent: 'codex', chat_id: 'chat-1' });
+		runnerSideChat.set(null);
+		button('确认并继续').click();
+		await sleep(20);
+		expect(submitted).toEqual(['回答你的问题：\n1. 旧配置？\n   → A. 保留']);
+	});
 });

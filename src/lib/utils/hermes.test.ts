@@ -25,6 +25,7 @@ import {
 	hermesHandoffText,
 	hermesQuickReplies,
 	hermesSuggestions,
+	hermesQuestions,
 	hermesReviewReplies,
 	hermesReportLinks,
 	reportHasNextStep,
@@ -806,6 +807,22 @@ describe('接着上次: a follow-up goes back to the run whose report ends the c
 		const failed = chat({}, 'error');
 		failed.messages.report.content = list;
 		expect(titles(failed)).toEqual([]);
+	});
+
+	it('offers the choices of a run that stopped to ask, and of no other', () => {
+		const asked = 'QUESTION:\n1. 旧配置？\n   - A. 保留（推荐）\n   - B. 清理';
+		const count = (history: ReturnType<typeof chat>) =>
+			hermesQuestions(findHermesContinuation(history), history).length;
+		const question = chat({}, 'question');
+		question.messages.report.content = asked;
+		expect(count(question)).toBe(1);
+		question.messages.report.content = '看过了。';
+		expect(count(question)).toBe(0);
+		question.messages.notice.content += `\n（下面的报告已由 runner 直接发给用户）\n\n${asked}`;
+		expect(count(question)).toBe(1);
+		const done = chat();
+		done.messages.report.content = asked;
+		expect(count(done)).toBe(0);
 	});
 
 	// Same cases as Hermes gateway/runner_buttons.py (has_next_step): both sides keep one rule, so a

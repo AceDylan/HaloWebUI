@@ -1942,3 +1942,52 @@ async def stop_background_runner(request, user, run_id: str, *, agent: str = "",
         "resumable": body.get("resumable") is not False,
     }
 
+
+
+
+# Hermes answers a side question within 120 s (gateway/runner_sidechat.py ANSWER_SECONDS).
+RUNNER_SIDE_CHAT_TIMEOUT_SECONDS = 150
+
+
+async def runner_side_chat(
+    request, user, run_id: str, *, agent: str, chat_id: str, question: Optional[str] = None
+) -> dict:
+    """旁聊: what one of the user's chats asked about a background run, and one more *question*.
+
+    Hermes answers from the run's own record without telling the run, so its session, the chat's
+    transcript and the work itself stay as they are. The conversation is kept with the run on the
+    hermes host; it works on finished runs too. Returns {runner, run_id, running, exchanges}."""
+    if agent not in RUNNER_NAMES or not RUNNER_RUN_ID_RE.match(run_id or ""):
+        raise HermesSessionsError(400, "不认识的后台任务")
+    chat = await asyncio.to_thread(Chats.get_chat_by_id_and_user_id, chat_id, user.id)
+    if chat is None:
+        raise HermesSessionsError(404, "找不到这个后台任务，或者它不是你的对话启动的")
+    model = await resolve_hermes_model(request, user, None)
+    root, headers = _connection(request, user, model)
+    url = f"{root}/v1/runners/{agent}/{run_id}/side-chat"
+    timeout = aiohttp.ClientTimeout(total=RUNNER_SIDE_CHAT_TIMEOUT_SECONDS)
+    try:
+        async with aiohttp.ClientSession(trust_env=True, timeout=timeout) as session:
+            call = (
+                session.get(url, params={"session_id": chat_id}, headers=headers, ssl=AIOHTTP_CLIENT_SESSION_SSL)
+                if question is None
+                else session.post(url, json={"session_id": chat_id, "question": question}, headers=headers,
+                                  ssl=AIOHTTP_CLIENT_SESSION_SSL)
+            )
+            async with call as resp:
+                try:
+                    body = await resp.json(content_type=None)
+                except Exception:
+                    body = {}
+                status = resp.status
+    except (aiohttp.ClientError, asyncio.TimeoutError) as e:
+        log.warning("side chat about %s run %s: %s", agent, run_id, type(e).__name__)
+        raise HermesSessionsError(502, "连不上 Hermes，任务不受影响，稍后再试") from e
+    message = _hermes_error_message(body)
+    if status == 404 and not message:
+        raise HermesSessionsError(501, "这个 Hermes 还不支持旁聊，更新 Hermes 并重启网关后再试")
+    if status >= 400:
+        # Hermes' own 400 / 404 / 409 are said to the user; its 401 is not the page's 401.
+        known = status in (400, 404, 409)
+        raise HermesSessionsError(status if known else 502, message or f"旁聊失败：HTTP {status}")
+    return body

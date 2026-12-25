@@ -437,6 +437,10 @@ class _StopSession:
         self.posts.append((url, kwargs.get("json")))
         return _StopResponse(*self.answer)
 
+    def get(self, url, **kwargs):
+        self.posts.append((url, kwargs.get("params")))
+        return _StopResponse(*self.answer)
+
 
 def _stop_world(monkeypatch, answer):
     from open_webui.utils import hermes_notify, hermes_runner_progress, hermes_sessions
@@ -556,6 +560,52 @@ def test_an_older_hermes_says_it_cannot_stop_runners(monkeypatch):
         asyncio.run(sessions.stop_background_runner(None, SimpleNamespace(id="u1"), rid))
     assert error.value.status_code == 501 and "重启网关" in error.value.detail
     assert progress.get_runner_progress(rid) is not None
+
+
+def _side_chat_world(monkeypatch, answer):
+    sessions, _progress, rid, posts, _shown = _stop_world(monkeypatch, answer)
+    monkeypatch.setattr(sessions.Chats, "get_chat_by_id_and_user_id",
+                        lambda chat_id, user_id: {"id": chat_id} if (chat_id, user_id) == ("chat-1", "u1") else None)
+
+    def side_chat(run_id=rid, user="u1", agent="codex", chat_id="chat-1", **kwargs):
+        return asyncio.run(sessions.runner_side_chat(
+            None, SimpleNamespace(id=user), run_id, agent=agent, chat_id=chat_id, **kwargs))
+
+    return sessions, rid, posts, side_chat
+
+
+def test_a_side_chat_is_read_and_asked_through_the_runs_own_chat(monkeypatch):
+    thread = {"runner": "codex", "run_id": "r", "running": True, "exchanges": [{"id": "a", "question": "q"}]}
+    _sessions, rid, posts, side_chat = _side_chat_world(monkeypatch, (200, thread))
+    url = f"http://hermes.test/v1/runners/codex/{rid}/side-chat"
+    assert side_chat() == thread
+    assert side_chat(question="会影响数据吗？") == thread
+    assert posts == [(url, {"session_id": "chat-1"}),
+                     (url, {"session_id": "chat-1", "question": "会影响数据吗？"})]
+
+
+@pytest.mark.parametrize("asked, status", [
+    ({"user": "someone-else"}, 404), ({"chat_id": "chat-2"}, 404),
+    ({"agent": "sh"}, 400), ({"run_id": "../etc"}, 400),
+])
+def test_a_side_chat_needs_the_users_own_chat_and_a_real_run(monkeypatch, asked, status):
+    sessions, _rid, posts, side_chat = _side_chat_world(monkeypatch, (200, {}))
+    with pytest.raises(sessions.HermesSessionsError) as error:
+        side_chat(**asked)
+    assert error.value.status_code == status and posts == []
+
+
+@pytest.mark.parametrize("answer, status, said", [
+    ((409, {"error": {"message": "上一个问题还在回答，等它答完再问。"}}), 409, "还在回答"),
+    ((404, {"error": {"message": "找不到这个后台任务"}}), 404, "找不到"),
+    ((404, {}), 501, "更新 Hermes"),
+    ((401, {"error": {"message": "bad key"}}), 502, "bad key"),
+])
+def test_what_hermes_refuses_in_a_side_chat_is_said(monkeypatch, answer, status, said):
+    sessions, _rid, _posts, side_chat = _side_chat_world(monkeypatch, answer)
+    with pytest.raises(sessions.HermesSessionsError) as error:
+        side_chat(question="?")
+    assert error.value.status_code == status and said in error.value.detail
 
 
 # ------------------------------------------------- runner notices on import

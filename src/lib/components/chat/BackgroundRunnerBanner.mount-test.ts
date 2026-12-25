@@ -113,6 +113,22 @@ describe('BackgroundRunnerBanner', () => {
 		expect(api.stopHermesBackgroundRunner).not.toHaveBeenCalled();
 	});
 
+	it('opens the side chat of the run beside the chat, and closes it again', async () => {
+		const stores = await mount();
+		const { get } = await import('svelte/store');
+		const ask = target.querySelector('[data-halo-background-runner-ask]') as HTMLElement;
+		ask.click();
+		await sleep(10);
+		expect(get(stores.runnerSideChat)).toEqual({
+			run_id: RUN.run_id,
+			agent: 'reclaude',
+			chat_id: 'chat-1'
+		});
+		expect(ask.getAttribute('aria-expanded')).toBe('true');
+		ask.click();
+		expect(get(stores.runnerSideChat)).toBeNull();
+	});
+
 	it('stops the runner on the second press and drops the banner', async () => {
 		const stores = await mount();
 		api.stopHermesBackgroundRunner.mockResolvedValue({ stopped: true, report_shown: true });

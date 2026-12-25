@@ -23,7 +23,7 @@ class Lead:
     def __init__(self):
         self.change = []
         self.diagnosis = {"cause": "cchclaude 中转额度用完", "action": "switch_runner", "runner": "codex", "note": ""}
-        self.acceptance = {"verdict": "met", "summary": "达成", "gaps": []}
+        self.acceptance = {"summary": "达成", "items": [{"title": "做出来", "result": "pass", "evidence": [{"kind": "test", "text": "pytest 通过"}]}]}
         self.report = "# 报告\n\n> 做完了\n\n" + "内容" * 30
         self.prompts = []
 
@@ -170,8 +170,9 @@ def test_finished_team_reopens_with_new_work_and_rewrites_its_conclusion(pkg, te
     linked.notify.tick_board(slug, pkg.common.read_team(slug))  # baseline
     for key in ("T1", "T2", "T3"):
         _finish(pkg, slug, first["tasks"][key])
-    lead.fake.acceptance = {"verdict": "partial", "summary": "缺了部署说明",
-                            "gaps": [{"title": "部署说明", "detail": "没有写怎么部署"}]}
+    lead.fake.acceptance = {"summary": "缺了部署说明", "items": [
+        {"title": "小工具", "result": "pass", "evidence": [{"kind": "test", "text": "pytest 通过"}]},
+        {"title": "部署说明", "result": "fail", "detail": "没有写怎么部署"}]}
     snap = pkg.teams.snapshot(team_id, OWNER)
     assert snap["team"]["phase"] == "completed"
     assert pkg.common.read_team(slug)["archived"] is True  # out of the gateway's kanban loops
@@ -196,7 +197,8 @@ def test_finished_team_reopens_with_new_work_and_rewrites_its_conclusion(pkg, te
     assert snap["team"]["phase"] == "running" and snap["team"]["round"] == 1
 
     lead.fake.report = "# 第二版报告\n\n" + "内容" * 30
-    lead.fake.acceptance = {"verdict": "met", "summary": "都做到了", "gaps": []}
+    lead.fake.acceptance = {"summary": "都做到了", "items": [
+        {"title": "小工具", "result": "pass", "evidence": [{"kind": "test", "text": "pytest 通过"}]}]}
     _finish(pkg, slug, _task(snap, "T4")["id"], "DEPLOY.md 写好了")
     snap = pkg.teams.snapshot(team_id, OWNER)
     assert snap["team"]["phase"] == "completed"
@@ -452,4 +454,4 @@ def test_acceptance_of_a_project_team_leaves_shipping_to_the_release(pkg, team_i
     pkg.common.update_team(slug, lambda rec: rec.update(project={"path": "/r", "branch": "halo/x"}))
     lead.mod.check_acceptance(slug)
     head, _text = [(h, t) for h, t in lead.fake.prompts if "验收" in h[:80]][-1]
-    assert lead.mod.ACCEPTANCE_RELEASE in head and "不要因此判 partial 或 unmet" in head
+    assert lead.mod.ACCEPTANCE_RELEASE in head and "不要因此写 fail 或 unverified" in head

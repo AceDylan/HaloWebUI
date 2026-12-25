@@ -131,7 +131,7 @@ def test_conclusion_marks_pending_before_acceptance_and_skips_after(pkg, team_id
             team = pkg.common.read_team(slug)
             assert team["conclusion"]["vault_archive"]["status"] == "pending"
             assert notify.pending(team, {"team": {"phase": "completed"}}) == []
-            return '{"verdict":"met","summary":"已验证","gaps":[]}', "", {}
+            return '{"summary":"已验证", "items": [{"title": "做出来", "result": "pass", "evidence": [{"kind": "test", "text": "pytest 通过"}]}]}', "", {}
         return "# 验证结果\n\n" + "该任务的定向验证已经完成。" * 6, "", {}
 
     monkeypatch.setattr(pkg.plan, "call_model", respond)
@@ -477,7 +477,7 @@ def test_bridge_resumes_acceptance_interrupted_before_archive(pkg, team_id, plan
     def respond(messages, **kwargs):
         if "Obsidian 知识库归档规则" in messages[0]["content"]:
             return '{"should_archive":false,"reason":"已有记录"}', "", {}
-        return '{"verdict":"met","summary":"验收已恢复","gaps":[]}', "", {}
+        return '{"summary":"验收已恢复", "items": [{"title": "做出来", "result": "pass", "evidence": [{"kind": "test", "text": "pytest 通过"}]}]}', "", {}
 
     monkeypatch.setattr(pkg.plan, "call_model", respond)
     bridge._catch_up_conclusion(slug, team)

@@ -54,7 +54,7 @@ _cold_boards = {}
 
 
 def _check_project(slug: str) -> None:
-    from . import deploy, projects, release_rollback
+    from . import deploy, online_check, projects, release_rollback
 
     try:
         team = read_team(slug)
@@ -77,6 +77,7 @@ def _check_project(slug: str) -> None:
             projects.clean_if_empty(slug, team)
         deploy.tick_board(slug, read_team(slug) or team)
         release_rollback.tick_board(slug, read_team(slug) or team)
+        online_check.tick_board(slug, read_team(slug) or team)
     except Exception:
         logger.warning("halowebui-teams: project check failed for %s", slug, exc_info=True)
 
@@ -89,6 +90,7 @@ def _cold(team: dict) -> bool:
             and (entry.get("vault_archive") or {}).get("status") not in ("pending", "running")
             and entry.get("status") != "generating"
             and (entry.get("acceptance") or {}).get("status") != "checking"
+            and ((entry.get("acceptance") or {}).get("online") or {}).get("status") not in ("pending", "running")
             and (entry.get("illustration") or {}).get("status") != "generating"
             and ((team.get("project") or {}).get("deploy") or {}).get("status") != "running"
             and ((team.get("project") or {}).get("rollback") or {}).get("status") != "running"

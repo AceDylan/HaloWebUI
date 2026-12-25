@@ -412,6 +412,9 @@
 								</ol>
 								<p class="gg-dim">一个成功了才发下一个；哪个没成功就停在那里，后面的不发。</p>
 							{/if}
+							{#if group.status === 'accepted' && check?.held?.length}<p class="gg-warn" data-release-held
+									>自动发布已暂停：{check.held.join('、')} 自己的逐项验收还有要求没达成。看过后可以照常发布，或让它再改。</p
+								>{/if}
 							{#if blocked.length}<p class="gg-warn">{blocked.map((b) => b.key).join('、')} 现在发布不了，发到它会停下。</p>{/if}
 							<div class="gg-row">
 								{#if group.status === 'accepted'}

@@ -13,6 +13,7 @@ import type {
 	TeamStage,
 	VaultArchive
 } from '$lib/apis/teams';
+import { acceptanceCount } from '../acceptance';
 import { elapsed } from '../clock';
 import { openParents, taskDepths, type TaskState } from '../model';
 import {
@@ -397,7 +398,7 @@ export const trackStations = (input: StationInput): Station[] => {
 			...(gaps ? { gaps } : {}),
 			readout: a
 				? a.status === 'ready'
-					? `${VERDICT_TEXT[a.verdict ?? ''] ?? '已验收'}${gaps ? ` · ${gaps} 处缺口` : ''}`
+					? [VERDICT_TEXT[a.verdict ?? ''] ?? '已验收', acceptanceCount(a)].filter(Boolean).join(' · ')
 					: a.status === 'checking'
 						? '负责人在对照目标验收'
 						: '验收没做成'

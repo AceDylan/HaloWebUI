@@ -28,6 +28,7 @@
 	import { liveStates, PHASE_LABEL, workflowBadgeClass, workflowLabel } from './model';
 	import { tookText } from './deck/listing';
 	import { waitingOn } from './quota';
+	import { acceptanceCount } from './acceptance';
 	import CrewStack from './deck/CrewStack.svelte';
 	import PipelineStrip from './deck/PipelineStrip.svelte';
 	import EngineMark from './deck/EngineMark.svelte';
@@ -229,7 +230,9 @@
 			? {
 					key: 'acceptance',
 					label: '验收',
-					value: { met: '达成', partial: '部分达成', unmet: '没有达成' }[acceptance.verdict] ?? '',
+					value: [{ met: '达成', partial: '部分达成', unmet: '没有达成' }[acceptance.verdict], acceptance.items?.length ? acceptanceCount(acceptance) : '']
+						.filter(Boolean)
+						.join(' · '),
 					tone: acceptance.verdict === 'met' ? 'ok' : acceptance.verdict === 'unmet' ? 'bad' : 'warn'
 				}
 			: null

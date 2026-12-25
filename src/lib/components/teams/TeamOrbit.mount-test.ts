@@ -647,4 +647,35 @@ describe('TeamWorkbench (mission track + log)', () => {
 		await sleep(10);
 		expect(target.querySelector('[data-lead-desk-open]')).toBeFalsy();
 	});
+
+	it('a release held by the acceptance opens the list and points at what to decide', async () => {
+		const fixture = teamFixture() as unknown as { live: { team: Record<string, unknown>; tasks: unknown[] } };
+		fixture.live.team.phase = 'completed';
+		fixture.live.team.deploy = { status: 'skipped', by: 'auto', hold: 'acceptance', steps: [], error: '验收未通过' };
+		fixture.live.tasks = SAMPLE_TASKS.map((task) => ({ ...task, status: 'done', sub_status: 'done', completed_at: 1790900600 }));
+		fixture.live.team.conclusion = {
+			status: 'ready',
+			acceptance: {
+				status: 'ready',
+				verdict: 'partial',
+				items: [
+					{ title: '导出按钮', result: 'pass', evidence: [{ kind: 'test', text: '12 passed' }] },
+					{ title: '导出成 PDF', result: 'fail', grade: 'missing', detail: '只有图片导出' }
+				],
+				gaps: [{ title: '导出成 PDF', detail: '只有图片导出', grade: 'missing' }]
+			}
+		};
+		api.getTeam.mockResolvedValue(fixture);
+		api.getTeamEvents.mockResolvedValue(EVENTS_PAGE);
+		const { default: TeamWorkbench } = await import('./TeamWorkbench.svelte');
+		await mount(TeamWorkbench, { teamId: 'team-1' });
+		await sleep(40);
+		expect(inside(target, '[data-hud="acceptance"]').textContent).toContain('1/2 项通过');
+		expect(target.querySelectorAll('[data-acceptance-report] [data-result]').length).toBe(2);
+		expect(target.querySelector('[data-release-hold]').textContent).toContain('由你决定');
+		expect(target.querySelector('[data-fill-gaps]')).toBeTruthy();
+		target.querySelector('[data-acceptance-toggle]').click();
+		await sleep(10);
+		expect(target.querySelector('[data-acceptance-report]')).toBeFalsy();
+	});
 });

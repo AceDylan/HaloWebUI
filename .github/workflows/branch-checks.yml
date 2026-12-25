@@ -1,9 +1,18 @@
 name: Branch checks
 
+# Runs what the branch's changes can reach (scripts/ci_scope.py): documentation nothing, src/ and backend/
+# the tests that import the changed files, sign-in / permissions / database / dependencies and whatever it
+# cannot place everything. The release (docker-image.yml) always runs everything.
 on:
   pull_request:
     types: [opened, synchronize, reopened, ready_for_review]
   workflow_dispatch:
+    inputs:
+      scope:
+        description: "auto: what the changes can reach; full: everything"
+        type: choice
+        options: [auto, full]
+        default: auto
 
 # No release environments/secrets or write tokens in this workflow, including for PR code.
 permissions:
@@ -14,7 +23,35 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
+  scope:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    outputs:
+      frontend: ${{ steps.scope.outputs.frontend }}
+      backend: ${{ steps.scope.outputs.backend }}
+      plugin: ${{ steps.scope.outputs.plugin }}
+      frontend_unit: ${{ steps.scope.outputs.frontend_unit }}
+      frontend_mount: ${{ steps.scope.outputs.frontend_mount }}
+      backend_tests: ${{ steps.scope.outputs.backend_tests }}
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Decide what to run
+        id: scope
+        env:
+          PR_BASE_SHA: ${{ github.event.pull_request.base.sha }}
+          DEFAULT_BRANCH: ${{ github.event.repository.default_branch }}
+          SCOPE: ${{ inputs.scope }}
+        run: |
+          full=""
+          if [ "$SCOPE" = full ]; then full=--full; fi
+          python3 scripts/ci_scope.py --base "${PR_BASE_SHA:-refs/remotes/origin/$DEFAULT_BRANCH}" $full
+
   frontend:
+    needs: scope
+    if: needs.scope.outputs.frontend != 'skip'
     runs-on: ubuntu-latest
     timeout-minutes: 40
     steps:
@@ -30,8 +67,24 @@ jobs:
           node-version: 22
           cache: npm
       - run: npm ci
-      - run: npx vitest run
-      - run: npm run test:frontend:mount
+      - name: Unit tests
+        env:
+          SCOPE: ${{ needs.scope.outputs.frontend }}
+          TESTS: ${{ needs.scope.outputs.frontend_unit }}
+        run: |
+          tests=()
+          if [ "$SCOPE" = scoped ]; then mapfile -t tests < <(printf '%s' "$TESTS" | sed '/^$/d'); fi
+          if [ "$SCOPE" = scoped ] && [ "${#tests[@]}" -eq 0 ]; then echo "No unit test reaches this change."; exit 0; fi
+          npx vitest run "${tests[@]}"
+      - name: Component mount tests
+        env:
+          SCOPE: ${{ needs.scope.outputs.frontend }}
+          TESTS: ${{ needs.scope.outputs.frontend_mount }}
+        run: |
+          tests=()
+          if [ "$SCOPE" = scoped ]; then mapfile -t tests < <(printf '%s' "$TESTS" | sed '/^$/d'); fi
+          if [ "$SCOPE" = scoped ] && [ "${#tests[@]}" -eq 0 ]; then echo "No mount test reaches this change."; exit 0; fi
+          npm run test:frontend:mount -- "${tests[@]}"
       - run: npm run check:baseline
       - name: Lint changed files
         env:
@@ -46,6 +99,8 @@ jobs:
           npm run lint:changed -- --base "$base"
 
   backend:
+    needs: scope
+    if: needs.scope.outputs.backend != 'skip'
     runs-on: ubuntu-latest
     timeout-minutes: 45
     steps:
@@ -69,8 +124,14 @@ jobs:
           WEBUI_SECRET_KEY: ci-only
           ENABLE_OPENAI_API: "false"
           GLOBAL_LOG_LEVEL: WARNING
+          SCOPE: ${{ needs.scope.outputs.backend }}
+          TESTS: ${{ needs.scope.outputs.backend_tests }}
         run: |
           mkdir -p "$DATA_DIR"
-          python -m pytest -p no:cacheprovider -q open_webui/test/unit
+          tests=(open_webui/test/unit)
+          if [ "$SCOPE" = scoped ]; then mapfile -t tests < <(printf '%s' "$TESTS" | sed '/^$/d; s#^backend/##'); fi
+          if [ "${#tests[@]}" -eq 0 ]; then echo "No unit test reaches this change."; exit 0; fi
+          python -m pytest -p no:cacheprovider -q "${tests[@]}"
       - name: Run offline release and Hermes plugin regressions
+        if: needs.scope.outputs.plugin == 'true'
         run: sh scripts/test-release-offline.sh

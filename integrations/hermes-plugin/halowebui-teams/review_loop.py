@@ -101,6 +101,8 @@ def _decide(conn, team: dict) -> Optional[tuple]:
     if review is None:
         return None
     if _verdict(_result(conn, review)) == "pass":
+        if any(e.get("gap_refill") for _, e in rest):
+            return None  # what the acceptance found missing (acceptance.py): new work, not a fix round
         if rest and all(e.get("step") in LOOP_STEPS and state.get(tid, ("", None))[0] in PENDING
                         and not state[tid][1] for tid, e in rest):
             return ("settle", str(review_entry.get("key") or ""), rest)

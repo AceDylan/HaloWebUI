@@ -88,7 +88,7 @@ def test_regenerate_replaces_the_report(pkg, monkeypatch):
 
     def fake(messages, *a, **k):  # the acceptance check after each report answers on its own
         if "验收" in messages[0]["content"][:80]:
-            return '{"verdict": "met", "summary": "达成", "gaps": []}', "", {"model": "gpt-chat"}
+            return '{"summary": "达成", "items": [{"title": "做出来", "result": "pass", "evidence": [{"kind": "test", "text": "pytest 通过"}]}]}', "", {"model": "gpt-chat"}
         return next(replies), "", {"model": "gpt-chat"}
 
     monkeypatch.setattr(pkg.plan, "call_model", fake)
@@ -155,7 +155,7 @@ def test_the_lead_places_a_finished_document_in_full(pkg, monkeypatch):
     def fake(messages, timeout=150, **kw):
         seen.append((messages, kw, timeout))
         if "验收" in messages[0]["content"][:80]:
-            return '{"verdict": "met", "summary": "达成", "gaps": []}', "", {"model": "gpt-chat"}
+            return '{"summary": "达成", "items": [{"title": "做出来", "result": "pass", "evidence": [{"kind": "test", "text": "pytest 通过"}]}]}', "", {"model": "gpt-chat"}
         return ("# 戒烟：完整方案\n\n> 先定戒烟日。\n\n<!-- halo:include docs/guide.md -->\n\n"
                 "```\n<!-- halo:include report.md -->\n```\n\n<!-- halo:include ../../etc/passwd -->\n"
                 "<!-- halo:include shots/home.png -->\n\n## 附注\n\n没有个性化。\n"), "", {"model": "gpt-chat"}

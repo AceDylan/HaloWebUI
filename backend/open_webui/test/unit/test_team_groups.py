@@ -293,6 +293,26 @@ def test_a_pass_with_a_reservation_waits_for_the_user_and_releases_nothing(world
     assert hermes.released() == []
 
 
+@pytest.mark.parametrize("own, held", [("partial", ["web"]), ("met", [])])
+def test_what_a_repository_left_undone_of_its_own_holds_the_automatic_release(world, own, held):
+    hermes, client = world.hermes, world.client
+    gid = approved(world, auto_release=True)
+    for key in ("hub", "monitor", "web"):
+        hermes.finish(key, conclusion={"status": "ready", "acceptance": {"status": "ready", "verdict": own if key == "web" else "met"}})
+        tick()
+    hermes.finish(groups.ACCEPTANCE)
+    tick(3)
+    got = ok(client.get(f"/g/{gid}"))
+    assert got["acceptance"]["verdict"] == "pass" and got["acceptance"]["held"] == held
+    if not held:
+        assert hermes.released() == ["hub"]
+        return
+    assert got["status"] == "accepted" and hermes.released() == []
+    ok(client.post(f"/g/{gid}/release", json={"action": "start"}))  # the user's word is enough
+    tick(2)
+    assert hermes.released() == ["hub"]
+
+
 def test_a_failed_release_stops_the_ones_after_it_and_the_released_ones_can_be_taken_back(world):
     hermes, client = world.hermes, world.client
     gid = approved(world, auto_release=True)

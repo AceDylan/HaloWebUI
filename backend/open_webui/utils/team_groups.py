@@ -443,8 +443,16 @@ async def _verdict(target, group: AgentTeamGroupModel, views: dict) -> AgentTeam
     found = read_verdict([r for r in results if r], keys)
     if found["result"] == "unclear" and not has_verdict(results):  # a reserved pass is not looked up again in the summary
         found = read_verdict([said.get("markdown") or ""], keys)
-    check = {**((group.state or {}).get("acceptance") or {}), "verdict": found["result"], "issues": found["issues"], "at": int(time.time())}
-    return _save(group, status="accepted" if found["result"] == "pass" else "rejected", state={"acceptance": check})
+    check = {**((group.state or {}).get("acceptance") or {}), "verdict": found["result"], "issues": found["issues"], "at": int(time.time()), "held": []}
+    fields: dict = {}
+    if found["result"] == "pass" and (group.settings or {}).get("auto_release"):
+        # The joint check is about how the repositories fit together; what one of them left undone of its own
+        # goal is in its own acceptance. Such a group waits for the user, like one without automatic release.
+        check["held"] = [p.get("name") or p["key"] for p in projects_of(group)
+                         if (views.get(p["key"]) or {}).get("verdict") in ("partial", "unmet")]
+        if check["held"]:
+            fields["settings"] = {**(group.settings or {}), "auto_release": False}
+    return _save(group, status="accepted" if found["result"] == "pass" else "rejected", state={"acceptance": check}, **fields)
 
 
 async def _ask(target, group: AgentTeamGroupModel, key: str, what: str) -> AgentTeamGroupModel:
@@ -669,7 +677,7 @@ def public_group(group: AgentTeamGroupModel, views: Optional[dict[str, dict]] = 
         "settings": {**{k: settings.get(k) for k in ("projects", "auto_release", "workflow", "work_preset")}, "max_parallel": _room(settings)},
         "projects": rows, "order": release_order(projects_of(group)),
         "acceptance": {"attempt": check.get("attempt") or 0, "team_id": check.get("team_id"), "verdict": check.get("verdict"),
-                       "issues": check.get("issues") or {}, "at": check.get("at"), "overridden": bool(check.get("overridden")), "runner": check.get("runner") or "",
+                       "issues": check.get("issues") or {}, "held": check.get("held") or [], "at": check.get("at"), "overridden": bool(check.get("overridden")), "runner": check.get("runner") or "",
                        "state": seen.get("state") or ("ready" if check.get("verdict") else None), "note": seen.get("note") or "",
                        "quota_holds": [{**h, "team_id": team.id, "team_title": team.title, "project": "联合验收"}
                                        for h in _held((seen.get("snap") or {}).get("team") or {})] if team is not None else []},

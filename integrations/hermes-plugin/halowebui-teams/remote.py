@@ -840,7 +840,7 @@ def _tick_team(key: str, job: dict) -> None:
 def _team_done(key: str, job: dict, team: dict) -> None:
     from . import vault_archive
     from .common import board_slug, read_team
-    from .notify import _conclusion_markdown, deploy_lines, picture_of, waits_for_deploy
+    from .notify import _conclusion_markdown, acceptance_lines, deploy_lines, picture_of, waits_for_deploy
 
     board = read_team(board_slug(job["id"])) or {}
     deploy = ((board.get("project") or {}).get("deploy") or team.get("deploy") or {})
@@ -878,6 +878,8 @@ def _team_done(key: str, job: dict, team: dict) -> None:
     counts = team.get("progress") or team.get("stage") or {}
     if gauge := card_text.energy(counts.get("done"), counts.get("total"), telegram=False):
         lines.append(f"{gauge} 个任务")
+    if (acceptance := conclusion.get("acceptance") or {}).get("status") == "ready":
+        lines += ["", *(html_text(line) for line in acceptance_lines(acceptance))]
     head = "\n".join(lines)
     tail = f"\n\n🌐 {'阅读结论' if markdown else '工作台'}：{url}" if url else ""
     shipped = deploy_lines(board) if board else []

@@ -104,20 +104,53 @@ def chat_links(team_id: str, markdown: str, workspace: str = "", files: Optional
     return "\n".join(out)
 
 
-def _acceptance_lines(entry: dict) -> list[str]:
+ACCEPTANCE_MARK = {"pass": "✅", "fail": "❌", "unverified": "⚪"}
+ACCEPTANCE_WORD = {"pass": "通过", "fail": "失败", "unverified": "未验证"}
+
+
+def _cell(text) -> str:
+    """Model text inside one line of quoted Markdown."""
+    return " ".join(str(text or "").split())
+
+
+def _acceptance_items(team_id: str, items: list[dict]) -> list[str]:
+    """One line per requirement: its result, and the evidence (a kept screenshot is a link) or what is missing."""
+    lines = []
+    for item in items:
+        result = item.get("result") if item.get("result") in ACCEPTANCE_WORD else "unverified"
+        notes = []
+        for proof in [e for e in item.get("evidence") or [] if isinstance(e, dict)] if result == "pass" else []:
+            text, path = _cell(proof.get("text")), str(proof.get("path") or "")
+            linked = path.startswith(".halo/evidence/")  # other files go with the worktree after a release
+            notes.append(f"[{text or '截图'}]({file_url(team_id, path)})" if linked and not re.search(r"[\[\]]", text)
+                         else text or (f"`{path}`" if path else ""))
+        if result != "pass":
+            notes.append(("上线后自动核验：" if item.get("grade") == "after_release" else "") + _cell(item.get("detail")))
+        note = "；".join(n for n in notes if n)
+        lines.append(f"> - {ACCEPTANCE_MARK[result]} **{_cell(item.get('title'))}** {ACCEPTANCE_WORD[result]}{'：' + note if note else ''}")
+    return lines
+
+
+def _acceptance_lines(entry: dict, team_id: str = "") -> list[str]:
     acceptance = entry.get("acceptance") if isinstance(entry.get("acceptance"), dict) else {}
     if acceptance.get("status") != "ready":
         return []
     summary = str(acceptance.get("summary") or "").strip()
-    if acceptance.get("verdict") == "met":
-        return [f"> 🎯 负责人验收：目标已达成{' · ' + summary if summary else ''}"]
-    verdict = "目标没有达成" if acceptance.get("verdict") == "unmet" else "部分达成"
+    met = acceptance.get("verdict") == "met"
+    verdict = "目标已达成" if met else "目标没有达成" if acceptance.get("verdict") == "unmet" else "部分达成"
     lines = [f"> 🎯 负责人验收：{verdict}{' · ' + summary if summary else ''}"]
-    for gap in (acceptance.get("gaps") or [])[:6]:
-        if isinstance(gap, dict):
-            detail = str(gap.get("detail") or "").strip()
-            lines.append(f"> - **{str(gap.get('title') or '').strip()}**{'：' + detail if detail else ''}")
-    lines.append("> （在协作台点「让团队补上」，负责人会按这些缺口加任务）")
+    items = [i for i in acceptance.get("items") or [] if isinstance(i, dict)]
+    if items:
+        lines += _acceptance_items(team_id, items)
+    elif not met:  # judged before every requirement had a line of its own
+        for gap in (acceptance.get("gaps") or [])[:6]:
+            if isinstance(gap, dict):
+                detail = str(gap.get("detail") or "").strip()
+                lines.append(f"> - **{str(gap.get('title') or '').strip()}**{'：' + detail if detail else ''}")
+    if acceptance.get("refills"):
+        lines.append(f">\n> （验收发现缺口后已自动补做 {len(acceptance['refills'])} 次）")
+    if not met:
+        lines.append(">\n> （在协作台点「让团队补上」，负责人会按这些缺口加任务）")
     return lines
 
 
@@ -156,7 +189,7 @@ def chat_content(team: AgentTeamModel, conclusion: dict, card: Optional[dict] = 
     acceptance, where the rest is (last: the page shows that line as buttons)."""
     markdown = _report_markdown(team, conclusion)
     entry = conclusion.get("entry") or {}
-    tail = ["---", *_acceptance_lines(entry), *_vault_archive_lines(entry)]
+    tail = ["---", *_acceptance_lines(entry, team.id), *_vault_archive_lines(entry)]
     if len(tail) > 1:
         tail.append("")
     # The page shows this line as buttons that open each part in place (TeamResultBar).
@@ -170,7 +203,7 @@ def chat_content(team: AgentTeamModel, conclusion: dict, card: Optional[dict] = 
 
 def card_source(team: AgentTeamModel, conclusion: dict) -> str:
     """What the result's card is designed from: the report and the lead's acceptance."""
-    lines = _acceptance_lines(conclusion.get("entry") or {})
+    lines = _acceptance_lines(conclusion.get("entry") or {}, team.id)
     return _report_markdown(team, conclusion) + ("\n\n" + "\n".join(lines) if lines else "")
 
 

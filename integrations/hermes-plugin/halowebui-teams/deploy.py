@@ -27,6 +27,7 @@ from pathlib import Path
 from typing import Any, Callable, Optional
 from urllib.parse import urlencode
 
+from . import acceptance as acceptance_report
 from . import gateway_release, projects, quota, release_quota, release_repair, vault_archive
 from .common import TEAM_EVENT_TASK, append_event, board_conn, logger, now, read_team, redact, update_team
 
@@ -310,7 +311,7 @@ def public_state(team: dict) -> Optional[dict]:
         return None
     keep = ("status", "by", "step", "steps", "started_at", "finished_at", "seconds",
             "sha", "base_branch", "ci_url", "ci_run_id", "cleanup", "codex_review", "error", "note", "profile_label",
-            "audit", "audit_switches", "auto_recover", "quota_hold", "ended_by_user")
+            "audit", "audit_switches", "auto_recover", "quota_hold", "ended_by_user", "hold")
     return {k: entry[k] for k in keep if entry.get(k) not in (None, "")}
 
 
@@ -1455,8 +1456,9 @@ def start(slug: str, *, by: str = "user", cleanup: Optional[bool] = None, auto_k
     return entry
 
 
-def _skip_auto(slug: str, team: dict, profile: dict, auto_key: str, reason: str) -> None:
-    """Record a skipped auto-deploy (once per attempt key) and tell the user why."""
+def _skip_auto(slug: str, team: dict, profile: dict, auto_key: str, reason: str, *, hold: bool = False) -> None:
+    """Record a skipped auto-deploy (once per attempt key) and tell the user why. ``hold``: the
+    acceptance left something open, and the user decides whether it ships anyway."""
     project = team.get("project") or {}
     touched = projects.changed_paths(team) or []
     _update_deploy(slug, lambda d: (d.clear(), d.update({
@@ -1469,6 +1471,7 @@ def _skip_auto(slug: str, team: dict, profile: dict, auto_key: str, reason: str)
         "base_branch": project.get("base_branch") or "",
         "cleanup": profile["cleanup"],
         "error": reason,
+        **({"hold": "acceptance"} if hold else {}),
         "profile_label": profile["label"],
         "auto_key": auto_key,
         "touched_files": touched[:80],
@@ -1551,7 +1554,8 @@ def final_review_block(slug: str, team: dict) -> str:
 
 def acceptance_block(slug: str, team: dict) -> str:
     """Why the team's acceptance does not let an automatic release through ('' when it does): the
-    conclusion written, the lead's acceptance done and not unmet, the frozen final review passed.
+    conclusion written, every requirement met or at least not in the way (acceptance.release_hold), the
+    frozen final review passed.
     tick_board starts an automatic release only through it; release_block checks it again later."""
     entry = team.get("conclusion") or {}
     if entry.get("status") not in ("ready", "failed"):
@@ -1559,9 +1563,7 @@ def acceptance_block(slug: str, team: dict) -> str:
     acceptance = entry.get("acceptance") or {}
     if acceptance.get("status") == "checking":
         return "负责人正在重新验收，已跳过自动推送部署；验收后可在「变更」里手动一键推送部署"
-    if acceptance.get("status") == "ready" and acceptance.get("verdict") == "unmet":
-        return "负责人验收未通过（目标未达成），已跳过自动推送部署；检查后可在「变更」里手动一键推送部署"
-    return final_review_block(slug, team)
+    return acceptance_report.release_hold(team) or final_review_block(slug, team)
 
 
 def _superseded(slug: str, record: dict, team: dict) -> bool:
@@ -1637,11 +1639,11 @@ def tick_board(slug: str, team: dict) -> bool:
     if not info.get("commits") and not info.get("pending"):
         return False
 
-    # Acceptance gate: the lead judged the goal unmet, or the final review did not pass.
+    # Acceptance gate: a requirement is missing or a key one unverified, or the final review did not pass.
     profile = profile_for(project.get("path"))
     blocked = acceptance_block(slug, team)
     if blocked:
-        _skip_auto(slug, team, profile, auto_key, blocked)
+        _skip_auto(slug, team, profile, auto_key, blocked, hold=bool(acceptance_report.release_hold(team)))
         return False
     # Deploy entry point missing: stop instead of merging/pushing without the real deploy step.
     if profile.get("blocked"):

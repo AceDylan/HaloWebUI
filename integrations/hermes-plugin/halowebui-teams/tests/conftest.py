@@ -81,6 +81,14 @@ def availability(monkeypatch):
     return fake
 
 
+@pytest.fixture(autouse=True)
+def no_acceptance_wait(monkeypatch):
+    """The acceptance asks a second time after a pause: not in tests."""
+    import halowebui_teams.conclusion as conclusion
+
+    monkeypatch.setattr(conclusion, "ACCEPTANCE_RETRY_WAIT", 0)
+
+
 @pytest.fixture
 def quota_auto(monkeypatch):
     """The user chose 「按原有策略自动处理」 for limits: short waits go on by themselves, long ones move to a backup."""

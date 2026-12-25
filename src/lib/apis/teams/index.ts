@@ -298,6 +298,8 @@ export type TeamDeployState = {
 	quota_hold?: string;
 	/** The user ended the release at a quota pause. */
 	ended_by_user?: boolean;
+	/** An automatic release held because the acceptance left something open: the user decides. */
+	hold?: 'acceptance';
 };
 
 export type TeamVaultMode = 'legacy' | 'reference' | 'off';
@@ -607,11 +609,37 @@ export type TeamChangeRequest = {
 	applied?: { added: string[]; members: string[]; cancelled: string[]; edited: string[] };
 };
 
+export type AcceptanceEvidence = {
+	kind: 'test' | 'screenshot' | 'review' | 'code' | 'result';
+	text?: string;
+	/** in the team's directory; only what is under .halo/evidence/ outlives a release */
+	path?: string;
+};
+
+/** One requirement of the goal, judged on its own. */
+export type AcceptanceItem = {
+	title: string;
+	result: 'pass' | 'fail' | 'unverified';
+	evidence?: AcceptanceEvidence[];
+	/** why it did not pass, and what to do */
+	detail?: string;
+	/** missing / unverified hold an automatic release; after_release is looked at once it is live */
+	grade?: 'missing' | 'unverified' | 'after_release' | 'minor';
+	/** judged on the live service after the release */
+	online?: boolean;
+};
+
 export type Acceptance = {
 	status: 'checking' | 'ready' | 'failed';
 	verdict?: 'met' | 'partial' | 'unmet';
 	summary?: string;
-	gaps?: { title: string; detail: string }[];
+	/** (missing on teams judged before every requirement had its own result) */
+	items?: AcceptanceItem[];
+	gaps?: { title: string; detail: string; grade?: AcceptanceItem['grade'] }[];
+	/** times the team went back to work on what the check found missing, by itself */
+	refills?: { at: number; tasks?: string[]; titles?: string[] }[];
+	/** the look at the live service after the release */
+	online?: { status: 'running' | 'done' | 'failed'; failed?: number; open?: number; error?: string; at?: number };
 	model?: string;
 	error?: string;
 	at?: number;

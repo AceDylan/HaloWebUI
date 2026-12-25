@@ -300,6 +300,33 @@ def fail_message(team: dict, task: dict) -> tuple[str, list]:
     return text, buttons
 
 
+ACCEPTANCE_LINES = 8
+
+
+def acceptance_lines(acceptance: dict) -> list[str]:
+    """The acceptance in a message (HTML): how many requirements passed, then one line for each that did
+    not — and, while there is room, what the others passed on."""
+    from . import acceptance as report
+
+    met = acceptance.get("verdict") == "met"
+    items = acceptance.get("items")
+    if not isinstance(items, list) or not items:  # judged before there were items
+        if met:
+            return ["🎯 负责人验收：目标已达成"]
+        return [f"🎯 负责人验收：{esc(clip(acceptance.get('summary'), 200)) or '没有完全达成'}",
+                *(f"  ○ {esc(clip(g.get('title'), 40))}：{esc(clip(g.get('detail'), 160))}"
+                  for g in (acceptance.get("gaps") or [])[:5])]
+    lines = [f"🎯 负责人验收：{'目标已达成' if met else '还有要求没达成'}（{report.headline(acceptance)}）"]
+    ordered = sorted(items, key=lambda i: report.BLOCKING.index(i["grade"]) if i.get("grade") in report.BLOCKING
+                     else 9 if i.get("result") == "pass" else 5)
+    lines += [f"  {esc(clip(report.item_line(i), 160))}" for i in ordered[:ACCEPTANCE_LINES]]
+    if len(ordered) > ACCEPTANCE_LINES:
+        lines.append(f"  … 其余 {len(ordered) - ACCEPTANCE_LINES} 项见工作台")
+    if refills := acceptance.get("refills"):
+        lines.append(f"  🔧 已自动补做 {len(refills)} 次")
+    return lines
+
+
 def done_message(team: dict, snap: dict, markdown: str, *, separate_deploy: bool = False) -> tuple[str, list]:
     from . import vault_archive
 
@@ -319,12 +346,7 @@ def done_message(team: dict, snap: dict, markdown: str, *, separate_deploy: bool
     sections: list[str] = []
     acceptance = (team.get("conclusion") or {}).get("acceptance") or {}
     if acceptance.get("status") == "ready":
-        if acceptance.get("verdict") == "met":
-            sections.append("🎯 负责人验收：目标已达成")
-        else:
-            sections.append(f"🎯 负责人验收：{esc(clip(acceptance.get('summary'), 200)) or '没有完全达成'}")
-            sections += [f"  ○ {esc(clip(g.get('title'), 40))}：{esc(clip(g.get('detail'), 160))}"
-                         for g in (acceptance.get("gaps") or [])[:5]]
+        sections += acceptance_lines(acceptance)
     project = team.get("project") or {}
     can_deploy_btn = False
     shipped = [] if separate_deploy else deploy_lines(team)
@@ -372,7 +394,7 @@ def done_message(team: dict, snap: dict, markdown: str, *, separate_deploy: bool
     actions = [*deploy_action]
     if can_deploy_btn:
         actions.append(("🚀 推送部署", f"cb:dp:{team['team_id']}"))
-    if acceptance.get("status") == "ready" and acceptance.get("gaps"):
+    if acceptance.get("status") == "ready" and acceptance.get("gaps") and acceptance.get("verdict") != "met":
         actions.append(("🛠 让团队补上", f"cb:fx:{team['team_id']}"))
     if markdown and not vault_archive.kept(team) and not _archive_promised(team):
         actions.append(_save_button(team))
@@ -419,7 +441,7 @@ def _deploy_section(team: dict) -> tuple[str, str, list[str], list]:
             lines.append(f"💡 {esc(dep['note'])}")
         return card_text.DONE, "推送部署完成", lines, []
     if status == "skipped":
-        return (card_text.YOURS, "已跳过自动推送部署",
+        return (card_text.YOURS, "自动发布已暂停，等你决定" if dep.get("hold") else "已跳过自动推送部署",
                 [f"📁 {proj}", "└ " + esc(clip(dep.get("error") or "未满足自动部署条件", 500))],
                 [("🚀 仍要推送部署", f"cb:dp:{team['team_id']}")])
     if dep.get("ended_by_user"):
@@ -485,6 +507,8 @@ def deploy_message(team: dict) -> tuple[str, list]:
     """Telegram notice for a finished / failed / skipped push-and-deploy run."""
     lamp, headline, lines, action = _deploy_section(team)
     lines = [*_head(team, headline, lamp), *lines, *_archive_lines(team)]
+    if _deployment(team).get("hold") and ((team.get("conclusion") or {}).get("acceptance") or {}).get("gaps"):
+        action = [("🛠 让团队补上", f"cb:fx:{team['team_id']}"), *action]
     buttons = [action] if action else []
     row = [*_ci_button(team), *_open_row(team["team_id"], "🌐 打开协作台")]
     if row:
@@ -601,6 +625,28 @@ def _tick_deploy_handoff(slug: str, team: dict, target: dict) -> None:
             return
     if _standalone_deploy(team, target, key):
         _send_team_notice(slug, team, key, deploy_message(team), ci_url=dep.get("ci_url"))
+
+
+def online_notice(slug: str, team: dict) -> Optional[int]:
+    """What the look at the live service found wrong, or that it could not be done (online_check.py)."""
+    from . import acceptance as report
+
+    acceptance = (team.get("conclusion") or {}).get("acceptance") or {}
+    online = acceptance.get("online") or {}
+    if online.get("status") not in ("done", "failed"):
+        return None
+    open_items = [i for i in acceptance.get("items") or []
+                  if i.get("result") != "pass" and (i.get("online") or i.get("grade") == "after_release")]
+    failed = bool(online.get("failed"))
+    headline = "上线后核验发现问题" if failed else "上线后有要求没能核验"
+    lines = [*_head(team, headline, card_text.TROUBLE if failed else card_text.YOURS)]
+    if online.get("status") == "failed":
+        lines.append(f"⚠️ 核验没做成：{esc(clip(online.get('error'), 200)) or '原因未知'}")
+    lines += [esc(clip(f"{report.RESULT_MARK[i['result']]} {i['title']}" + (f"：{i['detail']}" if i.get("detail") else ""), 260))
+              for i in open_items[:ACCEPTANCE_LINES]]
+    buttons = [row for row in ([("🛠 让团队补上", f"cb:fx:{team['team_id']}")] if failed else [],
+                               _open_row(team["team_id"], "🌐 打开协作台")) if row]
+    return _send_team_notice(slug, team, f"online:{online.get('at')}", ("\n".join(lines), buttons))
 
 
 def archive_notice(slug: str, team: dict) -> Optional[int]:
@@ -999,6 +1045,9 @@ def group_message(group: dict) -> Optional[tuple[str, list]]:
         rows.append(f"<b>{esc(clip(part.get('name'), 40))}</b>" + (f" · {esc(note)}" if note else ""))
     if rows and group.get("status") != "plan_failed":
         lines += ["", "<blockquote>" + "\n".join(rows) + "</blockquote>"]
+    held = (group.get("acceptance") or {}).get("held") if group.get("status") == "accepted" else None
+    if isinstance(held, list) and held:
+        lines.append(f"⚠️ 自动发布已暂停：{esc(clip('、'.join(str(h) for h in held), 120))} 自己的逐项验收还有要求没达成。")
     if hint:
         lines.append(hint)
     url = link.public_url(f"/teams/group/{group['id']}")

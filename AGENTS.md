@@ -13,6 +13,7 @@
    - 前端组件挂载测试：`npx vitest run --config vitest.dom-mount.config.ts <受影响的 .mount-test.ts>`
    - 类型检查：`npx svelte-check --tsconfig ./tsconfig.json --threshold error`（仅在需要时）
    - 后端单测：使用隔离临时目录 / 隔离容器跑受影响的 `pytest` 文件，禁止直连生产数据库。CI 跑后端全量单测（`backend/open_webui/test/unit`，pytest 8.3.5）和 `ruff check backend scripts integrations`（只查语法错误与未定义名，配置在 `pyproject.toml`）；已知失败写在 `backend/open_webui/test/known_failures.txt`（每条带原因，由 `test/conftest.py` 取消选择），修好就删掉那一行，新增失败会让 CI 挂。
+   - 分支检查（`branch-checks.yml`）按改动范围选测试（`scripts/ci_scope.py`，规则见 `docs/branch-checks.md`）；登录、权限、数据库、依赖、脚本和认不出的文件跑完整检查，推到 `main` 的发布始终跑完整检查。新增这类敏感模块时要加进脚本的 `SENSITIVE`。
    - Hermes 插件（`integrations/hermes-plugin/halowebui-teams`）：改了插件就在本机用 Hermes 的 venv 跑全量 `cd integrations/hermes-plugin/halowebui-teams && /usr/local/lib/hermes-agent/venv/bin/python -m pytest tests -q -p no:cacheprovider`（约 2 分钟）。CI 拿不到 Hermes 定制源码，只跑 `scripts/test-release-offline.sh` 列出的离线插件测试，其余要靠这一步把关。
    - **推送前检查**：`.githooks/pre-push` 在推送 main 前对本次推送的提交跑 `npm run lint:changed`（与 CI 同一条，只看新增的问题，不看工作区里没提交的改动），不通过就不推；缺依赖或跑不起来只提醒，仍由 CI 把关。每个克隆启用一次：`git config core.hooksPath .githooks`（worktree 共用）。协作台自动发布被拦时会加任务自动修复，回滚推送不受限。
    - 若确实需要发布前完整试编且家里电脑在线（`pc status` 为 `ready`），通过 `pc-repo` 分流到 PC，不在本机跑。

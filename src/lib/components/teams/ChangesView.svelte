@@ -373,7 +373,7 @@
 									>{deploy.ended_by_user ? '你终止了这次发布' : '发布已中断'}</span
 								>
 							{:else if deploy.status === 'skipped'}
-								<span class="font-medium text-amber-700 dark:text-amber-300">已跳过自动部署</span>
+								<span class="font-medium text-amber-700 dark:text-amber-300">{deploy.hold ? '自动发布已暂停，等你决定' : '已跳过自动部署'}</span>
 							{:else if deploy.status === 'failed'}
 								<i class="sc-lamp" data-tone="attention" aria-hidden="true" />
 								<span class="font-medium text-red-700 dark:text-red-300">推送部署失败</span>

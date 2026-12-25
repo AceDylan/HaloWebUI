@@ -487,15 +487,25 @@ def _run(slug: str, by: str) -> None:
             _jobs.pop(slug, None)
 
 
+ACCEPTANCE_RETRY_WAIT = 20
+
+
 def _check_and_archive(slug: str) -> None:
     from . import vault_archive
-    from .lead import check_acceptance
+    from .lead import AcceptanceFailed, check_acceptance
 
-    try:
-        check_acceptance(slug)
-    except Exception:
-        logger.warning("halowebui-teams: acceptance check for %s failed", slug, exc_info=True)
-        _set(slug, acceptance={"status": "failed", "error": "验收出错", "at": now()})
+    for wait in (ACCEPTANCE_RETRY_WAIT, None):  # it holds an automatic release: not over a passing failure
+        try:
+            check_acceptance(slug)
+            break
+        except Exception as exc:
+            logger.warning("halowebui-teams: acceptance check for %s failed", slug, exc_info=True)
+            if wait is not None:
+                time.sleep(wait)
+                continue
+            if ((read_team(slug) or {}).get("conclusion") or {}).get("status") == "ready":
+                why = redact(exc, 300) if isinstance(exc, AcceptanceFailed) else "验收出错"
+                _set(slug, acceptance={"status": "failed", "error": why, "at": now()})
     try:
         vault_archive.maybe_after_conclusion(slug)
     except Exception as exc:

@@ -201,6 +201,16 @@ is the Hermes side. It adds no service, port or second task store:
   `remote-jobs.json` by the bridge loop; HaloWebUI does not push it a second time). Hermes-session
   links (`/c/20261208_…`, runner reports from Telegram) stay with Hermes' own runner fast path.
   QQ gets no HaloWebUI pushes, so this is Telegram only.
+* **Acceptance, requirement by requirement** (`acceptance.py`, asked by `lead.check_acceptance`):
+  `conclusion.acceptance.items` has one entry per requirement of the goal — `result`
+  (pass | fail | unverified), `evidence` (a file is only accepted when it exists; a pass without
+  evidence is asked for once, then counts as unverified) and, when it did not pass, a `grade`
+  worked out here: `missing`, `unverified` (key), `after_release`, `minor`. The first two put a fix task
+  and a re-review on the board by themselves (`refill`, at most `MAX_REFILLS`; the team is reopened
+  while the acceptance still says `checking`, so no notice or release sees it finished), then hold
+  the automatic release (`release_hold` → `project.deploy = {status: skipped, hold: "acceptance"}`).
+  A check that could not be made is tried again once and holds as well. `after_release` items ship;
+  `online_check.py` has the release's reviewer look at them, read-only, a minute after it went live.
 * **Where the conclusion goes** (`bridge.report_conclusion`, `link.concluded`): once the lead has
   written a conclusion when the team finished (after its acceptance check, bounded wait), the
   bridge tells HaloWebUI (`POST /api/v1/teams/hermes/teams/{id}/concluded`), which posts it as a

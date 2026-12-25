@@ -108,6 +108,8 @@ export type GroupAcceptance = {
 	verdict: 'pass' | 'fail' | 'unclear' | null;
 	/** what to change, by repository */
 	issues: Record<string, string[]>;
+	/** repositories whose own acceptance left something open: the automatic release was held for them */
+	held?: string[];
 	at?: number | null;
 	/** the user went on although it did not pass */
 	overridden: boolean;

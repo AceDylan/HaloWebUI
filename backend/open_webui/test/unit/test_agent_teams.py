@@ -735,6 +735,23 @@ def test_the_result_picture_lands_in_the_image_studio_gallery_once(hermes, monke
         "added": False, "reason": "no picture"}
 
 
+def test_the_chat_lists_each_requirement_with_its_result():
+    from open_webui.utils.agent_team_outputs import _acceptance_lines
+
+    shot = {"kind": "screenshot", "text": "手机 390 宽", "path": ".halo/evidence/a.png"}
+    text = "\n".join(_acceptance_lines({"acceptance": {
+        "status": "ready", "verdict": "partial", "summary": "差一项", "refills": [{"at": 1}],
+        "gaps": [{"title": "导出成 PDF", "detail": "只有图片"}],
+        "items": [
+            {"title": "导出按钮", "result": "pass", "evidence": [shot, {"kind": "test", "text": "12 passed"}, {"kind": "code", "path": "src/a.ts"}]},
+            {"title": "导出成 PDF", "result": "fail", "detail": "只有\n图片", "grade": "missing"},
+            {"title": "线上能打开", "result": "unverified", "grade": "after_release"}]}}, "t1"))
+    assert "负责人验收：部分达成 · 差一项" in text
+    assert "✅ **导出按钮** 通过：[手机 390 宽](/api/v1/teams/t1/files/.halo/evidence/a.png)；12 passed；`src/a.ts`" in text
+    assert "❌ **导出成 PDF** 失败：只有 图片" in text and "⚪ **线上能打开** 未验证：上线后自动核验" in text
+    assert "已自动补做 1 次" in text and all(line.startswith(">") for line in text.splitlines())
+
+
 def test_the_conclusion_goes_into_the_chat_the_team_came_from(hermes, monkeypatch):
     from open_webui.utils import hermes_notify
 

@@ -14,6 +14,7 @@ from pathlib import Path
 from typing import Any, Optional
 
 from . import assistants, quota_holds, runners
+from .acceptance import EVIDENCE_RULE
 from .common import (
     ASSIGNEE_EXECUTOR,
     EXECUTOR_ASSIGNEE,
@@ -230,6 +231,7 @@ def _task_body(team: dict, task: dict, member: dict) -> str:
         + (_inputs_text(team))
         + (_image_text(team) if member.get("kind") == "image" else "")
         + (QUICK_TEXT if team.get("effort") == "quick" else "")
+        + (EVIDENCE_RULE if team.get("project") else "")
         + "完成后调用 kanban_complete，summary 写清楚：做了什么、产出物在哪个文件、给后续成员的交接要点；"
         "result 写完整的结果（负责人会据此写最终结论；图片、截图等产出写明它在工作目录里的相对路径）。"
         "需要和别的成员沟通时用 kanban_comment 写在你的任务上。"
@@ -1594,8 +1596,11 @@ def _team_text(payload: dict) -> str:
         "task_edited": "负责人改写了任务说明",
         "diagnosed": f"负责人诊断：{payload.get('cause') or ''}（建议{_suggestion_label(payload.get('suggestion'))}）",
         "diagnosis_applied": f"按负责人的建议处理：{_suggestion_label(payload.get('suggestion'))}",
-        "accepted": "负责人验收：目标已达成" if payload.get("verdict") == "met"
-                    else f"负责人验收：发现 {payload.get('gaps') or 0} 处缺口",
+        "accepted": _accepted_text(payload),
+        "gap_refill": f"验收发现还差：{'、'.join(payload.get('titles') or [])}，自动交回团队补做"
+                      f"（{'、'.join(payload.get('added') or [])}，第 {payload.get('attempt') or 1}/{payload.get('max') or 2} 次），做完重新验收",
+        "online_checked": "上线后核验：" + ("都通过" if not payload.get("failed") and not payload.get("open")
+                                       else f"{payload.get('failed') or 0} 项失败，{payload.get('open') or 0} 项没能核验"),
         "deploy_started": f"开始{'自动' if payload.get('by') == 'auto' else ''}推送并部署"
                           + (f"（{payload.get('profile')}）" if payload.get("profile") else ""),
         "deploy_succeeded": f"推送与部署完成（{payload.get('sha') or '已发布'}）"
@@ -1615,6 +1620,14 @@ def _team_text(payload: dict) -> str:
         "vault_archive_skipped": f"未写入 Obsidian：{payload.get('reason') or ''}",
         "vault_archive_failed": f"Obsidian 自动归档失败：{payload.get('error') or ''}",
     }.get(action, str(action or "团队事件"))
+
+
+def _accepted_text(payload: dict) -> str:
+    n = payload.get("counts") if isinstance(payload.get("counts"), dict) else None
+    told = f"（{n.get('pass') or 0} 通过 / {n.get('fail') or 0} 失败 / {n.get('unverified') or 0} 未验证）" if n else ""
+    if payload.get("verdict") == "met":
+        return "负责人验收：目标已达成" + told
+    return "负责人逐项验收：还有要求没达成" + told if n else f"负责人验收：发现 {payload.get('gaps') or 0} 处缺口"
 
 
 def _suggestion_label(action: Any) -> str:

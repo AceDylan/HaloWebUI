@@ -11,8 +11,9 @@
   the lead reads the reason, the log tail and the task and suggests one action — retry, retry
   with a note for the member, another runner, skip the task, or a question for the user. One
   click applies it.
-* **Acceptance** (``check_acceptance``, after the conclusion): the lead checks the result against
-  the goal and lists the gaps; 「让团队补上」 turns them into a change request.
+* **Acceptance** (``check_acceptance``, after the conclusion): the lead checks every requirement of
+  the goal and its evidence (``acceptance.py`` grades them). A project team goes back to work on what
+  is missing by itself; 「让团队补上」 turns what is left into a change request.
 
 Model calls run in background threads (``HALO_TEAMS_LEAD_SYNC=1`` runs them inline, for tests)
 on the lead's model (``plan.call_model``). State lives in the team record: ``change`` (the open
@@ -668,6 +669,7 @@ def apply_change(team_id: str, change_id: str, *, owner: Optional[str] = None, a
                 rec["members"] = [*(rec.get("members") or []), *new_members]
                 if reopened:
                     teams.reopen(rec, stamp)
+                    rec.pop("gap_refills", None)  # new work from the user: its check may refill again
 
             update_team(slug, mutate_members)
         if reopened:
@@ -980,21 +982,29 @@ def _apply_diagnosis(team_id, task_id, *, owner, actor, expected):
 
 # --- acceptance --------------------------------------------------------------------------------------
 
-ACCEPTANCE_SYSTEM = """你是协作团队的负责人（team-lead）。团队做完了，你也写好了结论。现在对照用户的目标做验收：目标要求的每一项是否真的做到了——以任务结果和结论里的事实为准，不以计划为准。
+ACCEPTANCE_SYSTEM = """你是协作团队的负责人（team-lead）。团队做完了，你也写好了结论。现在对照用户的目标逐项验收：把目标拆成一条条要求，每一条单独判断是否真的做到了——以任务结果和结论里的事实为准，不以计划为准。
 
 只输出一个 JSON 对象：
-{"verdict": "met | partial | unmet", "summary": "一句话验收结论", "gaps": [{"title": "缺口（10 个字左右）", "detail": "缺了什么、该怎么补（1 到 2 句）"}]}
+{"summary": "一句话验收结论", "items": [{"title": "用户的一条要求（20 个字左右）", "result": "pass | fail | unverified", "key": true, "after_release": false, "evidence": [{"kind": "test | screenshot | review | code | result", "text": "跑了什么、结果如何（一句话）", "path": "相关文件，没有就不写"}], "detail": "没通过时写：缺了什么、该怎么补（1 到 2 句）", "side": "frontend | backend，分不清就不写"}]}
 
-- verdict 为 met 时 gaps 为空数组。gaps 最多 5 条，只列目标真正要求、团队没做到或做错的；锦上添花的建议不算缺口。
-- 有任务失败或被停止、导致目标没达成的，也是缺口。
-- 用户在执行中追加 / 调整过要求时，按调整后的要求验收：用户要求加的任务不算超出范围，用户同意取消 / 跳过的任务不算缺口。
-- 目标点名要的功能被团队自行推迟、降级或删掉（例如写进规划的「本期不做」），用户没有同意的，算缺口；用户在追加要求或给成员的答复（含方案拍板）里同意不做的，不算缺口。"""
+拆分：
+- 只列用户真正要求的：目标点名的每个功能、约束各一条，不要合并成一句「功能都已实现」，也不要把锦上添花的建议、你自己想到的加固列进来。简单问答 1 到 3 条就够，最多 20 条。
+- 用户在执行中追加 / 调整过要求时，按调整后的要求列：用户要求加的任务不算超出范围，用户同意取消 / 跳过的不列。
+
+判断：
+- pass：做到了，并且有证据。evidence 写材料里真实出现过的测试命令与结果、截图路径、审阅结论或代码位置；不要编造，找不到证据就不是 pass。不涉及代码的目标，结论里对应的内容就是证据（kind 写 result）。
+- fail：要求没做到、只做了一部分或做错了；有任务失败或被停止、导致要求没达成的也是。目标点名要的功能被团队自行推迟、降级或删掉（例如写进规划的「本期不做」），用户没有同意的，算缺口，写 fail；用户在追加要求或给成员的答复（含方案拍板）里同意不做的，不列。
+- unverified：做了，但材料里没有任何验证能说明它能用。
+
+key 只在这条要求不成立就等于没交付时写 true：用户点名的核心功能，登录、权限、数据、发消息、付款这类出错代价大的行为。已有自动化测试、模拟视口或审阅覆盖，只差真机、人工观感走查或极端情形的，写 false。"""
 
 # A team on a project branch ships through the release pipeline after this check (deploy.py: merge,
 # push, CI, deploy, verify, cleanup); members are told not to. Without this the lead reports the
 # pipeline's own steps as gaps ("尚未推送 / 未部署"), and an unmet verdict would block the release.
 ACCEPTANCE_RELEASE = """
-- 这个团队在项目分支上工作：合并主分支、推送、等 CI / 镜像构建、部署和上线核验，都由验收之后的发布流程负责（成员被要求不做这些），不算缺口。结论或任务结果里写着「尚未推送 / 尚未部署 / CI 未跑 / 待上线验证」的，不要因此判 partial 或 unmet；只看代码改动和本地验证是否达到目标。"""
+
+这个团队在项目分支上工作：合并主分支、推送、等 CI / 镜像构建、部署和上线核验，都由验收之后的发布流程负责（成员被要求不做这些），不要列成要求。结论或任务结果里写着「尚未推送 / 尚未部署 / CI 未跑 / 待上线验证」的，不要因此写 fail 或 unverified；只看代码改动和本地验证是否达到目标。
+某条要求已经实现、本地能验证的都验证了，但只有线上环境才能看出最终效果的（例如真实账号、真实数据、线上地址），写 unverified 并把 after_release 写 true：它不拦发布，上线后会自动核验。本地本来能验证却没验证的，不要写 after_release。"""
 
 
 def _head_tail(text: str, limit: int) -> str:
@@ -1019,47 +1029,80 @@ def check_acceptance(slug: str) -> None:
         return
     from .teams import snapshot
 
+    from . import acceptance as report
+
     snap = snapshot(team["team_id"])
     statuses = "\n".join(task_story(slug, team, snap))
     replies = user_replies(slug, snap)
     system = ACCEPTANCE_SYSTEM + (ACCEPTANCE_RELEASE if (team.get("project") or {}).get("branch") else "")
     messages = [{"role": "system", "content": system},
-                {"role": "user", "content": f"协作目标：\n{redact(team.get('goal'), 3000, one_line=False)}\n\n"
-                                            + (later_requests(team) + "\n\n" if later_requests(team) else "")
-                                            + (replies + "\n\n" if replies else "")
-                                            + f"任务：\n{statuses}\n\n"
-                                            f"结论（交给用户的完整结果）：\n{_head_tail(markdown, 50000)}"}]
-    parsed, error, used, _text = _call(team, messages, max_tokens=1500, timeout=120)
+                {"role": "user", "content": "\n\n".join(filter(None, [
+                    f"协作目标：\n{redact(team.get('goal'), 3000, one_line=False)}", later_requests(team), replies,
+                    report.previous_items(team), f"任务：\n{statuses}", _acceptance_material(slug, team),
+                    f"结论（交给用户的完整结果）：\n{_head_tail(markdown, 50000)}"]))}]
+    parsed, error, used, text = _call(team, messages, max_tokens=6000, timeout=150)
     if parsed is None:
-        _set(slug, acceptance={"status": "failed", "error": redact(error, 300), "at": now()})
-        return
-    verdict = str(parsed.get("verdict") or "").strip()
-    if verdict not in ("met", "partial", "unmet"):
-        verdict = "partial"
-    gaps = []
-    for gap in _as_list(parsed.get("gaps"))[:5]:
-        if isinstance(gap, dict) and (gap.get("title") or gap.get("detail")):
-            gaps.append({"title": redact(gap.get("title") or gap.get("detail"), 40),
-                         "detail": redact(gap.get("detail") or "", 300, one_line=False)})
-        elif isinstance(gap, str) and gap.strip():
-            gaps.append({"title": redact(gap, 40), "detail": redact(gap, 300)})
-    if verdict == "met":
-        gaps = []
-    elif not gaps:
-        verdict = "met"
-    entry = {"status": "ready", "verdict": verdict, "summary": redact(parsed.get("summary"), 300, one_line=False),
-             "gaps": gaps, "model": used.get("model") or "", "at": now()}
-    _set(slug, acceptance=entry)
+        raise AcceptanceFailed(error)
+    items, problems = report.parse(team, parsed)
+    if problems:  # one chance to point at the evidence; what has none after it stays unverified
+        again, _error, used2, _text = _call(team, messages + [
+            {"role": "assistant", "content": text[:12000]},
+            {"role": "user", "content": "；".join(problems) + "。改正后重新输出完整的 JSON 对象。"}], max_tokens=6000, timeout=150)
+        second, _problems = report.parse(team, again) if again is not None else ([], [])
+        if second:
+            parsed, items, used = again, second, used2
+    if not items:
+        raise AcceptanceFailed("负责人没有给出逐项结果")
+    report.keep_screenshots(team, items)
+    fields = report.summarize(items)
     with board_conn(slug) as conn:
-        append_event(conn, TEAM_EVENT_TASK, "halo_team", {"action": "accepted", "verdict": verdict, "gaps": len(gaps)})
+        append_event(conn, TEAM_EVENT_TASK, "halo_team", {"action": "accepted", "verdict": fields["verdict"],
+                                                          "gaps": len(fields["gaps"]), "counts": fields["counts"]})
+    try:  # before the result is written: a team that goes back to work never looked finished
+        if report.refill(slug, items):
+            return
+    except Exception:  # noqa: BLE001 — the gaps are shown, and hold the release, instead
+        logger.warning("halowebui-teams: could not refill the gaps of %s", slug, exc_info=True)
+    if (read_team(slug) or {}).get("state") == "running":
+        return  # reopened meanwhile (the user added work, or a refill broke off half-way)
+    refilled = [{k: r.get(k) for k in ("at", "tasks", "titles")} for r in team.get("gap_refills") or []]
+    _set(slug, acceptance={"status": "ready", "summary": redact(parsed.get("summary"), 300, one_line=False), **fields,
+                           **({"refills": refilled} if refilled else {}), "model": used.get("model") or "", "at": now()})
+
+
+class AcceptanceFailed(Exception):
+    """The lead gave no usable check (conclusion._check_and_archive tries again, then records it)."""
+
+
+ACCEPTANCE_RESULTS_CHARS = 24000
+
+
+def _acceptance_material(slug: str, team: dict) -> str:
+    """What the evidence comes from: the members' own results (test commands, screenshots) and the files."""
+    from . import acceptance as report
+    from .conclusion import _task_rows, _workspace, list_files
+
+    rows = [r for r in _task_rows(slug, team) if r["status"] == "done" and r["result"]]
+    share = max(800, ACCEPTANCE_RESULTS_CHARS // max(1, len(rows)))
+    parts = ["各任务的完整结果（证据从这里和结论里找）：\n" + "\n\n".join(
+        f"### {r['key']} {r['title']}\n{_head_tail(r['result'], share)}" for r in rows)] if rows else []
+    images = [f["path"] for f in list_files(team) if f["kind"] == "image"]
+    root = _workspace(team)
+    kept = root / report.EVIDENCE_DIR if root else None
+    if kept and kept.is_dir():
+        images += sorted(f"{report.EVIDENCE_DIR}/{p.name}" for p in kept.iterdir() if p.is_file())
+    if images:
+        parts.append("工作目录里的截图 / 图片（作证据时 path 照抄）：\n" + "\n".join(f"- {p}" for p in dict.fromkeys(images[:60])))
+    return "\n\n".join(parts)
 
 
 def gaps_request(acceptance: dict) -> str:
     """The change request 「让团队补上」 sends for the acceptance gaps."""
     lines = ["按验收发现的缺口补上（只补这些，已完成的不要重做）："]
     for gap in acceptance.get("gaps") or []:
-        lines.append(f"- {gap.get('title')}：{gap.get('detail') or ''}".rstrip("："))
-    return "\n".join(lines)
+        what = "（没验证，先实际验证）" if gap.get("grade") in ("unverified", "minor") else ""
+        lines.append(f"- {gap.get('title')}{what}：{gap.get('detail') or ''}".rstrip("："))
+    return "\n".join(lines)[:REQUEST_MAX_CHARS]
 
 
 def fill_gaps(team_id: str, *, owner: Optional[str] = None, actor: str = "", via: str = "web",

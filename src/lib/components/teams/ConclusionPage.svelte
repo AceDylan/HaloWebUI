@@ -5,6 +5,8 @@
 	import { chatId as currentChatId, mobile, showSidebar } from '$lib/stores';
 	import { getTeam, type LiveSnapshot, type Team } from '$lib/apis/teams';
 	import MenuLines from '$lib/components/icons/MenuLines.svelte';
+	import AcceptanceReport from './AcceptanceReport.svelte';
+	import { acceptanceCount, acceptanceItems, acceptanceVerdict, onlineCheckPending } from './acceptance';
 	import ConclusionView from './ConclusionView.svelte';
 	import WorkRunRecap from './WorkRunRecap.svelte';
 	import { workRunRecap } from './work-run-recap';
@@ -57,7 +59,7 @@
 				? { text: '目标已达成', tone: undefined }
 				: acceptance.verdict === 'unmet'
 					? { text: '没有达成', tone: 'fail' }
-					: { text: `部分达成${acceptance.gaps?.length ? ` · ${acceptance.gaps.length} 处缺口` : ''}`, tone: 'wait' }
+					: { text: ['部分达成', acceptanceCount(acceptance)].filter(Boolean).join(' · '), tone: 'wait' }
 			: null;
 	$: crew = (live?.members ?? members).map((m) => ({
 		name: m.name,
@@ -85,6 +87,7 @@
 				Date.now() / 1000 - Number(acceptance.at ?? 0) < 45;
 			if (
 				deployPending ||
+				onlineCheckPending(acceptance, state?.deploy) ||
 				['concluding', 'checking', 'illustrating', 'deploying', 'archiving'].includes(
 					data.stage?.key ?? ''
 				)
@@ -201,6 +204,12 @@
 					</MissionHeader>
 				</div>
 				{#if recap}<WorkRunRecap {recap} class="mb-4" />{/if}
+				{#if acceptance && acceptanceItems(acceptance).length}
+					<details class="accept-card tm-card-quiet mb-4" open={acceptance.verdict !== 'met'} data-conclusion-acceptance>
+						<summary><b>逐项验收</b><span>{acceptanceVerdict(acceptance)} · {acceptanceCount(acceptance)}</span></summary>
+						<div class="mt-3"><AcceptanceReport {teamId} {acceptance} /></div>
+					</details>
+				{/if}
 				<ConclusionView
 					bind:this={view}
 					{teamId}
@@ -218,3 +227,22 @@
 		{/if}
 	</div>
 </div>
+
+<style>
+	.accept-card {
+		padding: 0.75rem 1rem;
+	}
+	.accept-card summary {
+		display: flex;
+		flex-wrap: wrap;
+		align-items: baseline;
+		gap: 0 0.6rem;
+		min-height: 1.75rem;
+		cursor: pointer;
+		font-size: 13px;
+	}
+	.accept-card summary > span {
+		font-size: 12px;
+		color: hsl(var(--tm-muted));
+	}
+</style>

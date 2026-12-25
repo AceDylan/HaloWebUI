@@ -30,6 +30,8 @@
 	} from '$lib/apis/teams';
 	import ConfirmDialog from '$lib/components/common/ConfirmDialog.svelte';
 	import MenuLines from '$lib/components/icons/MenuLines.svelte';
+	import AcceptanceReport from './AcceptanceReport.svelte';
+	import { acceptanceCount, onlineCheckPending } from './acceptance';
 	import ConclusionView from './ConclusionView.svelte';
 	import WorkRunRecap from './WorkRunRecap.svelte';
 	import { workRunRecap } from './work-run-recap';
@@ -126,7 +128,7 @@
 	// unless it changed nothing and its branch was cleaned up.
 	$: projectTeam = !!team?.plan?.project && !live?.team.project_cleaned;
 	$: if (!projectTeam && view === 'changes') view = 'track';
-	let acceptOpen = false;
+	let acceptOpen: boolean | null = null; // null: open by itself while a held release waits for you
 	// a finished team's 对负责人说 is one line until asked for
 	let deskOpen = false;
 	const VIEWS: { id: 'track' | 'log' | 'conclusion' | 'changes'; label: string; icon: string }[] = [
@@ -246,6 +248,7 @@
 	$: acceptance = conclusionBrief?.acceptance;
 	$: archive = conclusionBrief?.vault_archive;
 	$: deployBrief = live?.team.deploy ?? null;
+	$: acceptShown = acceptOpen ?? !!deployBrief?.hold;
 	$: leadChange = live?.team.change ?? null;
 	$: leadModel =
 		live?.team.lead_model?.model ?? team?.plan?.lead_model?.model ?? team?.plan?.lead?.model ?? '';
@@ -503,6 +506,7 @@
 		const leadPending =
 			live?.team.change?.status === 'thinking' ||
 			acc?.status === 'checking' ||
+			onlineCheckPending(acc, live?.team.deploy) ||
 			vaultArchivePending(live?.team.conclusion?.vault_archive) ||
 			live?.team.deploy?.status === 'running' ||
 			// a release paused on a spent quota: decided here or elsewhere, or back by itself
@@ -1162,21 +1166,25 @@
 								<span
 									class="hud-chip"
 									data-hud="acceptance"
-									data-tone={acceptance.status !== 'ready'
+									data-tone={acceptance.status === 'failed'
+										? 'warn'
+										: acceptance.status !== 'ready'
 										? 'busy'
 										: acceptance.verdict === 'met'
 											? 'ok'
 											: acceptance.verdict === 'unmet'
 												? 'bad'
 												: 'warn'}
-									><span class="hud-key">验收</span>{acceptance.status !== 'ready'
+									><span class="hud-key">验收</span>{acceptance.status === 'failed'
+										? '没做成'
+										: acceptance.status !== 'ready'
 										? '对照目标中…'
 										: acceptance.verdict === 'met'
 											? '目标已达成'
 											: acceptance.verdict === 'unmet'
 												? '没有达成'
-												: '部分达成'}{#if acceptance.status === 'ready' && acceptance.gaps?.length}<span class="hud-count tm-num"
-											>{acceptance.gaps.length} 处缺口</span
+												: '部分达成'}{#if acceptanceCount(acceptance)}<span class="hud-count tm-num"
+											>{acceptanceCount(acceptance)}</span
 										>{/if}</span
 								>
 							{/if}
@@ -1226,39 +1234,61 @@
 							>
 								{#if acceptance.status === 'checking'}
 									<span class="tm-shimmer">负责人在对照目标验收…</span>
-								{:else if acceptance.status === 'ready' && acceptance.verdict === 'met'}
+								{:else if acceptance.status === 'failed'}
+									<p class="accept-line" title={acceptance.error ?? ''}>
+										<b>负责人没能完成逐项验收</b>{#if acceptance.error}<span> · {acceptance.error}</span>{/if}
+									</p>
+								{:else if acceptance.verdict === 'met' && !acceptance.items?.length}
 									<p class="accept-line" title={acceptance.summary ?? ''}>
 										<b>负责人验收：目标已达成</b>{#if acceptance.summary}<span> · {acceptance.summary}</span>{/if}
 									</p>
-								{:else if acceptance.status === 'ready'}
+								{:else}
 									<button
 										type="button"
 										class="accept-line accept-toggle"
-										aria-expanded={acceptOpen}
-										on:click={() => (acceptOpen = !acceptOpen)}
+										aria-expanded={acceptShown}
+										on:click={() => (acceptOpen = !acceptShown)}
 										data-acceptance-toggle
 									>
-										<b>负责人验收：{acceptance.verdict === 'unmet' ? '目标没有达成' : '部分达成'}</b
+										<b>负责人验收：{acceptance.verdict === 'met'
+												? '目标已达成'
+												: acceptance.verdict === 'unmet'
+													? '目标没有达成'
+													: '部分达成'}</b
 										>{#if acceptance.summary}<span class="accept-sum"> · {acceptance.summary}</span>{/if}
 										<svg class="accept-caret" viewBox="0 0 12 12" aria-hidden="true"><path d="m3.5 4.75 2.5 2.5 2.5-2.5" /></svg>
 									</button>
-									{#if acceptOpen}
+									{#if acceptShown}
 										<div class="accept-more">
-											{#if acceptance.summary}<p class="accept-full">{acceptance.summary}</p>{/if}
-											<ul class="gap-list">
-												{#each acceptance.gaps ?? [] as gap}
-													<li class="gap-item"><b>{gap.title}</b>{gap.detail ? `：${gap.detail}` : ''}</li>
-												{/each}
-											</ul>
-											{#if acceptance.gaps?.length}
-												<button
-													type="button"
-													class="tm-btn-ghost accept-fill"
-													disabled={busy || leadChange?.status === 'thinking'}
-													on:click={fillGaps}
-													data-fill-gaps>让团队补上这些缺口</button
-												>
+											{#if acceptance.items?.length}
+												<AcceptanceReport {teamId} {acceptance} />
+											{:else}
+												{#if acceptance.summary}<p class="accept-full">{acceptance.summary}</p>{/if}
+												<ul class="gap-list">
+													{#each acceptance.gaps ?? [] as gap}
+														<li class="gap-item"><b>{gap.title}</b>{gap.detail ? `：${gap.detail}` : ''}</li>
+													{/each}
+												</ul>
 											{/if}
+											{#if deployBrief?.hold}
+												<p class="accept-full" data-release-hold>自动发布已暂停：让团队补上，或者看过后仍然发布，由你决定。</p>
+											{/if}
+											<div class="accept-actions">
+												{#if acceptance.gaps?.length}
+													<button
+														type="button"
+														class="tm-btn-ghost accept-fill"
+														disabled={busy || leadChange?.status === 'thinking'}
+														on:click={fillGaps}
+														data-fill-gaps>让团队补上这些缺口</button
+													>
+												{/if}
+												{#if deployBrief?.hold}
+													<button type="button" class="tm-btn-ghost accept-fill" on:click={() => (view = 'changes')} data-hold-changes
+														>去「变更」决定发布</button
+													>
+												{/if}
+											</div>
 										</div>
 									{/if}
 								{/if}
@@ -1795,6 +1825,18 @@
 	.accept[data-acceptance='unmet'] .accept-more {
 		background: hsl(var(--tm-bad) / 0.06);
 		box-shadow: inset 2px 0 0 hsl(var(--tm-bad));
+	}
+	.accept[data-acceptance='met'] .accept-more {
+		background: hsl(var(--tm-ok) / 0.06);
+		box-shadow: inset 2px 0 0 hsl(var(--tm-ok));
+	}
+	.accept-actions {
+		display: flex;
+		flex-wrap: wrap;
+		gap: 0.4rem;
+	}
+	.accept-actions:empty {
+		display: none;
 	}
 	.accept-full {
 		margin: 0;

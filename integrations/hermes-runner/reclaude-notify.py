@@ -967,9 +967,14 @@ def joint_line(joint, status):
     if state == "failed":
         return f"🧩 两份复核到齐了，但汇总没能启动；发 /{joint.get('runner')} 汇总复核 {joint.get('judged')} 再试。"
     if state == "single":
+        again = f"/{joint.get('runner')} 联合复核 {joint.get('judged')}"
+        # runner_joint.start uses the finished one again. One waiting for its quota goes on by itself.
+        hint = ("它会在额度重置后自己接着复核，那份报告下面会有「汇总」按钮。" if "等重置" in str(joint.get("missing"))
+                else f"要补齐就发 `{again}`：做好的那份直接用，只重跑缺的，到齐后自动汇总。")
         if status == "success":
-            return f"🧩 这次只有这一份，没有汇总（{joint.get('missing')}）。"
-        return "🧩 另一家的复核已经做完，照常可用，只是没有汇总。" if joint.get("done") else "🧩 两家都没做成，这次没有复核结果。"
+            return f"🧩 这次只有这一份，没有汇总（{joint.get('missing')}）。{hint}"
+        return (f"🧩 另一家的复核已经做完，照常可用，只是没有汇总。{hint}" if joint.get("done")
+                else f"🧩 两家都没做成，这次没有复核结果。再试发 `{again}`。")
     return ""
 
 

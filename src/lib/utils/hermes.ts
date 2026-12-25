@@ -1,5 +1,10 @@
 import { parseModelSelectionId } from '$lib/utils/model-identity';
-import { parseRunSuggestions, type RunSuggestion } from '$lib/utils/run-suggestions';
+import {
+	parseRunSuggestions,
+	runCardLinks,
+	type RunCardLink,
+	type RunSuggestion
+} from '$lib/utils/run-suggestions';
 import { formatRunDuration } from '$lib/utils/tool-call-preview';
 
 export const DEFAULT_HERMES_AGENT_MODEL_IDS = ['hermes-agent'];
@@ -393,6 +398,60 @@ export const hermesQuickReplies = (
 	}
 	// max_turns / stopped, and any other ending (error, timeout, …): taken up again with 继续.
 	return [{ label: '继续', text: '继续' }];
+};
+
+// A report that was itself a second opinion ("🔍 codex 运行 <id> · 复核完成").
+const REVIEW_REPORT_RE = /·\s*复核完成/;
+// The model behind each runner, and the runners offered to judge another model's report. Same as
+// Hermes gateway/runner_review.py (MODELS, REVIEWERS).
+const RUNNER_MODEL: Record<string, string> = {
+	officlaude: 'Claude',
+	reclaude: 'Claude',
+	cchclaude: 'Claude',
+	anyclaude: 'Claude',
+	codex: 'Codex',
+	agy: 'Gemini',
+	offiagy: 'Gemini'
+};
+const REVIEWERS = ['officlaude', 'codex', 'offiagy'];
+
+/**
+ * 「让 Codex 复核」 under a finished report that proposes, changed or asks something: another
+ * model reads the same request, report and code and judges by itself, read-only. None under a
+ * plain answer, a codex audit, or a second opinion.
+ */
+export const hermesReviewReplies = (
+	continuation: HermesContinuation | null,
+	history: ChatHistoryLike
+): HermesQuickReply[] => {
+	if (continuation?.status !== 'success' && continuation?.status !== 'question') return [];
+	const { reportText, noticeDigest } = reportTexts(history);
+	const texts = [reportText, noticeDigest];
+	const judged = (text: string) => {
+		const head = text.trimStart().split('\n', 2).join('\n');
+		return REVIEW_REPORT_RE.test(head) || CODEX_AUDIT_RE.test(head);
+	};
+	const worth = (text: string) =>
+		parseRunSuggestions(text).length > 0 ||
+		/^\s*(?:\*\*)?(?:RESULT|QUESTION)[:：]/m.test(text) ||
+		reportHasNextStep(text);
+	if (texts.some(judged) || !texts.some(worth)) return [];
+	const own = RUNNER_MODEL[continuation.runner];
+	return REVIEWERS.filter((runner) => RUNNER_MODEL[runner] !== own).map((runner) => ({
+		label: `让 ${RUNNER_MODEL[runner]} 复核`,
+		text: `/${runner} 复核 ${continuation.runId}`
+	}));
+};
+
+/** The pages the report's usage card says to open. */
+export const hermesReportLinks = (
+	continuation: HermesContinuation | null,
+	history: ChatHistoryLike
+): RunCardLink[] => {
+	if (!continuation) return [];
+	const { reportText, noticeDigest } = reportTexts(history);
+	const links = runCardLinks(reportText);
+	return links.length ? links : runCardLinks(noticeDigest);
 };
 
 /**

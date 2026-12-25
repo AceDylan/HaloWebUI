@@ -3,6 +3,7 @@
 // only one of the two avatar menus on screen.
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { get, writable } from 'svelte/store';
+import type { Model } from '$lib/stores';
 import { installDominoDom } from '$lib/test-support/domino-dom';
 
 installDominoDom('http://localhost/');
@@ -20,7 +21,7 @@ vi.mock('bits-ui', async () => {
 // The icon barrel is thousands of modules, slower to load than the test may take.
 vi.mock('lucide-svelte', async () => {
 	const { default: PassThrough } = await import('$lib/test-support/PassThrough.svelte');
-	return { Bookmark: PassThrough };
+	return { Bookmark: PassThrough, MessageSquareWarning: PassThrough };
 });
 
 const settle = () => new Promise((resolve) => setTimeout(resolve, 150));
@@ -133,5 +134,25 @@ describe('UserMenu', () => {
 		await mountMenu();
 		expect(get(stores.bookmarksState)).toBe('unknown');
 		expect(bookmarksItem()).toBeNull();
+	});
+
+	it('opens a Hermes chat that already says which page this is, unsent', async () => {
+		const stores = await import('$lib/stores');
+		const { goto } = await import('$app/navigation');
+		const item = () => document.querySelector('[data-halo-user-menu-item="page-feedback"]') ?? null;
+		stores.models.set([{ id: 'gpt-6', name: 'gpt-6' }] as unknown as Model[]);
+		await mountMenu();
+		expect(item()).toBeNull(); // nobody to send it to
+
+		stores.models.set([{ id: 'hermes-agent', name: 'hermes-agent' }] as unknown as Model[]);
+		await settle();
+		(item() as HTMLElement).dispatchEvent(new Event('click', { bubbles: true }));
+		await settle();
+		const url = new URL(vi.mocked(goto).mock.lastCall![0] as string, 'http://localhost');
+		expect(url.pathname).toBe('/');
+		expect(url.searchParams.get('fresh-chat')).toBe('true');
+		expect(url.searchParams.get('models')).toBe('hermes-agent');
+		expect(url.searchParams.get('q')).toContain('- 项目：HaloWebUI\n- 页面：/');
+		stores.models.set([]);
 	});
 });

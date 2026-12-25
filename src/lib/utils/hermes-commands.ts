@@ -28,7 +28,7 @@ export const HERMES_COMMANDS: readonly HermesCommand[] = [
 	{
 		command: '/ideas',
 		label: '留着的建议',
-		hint: '报告里没选的建议；后面可接「做 12 15」或「不要 12」'
+		hint: '没选、没做完的建议；后面可接「做 12 15」「不要 12」「恢复 12」'
 	},
 	{ command: '/ed', label: '剩余额度', hint: '官方 Claude、AGY、Codex 剩余额度（只读）' },
 	{ command: '/server', label: '服务器体检', hint: '本机、VPS、代理线路与证书（只读）' },

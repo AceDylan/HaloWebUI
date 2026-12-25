@@ -62,3 +62,81 @@ export const parseRunSuggestions = (text: string | null | undefined): RunSuggest
 export const pickSuggestionsText = (numbers: readonly number[], release = false): string =>
 	`做建议清单第 ${[...new Set(numbers)].sort((a, b) => a - b).join('、')} 项，没选的先留着不做` +
 	(release ? '，按发布流程做' : '');
+
+/**
+ * The usage card of a report that put something new live (使用说明：), in the form every runner
+ * writes. Same rules as Hermes gateway/runner_card.py (parse, links), which the phone's short
+ * report and its buttons use: change both together.
+ */
+export type RunCardEntry = { title: string; fields: [name: string, value: string][] };
+export type RunCardLink = { title: string; url: string };
+
+const CARD_HEADING_RE = /^\s*(?:#{1,6}\s+)?(?:\*\*)?\s*使用说明\s*[:：]?\s*(?:\*\*)?\s*[:：]?\s*$/;
+const CARD_ITEM_RE = /^(\s*)[-*•]\s+(\S.*?)\s*$/;
+const CARD_FIELD_RE = /^(?:\*\*)?([\u4e00-\u9fff]{2,6})(?:\*\*)?\s*[:：]\s*(?:\*\*)?\s*(.+)$/;
+const CARD_FIELDS = ['生效', '入口', '触发', '已有内容', '结果', '打开'];
+const CARD_URL_RE = /https?:\/\/[^\s<>()（）「」，。；、"'`\]]+/;
+const MAX_CARD_LINKS = 3;
+
+export const parseRunCard = (text: string | null | undefined): RunCardEntry[] => {
+	let entries: RunCardEntry[] = [];
+	let inside = false;
+	let fenced = false;
+	for (const line of (text ?? '').split(/\r\n|\n|\r/)) {
+		if (FENCE_RE.test(line)) {
+			fenced = !fenced;
+			inside = false;
+			continue;
+		}
+		if (fenced) continue;
+		if (CARD_HEADING_RE.test(line)) {
+			// The last card is the report's own; an earlier block of that name is prose.
+			entries = [];
+			inside = true;
+			continue;
+		}
+		if (!inside || !line.trim()) continue;
+		const item = CARD_ITEM_RE.exec(line);
+		if (!item) {
+			if (!/^[ \t]/.test(line)) inside = false;
+			continue;
+		}
+		const field = CARD_FIELD_RE.exec(item[2]);
+		if (field && CARD_FIELDS.includes(field[1]) && entries.length) {
+			entries[entries.length - 1].fields.push([field[1], field[2].trim()]);
+		} else if (!item[1]) {
+			entries.push({ title: item[2].replace(MARKS_RE, '').replace(/[ ：:]+$/, ''), fields: [] });
+		}
+	}
+	return entries.filter((entry) => entry.fields.length > 0);
+};
+
+/** A page a phone can open, with nothing secret in its address. */
+const isPublicPage = (address: string): boolean => {
+	let url: URL;
+	try {
+		url = new URL(address);
+	} catch {
+		return false;
+	}
+	const host = url.hostname;
+	if (!host.includes('.') || url.username || url.password) return false;
+	if (/token|key|secret|password|auth/i.test(url.search)) return false;
+	if (/\.(?:local|internal|lan)$/i.test(host)) return false;
+	return !/^(?:0|10|127|169\.254|192\.168|172\.(?:1[6-9]|2\d|3[01])|100\.(?:6[4-9]|[7-9]\d|1[01]\d|12[0-7]))\./.test(
+		host
+	);
+};
+
+/** The 打开 pages of the card, for the buttons under the report. */
+export const runCardLinks = (text: string | null | undefined): RunCardLink[] => {
+	const links: RunCardLink[] = [];
+	for (const { title, fields } of parseRunCard(text)) {
+		for (const [name, value] of fields) {
+			const url = name === '打开' ? CARD_URL_RE.exec(value)?.[0] : undefined;
+			if (url && isPublicPage(url) && !links.some((link) => link.url === url))
+				links.push({ title, url });
+		}
+	}
+	return links.slice(0, MAX_CARD_LINKS);
+};

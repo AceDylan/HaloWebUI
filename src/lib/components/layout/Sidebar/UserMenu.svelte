@@ -9,17 +9,22 @@
 		activeUserIds,
 		USAGE_POOL,
 		bookmarksState,
+		config,
 		mobile,
+		models,
 		showBookmarks,
 		showHermesSessions,
 		showSidebar,
 		user
 	} from '$lib/stores';
-	import { Bookmark as BookmarkIcon } from 'lucide-svelte';
+	import { Bookmark as BookmarkIcon, MessageSquareWarning } from 'lucide-svelte';
 	import { fade } from 'svelte/transition';
 	import Tooltip from '$lib/components/common/Tooltip.svelte';
 	import { userSignOut } from '$lib/apis/auths';
 	import { askBookmarks } from '$lib/utils/bookmark-presence';
+	import { isHermesAgentModel } from '$lib/utils/hermes';
+	import { pageFeedbackHref, readPageState } from '$lib/utils/page-feedback';
+	import { WEBUI_BUILD_HASH, WEBUI_VERSION } from '$lib/constants';
 	import ConfirmDialog from '$lib/components/common/ConfirmDialog.svelte';
 
 	const i18n = getContext('i18n');
@@ -37,6 +42,20 @@
 	$: if (show && $bookmarksState === 'unknown' && typeof localStorage !== 'undefined') {
 		void askBookmarks();
 	}
+
+	// 「反馈这个页面」 goes to Hermes: listed only while it can be reached.
+	$: hermes = ($models ?? []).find((model) =>
+		isHermesAgentModel(model, $config?.hermes_agent_model_ids)
+	);
+	const reportPage = async () => {
+		if (!hermes) return;
+		const page = readPageState(WEBUI_VERSION, WEBUI_BUILD_HASH);
+		show = false;
+		if ($mobile) {
+			showSidebar.set(false);
+		}
+		await goto(pageFeedbackHref(page, hermes.selection_id || hermes.id));
+	};
 
 	const signOut = async () => {
 		await userSignOut();
@@ -164,6 +183,20 @@
 				</div>
 				<div class=" self-center truncate">{$i18n.t('Hermes Sessions')}</div>
 			</button>
+
+			{#if hermes}
+				<button
+					class="flex rounded-md py-2 px-3 w-full hover:bg-gray-50 dark:hover:bg-gray-800 transition"
+					data-halo-user-menu-item="page-feedback"
+					title="开一个新对话，自动带上当前页面、视口、主题和版本；附上截图再发送"
+					on:click={reportPage}
+				>
+					<div class=" self-center mr-3">
+						<MessageSquareWarning class="size-5" strokeWidth={1.5} />
+					</div>
+					<div class=" self-center truncate">反馈这个页面</div>
+				</button>
+			{/if}
 
 			{#if $activeUserIds?.length > 0}
 				<hr class=" border-gray-100 dark:border-gray-850 my-1 p-0" />

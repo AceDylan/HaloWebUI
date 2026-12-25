@@ -128,4 +128,33 @@ describe('HermesQuickReplies', () => {
 		buttons()[2].click();
 		expect(onSend).toHaveBeenCalledWith('做建议清单第 2 项，没选的先留着不做，按发布流程做');
 	});
+
+	it('offers a second opinion and the pages to open, also with nothing else to answer', async () => {
+		const { default: QuickReplies } = await import('./HermesQuickReplies.svelte');
+		const target = document.createElement('div');
+		document.body.appendChild(target);
+		const onSend = vi.fn();
+		app = new QuickReplies({
+			target,
+			props: {
+				replies: [],
+				reviews: [{ label: '让 Codex 复核', text: '/codex 复核 run-1' }],
+				links: [{ title: '监控页', url: 'https://m.example.com/' }],
+				runner: 'officlaude',
+				runId: 'run-1',
+				onSend
+			}
+		});
+		await tick();
+		const link = target.querySelector('a')!;
+		expect(link.getAttribute('href')).toBe('https://m.example.com/');
+		expect(link.getAttribute('rel')).toContain('noopener');
+		expect(link.textContent?.trim()).toBe('打开：监控页');
+		const button = target.querySelector('button') as HTMLButtonElement;
+		expect(button.textContent?.trim()).toBe('让 Codex 复核');
+		button.click();
+		button.click();
+		expect(onSend).toHaveBeenCalledTimes(1);
+		expect(onSend).toHaveBeenCalledWith('/codex 复核 run-1');
+	});
 });

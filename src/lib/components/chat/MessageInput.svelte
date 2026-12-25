@@ -8,6 +8,8 @@
 		dispatchForModel,
 		dispatchLabel,
 		hermesQuickReplies,
+		hermesReportLinks,
+		hermesReviewReplies,
 		hermesSuggestions,
 		isModeDispatch,
 		normalizeHermesRunOptions,
@@ -304,19 +306,22 @@
 	$: steerNow = steerable && files.length === 0 && !hasActiveImageGenerationReference;
 	// One-tap replies under a runner's report (按推荐做 / 继续): only for an empty composer left on
 	// "直接", so what is sent is the button's text and it goes back to that run.
-	$: quickReplies =
+	$: reportRun =
 		showHermesOptions &&
-		hermesContinuation &&
 		!hasSubmittableContent &&
 		!isResponding &&
 		!awaitingApproval &&
 		!atSelectedModel &&
 		!hermesOptions?.dispatch
-			? hermesQuickReplies(hermesContinuation, history)
-			: [];
+			? hermesContinuation
+			: null;
+	$: quickReplies = hermesQuickReplies(reportRun, history);
+	// Another model's opinion on the report, and the pages it says to open.
+	$: reviewReplies = hermesReviewReplies(reportRun, history);
+	$: reportLinks = hermesReportLinks(reportRun, history);
 	// The report's own suggestion list, to pick from: in place of 按推荐做.
 	$: suggestions =
-		quickReplies.length > 0 ? hermesSuggestions(hermesContinuation, history) : [];
+		quickReplies.length > 0 ? hermesSuggestions(reportRun, history) : [];
 	// The input says how the next message will be answered when a 方式 is picked.
 	const MODE_PLACEHOLDERS: Record<string, string> = {
 		answer: '用精答回答：挑最合适的助手…',
@@ -1661,12 +1666,14 @@
 										{:else if hermesOptions.dispatch}本次 · {dispatchLabel(hermesOptions.dispatch)}
 										{:else if hermesContinuation}接着上次 · {hermesContinuation.runner}{/if}
 									</div>
-								{:else if quickReplies.length > 0 && hermesContinuation}
+								{:else if reportRun && (quickReplies.length > 0 || reviewReplies.length > 0 || reportLinks.length > 0)}
 									<HermesQuickReplies
 										replies={quickReplies}
 										{suggestions}
-										runner={hermesContinuation.runner}
-										runId={hermesContinuation.runId}
+										reviews={reviewReplies}
+										links={reportLinks}
+										runner={reportRun.runner}
+										runId={reportRun.runId}
 										onSend={(text) => dispatch('submit', text)}
 									/>
 								{/if}

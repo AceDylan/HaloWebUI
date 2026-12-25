@@ -58,7 +58,7 @@ import time
 import urllib.error
 import urllib.request
 
-SCRIPT_VERSION = "2026-12-25.2"
+SCRIPT_VERSION = "2026-12-25.3"
 CONFIG_FILE = "/root/.hermes/reclaude-runner.env"
 REQUIRED_CONFIG_KEYS = ("HALOWEBUI_NOTIFY_URL", "HALOWEBUI_NOTIFY_TOKEN")
 STATE_DB = "/root/.hermes/state.db"
@@ -901,20 +901,38 @@ def _opening(text):
     return "\n\n".join(kept)
 
 
-def suggestions_module():
-    """gateway/runner_suggestions.py (stdlib only), or None when it cannot be loaded."""
-    path = os.path.join(os.environ.get("HERMES_AGENT_DIR", "/usr/local/lib/hermes-agent"),
-                        "gateway", "runner_suggestions.py")
+def gateway_module(name):
+    """A stdlib-only module of the gateway by path, or None when it cannot be loaded."""
+    path = os.path.join(os.environ.get("HERMES_AGENT_DIR", "/usr/local/lib/hermes-agent"), "gateway", f"{name}.py")
     try:
         import importlib.util
 
-        spec = importlib.util.spec_from_file_location("runner_suggestions", path)
+        spec = importlib.util.spec_from_file_location(name, path)
         module = importlib.util.module_from_spec(spec)
         spec.loader.exec_module(module)
         return module
     except Exception as exc:  # never cost the report
-        log(f"suggestions: {type(exc).__name__}: {exc}")
+        log(f"{name}: {type(exc).__name__}: {exc}")
         return None
+
+
+def suggestions_module():
+    """gateway/runner_suggestions.py, or None."""
+    return gateway_module("runner_suggestions")
+
+
+def given_back_line(run_id):
+    """The picked suggestions this run did not get done: open again, and said so; "" for none."""
+    module = suggestions_module()
+    try:
+        items = module.given_back(run_id) if module else []
+    except Exception as exc:  # never cost the report
+        log(f"suggestions: {type(exc).__name__}: {exc}")
+        return ""
+    if not items:
+        return ""
+    named = "；".join(f"#{item['id']} {item['title']}" + (f"（{item['why']}）" if item.get("why") else "") for item in items)
+    return f"↩️ 没做完的建议已放回 /ideas：{named}"
 
 
 def suggestion_lines(items):
@@ -936,8 +954,9 @@ def without_list(body, suggestions):
     return "\n".join(kept)
 
 
-def brief_report(body, items=()):
-    """*body* (less its suggestion list, *items*) in short, or "" when it should go out whole."""
+def brief_report(body, items=(), card=""):
+    """*body* (less its suggestion list, *items*, and its usage *card*, as a chat shows it) in
+    short, or "" when it should go out whole."""
     mark = RESULT_LINE_RE.search(body)
     if mark is None or len(body) < BRIEF_MIN_CHARS:
         return ""
@@ -949,6 +968,8 @@ def brief_report(body, items=()):
     fresh = [sentence for sentence in cautions if sentence not in opening]
     if fresh:
         parts.append("⚠️ 留意：\n" + "\n".join(f"- {sentence}" for sentence in fresh))
+    if card:
+        parts.append(card)
     if items:
         parts.append("建议清单：\n" + "\n".join(suggestion_lines(items)))
     brief = "\n\n".join(parts)
@@ -956,7 +977,7 @@ def brief_report(body, items=()):
 
 
 def build_digest(run_id, status, run_dir, session_id, agent="reclaude", chat=False,
-                 max_chars=DIGEST_MAX_CHARS, followups="", web_link="", brief=False, picks=""):
+                 max_chars=DIGEST_MAX_CHARS, followups="", web_link="", brief=False, picks="", given_back=""):
     """The report as the user reads it: a status line, result.md, and what to do next.
 
     *chat* (a Telegram report): the next step is spelled as the command that goes straight
@@ -968,7 +989,8 @@ def build_digest(run_id, status, run_dir, session_id, agent="reclaude", chat=Fal
     head and the quota footer and points at result.md for the rest. *web_link* (a Telegram /
     QQ report): the same conversation in HaloWebUI, one line above the quota footer. *brief*:
     the short form for a phone where the report allows one (``brief_report``). *picks*: how the
-    suggestions are picked on this platform, said under a report that has some.
+    suggestions are picked on this platform, said under a report that has some. *given_back*: the
+    line of ``given_back_line``.
     """
     result_path = os.path.join(run_dir, "result.md")
     icon, label = STATUS_LABELS.get(status, ("❌", f"没有正常完成（{status}）"))
@@ -989,6 +1011,8 @@ def build_digest(run_id, status, run_dir, session_id, agent="reclaude", chat=Fal
             summary.get("review_failure_class"))
         if reason:
             label += f"（{reason}）"
+    if status == "success" and read_meta(run_dir).get("mode") == "review":
+        icon, label = "🔍", "复核完成"
     figures = report_figures(run_dir)
     details = []
     model_label = _format_run_model(agent, run_dir, summary)
@@ -1031,7 +1055,12 @@ def build_digest(run_id, status, run_dir, session_id, agent="reclaude", chat=Fal
     full_body = body
     suggestions = suggestions_module() if chat else None
     items = suggestions.parse(body) if suggestions else []
-    short = brief_report(without_list(body, suggestions) if items else body, items) if brief and status == "success" and not review else ""
+    cards = gateway_module("runner_card") if chat else None
+    if brief and status == "success" and not review:
+        plain = without_list(body, suggestions) if items else body
+        short = brief_report(cards.without(plain), items, cards.block(plain)) if cards else brief_report(plain, items)
+    else:
+        short = ""
     if short:
         body = short
     elif items:
@@ -1048,6 +1077,8 @@ def build_digest(run_id, status, run_dir, session_id, agent="reclaude", chat=Fal
         lines += ["", *attachments]
     if items and picks:
         lines += ["", picks]
+    if given_back:
+        lines += ["", given_back]
 
     # Telegram: the gateway hands a plain reply to this report straight back to the run
     # (runner_dispatch.awaited_report, up to an hour; the command works after that too).
@@ -1447,9 +1478,10 @@ def web_chat_url(session_id, config_path=None):
 
 def deliver_direct(args, record, save, platform, chat_id, session_id, agent_session, sessions):
     """Report a detached run to its gateway chat, retrying like the HaloWebUI path."""
+    given_back = given_back_line(args.run_id)
     digest = build_digest(args.run_id, args.status, args.run_dir, agent_session, agent=args.agent, chat=True,
                           followups=getattr(args, "followups", ""), web_link=web_chat_url(session_id),
-                          picks=PICK_HINTS.get(platform, ""))
+                          picks=PICK_HINTS.get(platform, ""), given_back=given_back)
     notice = build_session_notice(
         args.run_id, args.status, args.run_dir, agent_session, digest, agent=args.agent,
         answer_command=args.answer_command,
@@ -1457,7 +1489,7 @@ def deliver_direct(args, record, save, platform, chat_id, session_id, agent_sess
     # The session keeps the whole report (the next turn answers from it); the chat gets it short.
     short = build_digest(args.run_id, args.status, args.run_dir, agent_session, agent=args.agent, chat=True,
                          followups=getattr(args, "followups", ""), web_link=web_chat_url(session_id),
-                         brief=True, picks=PICK_HINTS.get(platform, ""))
+                         brief=True, picks=PICK_HINTS.get(platform, ""), given_back=given_back)
     if short != digest:
         full_path = os.path.join(args.run_dir, "delivery-full.md")
         with open(full_path, "w", encoding="utf-8") as handle:
@@ -1819,7 +1851,8 @@ def notify(args):
         # A HaloWebUI that knows mode=display shows the report as the reply, with no model
         # turn; an older one ignores these keys and runs the prompt above.
         digest = build_digest(args.run_id, args.status, args.run_dir, agent_session, agent=args.agent,
-                              max_chars=HALOWEBUI_DIGEST_MAX_CHARS, followups=getattr(args, "followups", ""))
+                              max_chars=HALOWEBUI_DIGEST_MAX_CHARS, followups=getattr(args, "followups", ""),
+                              given_back=given_back_line(args.run_id))
         payload["mode"] = "display"
         payload["content"] = digest
         # The user turn HaloWebUI shows above the report: the notice's first line.

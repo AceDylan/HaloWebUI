@@ -8,12 +8,20 @@
 <script lang="ts">
 	import { onDestroy } from 'svelte';
 	import type { HermesQuickReply } from '$lib/utils/hermes';
-	import { pickSuggestionsText, type RunSuggestion } from '$lib/utils/run-suggestions';
+	import {
+		pickSuggestionsText,
+		type RunCardLink,
+		type RunSuggestion
+	} from '$lib/utils/run-suggestions';
 
 	/** From hermesQuickReplies: what to offer under the run's report. */
 	export let replies: HermesQuickReply[] = [];
 	/** The report's own suggestion list: tick some and send those, in place of 按推荐做. */
 	export let suggestions: RunSuggestion[] = [];
+	/** 「让 Codex 复核」: ask another model about this report, read-only. */
+	export let reviews: HermesQuickReply[] = [];
+	/** The pages the report's usage card says to open. */
+	export let links: RunCardLink[] = [];
 	/** The runner the reply goes back to (reclaude, codex, …). */
 	export let runner = '';
 	/** The run the replies belong to: a new run's replies are ready to send again. */
@@ -77,7 +85,7 @@
 	onDestroy(release);
 </script>
 
-{#if replies.length > 0}
+{#if replies.length > 0 || reviews.length > 0 || links.length > 0}
 	<div
 		class="flex min-w-0 flex-wrap items-center gap-1.5 px-3 pt-2"
 		role="group"
@@ -129,8 +137,8 @@
 								on:change={(event) => tick(item.n, event.currentTarget.checked)}
 							/>
 							<span class="min-w-0 flex-1 break-words text-gray-800 dark:text-gray-100">
-								{item.n}. {item.title}{#if item.detail}<span class="text-gray-500 dark:text-gray-400"
-										>：{item.detail}</span
+								{item.n}. {item.title}{#if item.detail}<span
+										class="text-gray-500 dark:text-gray-400">：{item.detail}</span
 									>{/if}
 							</span>
 						</label>
@@ -140,6 +148,31 @@
 			<p class="w-full px-1.5 text-xs text-gray-500 dark:text-gray-400">
 				没选的会留着，发 /ideas 找回来。
 			</p>
+		{/if}
+		{#if reviews.length > 0 || links.length > 0}
+			<div class="flex w-full min-w-0 flex-wrap items-center gap-1.5" data-halo-report-extras>
+				{#each links as link (link.url)}
+					<a
+						class="workspace-chip quick-reply max-w-full"
+						href={link.url}
+						target="_blank"
+						rel="noopener noreferrer"
+						title={link.url}
+					>
+						<span class="truncate">打开：{link.title}</span>
+					</a>
+				{/each}
+				{#each reviews as reply (reply.text)}
+					<button
+						type="button"
+						class="workspace-chip quick-reply"
+						title="发送「{reply.text}」：另一个模型独立判断这份报告，只读，不会改东西"
+						disabled={sending}
+						aria-busy={sending}
+						on:click={() => send(reply)}>{reply.label}</button
+					>
+				{/each}
+			</div>
 		{/if}
 	</div>
 {/if}

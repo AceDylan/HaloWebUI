@@ -23,6 +23,8 @@ import {
 	findHermesContinuation,
 	hermesQuickReplies,
 	hermesSuggestions,
+	hermesReviewReplies,
+	hermesReportLinks,
 	reportHasNextStep,
 	hermesDispatchToRestore,
 	hermesOptionsForMessage,
@@ -839,6 +841,30 @@ describe('接着上次: a follow-up goes back to the run whose report ends the c
 		expect(replies()).toBe(0);
 		history.messages.notice.content += '\n（下面的报告已由 runner 直接发给用户）\n\n✅ 已完成\n\n已提交，未推送';
 		expect(replies()).toBe(2);
+	});
+
+	it('offers other models for a second opinion, and the pages the report says to open', () => {
+		const history = chat();
+		const reviews = () => hermesReviewReplies(findHermesContinuation(history), history);
+		const report = (text: string) => (history.messages.report.content = text);
+		report('✅ reclaude 运行 x · 已完成\n\n建议清单：\n- [x] 1. 加监控：掉线时提醒');
+		expect(reviews()).toEqual([
+			{ label: '让 Codex 复核', text: `/codex 复核 ${runId}` },
+			{ label: '让 Gemini 复核', text: `/offiagy 复核 ${runId}` }
+		]);
+		report('✅ 已完成\n\nRESULT: 改好并上线了。\n\n使用说明：\n- 反馈\n  - 打开：https://chat.example.com/');
+		expect(reviews()).toHaveLength(2);
+		expect(hermesReportLinks(findHermesContinuation(history), history)).toEqual([
+			{ title: '反馈', url: 'https://chat.example.com/' }
+		]);
+		// A plain answer, and a second opinion itself: none.
+		report('✅ reclaude 运行 x · 已完成\n\n现在是 25 度。');
+		expect(reviews()).toEqual([]);
+		report('🔍 reclaude 运行 x · 复核完成\n\n建议清单：\n- [x] 1. 加监控');
+		expect(reviews()).toEqual([]);
+		const failed = chat({}, 'error');
+		failed.messages.report.content = 'RESULT: 没做完';
+		expect(hermesReviewReplies(findHermesContinuation(failed), failed)).toEqual([]);
 	});
 
 	it('keeps the resolved choice on the message, never in the chat', () => {

@@ -1,5 +1,10 @@
 import { describe, expect, it } from 'vitest';
-import { parseRunSuggestions, pickSuggestionsText } from './run-suggestions';
+import {
+	parseRunSuggestions,
+	pickSuggestionsText,
+	parseRunCard,
+	runCardLinks
+} from './run-suggestions';
 
 // Same cases as Hermes tests/gateway/test_runner_suggestions.py: both sides read one form.
 const REPORT = `看过了，有三件值得做。
@@ -44,5 +49,43 @@ describe('run suggestions', () => {
 			'做建议清单第 1、3 项，没选的先留着不做，按发布流程做'
 		);
 		expect(pickSuggestionsText([2])).toBe('做建议清单第 2 项，没选的先留着不做');
+	});
+});
+
+describe('usage card', () => {
+	const CARD = [
+		'做完了。',
+		'',
+		'**使用说明：**',
+		'- **一键复核**',
+		'  - 生效：手动',
+		'  - 入口：报告下面的「让 Codex 复核」',
+		'  - 打开：https://chat.example.com/c/1',
+		'- 监控页',
+		'  - 生效：自动',
+		'  - 打开：http://192.168.1.5:3000/',
+		'- 后台',
+		'  - 打开：https://a.example.com/?token=1',
+		'',
+		'RESULT: 好了',
+		'- 打开：https://other.example.com/'
+	].join('\n');
+
+	it('reads the fixed form up to the next paragraph', () => {
+		const card = parseRunCard(CARD);
+		expect(card.map((entry) => entry.title)).toEqual(['一键复核', '监控页', '后台']);
+		expect(card[0].fields).toEqual([
+			['生效', '手动'],
+			['入口', '报告下面的「让 Codex 复核」'],
+			['打开', 'https://chat.example.com/c/1']
+		]);
+		expect(parseRunCard('```\n' + CARD + '\n```')).toEqual([]);
+		expect(parseRunCard('看下面的使用说明：很简单')).toEqual([]);
+	});
+
+	it('links only to pages a phone can open, with nothing secret in the address', () => {
+		expect(runCardLinks(CARD)).toEqual([
+			{ title: '一键复核', url: 'https://chat.example.com/c/1' }
+		]);
 	});
 });

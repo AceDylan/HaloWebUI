@@ -109,6 +109,76 @@ def test_a_keyword_left_behind_does_not_stop_the_next_ones():
     assert [cut for _, _, cut in found] == ["", plan.CUT_ENOUGH, ""]
 
 
+# ---------- names no page mentions ----------
+
+
+@pytest.mark.parametrize("question,names", [
+    ("Alpha、Beta 分别支持离线模式吗？", ["Alpha", "Beta"]),
+    ("对比 vivo X Fold6 和华为 Mate X7 的价格、配置和售后政策", ["vivo X Fold6", "Mate X7"]),
+    ("neon high和xhigh 差距大吗", ["neon high", "xhigh"]),
+    ("Claude vs GPT-6.2 哪个好", ["Claude", "GPT-6.2"]),
+    ("看 https://github.com/simonw/llm 这个项目", []),
+    ("2026 年 12 月有哪些大新闻", []),
+    ("nginx upstream prematurely closed connection while reading 怎么解决", []),  # an error message
+    ("How do Alpha and Beta differ", []),  # in English every word looks like one
+    ("Alpha 和 Beta " + "说明" * 200, []),
+])
+def test_names_are_what_a_chinese_question_writes_in_latin_letters(question, names):
+    assert plan.names_in(question) == names
+
+
+def test_a_name_counts_as_mentioned_however_it_is_written():
+    question = "Node.js、GPT-6.2 和 Mate X7 现在什么情况"
+    assert plan.absent_names(question, ["nodejs 很快，GPT 6.2 发布，华为 MateX7 开售"]) == []
+    assert plan.absent_names(question, ["nodejs 很快", "华为 Mate X6 开售"]) == ["GPT-6.2", "Mate X7"]
+    assert plan.absent_names(question, []) == []
+
+
+ALPHA_BETA = "Alpha、Beta 分别支持离线模式吗？"
+
+
+def test_only_a_name_left_out_next_to_a_found_one_is_looked_up():
+    alpha = "Alpha 支持离线模式。" * 40
+    judged = plan.judge_results(ALPHA_BETA, [_pages("a", "b", "c", "d", text=alpha)])
+    assert not judged.is_weak(plan.STANDARD)
+    assert (judged.absent, judged.lookup) == (("Beta",), "Beta 支持离线模式")
+    neither = plan.judge_results(ALPHA_BETA, [_pages("a", "b", "c", text="菜谱大全 " * 80)])
+    assert (neither.absent, neither.lookup) == (("Alpha", "Beta"), "")
+    # scraps of Chinese are not worth a search
+    scraps = plan.judge_results("Alpha 的售后政策和大新闻", [_pages("a", "b", "c", text=alpha)])
+    assert scraps.missing and scraps.lookup == ""
+
+
+def _run_alpha_beta(beta_text, hard_seconds=20, queries=("Alpha 离线", "Beta 离线", "离线 对比")):
+    asked = []
+
+    async def run_one(number, query):
+        asked.append((number, query))
+        if query.startswith("Beta 支持"):
+            return _pages("z", text=beta_text)
+        return _pages(query + "1", query + "2", text="Alpha 支持离线模式。" * 40)
+
+    tier = replace(plan.STANDARD, hard_seconds=hard_seconds)
+    found = asyncio.run(plan.run_in_waves(
+        list(queries), tier, run_one, lambda found: plan.judge_results(ALPHA_BETA, found)))
+    return asked, plan.judge_results(ALPHA_BETA, [outcome for _, outcome, _ in found])
+
+
+def test_the_left_out_name_gets_one_search_of_its_own():
+    asked, judged = _run_alpha_beta("Beta 需要联网才能使用。" * 40)
+    assert asked == [(1, "Alpha 离线"), (2, "Beta 离线"), (3, "Beta 支持离线模式")]
+    assert judged.absent == () and plan.absent_note(judged.absent) == ""
+
+
+def test_a_name_still_not_found_is_told_to_the_model_and_not_searched_again():
+    asked, judged = _run_alpha_beta("Alpha 新闻 " * 80)
+    assert len(asked) == 3
+    assert "do not mention: Beta." in plan.absent_note(judged.absent)
+    # already asked for in the same words, or no time left
+    assert len(_run_alpha_beta("无", queries=("Alpha 离线", "beta 支持离线模式"))[0]) == 2
+    assert len(_run_alpha_beta("无", hard_seconds=4)[0]) == 2
+
+
 # ---------- links ----------
 
 

@@ -69,7 +69,7 @@ async def maybe_run_auto_web_search(
     if not decision.get("should_search"):
         return {"searched": False, "reason": decision.get("reason")}
 
-    from open_webui.retrieval.web.search_plan import with_links
+    from open_webui.retrieval.web.search_plan import absent_note, judge_results, with_links
     from open_webui.utils.middleware import generate_web_search_queries
 
     queries = decision.get("queries") or await generate_web_search_queries(
@@ -92,6 +92,11 @@ async def maybe_run_auto_web_search(
     context_text = _format_sources_context(sources)
     if not context_text:
         return {"searched": True, "sources": 0, "queries": queries}
+
+    # 问题点名、但没有一个网页提到的对象：让模型直说没查到
+    note = absent_note(judge_results(question, results_list).absent)
+    if note:
+        context_text += f"\n\n{note}"
 
     # 5) 把实时资料注入到最后一条用户消息（最通用、跨 provider 最稳妥）
     injected = _inject_context(messages, context_text)

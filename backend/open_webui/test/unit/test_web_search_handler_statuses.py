@@ -18,7 +18,7 @@ def _request():
     )
 
 
-async def _run(monkeypatch, search, queries=None, generated='{"queries": []}'):
+async def _run(monkeypatch, search, queries=None, generated='{"queries": []}', question="杭州 周末 天气", form=None):
     statuses = []
     searched = []
 
@@ -35,7 +35,8 @@ async def _run(monkeypatch, search, queries=None, generated='{"queries": []}'):
 
     monkeypatch.setattr(middleware, "generate_queries", fake_generate_queries)
     monkeypatch.setattr(middleware, "process_web_search", fake_process_web_search)
-    form = {"model": "m", "messages": [{"role": "user", "content": "杭州 周末 天气"}]}
+    form = {} if form is None else form
+    form.update({"model": "m", "messages": [{"role": "user", "content": question}]})
     await middleware.chat_web_search_handler(
         _request(), form, {"__event_emitter__": emitter}, SimpleNamespace(role="user"), queries=queries
     )
@@ -92,3 +93,20 @@ async def test_a_smart_search_failure_reads_in_chinese(monkeypatch):
     statuses, _ = await _run(monkeypatch, fail, queries=["杭州 天气"])
 
     assert statuses[-1]["description"] == "联网搜索失败：这个关键词没搜到（等待超时），已跳过。"
+
+
+@pytest.mark.asyncio
+async def test_a_product_the_pages_leave_out_is_looked_up_once_and_the_model_is_told(monkeypatch):
+    def only_alpha(query):
+        urls = [f"https://{name}.example.com/{query}" for name in "ab"]
+        return {"filenames": urls, "docs": [
+            {"content": "Alpha 支持离线模式。" * 40, "metadata": {"source": url}} for url in urls]}
+
+    form = {}
+    statuses, searched = await _run(
+        monkeypatch, only_alpha, queries=["Alpha 离线", "Beta 离线"],
+        question="Alpha、Beta 分别支持离线模式吗？", form=form)
+
+    assert searched == ["Alpha 离线", "Beta 离线", "Beta 支持离线模式"]
+    assert any(status.get("query_index") == 3 and status.get("total_queries") == 3 for status in statuses)
+    assert "do not mention: Beta." in form["web_search_note"]

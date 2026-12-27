@@ -204,11 +204,75 @@ def missing_phrases(question: str, texts: list[str]) -> list[str]:
     return [phrase for phrase in key_phrases(question) if not mentioned(phrase)][:5]
 
 
+# "vivo X Fold6", "Beta", "GPT-6.2": what a question in Chinese writes in Latin letters is nearly
+# always the name of a thing. Chinese words are left out: split by rule, most of those no page
+# mentions are scraps ("个项目", "大新闻"), not things to look up.
+_NAME_WORD_RE = re.compile(r"[0-9a-z][0-9a-z.+#-]*|\S", re.I)
+NAME_MAX_WORDS = 4  # a longer run is a sentence or an error message
+NAMES_QUESTION_CHARS = 300  # a longer question is mostly pasted text
+
+
+def names_in(question: str) -> list[str]:
+    """The products, projects and models a question written in Chinese names."""
+    text = _LINK_RE.sub(" , ", str(question or ""))
+    if len(text) > NAMES_QUESTION_CHARS or not _CJK_RE.search(text):
+        return []
+    names: list[str] = []
+    run: list[str] = []
+    for token in [*_NAME_WORD_RE.findall(text), ","]:
+        word = token.strip(".-")
+        if word and word[0].isascii() and word[0].isalnum() and word.lower() not in _EN_FILLER:
+            run.append(word)
+            continue
+        name = " ".join(run)
+        if len(run) <= NAME_MAX_WORDS and len(name) >= 2 and re.search(r"[a-z]", name, re.I) \
+                and name.lower() not in map(str.lower, names):
+            names.append(name)
+        run = []
+    return names
+
+
+def absent_names(question: str, texts: list[str]) -> list[str]:
+    """The names no page mentions, however the page spaces or hyphenates them."""
+    def squeeze(text: str) -> str:
+        return re.sub(r"[\s.\-]+", "", text.lower())
+
+    names = names_in(question)
+    pages = [squeeze(text) for text in texts if text] if names else []
+    if not pages:
+        return []
+    return [name for name in names
+            if any(len(word) >= 2 and not any(squeeze(word) in page for page in pages) for word in name.split())]
+
+
+def lookup_query(question: str, absent: list[str]) -> str:
+    """One keyword for the names the pages left out while covering another ("Alpha、Beta 分别支持离线模式吗"
+    with pages about Alpha only: "Beta 支持离线模式"). None when nothing named was found: the
+    keywords already asked for just that."""
+    if not absent or len(absent) == len(names_in(question)):
+        return ""
+    subject = [phrase for phrase in key_phrases(question) if _CJK_RE.search(phrase)]
+    return " ".join([*absent[:2], *subject[:3]])
+
+
+def absent_note(absent: tuple[str, ...]) -> str:
+    """What the answering model is told about the names no page mentions."""
+    if not absent:
+        return ""
+    return (
+        f"The web pages above do not mention: {', '.join(absent[:5])}. Unless a page covers it under another name, "
+        "say plainly, in the user's language, that the search found nothing about it; do not carry over what the "
+        "pages say about something else, and mark anything you add from memory as unverified."
+    )
+
+
 @dataclass(frozen=True)
 class Evidence:
     pages: int
     missing: tuple[str, ...] = ()
     named: int = 0
+    absent: tuple[str, ...] = ()  # names (names_in) no page mentions
+    lookup: str = ""  # the keyword that looks them up, when it is worth one
 
     def is_weak(self, tier: SearchTier) -> bool:
         return self.pages < tier.weak or (self.named >= 2 and len(self.missing) * 2 > self.named)
@@ -230,7 +294,10 @@ def judge_results(question: str, results: list[Optional[dict]]) -> Evidence:
             indexed.update(result.get("filenames") or [])
     if indexed:
         return Evidence(pages=len(indexed | set(texts)))
-    return Evidence(len(texts), tuple(missing_phrases(question, list(texts.values()))), len(key_phrases(question)))
+    pages = list(texts.values())
+    absent = absent_names(question, pages)
+    return Evidence(len(texts), tuple(missing_phrases(question, pages)), len(key_phrases(question)),
+                    tuple(absent), lookup_query(question, absent))
 
 
 # ---------- running the keywords ----------
@@ -246,7 +313,8 @@ async def run_in_waves(
     judge: Callable[[list[Any]], Evidence],
 ) -> list[tuple[str, Any, str]]:
     """``run_one(number, query)`` for the tier's keywords (and any link), together; the remaining ones only when
-    ``judge`` finds their evidence weak (it is given finished outcomes only). Returns ``(query, outcome, cut)`` for every keyword that
+    ``judge`` finds their evidence weak (it is given finished outcomes only), and last one keyword for
+    a name the pages leave out (``Evidence.lookup``). Returns ``(query, outcome, cut)`` for every keyword that
     was started: ``cut`` says why a slow one was left behind (its outcome is None).
 
     A keyword left behind is not awaited: its search sits in a thread that cannot be interrupted,
@@ -257,10 +325,19 @@ async def run_in_waves(
     started = time.monotonic()
     done: list[tuple[str, Any, str]] = []
     first = sum(map(is_link, queries)) + max(1, tier.queries)
-    for wave in (queries[:first], queries[first:]):
-        left = tier.hard_seconds - (time.monotonic() - started)
-        if not wave or (done and (left < WAVE_MIN_SECONDS or not found([o for _, o, _ in done]).is_weak(tier))):
-            break
+    for step in ("first", "rest", "lookup"):
+        wave = queries[:first] if step == "first" else queries[first:]
+        if step != "first":
+            if not done or tier.hard_seconds - (time.monotonic() - started) < WAVE_MIN_SECONDS:
+                break
+            evidence = found([o for _, o, _ in done])
+            if step == "rest" and not evidence.is_weak(tier):
+                continue
+            if step == "lookup":
+                asked = {query.lower() for query, _, _ in done}
+                wave = [evidence.lookup] if evidence.lookup and evidence.lookup.lower() not in asked else []
+        if not wave:
+            continue
         offset = len(done)
         tasks = [asyncio.ensure_future(run_one(offset + i, query)) for i, query in enumerate(wave, start=1)]
         try:

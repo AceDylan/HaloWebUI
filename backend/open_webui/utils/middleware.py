@@ -184,6 +184,7 @@ from open_webui.retrieval.runtime import get_safe_reranking_runtime
 from open_webui.retrieval.web.search_plan import (
     Evidence,
     LINK_PAGE_CHARS,
+    absent_note,
     is_link,
     judge_results,
     links_in,
@@ -3645,7 +3646,7 @@ async def chat_web_search_handler(
     async def _run_single_query(query_index: int, searchQuery: str):
         nonlocal total_queries
         if query_index > total_queries:
-            total_queries = len(queries)
+            total_queries = max(len(queries), query_index)
         await emit_web_search_status(
             f"正在搜索第 {query_index}/{total_queries} 个关键词：{searchQuery}",
             query=searchQuery,
@@ -3724,6 +3725,8 @@ async def chat_web_search_handler(
 
     with search_scope("chat", tier=tier.name, pages=tier.pages, seconds=tier.hard_seconds):
         started = await run_in_waves(queries, tier, _run_single_query, judge)
+    # Told to the model next to the pages (process_chat_payload takes it out of the request).
+    form_data["web_search_note"] = absent_note(judge([outcome for _, outcome, _ in started]).absent)
 
     query_outcomes = [
         outcome
@@ -4737,6 +4740,7 @@ async def process_chat_payload(request, form_data, user, metadata, model, tasks=
         "__model__": model,
     }
 
+    web_search_note = ""
     # Initialize events to store additional event to be sent to the client
     # Initialize contexts and citation
     if getattr(request.state, "direct", False) and hasattr(request.state, "model"):
@@ -5050,6 +5054,7 @@ async def process_chat_payload(request, form_data, user, metadata, model, tasks=
                 user,
                 queries=auto_web_search_queries,
             )
+            web_search_note = form_data.pop("web_search_note", "")
         elif web_search_strategy["effective_mode"] == WEB_SEARCH_MODE_NATIVE:
             form_data["native_web_search"] = True
             form_data["native_web_search_required"] = True
@@ -5451,6 +5456,8 @@ async def process_chat_payload(request, form_data, user, metadata, model, tasks=
         system_context = request.app.state.config.RAG_SYSTEM_CONTEXT
         if system_context and system_context.strip():
             rag_content = system_context.strip() + "\n\n" + rag_content
+        if web_search_note:
+            rag_content += "\n\n" + web_search_note
 
         # Workaround for Ollama 2.0+ system prompt issue
         # TODO: replace with add_or_update_system_message

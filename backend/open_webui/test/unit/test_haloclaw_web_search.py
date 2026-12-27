@@ -170,3 +170,29 @@ def test_an_explicit_request_gets_keywords_and_its_link(monkeypatch):
     form = {"messages": [{"role": "user", "content": "帮我查一下 https://example.com/a 讲了什么"}]}
     asyncio.run(web_search.maybe_run_auto_web_search(request, form, None, "m"))
     assert asked == [["https://example.com/a", "关键词"]]
+
+
+def test_the_model_is_told_which_product_no_page_mentions(monkeypatch):
+    import asyncio
+    from types import SimpleNamespace
+
+    from open_webui.haloclaw import web_search
+    from open_webui.utils import middleware
+
+    async def keywords(request, model_id, messages, user):
+        return ["关键词"]
+
+    async def search(request, queries, user, question):
+        page = {"content": "Alpha 支持离线模式。" * 40, "metadata": {"source": "https://a.example"}}
+        return ["关键词"], [{"docs": [page], "filenames": ["https://a.example"]}]
+
+    async def extract(request, files, queries, user):
+        return [{"document": ["Alpha 支持离线模式。"], "metadata": [{"source": "https://a.example"}]}]
+
+    monkeypatch.setattr(middleware, "generate_web_search_queries", keywords)
+    monkeypatch.setattr(web_search, "_search_queries", search)
+    monkeypatch.setattr(web_search, "_extract_sources", extract)
+    request = SimpleNamespace(app=SimpleNamespace(state=SimpleNamespace(config=SimpleNamespace(ENABLE_WEB_SEARCH=True))))
+    form = {"messages": [{"role": "user", "content": "帮我查一下 Alpha、Beta 分别支持离线模式吗"}]}
+    asyncio.run(web_search.maybe_run_auto_web_search(request, form, None, "m"))
+    assert "do not mention: Beta." in form["messages"][0]["content"]

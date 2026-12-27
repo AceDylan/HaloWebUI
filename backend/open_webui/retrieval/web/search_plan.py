@@ -369,7 +369,9 @@ async def _wait_for_enough(tasks, tier: SearchTier, started: float, earlier: lis
             return CUT_TIMEOUT
         if elapsed >= soft_seconds:
             outcomes = [*earlier, *(task.result() for task in tasks if task.done())]
-            if judge(outcomes).pages >= tier.enough:
+            evidence = judge(outcomes)
+            # Pages about Alpha only are not enough while a keyword that may cover Beta still runs.
+            if evidence.pages >= tier.enough and not evidence.lookup:
                 return CUT_ENOUGH
         limit = min(soft_seconds, tier.hard_seconds) if elapsed < soft_seconds else tier.hard_seconds
         await asyncio.wait(running, timeout=max(0.05, limit - elapsed), return_when=asyncio.FIRST_COMPLETED)

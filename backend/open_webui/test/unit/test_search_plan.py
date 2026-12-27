@@ -170,6 +170,24 @@ def test_the_left_out_name_gets_one_search_of_its_own():
     assert judged.absent == () and plan.absent_note(judged.absent) == ""
 
 
+@pytest.mark.parametrize("queries,delays", [
+    (["Alpha 离线", "Beta 离线"], {"Beta 离线": 0.4}),  # its own keyword is a little slower
+    (["Alpha 离线"], {"Beta 支持离线模式": 0.4}),  # the lookup is
+])
+def test_enough_pages_do_not_cut_off_the_keyword_for_a_left_out_name(queries, delays):
+    # 2026-12-27: "Obsidian 和 Logseq 分别支持离线模式吗" dropped both Logseq searches at the soft deadline.
+    async def run_one(number, query):
+        await asyncio.sleep(delays.get(query, 0))
+        name = query.split()[0]
+        return _pages(query + "1", query + "2", query + "3", text=f"{name} 支持离线模式。" * 40)
+
+    tier = replace(plan.STANDARD, soft_seconds=0.1, hard_seconds=20)
+    found = asyncio.run(plan.run_in_waves(
+        queries, tier, run_one, lambda found: plan.judge_results(ALPHA_BETA, found)))
+    assert len(found) == 2 and [cut for _, _, cut in found] == ["", ""]
+    assert plan.judge_results(ALPHA_BETA, [outcome for _, outcome, _ in found]).absent == ()
+
+
 def test_a_name_still_not_found_is_told_to_the_model_and_not_searched_again():
     asked, judged = _run_alpha_beta("Alpha 新闻 " * 80)
     assert len(asked) == 3

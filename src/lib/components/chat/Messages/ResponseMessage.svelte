@@ -686,6 +686,7 @@
 	const WEB_SEARCH_PROVIDER_NAMES: Record<string, string> = {
 		baidu: '百度',
 		'baidu-ai': '百度 AI 搜索',
+		zhihu: '知乎全网搜索',
 		langsearch: 'LangSearch',
 		zhipu: '智谱',
 		'zhipu-mcp': '智谱 MCP',

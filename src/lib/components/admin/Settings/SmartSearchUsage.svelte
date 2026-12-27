@@ -16,6 +16,7 @@
 		jina: 'Jina',
 		baidu: '百度搜索',
 		'baidu-ai': '百度 AI 搜索',
+		zhihu: '知乎全网搜索',
 		'baidu-trending': '百度热搜',
 		langsearch: 'LangSearch',
 		zhipu: '智谱',

@@ -243,6 +243,24 @@ async def set_gallery_favorite(item_id: str, form: GalleryFavoriteForm, user=Dep
     return ImageStudioItems.set_gallery_favorite(user.id, item_id, form.favorite)
 
 
+class StyleExtractForm(BaseModel):
+    file_ids: list[str] = Field(min_length=1, max_length=4)
+
+
+@router.post("/style-extract")
+async def extract_reference_style(
+    request: Request, form: StyleExtractForm, user=Depends(get_verified_user)
+):
+    """提取画风: how the user's reference pictures are drawn, as the text of a 画风 asset card
+    (utils/style_extract.py). Nothing is stored; the card editor shows it for editing."""
+    from open_webui.utils.style_extract import StyleExtractError, extract_style
+
+    try:
+        return await extract_style(request, user, form.file_ids)
+    except StyleExtractError as exc:
+        raise HTTPException(exc.status, detail=str(exc)) from exc
+
+
 @router.delete("/items/{item_id}", response_model=bool)
 async def delete_image_studio_item(item_id: str, user=Depends(get_verified_user)):
     try:

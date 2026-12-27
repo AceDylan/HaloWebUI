@@ -153,3 +153,20 @@ export const titleImageStudioItems = async (token: string, ids: string[]) =>
     fetch(`${IMAGE_STUDIO_API_BASE_URL}/items/title`, {
         method: 'POST', headers: headers(token, true), body: JSON.stringify({ ids })
     }).then(parseJsonResponse<{ title: string; ids: string[] }>);
+
+/** 提取画风: the look shared by the user's own pictures, as the text of a 画风 asset card. */
+export const extractImageStyle = async (
+	token: string,
+	fileIds: string[],
+	signal?: AbortSignal
+): Promise<{ name: string; description: string }> => {
+	const res = await fetch(`${IMAGE_STUDIO_API_BASE_URL}/style-extract`, {
+		method: 'POST',
+		headers: headers(token, true),
+		body: JSON.stringify({ file_ids: fileIds }),
+		signal
+	}).then(parseJsonResponse<{ name?: string; description?: string } | null>);
+	const description = String(res?.description ?? '').trim();
+	if (!description) throw new Error('没有提取到画风，请再试一次');
+	return { name: String(res?.name ?? '').trim(), description };
+};

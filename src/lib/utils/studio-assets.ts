@@ -28,6 +28,8 @@ export type StudioAssetCard = {
 	images: AssetCardImage[];
 	voiceNote?: string;
 	description: string;
+	/** A 画风 card travels as its words; true also sends its pictures. Other cards always do. */
+	attachImages?: boolean;
 	createdAt: number;
 	updatedAt: number;
 };
@@ -88,6 +90,7 @@ export const normalizeAssetCard = (
 		images,
 		...(voiceNote ? { voiceNote: voiceNote.slice(0, 160) } : {}),
 		description: asText(rec.description).slice(0, 2000),
+		...(rec.attachImages === true ? { attachImages: true } : {}),
 		createdAt: Number.isFinite(createdAt) && createdAt > 0 ? createdAt : now,
 		updatedAt: Number.isFinite(updatedAt) && updatedAt > 0 ? updatedAt : now
 	};
@@ -127,27 +130,44 @@ export const assetCardToItemForm = (card: StudioAssetCard): ImageStudioItemForm 
 		images: card.images,
 		...(card.voiceNote ? { voiceNote: card.voiceNote } : {}),
 		description: card.description,
+		...(card.attachImages ? { attachImages: true } : {}),
 		createdAt: card.createdAt,
 		updatedAt: card.updatedAt
 	}
 });
+
+/**
+ * The pictures a card brings along. A 画风 card is meant for other subjects, so it brings only its
+ * words unless asked to (its pictures would drag their people and scene into the new one); with no
+ * words yet, the pictures are all it has.
+ */
+export const attachedCardImages = (
+	card: Pick<StudioAssetCard, 'category' | 'images' | 'description' | 'attachImages'>
+): AssetCardImage[] =>
+	card.category !== 'style' || card.attachImages || !card.description.trim() ? card.images : [];
 
 /** Merges selected asset card descriptions with the user's image prompt without mutating input. */
 export const composeImagePromptWithAssets = (
 	basePrompt: string,
 	cards: StudioAssetCard[]
 ): string => {
-	const trimmed = basePrompt.trim();
-	const anchors = cards
-		.map((card) => {
-			const parts = [`[${categoryLabel(card.category)}:${card.name}]`];
-			if (card.description.trim()) parts.push(card.description.trim());
-			return parts.join(' ');
-		})
-		.filter(Boolean);
-	if (!anchors.length) return trimmed;
-	if (!trimmed) return anchors.join('\n');
-	return `${trimmed}\n\n复用设定（请严格保持一致）：\n${anchors.map((line) => `- ${line}`).join('\n')}`;
+	const anchors = (list: StudioAssetCard[]) =>
+		list
+			.map((card) =>
+				`- [${categoryLabel(card.category)}:${card.name}] ${card.description.trim()}`.trimEnd()
+			)
+			.join('\n');
+	const kept = cards.filter((card) => card.category !== 'style');
+	const styles = cards.filter((card) => card.category === 'style');
+	return [
+		basePrompt.trim(),
+		kept.length ? `复用设定（请严格保持一致）：\n${anchors(kept)}` : '',
+		styles.length
+			? `画风（只沿用画法，不沿用参考图里的人物、场景和文字）：\n${anchors(styles)}`
+			: ''
+	]
+		.filter(Boolean)
+		.join('\n\n');
 };
 
 /** Collects unique reference image URLs from selected asset cards. */
@@ -159,7 +179,7 @@ export const collectAssetImageUrls = (
 	const seen = new Set(existingUrls.filter(Boolean));
 	const added: string[] = [];
 	for (const card of cards) {
-		for (const img of card.images) {
+		for (const img of attachedCardImages(card)) {
 			if (!img.url || seen.has(img.url)) continue;
 			if (seen.size >= maxTotal) return added;
 			seen.add(img.url);
@@ -177,7 +197,7 @@ export const collectAssetVideoFiles = (
 	const seen = new Set(existingIds);
 	const files: { id: string; name: string; type: string }[] = [];
 	for (const card of cards) {
-		card.images.forEach((img, idx) => {
+		attachedCardImages(card).forEach((img, idx) => {
 			const id = img.fileId || fileIdFromUrl(img.url);
 			if (!id || seen.has(id)) return;
 			seen.add(id);
@@ -195,10 +215,15 @@ export const collectAssetVideoFiles = (
 /** Formats selected asset cards into structured instructions for Video Studio's brief. */
 export const buildVideoAssetLines = (cards: StudioAssetCard[]): string[] => {
 	if (!cards.length) return [];
-	const lines = ['', '## 复用角色与风格资产卡（严格保持人物形象、画风与音色一致）'];
+	const lines = [
+		'',
+		'## 复用角色与风格资产卡（角色、场景与音色严格保持一致；画风卡是用户指定的画风，只沿用画法，不沿用参考图里的人物、场景和文字）'
+	];
 	for (const card of cards) {
 		const meta: string[] = [];
-		if (card.images.length) meta.push(`参考图 ${card.images.length} 张（已附在素材中）`);
+		const pictures = attachedCardImages(card).length;
+		if (pictures)
+			meta.push(`参考图 ${pictures} 张（已附在素材中${card.category === 'style' ? '，只看画法' : ''}）`);
 		if (card.voiceNote) meta.push(`音色偏好：${card.voiceNote}`);
 		const suffix = meta.length ? `（${meta.join(' · ')}）` : '';
 		const desc = card.description.trim() ? `：${card.description.trim()}` : '';

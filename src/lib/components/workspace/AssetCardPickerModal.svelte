@@ -5,6 +5,7 @@
 	import { imageThumbUrl } from '$lib/utils/image-studio-storage';
 	import {
 		ASSET_CARD_CATEGORIES,
+		attachedCardImages,
 		categoryLabel,
 		type AssetCardCategory,
 		type StudioAssetCard
@@ -68,7 +69,7 @@
 			<div>
 				<div class="text-base font-semibold">{title}</div>
 				<div class="text-xs text-gray-500 dark:text-gray-400">
-					选中的资产卡会自动带入参考图、固定设定与音色偏好
+					选中的资产卡会自动带入参考图、固定设定与音色偏好；画风卡默认只带文字
 				</div>
 			</div>
 			<button
@@ -166,7 +167,7 @@
 								{/if}
 								<div class="flex flex-wrap gap-1.5 text-[11px] text-gray-500 dark:text-gray-400">
 									{#if card.images.length}
-										<span>{card.images.length} 张参考图</span>
+										<span>{card.images.length} 张参考图{attachedCardImages(card).length ? '' : '（只带文字）'}</span>
 									{/if}
 									{#if card.voiceNote}
 										<span class="truncate">· 音色：{card.voiceNote}</span>

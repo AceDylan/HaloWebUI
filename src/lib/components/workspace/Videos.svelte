@@ -1922,7 +1922,7 @@
 				<button
 					type="button"
 					class="sc-opt {selectedAssetCards.length ? 'is-on' : ''}"
-					title="带入角色/画风资产卡，自动附带参考图、设定锚点与音色偏好"
+					title="带入角色/画风资产卡，自动附带参考图、设定锚点与音色偏好（画风卡默认只带文字）"
 					on:click={openAssetPicker}
 					data-video-pick-assets
 				>

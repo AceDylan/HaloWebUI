@@ -153,6 +153,7 @@
 	import {
 		ASSET_CARD_CATEGORIES,
 		categoryLabel,
+		attachedCardImages,
 		collectAssetImageUrls,
 		composeImagePromptWithAssets,
 		fileIdFromUrl,
@@ -646,7 +647,7 @@
 	const syncAssetReferences = (ids: string[], addMissing = true) => {
 		selectedAssetCardIds = ids;
 		const chosen = assetCards.filter((c) => ids.includes(c.id));
-		const wanted = new Set(chosen.flatMap((card) => card.images.map((img) => img.url)));
+		const wanted = new Set(chosen.flatMap((card) => attachedCardImages(card).map((img) => img.url)));
 		const kept = referenceImages.filter((ref) => !ref.fromAsset || wanted.has(ref.url));
 		const newUrls = addMissing
 			? collectAssetImageUrls(chosen, kept.map((ref) => ref.url), MAX_REFERENCE_IMAGES)
@@ -3793,7 +3794,7 @@
 						<button
 							type="button"
 							class="sc-opt {selectedAssetCards.length ? 'is-on' : ''}"
-							title="带入可复用的角色、画风或场景资产卡（自动附参考图与设定）"
+							title="带入可复用的角色、画风或场景资产卡（自动附参考图与设定；画风卡默认只带文字）"
 							on:click={() => (assetPickerOpen = true)}
 							data-image-studio-pick-assets
 						>
@@ -4767,7 +4768,7 @@
 											</span>
 										</div>
 										<div class="text-2xs text-gray-500 dark:text-gray-400">
-											{card.images.length} 张参考图{card.voiceNote ? ` · 音色：${card.voiceNote}` : ''}
+											{card.images.length} 张参考图{card.images.length && !attachedCardImages(card).length ? '（只带文字）' : ''}{card.voiceNote ? ` · 音色：${card.voiceNote}` : ''}
 										</div>
 									</div>
 								</div>
@@ -4817,7 +4818,7 @@
 							{assetCardsLoaded ? (assetCards.length ? '没有匹配的资产卡' : '还没有资产卡') : '正在读取资产卡…'}
 						</div>
 						<div class="mt-2 text-sm text-gray-500 dark:text-gray-400">
-							把常用的主角三视图、画风样图和音色偏好存成资产卡，生图与做视频时可一键复用。
+							把常用的主角三视图、画风样图和音色偏好存成资产卡，生图与做视频时可一键复用；画风卡能从喜欢的图里自动提取画风。
 						</div>
 					</div>
 				{/if}

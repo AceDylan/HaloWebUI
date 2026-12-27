@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import {
 	assetCardToItemForm,
+	attachedCardImages,
 	buildVideoAssetLines,
 	collectAssetImageUrls,
 	collectAssetVideoFiles,
@@ -71,6 +72,39 @@ describe('studio-assets', () => {
 		expect(text).toContain('[画风] 宋画水墨');
 
 		const files = collectAssetVideoFiles(sampleCards, ['f-hero-1']);
-		expect(files.map((f) => f.id)).toEqual(['f-hero-2', 'f-style-1']);
+		expect(files.map((f) => f.id)).toEqual(['f-hero-2']);
+	});
+
+	it('brings a style card as words only, unless asked for its pictures or it has no words', () => {
+		const [hero, style] = sampleCards;
+		const pictures = style.images.map((img) => img.url);
+		const withPictures = { ...style, attachImages: true };
+		expect(attachedCardImages(hero)).toBe(hero.images);
+		expect(attachedCardImages(style)).toEqual([]);
+		expect(attachedCardImages({ ...style, description: ' ' })).toBe(style.images);
+		expect(collectAssetImageUrls([style])).toEqual([]);
+		expect(collectAssetImageUrls([withPictures])).toEqual(pictures);
+		expect(collectAssetVideoFiles([withPictures]).map((f) => f.id)).toEqual(['f-style-1']);
+
+		// the choice survives the server round trip; a card saved before it stays words only
+		expect(normalizeAssetCardRows([assetCardToItemForm(withPictures)])[0].attachImages).toBe(true);
+		expect(normalizeAssetCardRows([assetCardToItemForm(style)])[0]).not.toHaveProperty('attachImages');
+	});
+
+	it('asks to keep a character but only the look of a style card', () => {
+		const [hero, style] = sampleCards;
+		const both = composeImagePromptWithAssets('雨夜', [style, hero]);
+		const [, keep, look] = both.split('\n\n');
+		expect(keep).toContain('严格保持一致');
+		expect(keep).toContain('[角色:林晚]');
+		expect(keep).not.toContain('宋画水墨');
+		expect(look).toContain('不沿用参考图里的人物、场景和文字');
+		expect(look).toContain('[画风:宋画水墨]');
+		expect(composeImagePromptWithAssets('雨夜', [style])).not.toContain('严格保持一致');
+		expect(composeImagePromptWithAssets('雨夜', [])).toBe('雨夜');
+
+		const line = (cards: StudioAssetCard[]) => buildVideoAssetLines(cards).at(-1);
+		expect(line([style])).toBe('- [画风] 宋画水墨：淡彩水墨留白，宣纸肌理，冷青暖金点缀');
+		expect(line([{ ...style, attachImages: true }])).toContain('参考图 1 张（已附在素材中，只看画法）');
 	});
 });

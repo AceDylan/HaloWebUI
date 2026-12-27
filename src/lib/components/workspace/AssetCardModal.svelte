@@ -1,10 +1,11 @@
 <script lang="ts">
-	import { createEventDispatcher } from 'svelte';
+	import { createEventDispatcher, onDestroy } from 'svelte';
 	import { toast } from 'svelte-sonner';
 	import Modal from '$lib/components/common/Modal.svelte';
 	import XMark from '$lib/components/icons/XMark.svelte';
 	import { WEBUI_API_BASE_URL } from '$lib/constants';
-	import { upsertImageStudioItems } from '$lib/apis/image-studio';
+	import { extractImageStyle, upsertImageStudioItems } from '$lib/apis/image-studio';
+	import { getErrorDetail } from '$lib/apis/response';
 	import { imageThumbUrl } from '$lib/utils/image-studio-storage';
 	import { uploadFileReliably } from '$lib/utils/reliable-upload';
 	import {
@@ -31,6 +32,10 @@
 	let images: AssetCardImage[] = [];
 	let voiceNote = '';
 	let description = '';
+	let attachImages = false;
+	// 提取画风: `replaced` is the text it took the place of, so one click brings it back
+	let extracting: AbortController | null = null;
+	let replaced: string | null = null;
 	let uploading = false;
 	let saving = false;
 	let fileInput: HTMLInputElement | null = null;
@@ -43,13 +48,16 @@
 			images = editing.images.map((img) => ({ ...img }));
 			voiceNote = editing.voiceNote ?? '';
 			description = editing.description;
+			attachImages = editing.attachImages === true;
 		} else {
 			name = '';
 			category = 'character';
 			images = initialImage?.url ? [{ ...initialImage, fileId: initialImage.fileId || fileIdFromUrl(initialImage.url) }] : [];
 			voiceNote = '';
 			description = initialDescription || '';
+			attachImages = false;
 		}
+		replaced = null;
 	};
 
 	$: if (show && !wasOpen) {
@@ -57,7 +65,11 @@
 		initForm();
 	} else if (!show && wasOpen) {
 		wasOpen = false;
+		// closed while it reads: the answer must not land in the next card
+		extracting?.abort();
+		extracting = null;
 	}
+	onDestroy(() => extracting?.abort());
 
 	const addFiles = async (fileList: FileList | null) => {
 		const list = Array.from(fileList ?? []).filter((f) => f.type.startsWith('image/'));
@@ -96,6 +108,38 @@
 		images = [picked, ...images.filter((_, i) => i !== index)];
 	};
 
+	const extractStyle = async () => {
+		const ids = images.map((img) => img.fileId || fileIdFromUrl(img.url)).filter((id): id is string => !!id);
+		if (extracting) return;
+		if (!ids.length) {
+			toast.error('请先上传参考图');
+			return;
+		}
+		const run = new AbortController();
+		extracting = run;
+		try {
+			const found = await extractImageStyle(localStorage.token, ids, run.signal);
+			if (extracting !== run) return;
+			const before = description.trim();
+			replaced = before && before !== found.description ? description : null;
+			description = found.description;
+			if (!name.trim()) name = found.name;
+			toast.success('画风已填入设定，可以直接改');
+		} catch (error) {
+			if (extracting !== run) return;
+			console.warn('Style extraction failed', error);
+			toast.error(getErrorDetail(error, '提取画风失败，请再试一次'));
+		} finally {
+			if (extracting === run) extracting = null;
+		}
+	};
+
+	const restoreDescription = () => {
+		if (replaced === null) return;
+		description = replaced;
+		replaced = null;
+	};
+
 	const save = async () => {
 		const trimmedName = name.trim();
 		if (!trimmedName) {
@@ -116,6 +160,7 @@
 				images,
 				...(voiceNote.trim() ? { voiceNote: voiceNote.trim().slice(0, 160) } : {}),
 				description: description.trim().slice(0, 2000),
+				...(category === 'style' && attachImages ? { attachImages: true } : {}),
 				createdAt: editing?.createdAt || now,
 				updatedAt: now
 			};
@@ -170,6 +215,7 @@
 							<button
 								type="button"
 								class="sc-opt !min-h-8 !px-3 {category === item.key ? 'is-on' : ''}"
+								disabled={!!extracting}
 								data-asset-card-category={item.key}
 								on:click={() => (category = item.key)}
 							>
@@ -257,17 +303,69 @@
 				/>
 			</label>
 
-			<label class="block space-y-1">
-				<span class="text-xs font-medium text-gray-600 dark:text-gray-300">固定设定 / 风格锚点（生图与视频自动复用）</span>
+			<div class="space-y-1">
+				<div class="flex flex-wrap items-center justify-between gap-1.5">
+					<label for="asset-card-desc" class="text-xs font-medium text-gray-600 dark:text-gray-300">固定设定 / 风格锚点（生图与视频自动复用）</label>
+					{#if category === 'style'}
+						<div class="flex items-center gap-1.5">
+							{#if replaced !== null && !extracting}
+								<button
+									type="button"
+									class="sc-opt !min-h-8 !px-2.5 !py-0.5 text-xs"
+									data-asset-card-restore
+									on:click={restoreDescription}
+								>
+									撤销提取
+								</button>
+							{/if}
+							<button
+								type="button"
+								class="sc-opt !min-h-8 !px-2.5 !py-0.5 text-xs"
+								title={images.length ? '看图写出配色、笔触、光影等画法，不写图里的人物和场景' : '先上传参考图'}
+								disabled={!images.length || !!extracting || uploading || saving}
+								aria-busy={!!extracting}
+								data-asset-card-extract
+								on:click={extractStyle}
+							>
+								{extracting ? '正在看图…' : '提取画风'}
+							</button>
+						</div>
+					{/if}
+				</div>
 				<textarea
+					id="asset-card-desc"
 					bind:value={description}
-					rows="4"
+					rows={category === 'style' ? 8 : 4}
 					maxlength="2000"
-					placeholder="写清外貌特征、衣着配色、画风关键词或镜头光影，跨图跨集保持一致…"
+					readonly={!!extracting}
+					placeholder={category === 'style'
+						? '上传喜欢的图后点「提取画风」自动写好，也可以自己写配色、笔触、光影…'
+						: '写清外貌特征、衣着配色、画风关键词或镜头光影，跨图跨集保持一致…'}
 					class="vs-well w-full resize-y px-3 py-2 text-sm leading-6"
 					data-asset-card-desc
 				/>
-			</label>
+			</div>
+
+			{#if category === 'style' && images.length}
+				<label class="flex cursor-pointer items-start gap-2.5">
+					<input
+						type="checkbox"
+						bind:checked={attachImages}
+						class="mt-0.5 size-4 shrink-0"
+						data-asset-card-attach
+					/>
+					<span class="space-y-0.5">
+						<span class="block text-xs font-medium text-gray-600 dark:text-gray-300">生成时也带上参考图</span>
+						<span class="block text-xs text-gray-500 dark:text-gray-400">
+							{attachImages
+								? '更贴近原图，但可能把原图的人物和场景一起带进来。'
+								: description.trim()
+									? '现在只带上面的文字，不会把原图的人物和场景带进新图。'
+									: '设定还空着，会先带参考图；写好设定后就只带文字。'}
+						</span>
+					</span>
+				</label>
+			{/if}
 		</div>
 
 		<div class="flex items-center justify-end gap-2 pt-1">
@@ -282,7 +380,7 @@
 			<button
 				type="button"
 				class="workspace-primary-button text-xs"
-				disabled={saving || uploading || !name.trim()}
+				disabled={saving || uploading || !!extracting || !name.trim()}
 				data-asset-card-save
 				on:click={save}
 			>

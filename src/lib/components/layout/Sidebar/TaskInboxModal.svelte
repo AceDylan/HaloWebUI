@@ -245,7 +245,7 @@
 
 	const recoveryHint = (item: TaskInboxItem) => {
 		if (item.recovery === 'continue') return '可继续原任务';
-		if (item.recovery === 'restart') return '需重新发起';
+		if (item.recovery === 'restart') return item.restart_href ? '' : '需重新发起';
 		return '';
 	};
 
@@ -258,6 +258,11 @@
 		return 'bg-emerald-500/75';
 	};
 
+	const startAgain = async (href: string) => {
+		show = false;
+		if ($mobile) showSidebar.set(false);
+		await goto(href);
+	};
 	const openItem = async (item: TaskInboxItem) => {
 		if (importingId) return;
 		if (item.href) {
@@ -671,6 +676,14 @@
 
 							{#if hiddenOnly}
 								<button type="button" class="-mt-0.5 shrink-0 rounded-md px-2 py-1 text-xs text-sky-600 dark:text-sky-400" disabled={saving || stale} on:click={()=>updateInbox(item)}>恢复</button>
+							{:else if item.restart_href}
+								<button
+									type="button"
+									class="-mt-0.5 shrink-0 rounded-md px-2 py-1 text-xs font-medium text-amber-700 transition hover:bg-gray-100 dark:text-amber-300 dark:hover:bg-gray-800"
+									title="把原来的目标带到协作台，改好再发"
+									data-halo-task-inbox-restart={item.id}
+									on:click={() => startAgain(item.restart_href ?? '')}>重新发起</button
+								>
 							{:else if item.bucket !== 'ended'}
 								<!-- level with the title and 「打开 →」, whatever the row holds below -->
 								<div class="-mt-0.5 flex shrink-0 flex-col items-end gap-1">

@@ -11,6 +11,7 @@
 		createTeam,
 		deleteTeam,
 		getQuotaHolds,
+		getTeam,
 		getTeamsMeta,
 		listTeams,
 		type QuotaHold,
@@ -600,6 +601,8 @@
 	const again = async (team: Team) => {
 		goal = team.goal.split('\n\n笔记库里可能相关的笔记（')[0];
 		vaultMode = team.vault_mode ?? 'legacy';
+		const path = team.project?.path;
+		if (path && meta?.projects?.some((p) => p.path === path)) project = path;
 		await tick();
 		resize();
 		composer?.focus();
@@ -660,7 +663,15 @@
 			attached = incoming.files.map((f) => ({ id: f.id, name: f.name, size: 0 }));
 		}
 		load();
-		loadMeta();
+		// 「重新发起」 in 任务中心: a stopped or failed team's goal, to change and send again
+		const repeat = params.get('again');
+		const ready = loadMeta();
+		if (repeat)
+			void Promise.all([getTeam(localStorage.token, repeat), ready])
+				.then(([{ team }]) => {
+					if (!goal.trim()) void again(team);
+				})
+				.catch((e) => toast.error(`没读到原来的目标：${(e as Error)?.message ?? e}`));
 		startRefresh();
 		tick().then(resize);
 	});

@@ -167,9 +167,23 @@ describe('TaskInboxModal', () => {
 					title: '被中断的调研',
 					status: 'stopped',
 					status_label: '已停止',
-					summary: '可在协作台继续',
+					summary: '做完的部分还在',
 					href: '/teams/t-stopped',
 					timestamp: now - 7200,
+					recovery: 'restart',
+					restart_href: '/teams?again=t-stopped'
+				},
+				{
+					id: 'video:v-stopped',
+					bucket: 'ended',
+					kind: 'video',
+					source: 'web',
+					title: '停下的视频',
+					status: 'stopped',
+					status_label: '已停止',
+					summary: '',
+					href: '/c/v-stopped',
+					timestamp: now - 7300,
 					recovery: 'continue'
 				},
 				{
@@ -186,7 +200,7 @@ describe('TaskInboxModal', () => {
 					recovery: 'restart'
 				}
 			],
-			counts: { attention: 1, running: 1, ended: 3 }
+			counts: { attention: 1, running: 1, ended: 4 }
 		});
 		api.importHermesSession.mockResolvedValue({ chat_id: 'tg-1', title: '昨天在 Telegram 聊的方案', created: true, imported_turns: 3 });
 
@@ -204,6 +218,7 @@ describe('TaskInboxModal', () => {
 		// Explicit recovery labels: continue vs restart (not generic "重试")
 		expect(modal().querySelector('[data-halo-task-inbox-recovery="continue"]').textContent).toContain('可继续原任务');
 		expect(modal().querySelector('[data-halo-task-inbox-recovery="restart"]').textContent).toContain('需重新发起');
+		expect(modal().querySelector('[data-halo-task-inbox-restart="team:t-stopped"]').textContent).toContain('重新发起');
 
 		// Filter to Telegram only
 		modal().querySelector('[data-halo-task-inbox-source="telegram"]').click();

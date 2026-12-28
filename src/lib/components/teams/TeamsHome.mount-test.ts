@@ -9,6 +9,7 @@ const api = vi.hoisted(() => ({
 	checkRunners: vi.fn(),
 	createTeam: vi.fn(),
 	deleteTeam: vi.fn(),
+	getTeam: vi.fn(),
 	getTeamsMeta: vi.fn(),
 	listTeams: vi.fn()
 }));
@@ -150,6 +151,19 @@ describe('TeamsHome handoff', () => {
 		expect(goal).toContain('《评审》 · 草稿 · 待核实 · 项目/评审.md');
 		expect(goal).not.toContain('other.example');
 		expect(goal).toContain(draft.context);
+	});
+
+	it('「重新发起」 brings the goal and the project of the team that stopped', async () => {
+		api.getTeamsMeta.mockResolvedValue({ registry: { runners: [] }, projects: [{ name: 'app', path: '/root/app' }] });
+		api.getTeam.mockResolvedValue({ team: { id: 't-old', goal: '给登录页加暗色模式', project: { name: 'app', path: '/root/app' } } });
+		window.location.href = 'http://localhost/teams?again=t-old';
+		const target = await mount();
+		await until(() => (target.querySelector('textarea') as HTMLTextAreaElement)?.value === '给登录页加暗色模式');
+		target.querySelector('form')!.dispatchEvent(new Event('submit', { cancelable: true }));
+		await until(() => api.createTeam.mock.calls.length === 1);
+		expect(api.createTeam.mock.calls[0][1]).toBe('给登录页加暗色模式');
+		expect(api.createTeam.mock.calls[0][4]).toBe('/root/app');
+		window.location.href = 'http://localhost/teams';
 	});
 
 	it('leaves the background out when asked', async () => {

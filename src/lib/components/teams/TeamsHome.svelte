@@ -267,9 +267,18 @@
 		const q = t.status === 'running' && t.phase !== 'stopped' ? t.progress?.quota : null;
 		return q?.ask ? 'quota_ask' : q?.waiting ? 'quota_wait' : null;
 	};
+	const atWork = (s: string) => !['plan_ready', 'completed', 'cancelled', 'plan_failed', 'start_failed', 'stopped'].includes(s);
+	/** 等你处理: it stands still until you say something (models/agent_teams.py waits_for_user). */
+	const waitsForYou = (t: Team): boolean => {
+		const s = statusOf(t);
+		if (s === 'plan_ready') return true;
+		if (t.status !== 'running' || s === 'stopped') return false;
+		if (t.progress?.quota?.ask) return true;
+		return s === 'completed' ? !!t.progress?.release : s === 'attention' || !!t.progress?.attention;
+	};
 	const bucketOf = (t: Team): typeof filter => {
 		const s = statusOf(t);
-		if (s === 'plan_ready') return 'review';
+		if (waitsForYou(t)) return 'review';
 		if (s === 'completed') return 'done';
 		if (['cancelled', 'plan_failed', 'start_failed', 'stopped'].includes(s)) return 'ended';
 		return 'active';
@@ -278,11 +287,13 @@
 	const FILTERS: { value: typeof filter; label: string }[] = [
 		{ value: 'all', label: '全部' },
 		{ value: 'active', label: '进行中' },
-		{ value: 'review', label: '待批准' },
+		{ value: 'review', label: '等你处理' },
 		{ value: 'done', label: '已完成' },
 		{ value: 'ended', label: '已结束' }
 	];
 	$: counts = (serverCounts ?? { all: teams.length }) as Record<string, number>;
+	// what waits for you comes first, as long as something does
+	$: filters = counts.review ? [FILTERS[2], ...FILTERS.filter((f) => f.value !== 'review')] : FILTERS;
 	// a team that moved to another filter leaves this one at the next refresh
 	$: shown = teams;
 	$: activeCount = counts.active ?? 0;
@@ -622,7 +633,7 @@
 	const startRefresh = () => {
 		if (refreshTimer) return;
 		refreshTimer = setInterval(() => {
-			if (document.visibilityState === 'visible' && (activeCount > 0 || settling || groupsGoing)) load();
+			if (document.visibilityState === 'visible' && (activeCount > 0 || counts.review || settling || groupsGoing)) load();
 		}, 15000);
 	};
 
@@ -699,7 +710,10 @@
 				description="负责人拆解依赖、调度多代理并行执行；默认先出计划等你批准，交付完整报告、代码与文件。"
 				stats={[
 					{ key: 'missions', label: '协作任务', value: String(counts.all ?? teams.length), num: true },
-					{ key: 'active', label: '进行中', value: String(activeCount), num: true, ...(activeCount ? { lamp: 'moving' } : {}) }
+					{ key: 'active', label: '进行中', value: String(activeCount), num: true, ...(activeCount ? { lamp: 'moving' } : {}) },
+					...(counts.review
+						? [{ key: 'review', label: '等你处理', value: String(counts.review), num: true, lamp: 'attention' }]
+						: [])
 				]}
 			>
 				<span
@@ -1406,7 +1420,7 @@
 				{#if counts.all}
 					<div class="tm-scroll tm-fade-x mb-3 overflow-x-auto pb-1">
 						<div class="tm-segment" role="tablist" aria-label="按状态筛选">
-							{#each FILTERS as f}
+							{#each filters as f (f.value)}
 								<button
 									type="button"
 									role="tab"
@@ -1414,7 +1428,7 @@
 									class="whitespace-nowrap"
 									on:click={() => (filter = f.value)}
 									data-filter={f.value}
-									>{f.label}{#if counts[f.value]}<span class="tm-num ml-1 opacity-60"
+									>{#if f.value === 'review' && counts.review}<i class="sc-lamp mr-1.5" data-tone="attention" aria-hidden="true" />{/if}{f.label}{#if counts[f.value]}<span class="tm-num ml-1 opacity-60"
 											>{counts[f.value]}</span
 										>{/if}</button
 								>
@@ -1461,9 +1475,10 @@
 										{@const p = team.progress}
 										{@const total = p?.total || team.task_count || 0}
 										{@const done = s === 'completed' ? total : (p?.done ?? 0)}
-										{@const running = bucket === 'active' ? (p?.running ?? 0) : 0}
-										{@const attention = bucket === 'active' ? (p?.attention ?? 0) : 0}
-										{@const live = bucket === 'active' && s !== 'paused'}
+										{@const working = atWork(s)}
+										{@const running = working ? (p?.running ?? 0) : 0}
+										{@const attention = working ? (p?.attention ?? 0) : 0}
+										{@const live = working && s !== 'paused'}
 										{@const fullTitle = listTitle(team.title, team.goal)}
 										{@const held = releaseChip(team)}
 										{@const tone = held ? 'user' : toneOfRow(s)}

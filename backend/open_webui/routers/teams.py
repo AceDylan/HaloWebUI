@@ -293,7 +293,7 @@ async def list_teams(request: Request, chat_id: Optional[str] = None, limit: int
     """The user's teams: ``{teams, next, total, counts}``.
 
     - a page of the history, newest first (``before`` = the ``next`` of the page before, null at
-      the end), in one filter of the list (``bucket``: active / review / done / ended) and matching
+      the end), in one filter of the list (``bucket``: active / review (等你处理) / done / ended) and matching
       ``q``; the first page brings how many there are under each filter (``counts``);
     - ``chat_id``: the teams of one chat (a handful);
     - ``scope=current``: what the sidebar badge follows (at work, waiting, changed in the last two

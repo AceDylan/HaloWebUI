@@ -13,7 +13,7 @@ from typing import Optional
 
 from open_webui.internal.db import Base, get_db
 from pydantic import BaseModel, ConfigDict
-from sqlalchemy import JSON, BigInteger, Column, Index, String, Text, and_, cast, func, not_, or_
+from sqlalchemy import JSON, BigInteger, Column, Index, String, Text, and_, case, cast, func, not_, or_, text
 
 from sqlalchemy.dialects.postgresql import JSONB
 from sqlalchemy.exc import IntegrityError
@@ -28,10 +28,11 @@ TEAM_BUCKETS = ("active", "review", "done", "ended")
 _ENDED_STATUSES = ("cancelled", "plan_failed", "start_failed", "stopped")
 
 
-def bucket_of(status: Optional[str], phase: Optional[str]) -> str:
-    """Which filter of the list a team is under (a running team by its board's phase)."""
+def bucket_of(status: Optional[str], phase: Optional[str], waiting: bool = False) -> str:
+    """Which filter of the list a team is under (a running team by its board's phase). ``review`` is
+    「等你处理」: a plan to approve, or *waiting* (waits_for_user) for the user's say."""
     state = (phase or "running") if status == "running" else (status or "")
-    if state == "plan_ready":
+    if state == "plan_ready" or (waiting and state not in _ENDED_STATUSES):
         return "review"
     if state == "completed":
         return "done"
@@ -90,19 +91,49 @@ class AgentTeamModel(BaseModel):
     model_config = ConfigDict(from_attributes=True)
 
 
+def waits_for_user(status: Optional[str], phase: Optional[str], progress: Optional[dict]) -> bool:
+    """A running team that stands still until the user says something, from its last read of Hermes
+    (``meta.progress``): a member's question or a failed task, a quota to decide about, or, once it is
+    finished, a release that did not go out."""
+    progress = progress if isinstance(progress, dict) else {}
+    if status != "running" or phase == "stopped":
+        return False
+    if (progress.get("quota") or {}).get("ask"):
+        return True
+    if phase == "completed":
+        return bool(progress.get("release"))
+    return phase == "attention" or bool(progress.get("attention"))
+
+
+def _waits_condition():
+    """waits_for_user as SQL (0 / 1: a team without progress is no NULL in a NOT)."""
+    phase = func.coalesce(AgentTeam.phase, "")
+
+    def count(*path: str):
+        return func.coalesce(AgentTeam.meta[("progress", *path)].as_integer(), 0) > 0
+
+    return case((and_(AgentTeam.status == "running", phase != "stopped",
+                      or_(count("quota", "ask"),
+                          and_(phase == "completed", AgentTeam.meta[("progress", "release", "state")].as_string().isnot(None)),
+                          and_(phase != "completed", or_(phase == "attention", count("attention"))))), 1),
+                else_=0)
+
+
 def _bucket_condition(bucket: str):
     """bucket_of as SQL."""
     phase = func.coalesce(AgentTeam.phase, "")
     running = AgentTeam.status == "running"
-    review = AgentTeam.status == "plan_ready"
+    review = or_(AgentTeam.status == "plan_ready", _waits_condition() == 1)
     done = or_(AgentTeam.status == "completed", and_(running, phase == "completed"))
     ended = or_(AgentTeam.status.in_(_ENDED_STATUSES), and_(running, phase == "stopped"))
     if bucket == "review":
         return review
     if bucket == "done":
-        return done
+        return and_(done, not_(review))
     if bucket == "ended":
         return ended
+    if bucket == "unfinished":  # at work or waiting for approval, whoever's turn it is
+        return not_(or_(done, ended))
     return not_(or_(review, done, ended))
 
 
@@ -211,22 +242,22 @@ class AgentTeamsTable:
         """How many of the user's teams are under each filter (and in all), in one grouped read."""
         counts = {"all": 0, **{bucket: 0 for bucket in TEAM_BUCKETS}}
         with get_db() as db:
-            q = db.query(AgentTeam.status, AgentTeam.phase, func.count(AgentTeam.id)).filter(
+            q = db.query(AgentTeam.status, AgentTeam.phase, _waits_condition().label("waits"), func.count(AgentTeam.id)).filter(
                 AgentTeam.user_id == user_id)
             if (query or "").strip():
                 q = q.filter(title_or_goal_has(AgentTeam, query))
-            for status, phase, n in q.group_by(AgentTeam.status, AgentTeam.phase).all():
-                counts[bucket_of(status, phase)] += int(n)
+            for status, phase, waits, n in q.group_by(AgentTeam.status, AgentTeam.phase, text("waits")).all():
+                counts[bucket_of(status, phase, bool(waits))] += int(n)
                 counts["all"] += int(n)
         return counts
 
     def list_current_for_user(self, user_id: str, since: int, limit: int = TEAM_LIST_LIMIT) -> list[AgentTeamModel]:
-        """The teams the sidebar badge follows: those at work or waiting for approval, and any that
+        """The teams the sidebar badge follows: those at work or waiting for the user, and any that
         changed since ``since`` (so it sees a team finish or fail) — never the whole history."""
         with get_db() as db:
             rows = (db.query(AgentTeam)
                     .filter(AgentTeam.user_id == user_id)
-                    .filter(or_(_bucket_condition("active"), _bucket_condition("review"), AgentTeam.updated_at >= since))
+                    .filter(or_(_bucket_condition("unfinished"), _bucket_condition("review"), AgentTeam.updated_at >= since))
                     .order_by(AgentTeam.updated_at.desc(), AgentTeam.id.desc())
                     .limit(max(1, min(limit, TEAM_LIST_LIMIT))).all())
             return [AgentTeamModel.model_validate(row) for row in rows]
@@ -236,7 +267,7 @@ class AgentTeamsTable:
         with get_db() as db:
             rows = (db.query(AgentTeam)
                     .filter(AgentTeam.user_id == user_id)
-                    .filter(or_(_bucket_condition("active"), _bucket_condition("review")))
+                    .filter(_bucket_condition("unfinished"))
                     .order_by(AgentTeam.updated_at.desc(), AgentTeam.id.desc())
                     .limit(max(1, limit)).all())
             return [AgentTeamModel.model_validate(row) for row in rows]

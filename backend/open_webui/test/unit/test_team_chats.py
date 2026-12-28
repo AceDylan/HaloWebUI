@@ -207,6 +207,44 @@ def test_two_reads_at_once_write_one_chat(env):
     assert AgentTeams.get(old.id, "tc-7").chat_id in (first[0].chat_id, second[0].chat_id)
 
 
+def test_what_waits_for_the_user_is_one_filter_whatever_it_waits_with(env):
+    from open_webui.internal.db import get_db as _db
+    from open_webui.models.agent_teams import AgentTeam
+
+    user = "tc-waits"
+    rows = {
+        "plan": ("plan_ready", None, None),
+        "asked": ("running", "running", {"attention": 1, "running": 1}),
+        "stuck": ("running", "attention", {"attention": 1}),
+        "quota": ("running", "running", {"attention": 0, "quota": {"ask": 1, "waiting": 0}}),
+        "held": ("running", "completed", {"release": {"state": "held", "label": "发布被扣下，等你决定"}}),
+        "going": ("running", "running", {"attention": 0, "quota": {"ask": 0, "waiting": 1}}),
+        "new": ("running", "running", None),
+        "done": ("running", "completed", {"attention": 1}),
+        "stopped": ("running", "stopped", {"attention": 2, "release": {"state": "held"}}),
+    }
+    ids = {}
+    for name, (status, phase, progress) in rows.items():
+        team = AgentTeams.insert(user, f"目标 {name}", None, name)
+        with _db() as db:
+            db.query(AgentTeam).filter_by(id=team.id).update(
+                {"status": status, "phase": phase, "chat_id": f"chat-{name}", "finished_at": 1,
+                 "meta": {"progress": progress} if progress else {"settled": True}})
+            db.commit()
+        ids[team.id] = name
+
+    def under(bucket):
+        page, _more = AgentTeams.page_for_user(user, bucket=bucket)
+        return {ids[t.id] for t in page}
+
+    assert under("review") == {"plan", "asked", "stuck", "quota", "held"}
+    assert under("active") == {"going", "new"} and under("done") == {"done"} and under("ended") == {"stopped"}
+    assert AgentTeams.counts_for_user(user) == {"all": 9, "active": 2, "review": 5, "done": 1, "ended": 1}
+    # 运行中 keeps what it listed: waiting for the user or not, but nothing that is finished
+    assert {ids[t.id] for t in AgentTeams.list_working_for_user(user)} == {"plan", "asked", "stuck", "quota", "going", "new"}
+    assert "held" in {ids[t.id] for t in AgentTeams.list_current_for_user(user, int(time.time()) + 60)}
+
+
 def test_the_team_list_comes_a_page_at_a_time_with_server_filters_and_counts(env):
     from open_webui.internal.db import get_db as _db
     from open_webui.models.agent_teams import AgentTeam

@@ -196,6 +196,29 @@ describe('TeamsHome list', () => {
 		await until(() => api.listTeams.mock.calls.some((call: any[]) => call[1]?.bucket === 'done'));
 		await until(() => !target.querySelector('[data-load-more]'));
 	});
+
+	it('what waits for the user has its own filter, first while something waits', async () => {
+		const team = (id: string, extra: Record<string, unknown>) => ({
+			id, title: id, goal: '目标', status: 'running', phase: 'running', chat_id: null, created_at: 1,
+			updated_at: 1700000000, finished_at: null, deletable: true, ...extra
+		});
+		const waits = { all: 4, active: 1, review: 3, done: 0, ended: 0 };
+		api.listTeams.mockResolvedValue({
+			teams: [
+				team('asked', { phase: 'running', progress: { done: 1, running: 1, attention: 1, total: 3 } }),
+				team('held', { phase: 'completed', progress: { done: 3, running: 0, attention: 0, total: 3, release: { state: 'held', label: '发布被扣下，等你决定' } } }),
+				team('quota', { phase: 'running', progress: { done: 0, running: 0, attention: 0, total: 3, quota: { ask: 1, waiting: 0 } } }),
+				team('going', { progress: { done: 0, running: 1, attention: 0, total: 3 } })
+			],
+			next: null, total: 4, counts: waits
+		});
+		const target = await mount();
+		await until(() => !!target.querySelector('[data-team-row]'));
+		expect([...target.querySelectorAll('[data-filter]')].map((e: Element) => e.getAttribute('data-filter'))[0]).toBe('review');
+		expect(target.querySelector('[data-filter="review"]')!.textContent).toContain('等你处理');
+		expect(['asked', 'held', 'quota', 'going'].map((id) => target.querySelector(`[data-team-row="${id}"]`)!.getAttribute('data-bucket')))
+			.toEqual(['review', 'review', 'review', 'active']);
+	});
 });
 
 describe('TeamsHome rows', () => {

@@ -1150,6 +1150,46 @@ def test_the_conclusion_goes_back_into_the_chat_once(env, monkeypatch):
     assert not_dispatched.value.status_code == 400
 
 
+def test_a_finished_or_failed_discussion_is_pushed_to_whoever_left(env, monkeypatch):
+    from open_webui.utils import mode_chats, mode_dispatch, presence
+
+    pushes = []
+
+    async def no_title(*args, **kwargs):
+        return "选数据库", None
+
+    monkeypatch.setattr(mode_chats, "auto_title_and_folder", no_title)
+    monkeypatch.setattr(mode_dispatch, "report_back_later", lambda *a: None)
+    monkeypatch.setattr(presence, "schedule_away_webhook", lambda **kw: pushes.append(kw))
+    env.request.app.state.WEBUI_NAME = "Halo"
+    env.request.app.state.config.WEBUI_URL = "https://halo.example"
+
+    async def ran(question):
+        detail = await _create(env, question=question)
+        await _settle(detail["id"])
+        return detail["id"], (await api.get_discussion(detail["id"], USER))["asks"][0]
+
+    chat_id, ask = asyncio.run(ran("选哪个"))
+    asyncio.run(ORIGINAL_AFTER_DONE(env.request, USER, chat_id, ask))
+    assert pushes[-1]["message"].startswith(f"讨论好了：选数据库 - https://halo.example/discuss/{chat_id}")
+    assert "用 Postgres" in pushes[-1]["message"] and pushes[-1]["message_id"] == ask["id"]
+    # asked from Telegram: told there by the plugin, so the push knows to stay away
+    api.told_where_asked(chats_mod.Chats.get_chat_by_id(chat_id))
+    assert presence.is_answered_elsewhere(ask["id"])
+    # sent from a chat: the reply it becomes there is pushed, not a second message
+    asyncio.run(ORIGINAL_AFTER_DONE(env.request, USER, chat_id, {**ask, "origin": {"chatId": "c-1"}}))
+    assert len(pushes) == 1
+
+    # every seat down: it ends with an error, and that is said too (the chat it came from is where to go on)
+    env.state["fail"] = {"a", "b"}
+    monkeypatch.setattr(room, "RETRY_DELAYS", (0, 0, 0))
+    broken_id, failed = asyncio.run(ran("坏掉的讨论"))
+    assert failed["status"] == "error"
+    asyncio.run(api._after_failed(env.request, USER, broken_id, {**failed, "origin": {"chatId": "c-1"}}))
+    assert pushes[-1]["message"].startswith("讨论没做完：坏掉的讨论 - https://halo.example/c/c-1")
+    assert any(e["type"] == "chat:completion" and "没做完" in e["data"]["title"] for e in env.events)
+
+
 def test_after_done_sends_a_dispatched_conclusion_back(env, monkeypatch):
     from open_webui.utils import mode_chats, mode_dispatch
 

@@ -1522,3 +1522,28 @@ def test_saved_memories_reach_everyone_at_the_table_and_nothing_waits_long_for_t
     asyncio.run(asyncio.wait_for(live.run(), 3))
     assert live.ask["status"] == "done" and live.ask["memories"] == []
     assert not any("saved about themselves" in messages[-1]["content"] for _, messages in calls)
+
+
+def test_a_failure_has_its_own_hook_and_a_stop_has_none():
+    ended = []
+
+    async def hook(ask):
+        ended.append(ask["status"])
+
+    setup = _setup(rounds=1, moderator="c")
+    live, _, _, _ = _live(setup, {"a": [ValueError("bad")] * 9, "b": [ValueError("bad")] * 9, "c": []}, after_done=hook)
+    live.after_failed = hook
+    asyncio.run(live.run())
+    assert ended == ["error"]
+
+    async def stopped():
+        live, _, _, _ = _live(setup, {"a": [["A"]], "b": [["B"]], "c": [["## 结论\n好"]]}, delay=0.05, after_done=hook)
+        live.after_failed = hook
+        task = asyncio.create_task(live.run())
+        await asyncio.sleep(0.02)
+        task.cancel()
+        await asyncio.gather(task, return_exceptions=True)
+        assert live.ask["status"] == "stopped"
+
+    asyncio.run(stopped())
+    assert ended == ["error"]

@@ -393,14 +393,44 @@ async def _after_done(request: Request, user, chat_id: str, ask: dict) -> None:
         return
 
     title = await _name(request, user, chat_id, chat, ask)
-    # the app's "reply ready" toast, for when the room is not on screen
     answer = room.conclusion_answer((ask.get("conclusion") or {}).get("content") or "")
+    await _tell(request, user, chat_id, ask, title, answer)
+
+
+async def _after_failed(request: Request, user, chat_id: str, ask: dict) -> None:
+    """A discussion that ended with an error says so, wherever it was started: nobody else would."""
+    if Chats.get_chat_by_id_and_user_id(chat_id, user.id) is None:
+        return
+    reason = room._clean_text(ask.get("error") or "", 200) or "原因未知"
+    await _tell(request, user, chat_id, ask, f"讨论没做完：{room._clean_text(ask.get('question') or '', 60)}",
+                f"{reason}。打开后可以从停下的地方继续。")
+
+
+async def _tell(request: Request, user, chat_id: str, ask: dict, title: str, text: str) -> None:
+    """The app's toast for whoever is on another page, and the away push (设置里的通知) for whoever has
+    left: as for a chat's reply, only when no tab of theirs is on screen."""
     try:
         await _emitter(user, chat_id, ask["id"])(
-            {"type": "chat:completion", "data": {"done": True, "title": title, "content": answer[:400], "discussion_room": True}}
+            {"type": "chat:completion", "data": {"done": True, "title": title, "content": text[:400], "discussion_room": True}}
         )
     except Exception:
         pass
+    try:
+        from open_webui.utils.hermes_agent import _webhook_summary
+        from open_webui.utils.presence import schedule_away_webhook
+
+        origin = (ask.get("origin") or {}).get("chatId")
+        url = f"{request.app.state.config.WEBUI_URL}/{f'c/{origin}' if origin else f'discuss/{chat_id}'}"
+        failed = ask.get("status") != "done"
+        heading = title if failed else f"讨论好了：{title or room._clean_text(ask.get('question') or '', 60)}"
+        summary = _webhook_summary(text)
+        schedule_away_webhook(
+            user_id=user.id, session_id=None, name=request.app.state.WEBUI_NAME, message=f"{heading} - {url}\n\n{summary}",
+            event_data={"action": "chat", "message": summary, "title": heading, "url": url},
+            log_tag="discussion", message_id=ask["id"],
+        )
+    except Exception as exc:
+        log.warning("discussion %s: away push failed: %s", chat_id, exc)
 
 
 async def _name(request: Request, user, chat_id: str, chat, ask: dict) -> str:
@@ -1106,6 +1136,9 @@ def _start(
     async def after_done(done_ask: dict):
         await _after_done(request, user, chat_id, done_ask)
 
+    async def after_failed(failed_ask: dict):
+        await _after_failed(request, user, chat_id, failed_ask)
+
     async def search(question: str, past: list[dict], on_progress=None):
         return await _search(
             request, user, ask["moderator"]["model"], question, past,
@@ -1158,6 +1191,7 @@ def _start(
         call_model=call_model,
         persist=lambda current: _persist_ask(chat_id, current, setup),
         after_done=after_done,
+        after_failed=after_failed,
         conclude_only=conclude_only,
         from_round=from_round,
         search=search,
@@ -1424,9 +1458,19 @@ async def open_for_chat(
             continue  # a file that is gone: the discussion goes ahead without it
     notes = await asyncio.to_thread(notes_for, user, question)
     _check_capacity(user)
-    return _open(
+    chat = _open(
         request, user, question=question, notes=notes, setup=setup, files=loaded, context=room.clean_context(context), origin=origin
-    ).id
+    )
+    if not origin:
+        told_where_asked(chat)
+    return chat.id
+
+
+def told_where_asked(chat) -> None:
+    """Asked from Telegram / QQ (routers/remote.py): the plugin tells the result there, no push beside it."""
+    from open_webui.utils.presence import answered_elsewhere
+
+    answered_elsewhere((((chat.chat or {}).get(CHAT_KEY) or {}).get("asks") or [None])[-1])
 
 
 @router.post("/")

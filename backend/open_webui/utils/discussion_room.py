@@ -1718,6 +1718,8 @@ class LiveDiscussion:
     call_model: CallModel
     persist: Persist
     after_done: Optional[Callable[[dict], Awaitable[None]]] = None
+    # it ended with an error (not a stop): whoever left the page is told as well
+    after_failed: Optional[Callable[[dict], Awaitable[None]]] = None
     task: Optional[asyncio.Task] = None
     pending: dict = field(default_factory=dict)
     version: int = 0
@@ -2559,9 +2561,10 @@ class LiveDiscussion:
             await self.send("end", status=self.ask["status"])
             if LIVE.get(self.chat_id) is self:
                 LIVE.pop(self.chat_id)
-            if self.after_done and self.ask["status"] == "done":
+            hook = {"done": self.after_done, "error": self.after_failed}.get(self.ask["status"])
+            if hook:
                 try:
-                    await self.after_done(self.ask)
+                    await hook(self.ask)
                 except Exception:
                     log.exception("discussion %s after-done hook failed", self.chat_id)
 

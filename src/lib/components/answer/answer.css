@@ -130,3 +130,142 @@
 		animation: none;
 	}
 }
+
+/* --- 深度研究 -------------------------------------------------------------------------------- */
+/* how the question is looked into: three ways, one line even on the outer screen (373px) */
+.ad-reach > button {
+	white-space: nowrap;
+	padding-inline: 0.6rem;
+}
+.ad-reach > button[data-ad-reach='deep'][aria-checked='true'] {
+	color: hsl(var(--tm-accent));
+}
+@media (hover: none) and (pointer: coarse) {
+	.ad-reach > button,
+	.ad-touch {
+		min-height: 2.25rem;
+	}
+}
+
+/* the questions, before it starts */
+.ad-question {
+	display: grid;
+	grid-template-columns: 1.25rem minmax(0, 1fr) 2rem;
+	align-items: start;
+	gap: 0.35rem;
+	border-radius: 0.875rem;
+	border: 1px solid hsl(var(--tm-line));
+	background: hsl(var(--tm-surface-2));
+	padding: 0.3rem 0.3rem 0.3rem 0.7rem;
+	transition: border-color 0.15s ease;
+}
+.ad-question:focus-within {
+	border-color: hsl(var(--tm-accent) / 0.5);
+}
+.ad-question-n {
+	padding-top: 0.4rem;
+	font-size: 12px;
+	line-height: 1.4rem;
+	color: hsl(var(--tm-muted));
+}
+.ad-question textarea {
+	width: 100%;
+	resize: none;
+	overflow: hidden;
+	background: transparent;
+	padding: 0.4rem 0;
+	font-size: 14px;
+	line-height: 1.4rem;
+	color: hsl(var(--tm-ink));
+	outline: none;
+}
+.ad-question-drop {
+	display: grid;
+	width: 2rem;
+	height: 2.2rem;
+	place-items: center;
+	border-radius: 0.6rem;
+	color: hsl(var(--tm-muted));
+}
+.ad-question-drop:hover:not(:disabled) {
+	color: hsl(var(--tm-bad));
+	background: hsl(var(--tm-bad) / 0.08);
+}
+.ad-question-drop:disabled {
+	opacity: 0.35;
+}
+
+/* where each question is, and what was read for it */
+.ad-deep summary {
+	display: flex;
+	align-items: center;
+	gap: 0.6rem;
+	cursor: pointer;
+	list-style: none;
+}
+.ad-deep summary::-webkit-details-marker {
+	display: none;
+}
+.ad-deep-head {
+	padding: 0.8rem 1rem;
+}
+.ad-deep-caret {
+	color: hsl(var(--tm-muted));
+	transition: transform 0.2s ease;
+}
+.ad-deep[open] > .ad-deep-head .ad-deep-caret {
+	transform: rotate(180deg);
+}
+.ad-deep-row {
+	border-top: 1px solid hsl(var(--tm-line));
+	padding-inline: 1rem;
+}
+.ad-deep-row > details > summary {
+	padding-block: 0.65rem;
+}
+.ad-deep-mark {
+	display: grid;
+	width: 1.4rem;
+	height: 1.4rem;
+	flex: none;
+	place-items: center;
+	border-radius: 9999px;
+	color: hsl(var(--tm-muted));
+	background: hsl(var(--tm-line));
+}
+.ad-deep-row[data-status='busy'] .ad-deep-mark,
+.ad-deep-row[data-status='done'] .ad-deep-mark {
+	color: hsl(var(--tm-accent));
+	background: hsl(var(--tm-accent) / 0.12);
+}
+.ad-deep-row[data-status='thin'] .ad-deep-mark {
+	color: hsl(var(--tm-warn));
+	background: hsl(var(--tm-warn) / 0.14);
+}
+.ad-deep-source {
+	display: flex;
+	min-width: 0;
+	align-items: baseline;
+	gap: 0.4rem;
+	padding-block: 0.15rem;
+}
+.ad-deep-source:hover {
+	text-decoration: underline;
+}
+
+/* the report's contents: chips that wrap on a phone and sit in a row or two unfolded */
+.ad-toc {
+	display: flex;
+	flex-wrap: wrap;
+	gap: 0.4rem;
+	padding-block: 0.35rem 0.5rem;
+}
+.ad-toc button {
+	max-width: 100%;
+}
+
+@media (prefers-reduced-motion: reduce) {
+	.ad-deep-caret {
+		transition: none;
+	}
+}

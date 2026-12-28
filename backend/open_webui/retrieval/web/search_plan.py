@@ -9,6 +9,7 @@ together with who is asking, for the usage statistics.
 
 import asyncio
 import re
+import threading
 import time
 import uuid
 from contextlib import contextmanager
@@ -122,6 +123,53 @@ def with_links(question: str, queries: list[str]) -> list[str]:
     return links + [query for query in queries if query not in links]
 
 
+# ---------- how much of the paid sources one research may use ----------
+
+
+class SearchMeter:
+    """The calls one long research (深度研究) makes to each search provider, and how many it may
+    still make to the ones that cost money past a free allowance. Shared by its searches, which run
+    side by side in threads: a search holds one call of every limited provider it may ask, and
+    settles for what it really called, so together they cannot overrun a limit."""
+
+    def __init__(self, limits: Optional[dict[str, int]] = None, used: Optional[dict[str, int]] = None):
+        self._lock = threading.Lock()
+        self._limits = {name: max(0, int(limit)) for name, limit in (limits or {}).items()}
+        self._used = {name: int(count) for name, count in (used or {}).items()}
+        self._held: dict[str, int] = {}
+
+    def limit(self, provider: str, calls: int) -> None:
+        """At most ``calls`` in all for the whole research, the ones already made included."""
+        with self._lock:
+            self._limits[provider] = max(0, int(calls))
+
+    def _room(self, provider: str) -> bool:
+        limit = self._limits.get(provider)
+        return limit is None or self._used.get(provider, 0) + self._held.get(provider, 0) < limit
+
+    def hold(self) -> tuple[frozenset[str], frozenset[str]]:
+        """``(held, withheld)``: the limited providers a search may ask now (a call of each is set
+        aside until ``settle``), and the ones it may not."""
+        with self._lock:
+            held = frozenset(name for name in self._limits if self._room(name))
+            for name in held:
+                self._held[name] = self._held.get(name, 0) + 1
+            return held, frozenset(self._limits) - held
+
+    def settle(self, held: frozenset[str], calls: dict[str, int]) -> None:
+        with self._lock:
+            for name in held:
+                self._held[name] = max(0, self._held.get(name, 0) - 1)
+            for name, count in calls.items():
+                if count > 0:
+                    self._used[name] = self._used.get(name, 0) + int(count)
+
+    @property
+    def used(self) -> dict[str, int]:
+        with self._lock:
+            return dict(self._used)
+
+
 # ---------- what the search engine adapter needs to know ----------
 
 
@@ -131,6 +179,7 @@ class SearchScope:
     tier: str = ""
     pages: Optional[int] = None  # per keyword; None: as many as the admin set
     deadline: Optional[float] = None  # on time.monotonic()
+    meter: Optional[SearchMeter] = None  # None: no limit of its own (an ordinary question)
     request: str = field(default_factory=lambda: uuid.uuid4().hex[:16])
 
     def seconds_left(self) -> Optional[float]:
@@ -146,14 +195,21 @@ def current_scope() -> Optional[SearchScope]:
 
 @contextmanager
 def search_scope(
-    origin: str, *, tier: str = "", pages: Optional[int] = None, seconds: Optional[float] = None
+    origin: str,
+    *,
+    tier: str = "",
+    pages: Optional[int] = None,
+    seconds: Optional[float] = None,
+    meter: Optional[SearchMeter] = None,
+    request: str = "",
 ) -> Iterator[SearchScope]:
     """Searches started inside belong to this question. A scope inside another one keeps the outer
-    question's id, so the second look of a research counts as part of it."""
+    question's id, so the second look of a research counts as part of it; ``request`` names the
+    question outright (a research whose searches are started one by one, over several minutes)."""
     outer = _scope.get()
-    ids = {"request": outer.request} if outer is not None else {}
+    ids = {"request": request} if request else {"request": outer.request} if outer is not None else {}
     scope = SearchScope(origin=origin, tier=tier, pages=pages,
-                        deadline=None if seconds is None else time.monotonic() + seconds, **ids)
+                        deadline=None if seconds is None else time.monotonic() + seconds, meter=meter, **ids)
     token = _scope.set(scope)
     try:
         yield scope

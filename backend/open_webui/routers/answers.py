@@ -19,6 +19,7 @@ from open_webui.utils.vault_notes import notes_for
 from open_webui.utils.local_inspect import inspect_host, may_inspect
 from open_webui.utils.auth import get_verified_user
 from open_webui.utils import answer_desk as desk
+from open_webui.utils import deep_research
 from open_webui.utils import assistant_library as lib
 from open_webui.utils.answer_desk import CHAT_KEY, LIVE, MESSAGE_KEY, META_KEY
 from open_webui.utils.discussion_room import clean_context, model_sees_images
@@ -47,6 +48,9 @@ class CreateForm(BaseModel):
     planner: Optional[str] = None
     # may the dispatcher look things up on the web (it decides whether the question needs it)
     research: bool = True
+    # 深度研究 (utils/deep_research.py): ``question`` is a subject, researched in rounds once the
+    # user has confirmed the questions it is split into
+    deep: bool = False
     # admin-only: read-only local host evidence collection via Hermes before answering
     local_inspect: bool = False
     # the conversation it was asked from (text, title, chat_id): background for the dispatcher
@@ -56,6 +60,11 @@ class CreateForm(BaseModel):
     client_key: Optional[str] = None
     # 「用于精答」 from the assistant library: this assistant answers (model:<id> / builtin:<id>)
     assistant: Optional[str] = None
+
+
+class ConfirmForm(BaseModel):
+    # the questions of a 深度研究 as the user left them
+    questions: list[str]
 
 
 async def _models(request: Request, user, refresh: bool = False) -> tuple[dict, set]:
@@ -114,6 +123,8 @@ def _settle_interrupted(chat) -> None:
             part = run.get(key) or {}
             if part.get("status") in {"running", "streaming", "waiting"} and part.get("startedAt"):
                 part["status"] = "stopped"
+        if deep_research.is_deep(run):
+            deep_research.settle_interrupted(run)
         _persist(chat.id, run)
 
 
@@ -355,16 +366,117 @@ def _stand_in_gone(run: dict, models_map: dict, ambiguous: set, user) -> None:
             run["plan"] = {**run["plan"], "note": note}
 
 
+def _assistant_of(chat_id: str, choice: dict, bases: list[dict], default_base: str) -> dict:
+    """The run's assistant: a library one answers by its id; a template or a one-off one is
+    its system prompt on a base model."""
+    base = choice.get("base") or default_base
+    assistant = {
+        "id": choice["id"] if choice.get("saved") else base,
+        "ref": choice.get("ref") or "",
+        "name": choice.get("name") or "",
+        "emoji": choice.get("emoji") or "",
+        "description": choice.get("description") or "",
+        "action": choice["action"],
+        "saved": bool(choice.get("saved")),
+        "base": base,
+        "baseName": lib.base_name(bases, base),
+        "version": choice.get("version"),
+        "system": choice.get("system") or "",
+        "note": choice.get("note") or "",
+    }
+    if choice.get("before"):
+        assistant["before"] = choice["before"]
+    if assistant["saved"]:
+        lib.pin_chat(chat_id, assistant["id"], choice)
+    return assistant
+
+
+def _deep_writer(user, chat_id: str, run: dict, models_map: dict) -> tuple[dict, str]:
+    """Who writes a 深度研究's report, and a word on it: the assistant the user picked, else the
+    model that planned the research. No assistant is looked for or made."""
+    planner = run["planner"]
+    direct = {
+        "id": planner["model"], "name": planner["name"], "emoji": "", "action": "direct", "saved": True,
+        "base": planner["model"], "baseName": planner["name"],
+    }
+    chosen = str(run.get("chosen") or "")
+    if not chosen:
+        return direct, ""
+    assistants, bases = lib.library(models_map, user)
+    default_base = planner["model"] if any(b["id"] == planner["model"] for b in bases) else (bases[0]["id"] if bases else "")
+    try:
+        plan = desk.normalize_plan(
+            {}, assistants, [], bases, default_base=default_base, may_create=False, web_allowed=True, chosen=chosen, user=user
+        )
+    except ValueError:
+        return direct, f"指定的助手已经不可用，改由 {planner['name']} 写报告"
+    choice = lib.carry_out(
+        user, {"q": plan["decision"]}, source="answer", run_ref=f"answer:{chat_id}", question=run["question"], may_write=False
+    )["q"]
+    return _assistant_of(chat_id, choice, bases, default_base), choice.get("note") or ""
+
+
+def _deep_live(request: Request, user, chat_id: str, run: dict, common: dict) -> desk.LiveAnswer:
+    """The worker of a 深度研究: the app's own web search, one query at a time, with a limit of its
+    own on the search sources that cost money."""
+    from open_webui.retrieval.web.search_plan import SearchMeter, search_scope
+
+    used = dict(run["deep"]["spent"].get("providers") or {})
+    meter = SearchMeter(deep_research.paid_limits(None, used), used)
+
+    async def search_one(query: str, seconds: float) -> list[dict]:
+        from open_webui.routers.retrieval import SearchForm, process_web_search
+
+        # the searches end themselves a little before the timeout, so what they read by then is kept
+        with search_scope(
+            "answer", tier=deep_research.TIER, pages=deep_research.SEARCH_PAGES, seconds=max(1.0, seconds - 1), meter=meter,
+            request=f"deep-{run['id'].replace('-', '')[:12]}",
+        ):
+            try:
+                found = await asyncio.wait_for(process_web_search(request, SearchForm(query=query), user=user), seconds)
+            except asyncio.TimeoutError as exc:
+                raise TimeoutError(f"搜索词超时（>{seconds:.0f}s）：{query}") from exc
+        pages = []
+        for doc in (found or {}).get("docs") or []:
+            meta = doc.get("metadata") or {}
+            pages.append(
+                {
+                    "url": meta.get("source") or meta.get("url") or "",
+                    "title": meta.get("title") or "",
+                    "content": doc.get("content") or "",
+                    "published": meta.get("published") or "",
+                }
+            )
+        return pages
+
+    async def before_round() -> None:
+        from open_webui.retrieval.web.smart_search import smart_search_usage
+
+        if str(getattr(request.app.state.config, "WEB_SEARCH_ENGINE", "") or "").strip() != "smart_search":
+            return
+        try:
+            usage = await asyncio.to_thread(smart_search_usage)
+        except Exception as exc:
+            log.info("deep research %s: usage of the search sources unknown: %s", chat_id, exc)
+            usage = None
+        for provider, calls in deep_research.paid_limits(usage, meter.used).items():
+            meter.limit(provider, calls)
+
+    return deep_research.LiveDeepResearch(
+        **common, search_one=search_one, before_round=before_round, providers=lambda: meter.used
+    )
+
+
 def _start(request: Request, user, chat, run: dict) -> desk.LiveAnswer:
     chat_id = chat.id
     question = run["question"]
     may_write = _may_write_library(request, user)
     images = _ask_images(run, user) if run.get("files") else []
 
-    async def call_model(model_id: str, messages: list[dict], browse: bool = False):
+    async def call_model(model_id: str, messages: list[dict], browse: bool = False, attach: bool = True):
         from open_webui.utils.chat import generate_chat_completion
 
-        if run.get("files"):
+        if run.get("files") and attach:
             models_map, _ = await _models(request, user)
             model = models_map.get(model_id) or {}
             base = (model.get("info") or {}).get("base_model_id")
@@ -435,31 +547,7 @@ def _start(request: Request, user, chat, run: dict) -> desk.LiveAnswer:
         choice = lib.carry_out(user, {"q": decision}, source="answer", run_ref=f"answer:{chat_id}", question=question, may_write=may_write)["q"]
         if choice.get("saved"):
             await _models(request, user, refresh=True)
-        return plan, assistant_of(choice, bases, default_base)
-
-    def assistant_of(choice: dict, bases: list[dict], default_base: str) -> dict:
-        """The run's assistant: a library one answers by its id; a template or a one-off one is
-        its system prompt on a base model."""
-        base = choice.get("base") or default_base
-        assistant = {
-            "id": choice["id"] if choice.get("saved") else base,
-            "ref": choice.get("ref") or "",
-            "name": choice.get("name") or "",
-            "emoji": choice.get("emoji") or "",
-            "description": choice.get("description") or "",
-            "action": choice["action"],
-            "saved": bool(choice.get("saved")),
-            "base": base,
-            "baseName": lib.base_name(bases, base),
-            "version": choice.get("version"),
-            "system": choice.get("system") or "",
-            "note": choice.get("note") or "",
-        }
-        if choice.get("before"):
-            assistant["before"] = choice["before"]
-        if assistant["saved"]:
-            lib.pin_chat(chat_id, assistant["id"], choice)
-        return assistant
+        return plan, _assistant_of(chat_id, choice, bases, default_base)
 
     async def search(text: str, on_progress=None):
         # the discussion room's evidence pack: the app's own web search, with a second look
@@ -481,19 +569,20 @@ def _start(request: Request, user, chat, run: dict) -> desk.LiveAnswer:
     async def after_done(done: dict):
         await _after_done(request, user, chat_id, done)
 
-    live = desk.LiveAnswer(
-        chat_id=chat_id,
-        user_id=user.id,
-        run=run,
-        emit=_emitter(user, chat_id, run["id"]),
-        call_model=call_model,
-        route=route,
-        persist=lambda current: _persist(chat_id, current),
-        after_done=after_done,
-        search=search,
-        inspect=inspect,
-        can_browse=can_browse,
-    )
+    common = {
+        "chat_id": chat_id,
+        "user_id": user.id,
+        "run": run,
+        "emit": _emitter(user, chat_id, run["id"]),
+        "call_model": call_model,
+        "route": route,
+        "persist": lambda current: _persist(chat_id, current),
+        "after_done": after_done,
+    }
+    if deep_research.is_deep(run):
+        live = _deep_live(request, user, chat_id, run, common)
+    else:
+        live = desk.LiveAnswer(**common, search=search, inspect=inspect, can_browse=can_browse)
     desk.start_live(live)
     return live
 
@@ -501,6 +590,16 @@ def _start(request: Request, user, chat, run: dict) -> desk.LiveAnswer:
 def _check_capacity(user):
     if desk.running_for_user(user.id) >= desk.MAX_RUNNING_PER_USER:
         raise HTTPException(status_code=429, detail=f"已有 {desk.MAX_RUNNING_PER_USER} 个精答在进行，等它们答完再问")
+
+
+def _check_deep(request: Request, user) -> None:
+    """May a 深度研究 start searching now? It is long and heavy: one per person, two in all."""
+    if not getattr(request.app.state.config, "ENABLE_WEB_SEARCH", True):
+        raise HTTPException(status_code=400, detail="管理员关闭了联网搜索，深度研究用不了")
+    if deep_research.running(user.id) >= deep_research.MAX_RUNNING_PER_USER:
+        raise HTTPException(status_code=429, detail="已有一个深度研究在查，等它写完再开始")
+    if deep_research.running() >= deep_research.MAX_RUNNING:
+        raise HTTPException(status_code=429, detail="现在有别人的深度研究在查，过几分钟再开始")
 
 
 ############################
@@ -563,18 +662,20 @@ async def list_answers(
     before: Optional[str] = None,
     q: Optional[str] = None,
     status: Optional[str] = None,
+    deep: bool = False,
     count: bool = True,
 ):
     """A page of the user's runs, newest first: ``{items, next, total, live}``. ``next`` is the
     cursor for the page after (``before``), null at the end; ``q`` searches the title, question,
     answer preview and assistant; ``status`` ``live`` (the runs being answered, from memory: no scan
-    of the history, what the sidebar badge reads) or ``ended``. ``total`` comes with the first page
+    of the history, what the sidebar badge reads) or ``ended``; ``deep``: only 深度研究. ``total`` comes with the first page
     (``count=false``: not even then — a refresh of the first page while a run goes)."""
     limit = max(1, min(int(limit), PAGE_MAX))
     mine = [chat_id for chat_id, live in LIVE.items() if live.user_id == user.id]
+    having = "deep" if deep else None
     if status == "live":
         rows, more = Chats.page_chats_with_meta_key(
-            user.id, META_KEY, limit=PAGE_MAX, query=q, include_archived=archived, ids=mine
+            user.id, META_KEY, limit=PAGE_MAX, query=q, include_archived=archived, ids=mine, having=having
         ) if mine else ([], False)
     else:
         rows, more = Chats.page_chats_with_meta_key(
@@ -585,11 +686,12 @@ async def list_answers(
             query=q,
             include_archived=archived,
             exclude_ids=set(mine) if status == "ended" else None,
+            having=having,
         )
     total = None
     if not before and count:
         total = len(rows) if status == "live" else Chats.count_chats_with_meta_key(
-            user.id, META_KEY, query=q, include_archived=archived
+            user.id, META_KEY, query=q, include_archived=archived, having=having
         ) - (len(mine) if status == "ended" else 0)
     return {
         "items": [_summary(row) for row in rows],
@@ -620,6 +722,7 @@ def _open(
     chosen: str = "",
     origin: Optional[dict] = None,
     files: Optional[list[dict]] = None,
+    deep: bool = False,
     on_created=None,
 ):
     """The run's chat (the question and the reply it streams into), written and started."""
@@ -638,6 +741,8 @@ def _open(
     )
     if chosen.startswith(("model:", "builtin:")):
         run["chosen"] = chosen
+    if deep:
+        run.update({"deep": deep_research.new_deep(), "status": "planning"})
     messages = {
         user_message_id: {
             "id": user_message_id,
@@ -656,7 +761,7 @@ def _open(
             "role": "assistant",
             "content": "",
             "model": planner["model"],
-            "modelName": "精答",
+            "modelName": "深度研究" if deep else "精答",
             "modelIdx": 0,
             "timestamp": int(time.time()),
             "done": False,
@@ -736,9 +841,12 @@ async def create_answer(request: Request, form: CreateForm, user=Depends(get_ver
     planner, web_allowed = await _prepare(request, user, form.planner, form.research)
     chosen = str(form.assistant or "").strip()[:200]
     chosen = chosen if chosen.startswith(("model:", "builtin:")) else ""
-    inspect = bool(form.local_inspect) and may_inspect(user)
-    effective = digest([question, files, planner, chosen, web_allowed, inspect, context])
-    notes = await asyncio.to_thread(notes_for, user, question)
+    if form.deep:
+        _check_deep(request, user)
+    inspect = bool(form.local_inspect) and may_inspect(user) and not form.deep
+    effective = digest([question, files, planner, chosen, web_allowed, inspect, context, form.deep])
+    # a 深度研究 reports on what it finds on the web; the knowledge base stays out of it
+    notes = [] if form.deep else await asyncio.to_thread(notes_for, user, question)
     # No await from this final check through insert/receipt, also for simultaneous clicks.
     existing = _recent.find(user.id, key, submitted, effective)
     if existing:
@@ -746,7 +854,7 @@ async def create_answer(request: Request, form: CreateForm, user=Depends(get_ver
     _check_capacity(user)
     chat = _open(
         request, user, question=question, notes=notes, planner=planner, web_allowed=web_allowed,
-        local_inspect=inspect, context=context, chosen=chosen, files=files,
+        local_inspect=inspect, context=context, chosen=chosen, files=files, deep=form.deep,
         on_created=_recent.on_create(user.id, key, submitted, effective),
     )
     return _detail(chat.id, user)
@@ -774,10 +882,120 @@ async def stop_answer(chat_id: str, form: StopForm, user=Depends(get_verified_us
     return mode_stop.receipt(outcome, detail, (detail.get("run") or {}).get("status"), had_worker=had_worker)
 
 
+@router.post("/{chat_id}/confirm")
+async def confirm_questions(request: Request, chat_id: str, form: ConfirmForm, user=Depends(get_verified_user)):
+    """「开始查」: the questions of a 深度研究 as the user left them; the searching starts."""
+    _own(chat_id, user)
+    if chat_id in LIVE or chat_id in _preparing_retries:
+        raise HTTPException(status_code=409, detail="已经开始查了")
+    _preparing_retries.add(chat_id)
+    try:
+        models_map, ambiguous = await _models(request, user)
+        # Fresh state and capacity after the yield; no await before registration.
+        chat = _own(chat_id, user)
+        run = _stored_run(chat)
+        if not deep_research.is_deep(run):
+            raise HTTPException(status_code=400, detail="这条不是深度研究")
+        if chat_id in LIVE or run.get("status") != deep_research.CONFIRMING:
+            raise HTTPException(status_code=409, detail="已经开始查了")
+        questions = deep_research.confirm_questions(run["deep"], form.questions)
+        if not questions:
+            raise HTTPException(status_code=400, detail="至少留一个要查的小问题")
+        _check_capacity(user)
+        _check_deep(request, user)
+        _stand_in_gone(run, models_map, ambiguous, user)
+        run["assistant"], note = _deep_writer(user, chat_id, run, models_map)
+        run["plan"] = {**run["plan"], "note": note}
+        run["deep"].update({"questions": questions, "confirmed": True})
+        run.update({"status": "researching", "endedAt": None, "error": None})
+        _persist(chat_id, run)
+        _start(request, user, chat, run)
+        return _detail(chat_id, user)
+    finally:
+        _preparing_retries.discard(chat_id)
+
+
+def _reopen_deep(run: dict) -> None:
+    """A 深度研究 that was stopped, failed or cut off, about to go on from what it has."""
+    deep_research.reopen(run)
+    run["answer"] = {**(run.get("answer") or {}), "status": "waiting", "error": None, "retry": None, "endedAt": None}
+    confirmed, researched = run["deep"]["confirmed"], run["deep"]["researched"]
+    run.update({"status": "planning" if not confirmed else "answering" if researched else "researching", "endedAt": None, "error": None})
+
+
+RESUME_TRIES = 3
+
+
+async def resume_deep_research(app, delay: float = 15, again: float = 45) -> int:
+    """After a restart: the 深度研究 it cut off go on by themselves, from the last round or section
+    that was saved. Not the ones a person stopped, nor one that was cut off again and again. One
+    whose model cannot be reached yet is tried again a little later, then left to its user.
+    Returns how many went on."""
+    # the model connections and the search engine first
+    await asyncio.sleep(delay)
+    resumed = 0
+    for turn in range(RESUME_TRIES):
+        waiting = False
+        for chat_id, user_id, meta in Chats.get_recent_chats_by_meta_key(META_KEY, "deep", since=int(time.time()) - 6 * 3600):
+            if chat_id in LIVE or (meta.get(META_KEY) or {}).get("status") not in _CUT_OFF:
+                continue
+            try:
+                went_on = await _resume_deep(app, chat_id, user_id)
+                resumed += went_on is True
+                waiting = waiting or went_on is None
+            except Exception as exc:
+                # it reads as interrupted, and the user can have it go on
+                log.warning("deep research %s was not resumed: %s", chat_id, getattr(exc, "detail", None) or exc)
+        if not waiting or turn == RESUME_TRIES - 1:
+            break
+        await asyncio.sleep(again)
+    if resumed:
+        log.info("resumed %d deep research run(s) cut off by the restart", resumed)
+    return resumed
+
+
+_CUT_OFF = {*desk.RUNNING_STATUSES, "interrupted"}
+
+
+async def _resume_deep(app, chat_id: str, user_id: str) -> Optional[bool]:
+    """Whether it went on; None when its model is not there (yet): a research is not quietly
+    handed to another model."""
+    from open_webui.models.users import Users
+    from open_webui.utils.discussion_room import DiscussError, resolve_seat_model
+    from open_webui.utils.hermes_agent import _background_request
+    from open_webui.utils.user_connections import maybe_migrate_user_connections
+
+    user = Users.get_user_by_id(user_id)
+    if user is None or user.role == "pending":
+        return False
+    request = _background_request(app)
+    # as a signed-in request has it: the connections of an older or env-made setup included
+    user = maybe_migrate_user_connections(request, user)
+    models_map, ambiguous = await _models(request, user)
+    chat = _own(chat_id, user)
+    run = _stored_run(chat)
+    if chat_id in LIVE or not deep_research.is_deep(run) or run.get("status") not in _CUT_OFF:
+        return False
+    if run["deep"]["resumed"] >= deep_research.MAX_AUTO_RESUMES:
+        return False
+    try:
+        for model_id in {run["planner"]["model"], (run.get("assistant") or {}).get("id") or run["planner"]["model"]}:
+            resolve_seat_model(model_id, models_map, ambiguous, user)
+    except DiscussError as exc:
+        log.info("deep research %s waits for its model: %s", chat_id, exc.detail)
+        return None
+    _check_capacity(user)
+    _check_deep(request, user)
+    _reopen_deep(run)
+    run["deep"]["resumed"] += 1
+    _start(request, user, chat, run)
+    return True
+
+
 @router.post("/{chat_id}/retry")
 async def retry_answer(request: Request, chat_id: str, user=Depends(get_verified_user)):
     """Run it again from where it failed, stopped or was cut off: the dispatcher if it never
-    decided, else the same assistant answers again."""
+    decided, else the same assistant answers again. A 深度研究 goes on from what it has."""
     _own(chat_id, user)
     if chat_id in LIVE or chat_id in _preparing_retries:
         raise HTTPException(status_code=409, detail="已经在准备或执行这次精答")
@@ -796,6 +1014,15 @@ async def retry_answer(request: Request, chat_id: str, user=Depends(get_verified
         if run.get("status") == "done":
             raise HTTPException(status_code=400, detail="已经答完；可以到对话里继续追问")
         _check_capacity(user)
+        if deep_research.is_deep(run):
+            if run.get("status") == deep_research.CONFIRMING:
+                raise HTTPException(status_code=409, detail="先确认要查的小问题")
+            _check_deep(request, user)
+            _stand_in_gone(run, models_map, ambiguous, user)
+            _reopen_deep(run)
+            run["deep"]["resumed"] = 0
+            _start(request, user, chat, run)
+            return _detail(chat_id, user)
         run = dict(run)
         if (run.get("plan") or {}).get("status") != "done":
             run["assistant"] = None

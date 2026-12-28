@@ -732,6 +732,11 @@ async def lifespan(app: FastAPI):
     except Exception as e:
         log.warning(f"hermes run recovery failed: {e}")
 
+    # 深度研究 runs cut off by the restart go on from the last round they saved.
+    from open_webui.routers.answers import resume_deep_research
+
+    asyncio.create_task(resume_deep_research(app))
+
     yield
 
     # From here on a cancelled hermes run task is this process going away,

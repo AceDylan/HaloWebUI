@@ -14,6 +14,7 @@
 	import './answer.css';
 	import { chatId as currentChatId, config, mobile, models, pendingMessageReveal, showSidebar, socket, user, WEBUI_NAME } from '$lib/stores';
 	import {
+		confirmAnswer,
 		deleteAnswer,
 		getAnswer,
 		makeAnswerCard,
@@ -48,17 +49,22 @@
 	import FinishChips from '$lib/components/discuss/FinishChips.svelte';
 	import { cardDesigning, linkCitations, modelById, pictureStep, retryText, seconds, tokens } from '$lib/components/discuss/model';
 	import AssistantAvatar from './AssistantAvatar.svelte';
+	import DeepPanel from './DeepPanel.svelte';
+	import DeepQuestions from './DeepQuestions.svelte';
+	import type { HeadingItem } from '$lib/utils/headings';
 	import {
 		ACTION_LABEL,
 		actionSentence,
 		answerActivity,
 		answerWorked,
 		applyEvent,
+		cutOffLine,
+		isConfirming,
 		isDrawing,
 		isLive,
 		retryLabel,
 		runStepsOf,
-		STATUS_LABEL,
+		statusLabel,
 		type AnswerEvent
 	} from './model';
 
@@ -100,7 +106,10 @@
 				...(run.origin?.chatId ? [reportStep({ delivered, ready: run.status === 'done' && !drawing })] : [])
 			]
 		: [];
-	$: ended = !!run && !liveNow && run.status !== 'done';
+	// 深度研究: its questions are listed and wait for the user
+	$: deep = run?.deep ?? null;
+	$: confirming = isConfirming(run);
+	$: ended = !!run && !liveNow && run.status !== 'done' && !confirming;
 	// the result going back to the chat it came from: on its way for a while after it was written
 	$: reportFrom = run?.illustration?.endedAt || run?.endedAt || 0;
 	$: arriving = awaitingDelivery && !drawing && reportFrom > 0 && $now * 1000 - reportFrom < 45000;
@@ -117,8 +126,8 @@
 						? 'paused'
 						: 'waiting'
 	) as RunTone;
-	$: statusText = run ? (drawing ? '已答完 · 配图中' : deliveryLabel || STATUS_LABEL[run.status] || run.status) : '';
-	$: chipStatus = liveNow || drawing ? 'running' : awaitingDelivery ? 'waiting_deps' : run?.status === 'done' ? 'done' : run?.status === 'error' ? 'failed' : 'stopped';
+	$: statusText = run ? (drawing ? '已答完 · 配图中' : deliveryLabel || statusLabel(run.status, deep)) : '';
+	$: chipStatus = liveNow || drawing ? 'running' : confirming ? 'waiting_user' : awaitingDelivery ? 'waiting_deps' : run?.status === 'done' ? 'done' : run?.status === 'error' ? 'failed' : 'stopped';
 	$: stageLabel = !run
 		? ''
 		: drawing
@@ -130,17 +139,17 @@
 						: arriving
 							? '发回中'
 							: '待发回'
-					: '已答完'
+					: statusLabel(run.status, deep)
 				: liveNow
-					? (currentStep(steps)?.label ?? STATUS_LABEL[run.status])
-					: STATUS_LABEL[run.status] || run.status;
+					? (currentStep(steps)?.label ?? statusLabel(run.status, deep))
+					: statusLabel(run.status, deep);
 	$: nowLine = !run
 		? ''
 		: ended
 			? run.status === 'error'
 				? run.error || '出错'
 				: run.status === 'interrupted'
-					? '服务重启打断了这次回答'
+					? cutOffLine(run, $now)
 					: `停在「${currentStep(steps)?.label ?? '精答'}」`
 			: drawing
 				? `正在配图 · ${run.illustration?.template ? `「${run.illustration.template}」· ` : ''}${pictureStep(run.illustration)}`
@@ -180,7 +189,7 @@
 								}
 							]
 						: []),
-					{ key: 'assistant', label: '助手', value: assistant?.name ?? '' },
+					{ key: 'assistant', label: deep ? '执笔' : '助手', value: assistant?.name ?? '' },
 					{ key: 'sources', label: '来源', value: sources.length ? String(sources.length) : '', num: true },
 					...(worked !== null
 						? [{ key: 'clock', label: liveNow ? '已用' : '用时', value: elapsed(worked), num: true, attrs: { 'data-answer-clock': true } }]
@@ -191,7 +200,8 @@
 	) as TelemetryItem[];
 	$: assistant = run?.assistant ?? null;
 	$: answer = run?.answer ?? null;
-	$: sources = run?.research?.status === 'done' ? run.research.sources : [];
+	// a report is written while it can still go on: what it cites is linked all along
+	$: sources = run?.research?.status === 'done' || deep ? (run?.research?.sources ?? []) : [];
 	$: answerState = (answer?.status === 'streaming' ? (answer.thinking && !answer.content ? 'thinking' : 'streaming') : (answer?.status ?? 'waiting')) as
 		| 'thinking'
 		| 'streaming'
@@ -201,7 +211,14 @@
 		| 'stopped';
 	$: took = seconds(answer?.startedAt, answer?.endedAt);
 	$: retrying = answer?.retry ? retryText(answer.retry, $now) : '';
-	$: canRetry = !!run && !liveNow && run.status !== 'done';
+	$: canRetry = ended;
+	// the report's contents: its sections, once there are a few
+	let headings: HeadingItem[] = [];
+	$: contents = deep ? headings.filter((h) => h.depth === 2) : [];
+	const toSection = (id: string) => {
+		const calm = window.matchMedia?.('(prefers-reduced-motion: reduce)').matches;
+		document.getElementById(id)?.scrollIntoView({ behavior: calm ? 'auto' : 'smooth', block: 'start' });
+	};
 	$: canRevert = !!assistant && assistant.action === 'update' && !assistant.reverted && !liveNow;
 	$: teamsEnabled = !!$config?.features?.enable_agent_teams;
 	$: studioAllowed = !!$config?.features?.enable_image_generation && ($user?.role === 'admin' || !!($user as any)?.permissions?.features?.image_generation);
@@ -347,6 +364,16 @@
 			toast.error(e?.message || '同步失败');
 		} finally {
 			bringing = false;
+		}
+	};
+	const confirm = async (questions: string[]) => {
+		await act(() => confirmAnswer(localStorage.token, chatId, questions));
+		if (run && !isConfirming(run)) {
+			try {
+				sessionStorage.removeItem(`halo.deep-questions.${chatId}`);
+			} catch {
+				// storage unavailable
+			}
 		}
 	};
 	const retry = () => act(() => retryAnswer(localStorage.token, chatId));
@@ -584,7 +611,13 @@
 								data-answer-failure={run.status}
 							>
 								<span class="min-w-0 flex-1 basis-40"
-									>{run.origin?.chatId ? '接着答完，结果照样发回原对话。' : '可以用同一个助手接着答。'}</span
+									>{deep
+										? deep.confirmed
+											? '查到的和写好的都留着，会从断开的地方接着做。'
+											: '还没拆好小问题。'
+										: run.origin?.chatId
+											? '接着答完，结果照样发回原对话。'
+											: '可以用同一个助手接着答。'}</span
 								>
 								{#if canRetry}
 									<button type="button" class="tm-btn-primary shrink-0 !px-3 !py-1.5 !text-xs" disabled={busy} on:click={retry} data-answer-retry>
@@ -625,7 +658,10 @@
 					</svelte:fragment>
 				</RunConsole>
 
-				{#if assistant}
+				{#if confirming}
+					<DeepQuestions {chatId} {run} {busy} onConfirm={confirm} />
+				{/if}
+				{#if assistant && !(deep && assistant.action === 'direct')}
 					<section class="ad-assistant flex flex-col gap-3 p-4 pl-5" data-action={assistant.action} data-answer-assistant={assistant.action}>
 						<div class="flex items-start gap-3">
 							<AssistantAvatar
@@ -651,8 +687,9 @@
 						</div>
 						<div class="flex flex-col gap-1 text-xsm leading-relaxed text-gray-700 dark:text-gray-300">
 							<p data-answer-reason>
-								<span class="text-gray-400 dark:text-gray-500">{actionSentence(assistant.action, assistant.name)}：</span>{run.plan.reason ||
-									(run.plan.status === 'error' ? '调度没成功，直接回答' : '')}
+								<span class="text-gray-400 dark:text-gray-500">{actionSentence(assistant.action, assistant.name)}：</span>{deep
+									? '由它写这份报告'
+									: run.plan.reason || (run.plan.status === 'error' ? '调度没成功，直接回答' : '')}
 							</p>
 							{#if run.plan.change && (assistant.action === 'create' || assistant.action === 'update' || assistant.action === 'temporary')}
 								<p class="text-xs text-gray-500 dark:text-gray-400" data-answer-change>
@@ -690,11 +727,16 @@
 
 				<VaultNotesPanel notes={run.notes ?? []} />
 				<LocalInspectPanel inspect={run.localInspect} />
-				{#if run.research}
+				{#if deep?.confirmed}
+					<DeepPanel {run} {deep} live={liveNow} />
+					{#if run.plan.note && assistant?.action === 'direct'}
+						<p class="-mt-3 px-1 text-xs text-amber-600 dark:text-amber-300">{run.plan.note}</p>
+					{/if}
+				{:else if run.research}
 					<ResearchPanel research={run.research} />
 				{/if}
 
-				{#if assistant || answer?.content}
+				{#if deep ? answer?.content || run.status === 'answering' : assistant || answer?.content}
 					<section
 						class="dc-conclusion"
 						data-state={answerState}
@@ -704,7 +746,7 @@
 					>
 						<header class="flex flex-wrap items-center gap-2.5 px-5 pt-4 pb-1">
 							<div class="min-w-0 flex-1">
-								<div class="tm-eyebrow">回答</div>
+								<div class="tm-eyebrow">{deep ? '报告' : '回答'}</div>
 								<div class="truncate text-xs text-gray-500 dark:text-gray-400">
 									{assistant?.name ?? ''}
 									{#if retrying}
@@ -712,7 +754,7 @@
 									{:else if answerState === 'thinking'}
 										· 思考中…
 									{:else if answerState === 'streaming'}
-										· 正在回答…
+										· {deep ? '正在写报告…' : '正在回答…'}
 									{:else if answerState === 'waiting' && liveNow}
 										· {run.status === 'inspecting' ? '等本机只读取证完成' : run.status === 'researching' ? '等资料查完' : '准备中'}
 									{:else if answerState === 'done'}
@@ -761,7 +803,17 @@
 								{#if answerState === 'done'}
 									<ConclusionPicture illustration={run.illustration} alt={title} />
 								{/if}
+								{#if contents.length > 1}
+									<nav class="ad-toc" aria-label="报告目录" data-deep-toc>
+										{#each contents as h, i (h.id)}
+											<button type="button" class="dc-chip" title={h.text} on:click={() => toSection(h.id)}
+												><span class="tm-num text-gray-400">{i + 1}</span><span class="min-w-0 truncate">{h.text}</span></button
+											>
+										{/each}
+									</nav>
+								{/if}
 								<ConclusionBody
+									bind:headings
 									id="ad-answer-{run.id}"
 									content={linkCitations(answer.content, sources)}
 									card={answerState === 'done' ? run.card : null}

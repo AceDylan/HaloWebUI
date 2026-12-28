@@ -18,7 +18,18 @@ import type {
 
 /** 精答工作台 (answer desk) API — see backend/open_webui/routers/answers.py. */
 
-export type AnswerStatus = 'routing' | 'inspecting' | 'researching' | 'answering' | 'done' | 'stopped' | 'error' | 'interrupted';
+export type AnswerStatus =
+	| 'routing'
+	| 'inspecting'
+	/** 深度研究: splitting the subject into questions, then waiting for the user to confirm them. */
+	| 'planning'
+	| 'confirming'
+	| 'researching'
+	| 'answering'
+	| 'done'
+	| 'stopped'
+	| 'error'
+	| 'interrupted';
 
 /** How the dispatcher got an assistant: kept one, upgraded one, made one; `template` = a built-in
  * template as it is; `temporary` = made one for this question only (the user may not keep
@@ -71,6 +82,47 @@ export type AnswerPart = {
 	endedAt?: number | null;
 };
 
+/** One of the questions a 深度研究 splits its subject into. */
+export type DeepQuestion = {
+	id: string;
+	/** Its heading in the report; empty until one is written for a question the user added. */
+	title: string;
+	text: string;
+	/** thin: looked for, not fully answered. */
+	status: 'waiting' | 'searching' | 'reading' | 'done' | 'thin';
+	/** The numbers of the pages read for it (run.research.sources). */
+	sources: number[];
+	/** How many cited facts were noted. */
+	findings: number;
+	missing: string[];
+};
+
+export type DeepRound = {
+	n: number;
+	status: 'running' | 'done';
+	queries: {
+		q: string;
+		text: string;
+		status: 'waiting' | 'running' | 'done' | 'empty' | 'error';
+		error?: string | null;
+	}[];
+};
+
+/** 深度研究 (backend/open_webui/utils/deep_research.py): what a run of that kind has more. */
+export type DeepResearch = {
+	title: string;
+	questions: DeepQuestion[];
+	confirmed: boolean;
+	rounds: DeepRound[];
+	researched: boolean;
+	sections: { key: string; title: string; status: 'waiting' | 'writing' | 'done' }[];
+	spent: { searches: number; seconds: number; tokens: number; providers: Record<string, number> };
+	limits: { questions: number; rounds: number; searches: number; sources: number; seconds: number };
+	/** What did not go as planned, in words. */
+	notes: string[];
+	resumed: number;
+};
+
 export type AnswerRun = {
 	id: string;
 	executionId?: string;
@@ -90,6 +142,8 @@ export type AnswerRun = {
 	assistant: AnswerAssistant | null;
 	localInspect?: LocalInspect | null;
 	research: DiscussResearch | null;
+	/** Only a 深度研究 has it. */
+	deep?: DeepResearch | null;
 	/** related notes of the user's knowledge base (Obsidian), read with the question */
 	notes?: VaultNote[];
 	answer: AnswerPart;
@@ -132,6 +186,8 @@ export type AnswerSummary = {
 	preview: string;
 	assistant: { id: string; name: string; emoji?: string; action: AssistantAction } | null;
 	research?: boolean;
+	/** Only a 深度研究 has it. */
+	deep?: { questions: number; sources: number; searches: number } | null;
 	localInspect?: boolean;
 	/** 结论配图 of the answer: whether it is still being drawn. */
 	picture?: Pick<ModeIllustration, 'status' | 'startedAt'> | null;
@@ -209,6 +265,8 @@ export const createAnswer = (
 		files?: string[];
 		planner?: string | null;
 		research?: boolean;
+		/** 深度研究: the question is a subject; its questions wait for confirmAnswer. */
+		deep?: boolean;
 		local_inspect?: boolean;
 		context?: { text: string; title: string; chat_id: string | null } | null;
 		client_key?: string;
@@ -223,6 +281,10 @@ export const stopAnswer = (token: string, chatId: string, executionId: string) =
 	request<AnswerDetail & ModeStopReceipt>(token, 'POST', `/${id(chatId)}/stop`, { execution_id: executionId });
 
 export const retryAnswer = (token: string, chatId: string) => request<AnswerDetail>(token, 'POST', `/${id(chatId)}/retry`);
+
+/** 「开始查」: the questions of a 深度研究 as the user left them. */
+export const confirmAnswer = (token: string, chatId: string, questions: string[]) =>
+	request<AnswerDetail>(token, 'POST', `/${id(chatId)}/confirm`, { questions });
 
 export const revertAnswerUpgrade = (token: string, chatId: string) => request<AnswerDetail>(token, 'POST', `/${id(chatId)}/revert`);
 

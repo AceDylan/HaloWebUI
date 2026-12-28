@@ -1605,11 +1605,13 @@ class ChatTable:
             return False
 
     def _meta_key_query(
-        self, db, user_id: str, key: str, *, include_archived: bool, query: Optional[str], ids: Optional[list[str]]
+        self, db, user_id: str, key: str, *, include_archived: bool, query: Optional[str], ids: Optional[list[str]],
+        having: Optional[str] = None,
     ):
         """The user's chats whose meta mentions ``key`` (a cheap textual pre-filter; callers check
         it exactly), optionally only ``ids``, and matching ``query`` in the title or the meta (the
-        summary a mode keeps there: question, preview, assistant)."""
+        summary a mode keeps there: question, preview, assistant). ``having``: whose meta holds an
+        object under this name too (a kind of run: ``meta[key][having]``)."""
         meta_text = cast(Chat.meta, Text)
         q = db.query(
             Chat.id,
@@ -1623,6 +1625,9 @@ class ChatTable:
         if not include_archived:
             q = q.filter(or_(Chat.archived == False, Chat.archived.is_(None)))  # noqa: E712
         q = q.filter(meta_text.like(f'%"{key}"%'))
+        if having:
+            # a quote inside a string is escaped there, so words the user typed do not match
+            q = q.filter(meta_text.like(f'%"{having}": {{%'))
         if ids is not None:
             q = q.filter(Chat.id.in_(ids or [""]))
         needle = (query or "").strip()[:200]
@@ -1636,6 +1641,34 @@ class ChatTable:
                 )
             )
         return q
+
+    def get_recent_chats_by_meta_key(
+        self, key: str, having: str, *, since: int, limit: int = 50
+    ) -> list[tuple[str, str, dict]]:
+        """(id, user id, meta) of the chats of every account touched since ``since`` whose
+        ``meta[key][having]`` is an object, newest first: for the work a restart picks up again."""
+        try:
+            with get_db() as db:
+                meta_text = cast(Chat.meta, Text)
+                rows = (
+                    db.query(Chat.id, Chat.user_id, Chat.meta)
+                    .filter(
+                        Chat.updated_at >= since,
+                        meta_text.like(f'%"{key}"%'),
+                        meta_text.like(f'%"{having}": {{%'),
+                    )
+                    .order_by(Chat.updated_at.desc())
+                    .limit(limit)
+                    .all()
+                )
+            return [
+                (row[0], row[1], row[2])
+                for row in rows
+                if isinstance(row[2], dict) and isinstance(row[2].get(key), dict) and isinstance(row[2][key].get(having), dict)
+            ]
+        except Exception:
+            log.exception("get_recent_chats_by_meta_key: %s", key)
+            return []
 
     def get_unmarked_runs_with_origin(
         self, user_id: str, keys: list[str], *, limit: int = 200
@@ -1673,6 +1706,7 @@ class ChatTable:
         include_archived: bool = False,
         ids: Optional[list[str]] = None,
         exclude_ids: Optional[set] = None,
+        having: Optional[str] = None,
     ) -> tuple[list[dict], bool]:
         """One page of the chats a mode keeps (精答, 讨论台: ``meta[key]``), newest first —
         by ``updated_at``, then id — after ``before`` (the last row of the page before). Returns
@@ -1686,7 +1720,7 @@ class ChatTable:
             while True:
                 with get_db() as db:
                     q = self._meta_key_query(
-                        db, user_id, key, include_archived=include_archived, query=query, ids=ids
+                        db, user_id, key, include_archived=include_archived, query=query, ids=ids, having=having
                     )
                     if cursor is not None:
                         at, last_id = cursor
@@ -1697,6 +1731,8 @@ class ChatTable:
                 for row in rows:
                     meta = row[6] if isinstance(row[6], dict) else {}
                     if not isinstance(meta.get(key), dict) or (exclude_ids and row[0] in exclude_ids):
+                        continue
+                    if having and not isinstance(meta[key].get(having), dict):
                         continue
                     out.append(
                         {
@@ -1719,7 +1755,8 @@ class ChatTable:
             return out[:limit], False
 
     def count_chats_with_meta_key(
-        self, user_id: str, key: str, *, query: Optional[str] = None, include_archived: bool = False
+        self, user_id: str, key: str, *, query: Optional[str] = None, include_archived: bool = False,
+        having: Optional[str] = None,
     ) -> int:
         """How many chats a mode keeps for the user (the textual pre-filter: close enough for a
         count shown next to the list)."""
@@ -1727,7 +1764,7 @@ class ChatTable:
             with get_db() as db:
                 return (
                     self._meta_key_query(
-                        db, user_id, key, include_archived=include_archived, query=query, ids=None
+                        db, user_id, key, include_archived=include_archived, query=query, ids=None, having=having
                     )
                     .order_by(None)
                     .count()

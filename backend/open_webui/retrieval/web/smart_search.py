@@ -89,8 +89,21 @@ _ERROR_TYPES = {
 }
 
 
-def _environment() -> dict[str, str] | None:
-    """Who is asking, for the CLI's usage ledger."""
+# A provider sits out one call when its key is blank in that call's environment: the CLI reads a
+# setting from the environment before its config file, an empty one included. The host's
+# configuration is not touched.
+_PROVIDER_KEYS = {
+    "baidu": "QIANFAN_API_KEY",
+    "exa": "EXA_API_KEY",
+    "zhipu": "ZHIPU_API_KEY",
+}
+# Research refuses to start without a docs_search provider: Exa sits out only where the CLI has
+# said it has another one (learned from the answers seen so far).
+_other_docs_provider: dict[str, bool] = {}
+
+
+def _environment(withheld: frozenset[str] = frozenset()) -> dict[str, str] | None:
+    """Who is asking, for the CLI's usage ledger, and which providers it must leave alone."""
     scope = current_scope()
     if scope is None:
         return None
@@ -99,7 +112,27 @@ def _environment() -> dict[str, str] | None:
         "SMART_SEARCH_ORIGIN": "halowebui" if scope.origin == "chat" else scope.origin,
         "SMART_SEARCH_REQUEST": scope.request,
         "SMART_SEARCH_TIER": scope.tier,
+        **{_PROVIDER_KEYS[name]: "" for name in withheld if name in _PROVIDER_KEYS},
     }
+
+
+# Reading pages is limited by how many are asked for, not by the meter.
+_SEARCH_CAPABILITIES = {"web_search", "docs_search", "vertical_search"}
+
+
+def _search_calls(payload: dict | None) -> dict[str, int]:
+    """How often one ``research`` really asked each search provider."""
+    calls: dict[str, int] = {}
+    for attempt in (payload or {}).get("provider_attempts") or []:
+        if (
+            isinstance(attempt, dict)
+            and attempt.get("capability") in _SEARCH_CAPABILITIES
+            and attempt.get("status") not in ("skipped", "cancelled")
+        ):
+            name = str(attempt.get("provider") or "")
+            if name and name not in ("cache", "runtime", "soft_deadline"):
+                calls[name] = calls.get(name, 0) + 1
+    return calls
 
 
 def _seconds(at_most: float) -> float:
@@ -113,7 +146,9 @@ def _seconds(at_most: float) -> float:
     return min(at_most, left)
 
 
-def _run(command: str, args: list[str], timeout: float) -> subprocess.CompletedProcess:
+def _run(
+    command: str, args: list[str], timeout: float, withheld: frozenset[str] = frozenset()
+) -> subprocess.CompletedProcess:
     timeout = _seconds(timeout)
     try:
         return subprocess.run(
@@ -122,7 +157,7 @@ def _run(command: str, args: list[str], timeout: float) -> subprocess.CompletedP
             text=True,
             timeout=timeout,
             check=False,
-            env=_environment(),
+            env=_environment(withheld),
         )
     except FileNotFoundError as exc:
         raise RuntimeError(
@@ -487,10 +522,18 @@ def search_smart_search(
             _research_pages_supported[command] = "--pages" in (research_help.stdout or "")
             _research_deadline_supported[command] = "--deadline" in (research_help.stdout or "")
 
+    # Only a long research counts its calls and limits the paid providers (search_plan.SearchMeter).
+    meter = scope.meter if scope is not None else None
     asked_exa = False
     if research_available:
+        held, withheld = meter.hold() if meter is not None else (frozenset(), frozenset())
+        if "exa" in withheld and not _other_docs_provider.get(command):
+            withheld -= {"exa"}
+        calls: dict[str, int] = {}
         try:
             limit = _seconds(RESEARCH_SECONDS)
+            # Unless its answer says otherwise, a call that is cut off counts as having asked them all.
+            calls = dict.fromkeys(held, 1)
             completed = _run(
                 command,
                 [
@@ -516,12 +559,18 @@ def search_smart_search(
                     "json",
                 ],
                 RESEARCH_SECONDS if _research_deadline_supported.get(command) else 90,
+                withheld,
             )
         except subprocess.TimeoutExpired:
             failures.append("research: timeout")
         else:
             payload, failure = _response(completed, "research")
+            if payload is not None:
+                calls = _search_calls(payload)
             capability_status = _capability_status(payload)
+            docs_providers = ((capability_status or {}).get("docs_search") or {}).get("configured")
+            if isinstance(docs_providers, list) and "exa" not in withheld:
+                _other_docs_provider[command] = any(name != "exa" for name in docs_providers)
             asked_exa = any(
                 isinstance(attempt, dict) and attempt.get("provider") == "exa"
                 for attempt in (payload or {}).get("provider_attempts") or []
@@ -552,6 +601,9 @@ def search_smart_search(
                     )
                 if len(results) >= count:
                     return results[:count]
+        finally:
+            if meter is not None:
+                meter.settle(held, calls)
 
     # Direct provider commands recover from a failed or evidence-less research.
     # The provider list normally comes from the research response itself;
@@ -578,6 +630,13 @@ def search_smart_search(
         if text_key is None and provider in failed_research_providers:
             continue
         subcommand = options[0]
+        if meter is not None:
+            # The CLI's own daily stop for Baidu does not cover its direct command.
+            held, withheld = meter.hold()
+            if provider in withheld:
+                meter.settle(held, {})
+                continue
+            meter.settle(held, {provider: 1})
         try:
             completed = _run(
                 command,

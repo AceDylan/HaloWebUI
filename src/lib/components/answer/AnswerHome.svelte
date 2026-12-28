@@ -42,14 +42,17 @@
 	import { searchTemplates, sourceLabel } from '$lib/apis/assistant-library';
 	import AssistantAvatar from './AssistantAvatar.svelte';
 	import { pictureState } from '$lib/components/discuss/model';
-	import { ACTION_LABEL, isLive, QUICK, STATUS_LABEL } from './model';
+	import { ACTION_LABEL, deepRowFacts, isLive, QUICK, REACH, statusLabel, type Reach } from './model';
 
 	const LAST_KEY = 'halo.answer.last';
 	const settingsKey = (owner: string | undefined) => owner ? LAST_KEY + '.' + encodeURIComponent(owner) : LAST_KEY;
 
 	let question = '';
 	let planner = '';
-	let research = true;
+	// 不联网 / 按需联网 / 深度研究 (a subject, researched in rounds; back to the default once sent)
+	let reach: Reach = 'auto';
+	$: deep = webSearchEnabled && reach === 'deep';
+	$: research = reach !== 'off';
 	let localInspect = false;
 	let creating = false;
 	let origin: HandoffOrigin | null = null;
@@ -71,7 +74,7 @@
 		question, background, origin,
 		files: attachments.filter((a) => a.id).map((a) => ({id:a.id!, name:a.name, type:a.image ? 'image' : 'file'})),
 		...(attachments.some(a => a.error && a.id) ? { missingFiles: attachments.filter(a => a.error && a.id).map(a => a.id!) } : {}),
-		options: { planner, research, localInspect, chosen }
+		options: { planner, research, localInspect, chosen, ...(reach === 'deep' ? { deep: true } : {}) }
 	});
 	afterUpdate(() => {
 		const draft = snapshot();
@@ -87,7 +90,7 @@
 			error:missing.includes(f.id) ? '附件已失效，请移除或补传' : undefined,
 			preview:f.type === 'image' && !missing.includes(f.id) ? WEBUI_API_BASE_URL + '/files/' + encodeURIComponent(f.id) + '/content' : undefined}));
 		const o = d.options;
-		research = o.research === true; localInspect = o.localInspect === true;
+		reach = o.deep === true ? 'deep' : o.research === true ? 'auto' : 'off'; localInspect = o.localInspect === true;
 		if (typeof o.planner === 'string' && modelById(choices,o.planner)) planner=o.planner;
 		chosen = o.chosen && typeof o.chosen.ref === 'string' ? {ref:o.chosen.ref, name:String(o.chosen.name || '')} : null;
 		restored = false;
@@ -157,8 +160,9 @@
 	let total: number | null = null;
 	let liveTotal = 0;
 	let searched = '';
-	let filtered: 'all' | 'live' | 'ended' = 'all';
-	let filter: 'all' | 'live' | 'ended' = 'all';
+	type Filter = 'all' | 'live' | 'ended' | 'deep';
+	let filtered: Filter = 'all';
+	let filter: Filter = 'all';
 	let searchTimer: ReturnType<typeof setTimeout> | null = null;
 	let library: LibraryAssistant[] = [];
 	let mayCreate = true;
@@ -199,7 +203,8 @@
 	const FILTERS = [
 		{ value: 'all', label: '全部' },
 		{ value: 'live', label: '进行中' },
-		{ value: 'ended', label: '已结束' }
+		{ value: 'ended', label: '已结束' },
+		{ value: 'deep', label: '深度研究' }
 	] as const;
 	$: liveCount = Math.max(liveTotal, items.filter((d) => isLive(d.status) || d.running).length);
 	// answered, the picture still being drawn: the list keeps refreshing until it is in
@@ -230,7 +235,7 @@
 		}
 		const strong = defaultLead(choices);
 		planner = saved?.planner && modelById(choices, saved.planner) ? saved.planner : strong ? modelRef(strong) : '';
-		research = saved?.research !== false;
+		reach = saved?.research === false ? 'off' : 'auto';
 		const incoming = takeHandoff(typeof sessionStorage === 'undefined' ? null : sessionStorage, 'answer', { ownerId: $user?.id ?? '' });
 		if (incoming) {
 			question = incoming.text;
@@ -312,7 +317,8 @@
 			files: attachments.filter((a) => a.id).map((a) => a.id!),
 			planner,
 			research: webSearchEnabled && research,
-			...(canLocalInspect && localInspect ? { local_inspect: true } : {}),
+			...(deep ? { deep: true } : {}),
+			...(canLocalInspect && localInspect && !deep ? { local_inspect: true } : {}),
 			assistant: chosen?.ref ?? null,
 			context: background ? { text: background, title: origin?.title ?? '', chat_id: origin?.kind === 'chat' ? origin.id : null } : null
 		};
@@ -338,7 +344,8 @@
 			}
 			attempt = null;
 			const changed = JSON.stringify(snapshot()) !== sentDraft;
-			if (changed) { toast.info('上一条已开始，当前编辑保留在草稿中，可在历史记录中打开结果'); return; }
+			// one subject at a time: what is asked next is an ordinary question again
+			if (changed) { if (form.deep) reach = 'auto'; toast.info('上一条已开始，当前编辑保留在草稿中，可在历史记录中打开结果'); return; }
 			if (res.deduplicated) toast.info('这个问题刚刚已经在答了，直接打开它');
 			try {
 				localStorage.setItem(settingsKey(draftOwner), JSON.stringify({ planner, research }));
@@ -364,7 +371,7 @@
 	};
 
 	// the first page: afresh (a new search), or folded into the pages already read (a live refresh)
-	const statusOf = (f: typeof filter) => (f === 'all' ? undefined : f);
+	const wantedBy = (f: Filter) => (f === 'all' ? {} : f === 'deep' ? { deep: true } : { status: f });
 	const load = async (afresh = false) => {
 		const q = searched;
 		const f = filtered;
@@ -373,7 +380,7 @@
 			const page = await listAnswers(localStorage.token, {
 				limit: PAGE,
 				q,
-				status: statusOf(f),
+				...wantedBy(f),
 				...(fresh ? {} : { count: false })
 			});
 			if (q !== searched || f !== filtered) return; // a newer one went out meanwhile
@@ -402,7 +409,7 @@
 			const page = await listAnswers(localStorage.token, {
 				limit: PAGE,
 				q,
-				status: statusOf(f),
+				...wantedBy(f),
 				before: cursorAfter(keyOf(last))
 			});
 			if (q !== searched || f !== filtered) return;
@@ -509,7 +516,7 @@
 				data-answer-composer
 				data-scifi-conduit
 			>
-				<label for="answer-question" class="sr-only">要问的问题</label>
+				<label for="answer-question" class="sr-only">{deep ? '要研究的主题' : '要问的问题'}</label>
 				<textarea
 					id="answer-question"
 					bind:this={composer}
@@ -517,7 +524,9 @@
 					rows="3"
 					maxlength="8000"
 					class="tm-scroll w-full resize-none bg-transparent px-5 pt-4 pb-2 text-[15px] leading-relaxed text-gray-900 outline-none placeholder:text-gray-400 dark:text-gray-100 dark:placeholder:text-gray-500"
-					placeholder="问任何问题，比如：租房合同里这条押金条款对我有什么风险？"
+					placeholder={deep
+						? '给一个主题，比如：家用储能电池现在值不值得装？我在杭州，家里有光伏'
+						: '问任何问题，比如：租房合同里这条押金条款对我有什么风险？'}
 					on:input={resize}
 					on:paste={(e) => {
 						if (e.clipboardData?.files.length) {
@@ -650,25 +659,21 @@
 						</span>
 					{/if}
 					{#if webSearchEnabled}
-						<button
-							type="button"
-							class="dc-chip"
-							aria-pressed={research}
-							title="允许联网：问题需要最新信息时先查资料，回答标注引用 [n]；关掉则只凭模型自己的知识"
-							on:click={() => (research = !research)}
-							data-answer-research-toggle
-						>
-							<svg class="size-3.5" viewBox="0 0 16 16" fill="none" aria-hidden="true"
-								><circle cx="8" cy="8" r="6.2" stroke="currentColor" stroke-width="1.3" /><path
-									d="M1.8 8h12.4M8 1.8c1.8 2 1.8 10.4 0 12.4M8 1.8c-1.8 2-1.8 10.4 0 12.4"
-									stroke="currentColor"
-									stroke-width="1.1"
-								/></svg
-							>
-							按需联网
-						</button>
+						<div class="tm-segment ad-reach" role="radiogroup" aria-label="要不要联网" data-answer-reach={reach}>
+							{#each REACH as r}
+								<button
+									type="button"
+									role="radio"
+									aria-checked={reach === r.value}
+									title={r.hint}
+									disabled={creating}
+									on:click={() => (reach = r.value)}
+									data-ad-reach={r.value}>{r.label}</button
+								>
+							{/each}
+						</div>
 					{/if}
-					{#if canLocalInspect}
+					{#if canLocalInspect && !deep}
 						<button
 							type="button"
 							class="dc-chip"
@@ -714,7 +719,7 @@
 							{#if creating}
 								<span class="size-3.5 animate-spin rounded-full border-2 border-current border-r-transparent" aria-hidden="true" />开始中…
 							{:else}
-								精答
+								{deep ? '深度研究' : '精答'}
 								<svg class="size-3.5" viewBox="0 0 16 16" fill="none" aria-hidden="true"
 									><path d="M3 8h9.5M8.5 4l4 4-4 4" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" /></svg
 								>
@@ -723,6 +728,11 @@
 					</div>
 				</div>
 			</form>
+			{#if deep}
+				<p class="mt-2 px-1 text-xs leading-relaxed text-gray-600 dark:text-gray-300" role="status" data-answer-deep-hint>
+					先把主题拆成几个小问题给你改，你确认后才开始搜。比普通精答慢，也更费搜索和模型额度；发出后会自动回到「按需联网」。
+				</p>
+			{/if}
 			{#if noChoices}
 				<p
 					class="mt-2 rounded-xl border border-amber-500/25 bg-amber-500/[0.07] px-3.5 py-2 text-xs leading-5 text-amber-900 dark:text-amber-100"
@@ -879,11 +889,14 @@
 									<div class="truncate text-[14px] font-medium text-gray-900 dark:text-gray-100">{d.title}</div>
 									<div class="mt-0.5 truncate text-xs text-gray-500 dark:text-gray-400">{d.preview || d.question}</div>
 									<div class="sc-row-meta mt-1 flex min-w-0 items-center gap-1.5">
-										{#if d.assistant}
+										{#if d.deep}
+											<span class="ad-badge shrink-0" style="--ad-tone: var(--tm-accent)" data-answer-row-deep>深度研究</span>
+											{#if deepRowFacts(d.deep)}<span class="truncate">{deepRowFacts(d.deep)}</span><span aria-hidden="true">·</span>{/if}
+										{:else if d.assistant}
 											<span class="truncate">{ACTION_LABEL[d.assistant.action] ?? ''} · {d.assistant.name}</span>
 											<span aria-hidden="true">·</span>
 										{/if}
-										{#if d.research}<span>联网</span><span aria-hidden="true">·</span>{/if}
+										{#if d.research && !d.deep}<span>联网</span><span aria-hidden="true">·</span>{/if}
 										<span class="shrink-0">{timeAgo(d.updated_at, $now)}</span>
 									</div>
 								</a>
@@ -891,10 +904,12 @@
 								<span
 									class="relative shrink-0 rounded-full px-2 py-0.5 text-2xs {live || drawing
 										? 'sc-lit-badge'
+										: d.status === 'confirming'
+											? 'bg-amber-500/10 text-amber-700 dark:text-amber-300'
 										: d.status === 'error'
 											? 'bg-red-500/10 text-red-600 dark:text-red-300'
 											: 'bg-gray-500/10 text-gray-500 dark:text-gray-400'}"
-									data-answer-row-status={drawing ? 'drawing' : d.status}>{drawing ? '配图中' : (STATUS_LABEL[d.status] ?? d.status)}</span
+									data-answer-row-status={drawing ? 'drawing' : d.status}>{drawing ? '配图中' : statusLabel(d.status, d.deep)}</span
 								>
 								<button
 									type="button"

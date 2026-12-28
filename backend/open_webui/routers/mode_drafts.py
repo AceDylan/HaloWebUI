@@ -51,6 +51,7 @@ class DraftOptions(BaseModel):
     smart: Optional[bool] = None
     research: Optional[bool] = None
     localInspect: Optional[bool] = None
+    deep: Optional[bool] = None
     planner: Optional[str] = None
     chosen: Optional[DraftAssistant] = None
 

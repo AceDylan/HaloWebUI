@@ -1,17 +1,21 @@
 import { describe, expect, it } from 'vitest';
 
-import type { AnswerRun } from '$lib/apis/answers';
+import type { AnswerRun, DeepResearch } from '$lib/apis/answers';
 import {
 	actionSentence,
 	answerActivity,
 	answerContext,
 	answerWorked,
 	applyEvent,
+	cutOffLine,
+	deepSpent,
+	isConfirming,
 	isDrawing,
 	isLive,
 	retryLabel,
 	runStepsOf,
-	stagesOf
+	stagesOf,
+	statusLabel
 } from './model';
 import { pictureError, pictureState, PICTURE_STALE_SECONDS } from '$lib/components/discuss/model';
 
@@ -253,5 +257,78 @@ describe('answerWorked', () => {
 		expect(answerWorked(run({ status: 'done', plan: { status: 'done' }, startedAt: 1_000, endedAt: 43_000 }))).toBe(42);
 		// at work: the open part runs to now
 		expect(answerWorked(run({ plan: { status: 'running', startedAt: 1_000 } }), 31)).toBe(30);
+	});
+});
+
+describe('深度研究', () => {
+	const question = (id: string, over: Record<string, unknown> = {}) => ({ id, title: `标题${id}`, text: `问题${id}？`, status: 'waiting', sources: [], findings: 0, missing: [], ...over });
+	const deep = (over: Partial<DeepResearch> = {}): DeepResearch => ({
+		title: '',
+		questions: [question('q1'), question('q2')] as DeepResearch['questions'],
+		confirmed: true,
+		rounds: [],
+		researched: false,
+		sections: [],
+		spent: { searches: 0, seconds: 0, tokens: 0, providers: {} },
+		limits: { questions: 6, rounds: 3, searches: 18, sources: 40, seconds: 600 },
+		notes: [],
+		resumed: 0,
+		...over
+	});
+	const steps = (r: AnswerRun) => runStepsOf(r).map((s) => `${s.key}:${s.state}`);
+	const planned = { status: 'done' as const, startedAt: 1, endedAt: 2 };
+
+	it('waits for the user between two runs: neither at work nor over', () => {
+		const waiting = run({ status: 'confirming', plan: planned, deep: deep({ confirmed: false }) });
+		expect(isConfirming(waiting) && !isLive(waiting.status)).toBe(true);
+		expect(steps(waiting)).toEqual(['route:done', 'assistant:active', 'research:pending', 'answer:pending']);
+		expect(answerActivity(waiting)).toContain('你确认后开始查');
+		expect(steps(run({ status: 'planning', deep: deep({ confirmed: false, questions: [] }) }))[0]).toBe('route:active');
+	});
+
+	it('says which round it is in and what it is looking for', () => {
+		const going = run({
+			status: 'researching',
+			plan: planned,
+			research: { status: 'running', queries: [], sources: [{ n: 1, title: 'x', url: 'https://x', excerpt: '' }] },
+			deep: deep({
+				questions: [question('q1', { status: 'reading' }), question('q2', { status: 'searching' })] as DeepResearch['questions'],
+				rounds: [{ n: 1, status: 'done', queries: [] }, { n: 2, status: 'running', queries: [] }]
+			})
+		});
+		expect(steps(going)).toEqual(['route:done', 'assistant:done', 'research:active', 'answer:pending']);
+		expect(stagesOf(going)[2].note).toBe('第 2 轮 · 1 篇');
+		expect(answerActivity(going)).toBe('第 2 轮补查：在搜「标题q1」等 2 个');
+	});
+
+	it('counts the sections while it writes, and marks a cut-off run where it stopped', () => {
+		const sections = [
+			{ key: 'summary', title: '结论', status: 'done' as const },
+			{ key: 'q1', title: '标题q1', status: 'writing' as const }
+		];
+		const writing = run({ status: 'answering', plan: planned, answer: { status: 'streaming', content: '## 结论' }, deep: deep({ researched: true, sections }) });
+		expect(stagesOf(writing)[3].note).toBe('1/2 节');
+		expect(answerActivity(writing)).toBe('在写「标题q1」');
+		expect(statusLabel('answering', writing.deep)).toBe('写报告');
+		expect(retryLabel(writing)).toBe('接着写');
+		const cut = run({ status: 'interrupted', plan: planned, research: { status: 'stopped', queries: [], sources: [] }, deep: deep() });
+		expect(steps(cut)).toEqual(['route:done', 'assistant:done', 'research:stopped', 'answer:pending']);
+		expect(retryLabel(cut)).toBe('接着查');
+		expect(retryLabel(run({ status: 'stopped', deep: deep({ confirmed: false, questions: [] }) }))).toBe('重新拆问题');
+	});
+
+	it('says that a run cut off by a restart goes on by itself, while it still will', () => {
+		const at = 1_790_000_000;
+		const cut = (over: Partial<NonNullable<AnswerRun['deep']>>) => run({ status: 'interrupted', endedAt: at * 1000, deep: deep(over) });
+		expect(cutOffLine(cut({}), at + 10)).toContain('会自己接着做');
+		expect(cutOffLine(cut({}), at + 600)).toContain('可以接着做');
+		expect(cutOffLine(cut({ resumed: 2 }), at + 10)).toContain('可以接着做');
+		expect(cutOffLine(run({ status: 'interrupted' }), at)).toBe('服务重启打断了这次回答');
+	});
+
+	it('names only the search sources that have a quota or a price', () => {
+		const spent = { searches: 14, seconds: 200, tokens: 9, providers: { baidu: 6, zhihu: 5, zhipu: 1, 'zhipu-mcp': 1, exa: 0 } };
+		expect(deepSpent(deep({ spent }), 31)).toBe('搜了 14 次 · 读到 31 篇 · 百度 6 次 · 智谱 2 次');
+		expect(deepSpent(deep(), 0)).toBe('');
 	});
 });

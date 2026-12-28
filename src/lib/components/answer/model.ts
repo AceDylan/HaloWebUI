@@ -1,11 +1,13 @@
 // 精答工作台: labels, the stages a run goes through, and live socket events applied to a run.
-import type { AnswerPart, AnswerRun, AnswerStatus, AssistantAction } from '$lib/apis/answers';
+import type { AnswerPart, AnswerRun, AnswerStatus, AnswerSummary, AssistantAction, DeepQuestion, DeepResearch } from '$lib/apis/answers';
 import { pictureElapsed, pictureState, pictureStep } from '$lib/components/discuss/model';
 import { settleSteps, workedSeconds, type RunStep, type RunStepState, type Span } from '$lib/components/starcore/run-model';
 
 export const STATUS_LABEL: Record<AnswerStatus, string> = {
 	routing: '挑选助手',
 	inspecting: '本机取证',
+	planning: '拆问题中',
+	confirming: '等你确认',
 	researching: '查资料',
 	answering: '回答中',
 	done: '已答完',
@@ -15,7 +17,115 @@ export const STATUS_LABEL: Record<AnswerStatus, string> = {
 };
 
 export const isLive = (status: AnswerStatus | string | null | undefined) =>
-	status === 'routing' || status === 'inspecting' || status === 'researching' || status === 'answering';
+	status === 'routing' ||
+	status === 'inspecting' ||
+	status === 'planning' ||
+	status === 'researching' ||
+	status === 'answering';
+
+// ---- 深度研究 ------------------------------------------------------------------------------------
+
+/** How far a question may reach for its answer: the three ways 精答 can be asked. */
+export type Reach = 'off' | 'auto' | 'deep';
+export const REACH: { value: Reach; label: string; hint: string }[] = [
+	{ value: 'off', label: '不联网', hint: '只凭模型自己的知识回答' },
+	{ value: 'auto', label: '按需联网', hint: '问题需要最新信息时先查资料，回答标注引用 [n]' },
+	{ value: 'deep', label: '深度研究', hint: '给一个主题：先列出要查的小问题让你改，再分几轮搜和读，最后写一份带出处的报告' }
+];
+
+/** Its questions are listed and wait for the user: nothing runs, and it has not ended either. */
+export const isConfirming = (run: Pick<AnswerRun, 'status'> | null | undefined) => run?.status === 'confirming';
+
+export const statusLabel = (status: AnswerStatus, deep: unknown) =>
+	(deep && status === 'answering' ? '写报告' : deep && status === 'done' ? '已写完' : STATUS_LABEL[status]) ?? status;
+
+/** A question's heading: the short one when it has one. */
+export const questionTitle = (q: DeepQuestion) => q.title || q.text.replace(/[？?]+$/, '');
+
+const PROVIDERS: Record<string, string> = { baidu: '百度', exa: 'Exa', zhipu: '智谱', 'zhipu-mcp': '智谱', gemini: 'Gemini', tavily: 'Tavily' };
+
+/** What a research took: 「搜了 14 次 · 读到 31 篇 · 百度 6 次 · Exa 2 次」 (only the sources with a quota or a price). */
+export const deepSpent = (deep: DeepResearch, sources: number): string => {
+	const calls = new Map<string, number>();
+	for (const [name, count] of Object.entries(deep.spent.providers ?? {}))
+		if (PROVIDERS[name] && count > 0) calls.set(PROVIDERS[name], (calls.get(PROVIDERS[name]) ?? 0) + count);
+	return [
+		deep.spent.searches ? `搜了 ${deep.spent.searches} 次` : '',
+		sources ? `读到 ${sources} 篇` : '',
+		...[...calls].map(([name, count]) => `${name} ${count} 次`)
+	]
+		.filter(Boolean)
+		.join(' · ');
+};
+
+/** A row of the history, in its line of facts. */
+export const deepRowFacts = (deep: NonNullable<AnswerSummary['deep']>) =>
+	[deep.questions ? `${deep.questions} 个小问题` : '', deep.sources ? `${deep.sources} 篇资料` : ''].filter(Boolean).join(' · ');
+
+const deepStages = (run: AnswerRun, deep: DeepResearch, ended: boolean): Stage[] => {
+	const plan = run.plan ?? { status: 'running' };
+	const round = deep.rounds[deep.rounds.length - 1];
+	const found = run.research?.sources?.length ?? 0;
+	const written = deep.sections.filter((s) => s.status === 'done').length;
+	const research = run.research?.status;
+	const waiting = (state: StageState): StageState => (state === 'waiting' && ended ? 'skipped' : state);
+	return [
+		{
+			key: 'route',
+			label: '拆成小问题',
+			state: plan.status === 'running' ? 'active' : plan.status === 'stopped' ? 'stopped' : plan.status === 'error' ? 'error' : 'done',
+			note: deep.questions.length ? `${deep.questions.length} 个` : ''
+		},
+		{
+			key: 'assistant',
+			label: '你来确认',
+			state: deep.confirmed ? 'done' : isConfirming(run) ? 'active' : ended ? 'skipped' : 'waiting',
+			note: ''
+		},
+		{
+			key: 'research',
+			label: '分轮查资料',
+			state: deep.researched
+				? 'done'
+				: research === 'error'
+					? 'error'
+					: research === 'stopped'
+						? 'stopped'
+						: run.status === 'researching'
+							? 'active'
+							: waiting('waiting'),
+			note: [round && !deep.researched ? `第 ${round.n} 轮` : '', found ? `${found} 篇` : ''].filter(Boolean).join(' · ')
+		},
+		{
+			key: 'answer',
+			label: '写报告',
+			state: waiting(partState(run.answer?.status, run.status === 'answering')),
+			note: run.answer?.retry
+				? `${run.answer.retry.reason}，稍后重试`
+				: deep.sections.length && run.status !== 'done'
+					? `${written}/${deep.sections.length} 节`
+					: ''
+		}
+	];
+};
+
+const deepActivity = (run: AnswerRun, deep: DeepResearch): string => {
+	if (run.status === 'planning') return `${run.planner?.name ?? '模型'} 在把主题拆成几个小问题`;
+	if (isConfirming(run)) return '小问题列好了，你确认后开始查';
+	if (run.status === 'researching') {
+		const busy = deep.questions.filter((q) => q.status === 'searching' || q.status === 'reading');
+		const round = deep.rounds[deep.rounds.length - 1];
+		if (!round) return '在想用什么词去搜';
+		const what = busy.length ? `在${busy.some((q) => q.status === 'searching') ? '搜' : '读'}「${questionTitle(busy[0])}」${busy.length > 1 ? `等 ${busy.length} 个` : ''}` : '在整理';
+		return round.n > 1 ? `第 ${round.n} 轮补查：${what}` : what;
+	}
+	if (run.status === 'answering') {
+		if (run.answer?.retry) return `${run.answer.retry.reason}，稍后重试`;
+		const section = deep.sections.find((s) => s.status === 'writing');
+		return section ? `在写「${section.title}」` : '在写报告';
+	}
+	return '报告写好了';
+};
 
 export const ACTION_LABEL: Record<AssistantAction, string> = {
 	use: '选用',
@@ -60,7 +170,8 @@ export const isDrawing = (run: AnswerRun | null | undefined, nowSeconds?: number
 
 /** The steps of a run as the page shows them: 理解问题 → 助手 → (查资料) → 作答 → (配图). */
 export const stagesOf = (run: AnswerRun, nowSeconds: number = Date.now() / 1000): Stage[] => {
-	const ended = !isLive(run.status);
+	const ended = !isLive(run.status) && !isConfirming(run);
+	if (run.deep) return [...deepStages(run, run.deep, ended), ...pictureStage(run, nowSeconds)];
 	const plan = run.plan ?? { status: 'running' };
 	const assistant = run.assistant;
 	const route: Stage = {
@@ -154,10 +265,15 @@ export const stagesOf = (run: AnswerRun, nowSeconds: number = Date.now() / 1000)
 		state: answerState === 'waiting' && ended ? 'skipped' : answerState,
 		note: answer?.retry ? `${answer.retry.reason}，稍后重试` : answer?.thinking && !answer.content ? '思考中' : ''
 	});
+	return [...stages, ...pictureStage(run, nowSeconds)];
+};
+
+const pictureStage = (run: AnswerRun, nowSeconds: number): Stage[] => {
 	const picture = run.status === 'done' ? pictureState(run.illustration, nowSeconds) : null;
-	if (picture) {
-		const spent = pictureElapsed(run.illustration, nowSeconds);
-		stages.push({
+	if (!picture) return [];
+	const spent = pictureElapsed(run.illustration, nowSeconds);
+	return [
+		{
 			key: 'picture',
 			label: '配图',
 			state: picture === 'generating' ? 'active' : picture === 'ready' ? 'done' : 'error',
@@ -169,9 +285,8 @@ export const stagesOf = (run: AnswerRun, nowSeconds: number = Date.now() / 1000)
 						: run.illustration?.seconds
 							? `${Math.round(run.illustration.seconds)}s`
 							: ''
-		});
-	}
-	return stages;
+		}
+	];
 };
 
 const STEP_STATE: Record<StageState, RunStepState> = {
@@ -185,6 +300,8 @@ const STEP_STATE: Record<StageState, RunStepState> = {
 // the step each working status is at, for the moment between two steps when none says so yet
 const STATUS_STEP: Partial<Record<AnswerStatus, Stage['key']>> = {
 	routing: 'route',
+	planning: 'route',
+	confirming: 'assistant',
 	inspecting: 'inspect',
 	researching: 'research',
 	answering: 'answer'
@@ -210,7 +327,7 @@ export const runStepsOf = (run: AnswerRun, nowSeconds: number = Date.now() / 100
 		const key = STATUS_STEP[run.status];
 		steps = steps.map((s) => (s.key === key && s.state === 'pending' ? { ...s, state: 'active' } : s));
 	}
-	if (!live && run.status !== 'done') steps = settleSteps(steps, run.status === 'error' ? 'failed' : 'stopped');
+	if (!live && run.status !== 'done' && !isConfirming(run)) steps = settleSteps(steps, run.status === 'error' ? 'failed' : 'stopped');
 	return steps;
 };
 
@@ -238,6 +355,7 @@ export const answerWorked = (run: AnswerRun | null | undefined, nowSeconds: numb
 /** What the run is doing right now, in one line (both entries show this). */
 export const answerActivity = (run: AnswerRun | null | undefined): string => {
 	if (!run) return '';
+	if (run.deep) return deepActivity(run, run.deep);
 	const assistant = run.assistant;
 	if (run.status === 'routing') return `${run.planner?.name ?? '调度器'} 在从助手库挑最合适的助手`;
 	if (run.status === 'inspecting') return `${assistant?.name ?? '助手'} 在本机只读取证`;
@@ -251,9 +369,23 @@ export const answerActivity = (run: AnswerRun | null | undefined): string => {
 	return assistant ? actionSentence(assistant.action, assistant.name) : '';
 };
 
+/** A run the server's restart cut off. A 深度研究 goes on by itself a little later, twice at most
+ * (utils/deep_research.py); past the first minutes, or after that, it is the user's to start. */
+export const cutOffLine = (run: AnswerRun, nowSeconds: number) => {
+	if (!run.deep) return '服务重启打断了这次回答';
+	const soon = run.deep.resumed < 2 && nowSeconds * 1000 - (run.endedAt ?? 0) < 3 * 60_000;
+	return soon ? '服务重启打断了，一般半分钟左右会自己接着做' : '服务重启打断了，做好的都还在，可以接着做';
+};
+
 /** The button that answers a stopped / failed run again. */
 export const retryLabel = (run: AnswerRun | null | undefined) =>
-	run?.assistant && run.plan?.status === 'done' ? `让「${run.assistant.name}」重新回答` : '重新开始';
+	run?.deep
+		? !run.deep.confirmed
+			? '重新拆问题'
+			: run.deep.researched
+				? '接着写'
+				: '接着查'
+		: run?.assistant && run.plan?.status === 'done' ? `让「${run.assistant.name}」重新回答` : '重新开始';
 
 export type AnswerEvent = {
 	kind: 'state' | 'delta' | 'answer' | 'end' | 'meta';

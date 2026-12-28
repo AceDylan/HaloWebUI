@@ -3,7 +3,7 @@ import subprocess
 from types import SimpleNamespace
 
 import pytest
-from open_webui.retrieval.web import smart_search
+from open_webui.retrieval.web import search_plan, smart_search
 
 
 @pytest.fixture(autouse=True)
@@ -941,3 +941,107 @@ def test_soft_deadline_skipped_candidates_are_not_marked_dead(monkeypatch):
 
     assert [r.link for r in results] == ["https://slow.example/2"]
     assert calls == ["research", "research", "baidu-search"]
+
+
+# ---------- the paid sources of a long research (search_plan.SearchMeter) ----------
+
+
+def _metered_cli(monkeypatch, *, attempts=(), evidence=(), web=("baidu", "zhihu"), docs=("context7", "exa")):
+    """A CLI that, like the real one, leaves out a provider whose key is blank in its environment."""
+    calls = []
+
+    def fake_run(argv, **kwargs):
+        env = kwargs.get("env") or {}
+        blank = {name for name, key in smart_search._PROVIDER_KEYS.items() if env.get(key) == ""}
+        if "--help" in argv:
+            return subprocess.CompletedProcess(argv, 0, stdout=RESEARCH_HELP)
+        calls.append((argv[1], blank))
+        capabilities = doctor(web=[p for p in web if p not in blank], docs=[p for p in docs if p not in blank])
+        if argv[1] == "research":
+            return completed(
+                argv,
+                {
+                    "ok": bool(evidence),
+                    "error_type": "" if evidence else "evidence_error",
+                    "evidence_items": list(evidence),
+                    "discovery_sources": [],
+                    "provider_attempts": [a for a in attempts if a["provider"] not in blank],
+                    "capability_status": capabilities["capability_status"],
+                },
+                0 if evidence else 4,
+            )
+        return completed(argv, {"ok": True, "results": [{"url": f"https://{argv[1]}.example/a", "title": argv[1], "text": "x" * 300}]})
+
+    monkeypatch.setattr(smart_search.subprocess, "run", fake_run)
+    smart_search._other_docs_provider.clear()
+    return calls
+
+
+def _attempt(provider, capability="web_search", status="ok"):
+    return {"provider": provider, "capability": capability, "status": status}
+
+
+PAGE = {"url": "https://docs.example.com/one", "title": "One", "content": "page " * 60, "verified": True}
+
+
+def test_a_metered_research_stops_asking_baidu_at_its_limit(monkeypatch):
+    calls = _metered_cli(
+        monkeypatch, evidence=[PAGE], attempts=[_attempt("baidu"), _attempt("direct", "web_fetch"), _attempt("zhihu", status="skipped")]
+    )
+    meter = search_plan.SearchMeter({"baidu": 1, "exa": 5})
+    with search_plan.search_scope("answer", meter=meter):
+        smart_search.search_smart_search("家用储能 价格", 1)
+        smart_search.search_smart_search("家用储能 回本", 1)
+    assert calls == [("research", set()), ("research", {"baidu"})]
+    # only what was really asked is counted, and only searches
+    assert meter.used == {"baidu": 1}
+
+
+def test_a_metered_research_never_runs_baidus_direct_command_past_the_limit(monkeypatch):
+    # research read nothing, so the providers are asked directly: the CLI's own daily stop for
+    # Baidu does not cover that command
+    calls = _metered_cli(monkeypatch)
+    with search_plan.search_scope("answer", meter=search_plan.SearchMeter({"baidu": 0})):
+        results = smart_search.search_smart_search("家用储能 价格", 5)
+    assert "baidu-search" not in [name for name, _ in calls] and "zhihu-search" in [name for name, _ in calls]
+    assert [r.provider for r in results] == ["zhihu", "exa"]
+
+    calls = _metered_cli(monkeypatch)
+    meter = search_plan.SearchMeter({"baidu": 1, "exa": 0})
+    with search_plan.search_scope("answer", meter=meter):
+        smart_search.search_smart_search("家用储能 价格", 5)
+    assert [name for name, _ in calls] == ["research", "baidu-search", "zhihu-search"]
+    assert meter.used == {"baidu": 1, "zhihu": 1}
+
+
+def test_exa_sits_out_only_where_the_cli_has_another_docs_provider(monkeypatch):
+    # research refuses to start without one
+    for docs, expected in ((("exa",), set()), (("context7", "exa"), {"exa"})):
+        calls = _metered_cli(monkeypatch, evidence=[PAGE], docs=docs)
+        meter = search_plan.SearchMeter({"exa": 0})
+        with search_plan.search_scope("answer", meter=meter):
+            smart_search.search_smart_search("first", 1)
+            smart_search.search_smart_search("second", 1)
+        assert calls[1] == ("research", expected)
+
+
+def test_an_ordinary_question_is_not_metered(monkeypatch):
+    calls = _metered_cli(monkeypatch)
+    smart_search.search_smart_search("家用储能 价格", 5)
+    with search_plan.search_scope("chat", tier="quick"):
+        smart_search.search_smart_search("家用储能 价格", 5)
+    assert [name for name, _ in calls].count("baidu-search") == 2 and all(blank == set() for _, blank in calls)
+
+
+def test_a_research_that_is_cut_off_counts_as_having_asked(monkeypatch):
+    def fake_run(argv, **kwargs):
+        if "--help" in argv:
+            return subprocess.CompletedProcess(argv, 0, stdout=RESEARCH_HELP)
+        raise subprocess.TimeoutExpired(argv, 1)
+
+    monkeypatch.setattr(smart_search.subprocess, "run", fake_run)
+    meter = search_plan.SearchMeter({"baidu": 3})
+    with search_plan.search_scope("answer", meter=meter):
+        with pytest.raises(RuntimeError):
+            smart_search.search_smart_search("家用储能 价格", 5)
+    assert meter.used == {"baidu": 1}

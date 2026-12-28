@@ -313,15 +313,17 @@ html:not(.dark) {
 	--color-gray-600: oklch(0.49 0.019 268);
 }
 
-/* Starcore Light v1 shared visual tokens (light scope only; dark and presets stay intact). */
+/* Starcore Light v2 (porcelain, sapphire, champagne gold) shared visual tokens (light scope only; dark and presets stay intact). */
 html:not(.dark) {
-	--sc-bg: #F5F7FC;
+	--sc-bg: #F5F6F9;
 	--sc-surface: #FFFFFF;
-	--sc-text: #18233A;
-	--sc-muted: #52627A;
-	--sc-border: #DCE4F0;
-	--sc-accent: #4338CA;
-	--sc-focus: #4338CA;
+	--sc-text: #131D33;
+	--sc-muted: #525E76;
+	--sc-border: #DFE4ED;
+	--sc-accent: #1F3F8F;
+	--sc-focus: #1F3F8F;
+	/* hairlines and dial marks only: never text, never a state */
+	--sc-gold: #B8924F;
 	--sc-radius-card: 16px;
 	--sc-radius-control: 10px;
 	--sc-space-1: 4px;
@@ -337,24 +339,28 @@ html:not(.dark) {
 	--surface-border-strong: color-mix(in oklab, var(--sc-border) 78%, var(--sc-muted));
 	--panel-radius: var(--sc-radius-card);
 	--halo-action: var(--sc-accent);
-	--halo-action-hover: #3730a3;
+	--halo-action-hover: #16306f;
 	/* Must stay opaque: chat row hover/action menus fade in over the title from this colour. */
 	--sidebar-active-bg: color-mix(in oklab, var(--halo-action) 12%, var(--sc-bg));
 	--sidebar-active-fg: var(--sc-text);
 }
 html:not(.dark):not([data-halo-accent]) {
 	--halo-focus: var(--sc-focus);
-	--color-primary-50: #eef2ff;
-	--color-primary-100: #e0e7ff;
-	--color-primary-200: #c7d2fe;
-	--color-primary-300: #a5b4fc;
-	--color-primary-400: #818cf8;
-	--color-primary-500: #6366f1;
-	--color-primary-600: #4338ca;
-	--color-primary-700: #3730a3;
-	--color-primary-800: #312e81;
-	--color-primary-900: #28245f;
-	--color-primary-950: #1e1b4b;
+	--color-primary-50: #eff3fa;
+	--color-primary-100: #e6ecf7;
+	--color-primary-200: #cfdaf0;
+	--color-primary-300: #b4c5e8;
+	--color-primary-400: #7f9cd8;
+	--color-primary-500: #3f6bc9;
+	--color-primary-600: #1f3f8f;
+	--color-primary-700: #16306f;
+	--color-primary-800: #122659;
+	--color-primary-900: #0f1f48;
+	--color-primary-950: #0b1734;
+	/* the logo ring, avatars and page washes (--halo-spectrum): sapphire, ice, champagne */
+	--halo-ion: #3f6bc9;
+	--halo-violet: #a9bde6;
+	--halo-solar: #d9bf8c;
 }
 html:not(.dark)[data-halo-accent] {
 	--halo-action: var(--color-primary-600);
@@ -1975,22 +1981,22 @@ body:has(#chat-input:focus) .halo-orb__arc {
    definition: HALO_RF_LIGHT_THEME / HALO_RF_DARK_THEME in utils/response-html-format.ts hold the
    same values (response-html-format.palette.test.ts keeps them in step). */
 :root {
-	--halo-rf-bg: #f5f7fc;
+	--halo-rf-bg: #f5f6f9;
 	--halo-rf-surface: #ffffff;
-	--halo-rf-panel: #eef2f9;
-	--halo-rf-text: #18233a;
-	--halo-rf-muted: #52627a;
-	--halo-rf-primary: #4338ca;
-	--halo-rf-primary-light: #818cf8;
-	--halo-rf-primary-soft: #eef2ff;
-	--halo-rf-border: #dce4f0;
+	--halo-rf-panel: #eff2f7;
+	--halo-rf-text: #131d33;
+	--halo-rf-muted: #525e76;
+	--halo-rf-primary: #1f3f8f;
+	--halo-rf-primary-light: #7f9cd8;
+	--halo-rf-primary-soft: #eff3fa;
+	--halo-rf-border: #dfe4ed;
 	--halo-rf-border-subtle: #e8edf5;
 	--halo-rf-code-bg: #0f1118;
 	--halo-rf-code-text: #e5e8ed;
 	--halo-rf-shadow: 0 1px 2px rgba(19, 22, 29, 0.05), 0 1px 1px rgba(19, 22, 29, 0.03);
 	--halo-rf-shadow-md: 0 8px 24px -6px rgba(19, 22, 29, 0.1);
 	--halo-rf-shadow-lg: 0 24px 48px -12px rgba(19, 22, 29, 0.18);
-	--halo-rf-heading-glow: 0 6px 16px rgba(67, 56, 202, 0.18);
+	--halo-rf-heading-glow: 0 6px 16px rgba(31, 63, 143, 0.18);
 	--halo-rf-accent: #f59e0b;
 	--halo-rf-accent-soft: #fffbeb;
 	--halo-rf-success: #16a34a;
@@ -3189,11 +3195,11 @@ html:not(.dark) [data-halo-copy-id]:hover {
 	overflow: hidden;
 }
 .halo-theme-mini__scene {
-	--frame: #f5f7fc;
+	--frame: #f5f6f9;
 	--panel: #ffffff;
 	--well: #ffffff;
-	--line: rgb(24 35 58 / 0.16);
-	--edge: #dce4f0;
+	--line: rgb(19 29 51 / 0.16);
+	--edge: #dfe4ed;
 	position: absolute;
 	inset: 0;
 	display: flex;

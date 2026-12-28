@@ -6,13 +6,15 @@
 	 * window event turns the drift into a jump for a moment (stars streak, speed ramps up and
 	 * down, the centre flashes). Hidden tabs and a page nobody is using (motion-rest.ts) stop
 	 * drawing; reduced motion gets one still frame.
+	 * The light theme has no stars: porcelain plates stand behind it instead (starcore-light.css),
+	 * so an 'auto' field stays blank and idle there.
 	 * Decoration only: aria-hidden, no input.
 	 */
 	import { onMount } from 'svelte';
 	import { WARP_EVENT } from './scifi';
 	import { motionRest } from './motion-rest';
 
-	/** 'auto' follows the page (light → ink specks, dark → starlight); 'dark' always starlight. */
+	/** 'auto' follows the page (light → nothing, dark → starlight); 'dark' always starlight. */
 	export let tone: 'auto' | 'dark' = 'auto';
 	/** 0..1 overall strength (the chat page runs dimmer than the landing). */
 	export let intensity = 1;
@@ -65,14 +67,11 @@
 		let accent: string | null = null;
 		let glow = '94 231 255';
 		let core = '224 251 255';
-		let ink = '#3b4a7a';
 		const readPalette = () => {
 			accent = root.getAttribute('data-halo-accent');
 			const style = getComputedStyle(root);
 			glow = style.getPropertyValue('--halo-cyan-neon-rgb').trim() || '94 231 255';
 			core = style.getPropertyValue('--halo-cyan-50-rgb').trim() || '224 251 255';
-			const deep = style.getPropertyValue('--halo-cyan-800-rgb').trim();
-			ink = accent && deep ? `rgb(${deep})` : '#3b4a7a';
 		};
 
 		// a meteor enters from the top or a side and crosses about a third of the view
@@ -139,6 +138,7 @@
 			const cx = w / 2 + px,
 				cy = h / 2 + py;
 			ctx.clearRect(0, 0, bw, bh);
+			if (!isDark) return;
 			ctx.lineCap = 'round';
 			for (const s of stars) {
 				s.pz = s.z;
@@ -157,7 +157,7 @@
 				}
 				const near = 1 - s.z;
 				const twinkle = warp ? 1 : 0.7 + 0.3 * Math.sin(now / 620 + s.ph);
-				if (s.flare && isDark && !warp && near > 0.45) {
+				if (s.flare && !warp && near > 0.45) {
 					// a near bright star wears diffraction spikes that breathe with its twinkle
 					const len = (4 + near * near * 14) * twinkle * (phone ? 0.7 : 1);
 					ctx.globalAlpha = 0.55 * near * twinkle * intensity;
@@ -172,25 +172,24 @@
 				}
 				const alpha = Math.min(1, (0.15 + near * 0.95) * twinkle) * intensity;
 				const size = 0.35 + near * near * (phone ? 1.6 : 2.1);
-				ctx.globalAlpha = isDark ? alpha : alpha * 0.32;
-				const color = isDark ? s.tint : ink;
+				ctx.globalAlpha = alpha;
 				if (warp) {
 					const ox = cx + (s.x / s.pz) * w,
 						oy = cy + (s.y / s.pz) * h;
-					ctx.strokeStyle = color;
+					ctx.strokeStyle = s.tint;
 					ctx.lineWidth = size;
 					ctx.beginPath();
 					ctx.moveTo(ox, oy);
 					ctx.lineTo(x, y);
 					ctx.stroke();
 				} else {
-					ctx.fillStyle = color;
+					ctx.fillStyle = s.tint;
 					ctx.beginPath();
 					ctx.arc(x, y, size, 0, Math.PI * 2);
 					ctx.fill();
 				}
 			}
-			if (isDark && k > 0.05) {
+			if (k > 0.05) {
 				// the jump flashes at the vanishing point
 				const r = Math.max(w, h) * (0.12 + 0.25 * k);
 				const g = ctx.createRadialGradient(cx, cy, 0, cx, cy, r);
@@ -201,7 +200,7 @@
 				ctx.fillStyle = g;
 				ctx.fillRect(cx - r, cy - r, r * 2, r * 2);
 			}
-			if (isDark && dt > 0) {
+			if (dt > 0) {
 				if (!nextMeteor) nextMeteor = now + 2500 + Math.random() * 4000;
 				if (now > nextMeteor && meteors.length < 2) {
 					meteors.push(launch());
@@ -248,7 +247,7 @@
 			frame = requestAnimationFrame(loop);
 		};
 		const start = () => {
-			if (frame || !w || !h || document.hidden || resting || reduced.matches) return;
+			if (frame || !isDark || !w || !h || document.hidden || resting || reduced.matches) return;
 			last = performance.now();
 			frame = requestAnimationFrame(loop);
 		};
@@ -263,7 +262,7 @@
 			ty = (e.clientY / window.innerHeight - 0.5) * -24;
 		};
 		const onWarp = (e: Event) => {
-			if (reduced.matches || document.hidden || !w || !h) return;
+			if (!isDark || reduced.matches || document.hidden || !w || !h) return;
 			const now = performance.now();
 			const ms = (e as CustomEvent).detail?.ms ?? 900;
 			// a jump that arrives during another one extends it instead of restarting the ramp
@@ -281,13 +280,17 @@
 			if (w && h) draw(performance.now(), 0);
 		};
 		// Read CSS only for a palette change, never in the frame loop. A paused or
-		// reduced-motion canvas also needs to switch from starlight to ink and back.
+		// reduced-motion canvas also needs to clear in the light and light up again in the dark.
 		const palette = new MutationObserver(() => {
 			const dark = tone === 'dark' || root.classList.contains('dark');
 			if (dark === isDark && accent === root.getAttribute('data-halo-accent')) return;
 			isDark = dark;
-			if (!dark) meteors = [];
 			readPalette();
+			if (!dark) {
+				stop();
+				meteors = [];
+				warpUntil = 0;
+			} else start();
 			if (!frame && w && h) draw(performance.now(), 0);
 		});
 		palette.observe(root, { attributes: true, attributeFilter: ['class', 'data-halo-accent'] });

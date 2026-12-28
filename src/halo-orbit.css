@@ -85,35 +85,35 @@ html.halo-hc .halo-orbit {
 }
 .halo-orbit [data-accent='auto'] {
 	--a1: #38bdf8;
-	--a2: #818cf8;
+	--a2: #7f9cd8;
 }
 html:not(.dark) .halo-orbit [data-accent='agent'] {
 	--a1: rgb(var(--halo-cyan-deep-rgb));
-	--a2: #7c3aed;
+	--a2: var(--scifi-violet);
 }
 html:not(.dark) .halo-orbit [data-accent='gpt'] {
 	--a1: #3b6fd8;
 	--a2: #64748b;
 }
 html:not(.dark) .halo-orbit [data-accent='image'] {
-	--a1: #0d9488;
-	--a2: rgb(var(--halo-cyan-deep-rgb));
+	--a1: #1f7a73;
+	--a2: #5fa39c;
 }
 html:not(.dark) .halo-orbit [data-accent='deepseek'] {
-	--a1: #4338ca;
-	--a2: #7c3aed;
+	--a1: #2c55b0;
+	--a2: #7f9cd8;
 }
 html:not(.dark) .halo-orbit [data-accent='gemini'] {
-	--a1: #2563eb;
-	--a2: #9333ea;
+	--a1: #3f6bc9;
+	--a2: #7f9cd8;
 }
 html:not(.dark) .halo-orbit [data-accent='claude'] {
-	--a1: #ea580c;
-	--a2: #c026d3;
+	--a1: #c2632f;
+	--a2: #b8924f;
 }
 html:not(.dark) .halo-orbit [data-accent='auto'] {
-	--a1: #0284c7;
-	--a2: #6366f1;
+	--a1: #2f6f9f;
+	--a2: #3f6bc9;
 }
 
 

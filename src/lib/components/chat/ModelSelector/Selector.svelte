@@ -858,13 +858,13 @@
 			{#if searchEnabled}
 				<div class="mb-1.5 flex items-center gap-2.5 border-b border-[var(--surface-border)] px-5 pt-3.5 pb-2.5">
 					<span class="grid w-5 shrink-0 place-items-center">
-						<Search className="size-4 text-[var(--sc-muted,#52627a)] dark:text-gray-400" strokeWidth="2.5" />
+						<Search className="size-4 text-[var(--sc-muted,#525e76)] dark:text-gray-400" strokeWidth="2.5" />
 					</span>
 
 					<input
 						id="model-search-input"
 						bind:value={searchValue}
-						class="w-full text-sm bg-transparent text-[var(--sc-text,#18233a)] placeholder:text-[var(--sc-muted,#52627a)]/80 dark:text-white dark:placeholder:text-gray-400 outline-hidden"
+						class="w-full text-sm bg-transparent text-[var(--sc-text,#131d33)] placeholder:text-[var(--sc-muted,#525e76)]/80 dark:text-white dark:placeholder:text-gray-400 outline-hidden"
 						placeholder={searchPlaceholder}
 						autocomplete="off"
 						on:input={() => ensureOllamaVersion()}
@@ -915,8 +915,8 @@
 										type="button"
 										class="min-w-fit outline-none p-1.5 {selectedTag === '' &&
 										selectedConnectionType === ''
-											? 'text-[var(--halo-action,#4338ca)] font-semibold dark:font-medium dark:text-white'
-											: 'text-[var(--sc-muted,#52627a)] hover:text-[var(--sc-text,#18233a)] dark:text-gray-500 dark:hover:text-white'} capitalize"
+											? 'text-[var(--halo-action,#1f3f8f)] font-semibold dark:font-medium dark:text-white'
+											: 'text-[var(--sc-muted,#525e76)] hover:text-[var(--sc-text,#131d33)] dark:text-gray-500 dark:hover:text-white'} capitalize"
 										aria-pressed={selectedTag === '' && selectedConnectionType === ''}
 										on:click={() => {
 											selectedConnectionType = '';
@@ -931,8 +931,8 @@
 									<button
 										type="button"
 										class="min-w-fit outline-none p-1.5 {selectedConnectionType === 'ollama'
-											? 'text-[var(--halo-action,#4338ca)] font-semibold dark:font-medium dark:text-white'
-											: 'text-[var(--sc-muted,#52627a)] hover:text-[var(--sc-text,#18233a)] dark:text-gray-500 dark:hover:text-white'} capitalize"
+											? 'text-[var(--halo-action,#1f3f8f)] font-semibold dark:font-medium dark:text-white'
+											: 'text-[var(--sc-muted,#525e76)] hover:text-[var(--sc-text,#131d33)] dark:text-gray-500 dark:hover:text-white'} capitalize"
 										aria-pressed={selectedConnectionType === 'ollama'}
 										on:click={() => {
 											selectedTag = '';
@@ -944,8 +944,8 @@
 									<button
 										type="button"
 										class="min-w-fit outline-none p-1.5 {selectedConnectionType === 'openai'
-											? 'text-[var(--halo-action,#4338ca)] font-semibold dark:font-medium dark:text-white'
-											: 'text-[var(--sc-muted,#52627a)] hover:text-[var(--sc-text,#18233a)] dark:text-gray-500 dark:hover:text-white'} capitalize"
+											? 'text-[var(--halo-action,#1f3f8f)] font-semibold dark:font-medium dark:text-white'
+											: 'text-[var(--sc-muted,#525e76)] hover:text-[var(--sc-text,#131d33)] dark:text-gray-500 dark:hover:text-white'} capitalize"
 										aria-pressed={selectedConnectionType === 'openai'}
 										on:click={() => {
 											selectedTag = '';
@@ -965,8 +965,8 @@
 												? 'inline-flex cursor-grab items-center gap-1 rounded-lg border border-gray-200/70 bg-gray-50/80 px-2 py-1.5 text-gray-600 shadow-xs active:cursor-grabbing dark:border-gray-700/70 dark:bg-gray-900/55 dark:text-gray-300'
 												: `p-1.5 ${
 														selectedTag === tag
-															? 'text-[var(--halo-action,#4338ca)] font-semibold dark:font-medium dark:text-white'
-															: 'text-[var(--sc-muted,#52627a)] hover:text-[var(--sc-text,#18233a)] dark:text-gray-500 dark:hover:text-white'
+															? 'text-[var(--halo-action,#1f3f8f)] font-semibold dark:font-medium dark:text-white'
+															: 'text-[var(--sc-muted,#525e76)] hover:text-[var(--sc-text,#131d33)] dark:text-gray-500 dark:hover:text-white'
 													}`}"
 											aria-pressed={tagSortMode ? undefined : selectedTag === tag}
 											on:click={() => {
@@ -1214,8 +1214,8 @@
 								tabindex="-1"
 								title={pinnedModelSet.has(item.value) ? $i18n.t('取消置顶') : $i18n.t('置顶模型')}
 								class="{ROW_ACTION_CLASS} {pinnedModelSet.has(item.value)
-									? 'text-[var(--halo-action,#4338ca)] dark:text-primary-300'
-									: `${ROW_ACTION_IDLE_CLASS} hover:text-[var(--halo-action,#4338ca)] dark:hover:text-primary-300`}"
+									? 'text-[var(--halo-action,#1f3f8f)] dark:text-primary-300'
+									: `${ROW_ACTION_IDLE_CLASS} hover:text-[var(--halo-action,#1f3f8f)] dark:hover:text-primary-300`}"
 								on:click|stopPropagation={() => {
 									togglePinModel(item.value);
 								}}
@@ -1260,7 +1260,7 @@
 								{#if $user?.role === 'admin'}
 									<a
 										href={CONNECTIONS_SETTINGS_HREF}
-										class="mt-1 block font-medium text-[var(--halo-action,#4338ca)] underline underline-offset-2 dark:text-sky-300"
+										class="mt-1 block font-medium text-[var(--halo-action,#1f3f8f)] underline underline-offset-2 dark:text-sky-300"
 										on:click={() => {
 											show = false;
 										}}>去添加</a

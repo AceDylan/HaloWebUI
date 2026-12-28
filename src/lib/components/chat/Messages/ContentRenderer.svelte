@@ -1491,8 +1491,8 @@
 		<div class="flex justify-center py-2">
 			<button
 				type="button"
-				class="px-4 py-1.5 text-xs font-medium text-[var(--sc-text,#18233a)] dark:text-gray-300
-					bg-[var(--sc-surface,#ffffff)] dark:bg-gray-800 hover:bg-[var(--sc-bg,#f5f7fc)] dark:hover:bg-gray-700
+				class="px-4 py-1.5 text-xs font-medium text-[var(--sc-text,#131d33)] dark:text-gray-300
+					bg-[var(--sc-surface,#ffffff)] dark:bg-gray-800 hover:bg-[var(--sc-bg,#f5f6f9)] dark:hover:bg-gray-700
 					rounded-full border border-[var(--surface-border-strong)] dark:border-gray-700 shadow-xs dark:shadow-none
 					focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--halo-focus)]
 					transition-colors duration-150"

@@ -1,0 +1,263 @@
+/* =====================================================================================
+   Starcore Light v2: porcelain, sapphire, champagne gold. The light theme's own drawing of
+   the sci-fi layer, imported after the sheets it calms (scifi, scifi-cinema, halo-orbit) and
+   before motion-gate.css. Everything is scoped to html.halo-scifi:not(.dark), so the dark
+   theme and the 科幻特效 switch do not notice it. The same language is drawn in the Hub, the
+   notes, the monitor and the gateway: near-neutral white discs, one sapphire accent (a chosen
+   accent still leads through --scifi-cyan / --halo-action), gold for hairlines and dial marks
+   only. No endless repainting animation lives here.
+   ===================================================================================== */
+
+/* ------------------------------------------------------------------ the stage behind it all
+   Three very large porcelain plates, each laying a hairline of shade on the one below. */
+html.halo-scifi:not(.dark)
+	.halo-scifi-bg
+	:is(.halo-starfield, .halo-scifi-floor, .halo-scifi-nebula),
+html.halo-scifi:not(.dark) .halo-scifi-bg::before {
+	display: none;
+}
+html.halo-scifi:not(.dark) .halo-scifi-bg::after {
+	opacity: 0;
+	background: none;
+}
+html.halo-scifi:not(.dark) body:has(.halo-hero) .halo-scifi-bg::after {
+	opacity: 1;
+	background: radial-gradient(
+			circle at 50% -86vh,
+			transparent 110vh,
+			rgb(var(--halo-cyan-deep-rgb) / 0.042) calc(110vh + 1px),
+			rgb(var(--halo-cyan-deep-rgb) / 0.017) 116vh,
+			transparent 128vh
+		),
+		radial-gradient(
+			circle at 50% -86vh,
+			transparent 138vh,
+			rgb(var(--halo-cyan-deep-rgb) / 0.034) calc(138vh + 1px),
+			rgb(var(--halo-cyan-deep-rgb) / 0.014) 144vh,
+			transparent 158vh
+		),
+		radial-gradient(
+			circle at 50% -86vh,
+			transparent 174vh,
+			rgb(var(--halo-cyan-deep-rgb) / 0.026) calc(174vh + 1px),
+			rgb(var(--halo-cyan-deep-rgb) / 0.01) 180vh,
+			transparent 196vh
+		);
+}
+html.halo-scifi:not(.dark) .tm-ambient::before {
+	background: radial-gradient(
+			circle at 50% -86vh,
+			transparent 110vh,
+			rgb(var(--halo-cyan-deep-rgb) / 0.042) calc(110vh + 1px),
+			rgb(var(--halo-cyan-deep-rgb) / 0.017) 116vh,
+			transparent 128vh
+		),
+		radial-gradient(
+			circle at 50% -86vh,
+			transparent 138vh,
+			rgb(var(--halo-cyan-deep-rgb) / 0.034) calc(138vh + 1px),
+			rgb(var(--halo-cyan-deep-rgb) / 0.014) 144vh,
+			transparent 158vh
+		),
+		radial-gradient(
+			circle at 50% -86vh,
+			transparent 174vh,
+			rgb(var(--halo-cyan-deep-rgb) / 0.026) calc(174vh + 1px),
+			rgb(var(--halo-cyan-deep-rgb) / 0.01) 180vh,
+			transparent 196vh
+		);
+}
+
+/* ------------------------------------------------------------------ titles
+   Ink that turns to the accent at the far end: no violet, no moving light. */
+html.halo-scifi:not(.dark)
+	:is(
+		.halo-greeting,
+		.halo-mode-title,
+		.halo-page-title,
+		.halo-settings-title,
+		.halo-subpage-title
+	) {
+	background: linear-gradient(
+		100deg,
+		var(--sc-text) 0%,
+		var(--sc-text) 38%,
+		rgb(var(--halo-cyan-deep-rgb)) 100%
+	);
+	-webkit-background-clip: text;
+	background-clip: text;
+	color: transparent;
+}
+
+/* ------------------------------------------------------------------ the core: a porcelain dial */
+html.halo-scifi:not(.dark) .halo-orb__bloom,
+html.halo-scifi:not(.dark) .halo-orb__arc,
+html.halo-scifi:not(.dark)
+	.halo-reactor
+	:is(.halo-reactor__sweep, .halo-reactor__dash, .halo-reactor__arcs, .halo-reactor__orbit--slow),
+html.halo-scifi:not(.dark) .halo-reactor::after {
+	display: none;
+}
+html.halo-scifi:not(.dark) .halo-orb__ring {
+	background: var(--sc-border);
+	opacity: 1;
+	animation: none;
+}
+/* the plate the ticks are engraved on (dark: the first shock ring) */
+html.halo-scifi:not(.dark) .halo-reactor::before {
+	width: 98%;
+	height: 98%;
+	opacity: 1;
+	transform: translate(-50%, -50%);
+	border: 1px solid var(--sc-border);
+	background: radial-gradient(circle at 50% 34%, #ffffff 0%, #ffffff 46%, #f3f5f9 100%);
+	box-shadow:
+		inset 0 1px 0 #ffffff,
+		0 1px 2px rgb(19 29 51 / 0.05),
+		0 26px 60px -30px rgb(19 29 51 / 0.24);
+	-webkit-mask-image: none;
+	mask-image: none;
+	animation: none;
+}
+html.halo-scifi:not(.dark) .halo-hero:not(:has(.halo-orbit)) .halo-reactor::before {
+	/* the plain landing keeps its greeting on the dial's lower half: only the upper rim shows */
+	-webkit-mask-image: linear-gradient(to bottom, #000 45%, transparent 80%);
+	mask-image: linear-gradient(to bottom, #000 45%, transparent 80%);
+}
+html.halo-scifi:not(.dark) .halo-orbit .halo-reactor__svg {
+	-webkit-mask-image: none;
+	mask-image: none;
+}
+html.halo-scifi:not(.dark) .halo-reactor__ticks {
+	stroke: var(--sc-muted);
+	opacity: 0.55;
+	animation: none;
+}
+html.halo-scifi:not(.dark) .halo-reactor__ticks .major {
+	stroke: var(--sc-gold);
+}
+html.halo-scifi:not(.dark) .halo-reactor__inner {
+	stroke: var(--sc-border);
+	stroke-width: 1;
+	opacity: 1;
+	animation: none;
+}
+html.halo-scifi:not(.dark) .halo-reactor__orbit {
+	fill: var(--sc-gold);
+	filter: none;
+	animation-duration: 36s;
+}
+html.halo-scifi:not(.dark) :is(.halo-reactor__hud, .halo-orbit__hud) {
+	color: var(--sc-muted);
+	text-shadow: none;
+}
+html.halo-scifi:not(.dark) :is(.halo-reactor__hud, .halo-orbit__hud) b {
+	color: var(--scifi-text);
+}
+html.halo-scifi:not(.dark) :is(.halo-reactor__hud, .halo-orbit__hud)::before {
+	border-color: var(--sc-gold);
+}
+
+/* ------------------------------------------------------------------ the model orbit
+   Porcelain beads on fine tracks. The hologram gear (platform, light cone, glow, turning
+   ring, scan line, motes) belongs to the night. */
+html.halo-scifi:not(.dark) .halo-orbit {
+	--orbit-glass: radial-gradient(circle at 50% 24%, #ffffff 0%, #ffffff 52%, #eef1f6 100%);
+	--orbit-plate: #ffffff;
+	--orbit-ink: var(--sc-text);
+	--orbit-sub: var(--sc-muted);
+}
+html.halo-scifi:not(.dark)
+	.halo-orbit
+	:is(
+		.halo-orbit__corelight,
+		.halo-orbit__motes,
+		.halo-orbit__beam,
+		.halo-orbit__glow,
+		.halo-orbit__spin,
+		.halo-orbit__scan,
+		.halo-orbit__dock
+	),
+html.halo-scifi:not(.dark) .halo-orbit__float::before {
+	display: none;
+}
+html.halo-scifi:not(.dark) .halo-orbit__ring {
+	stroke: color-mix(in srgb, var(--scifi-cyan) 34%, var(--sc-border));
+	stroke-width: 1;
+	opacity: 1;
+}
+html.halo-scifi:not(.dark) .halo-orbit__ring--far {
+	stroke: var(--sc-gold);
+	stroke-dasharray: none;
+	opacity: 0.4;
+}
+html.halo-scifi:not(.dark) .halo-orbit__current {
+	stroke: var(--sc-gold);
+	stroke-width: 1.6;
+	filter: none;
+}
+/* touch and still screens get the light as a row of dashes (motion-gate.css): the plain track reads cleaner */
+@media (prefers-reduced-motion: reduce), (max-width: 767px), (hover: none) and (pointer: coarse) {
+	html.halo-scifi:not(.dark) .halo-orbit__current {
+		display: none;
+	}
+}
+html.halo-scifi:not(.dark) .halo-orbit__wire {
+	stroke: color-mix(in srgb, var(--a1) 40%, var(--sc-border));
+	opacity: 0.6;
+}
+html.halo-scifi:not(.dark) .halo-orbit__flow {
+	opacity: 0;
+}
+html.halo-scifi:not(.dark) .halo-orbit__link.is-hot .halo-orbit__wire {
+	stroke: var(--a1);
+	opacity: 1;
+	filter: none;
+}
+html.halo-scifi:not(.dark) .halo-orbit__link.is-hot .halo-orbit__flow {
+	opacity: 0.7;
+}
+html.halo-scifi:not(.dark) .halo-orbit__sphere,
+html.halo-scifi:not(.dark) .is-core .halo-orbit__sphere {
+	box-shadow:
+		inset 0 0 0 1px color-mix(in srgb, var(--a1) 22%, var(--sc-border)),
+		inset 0 -8px 14px -10px rgb(19 29 51 / 0.16),
+		0 1px 2px rgb(19 29 51 / 0.06),
+		0 12px 24px -12px rgb(19 29 51 / 0.26);
+}
+html.halo-scifi:not(.dark) .halo-orbit__node:is(:hover, :focus-visible) .halo-orbit__sphere {
+	box-shadow:
+		inset 0 0 0 1px var(--a1),
+		0 0 0 4px color-mix(in srgb, var(--a1) 12%, transparent),
+		0 16px 30px -12px rgb(19 29 51 / 0.3);
+}
+html.halo-scifi:not(.dark) .halo-orbit__node:focus-visible .halo-orbit__sphere {
+	box-shadow:
+		0 0 0 2px #ffffff,
+		0 0 0 4px var(--halo-focus);
+}
+html.halo-scifi:not(.dark) .halo-orbit__node:is(:hover, :focus-visible) .halo-orbit__body {
+	filter: none;
+}
+html.halo-scifi:not(.dark) .halo-orbit__seat.is-back .halo-orbit__sphere {
+	filter: none;
+}
+/* the platform becomes the bead's contact shadow */
+html.halo-scifi:not(.dark) .halo-orbit__pad {
+	top: 92%;
+	width: 88%;
+	height: 22%;
+	border: 0;
+	background: radial-gradient(closest-side, rgb(19 29 51 / 0.13), transparent);
+	box-shadow: none;
+}
+html.halo-scifi:not(.dark) .halo-orbit__pad::before,
+html.halo-scifi:not(.dark) .halo-orbit__pad::after {
+	display: none;
+}
+html.halo-scifi:not(.dark) .halo-orbit__badge {
+	background: #ffffff;
+	box-shadow:
+		0 0 0 1px color-mix(in srgb, var(--a1) 45%, var(--sc-border)),
+		0 2px 6px -2px rgb(19 29 51 / 0.2);
+}

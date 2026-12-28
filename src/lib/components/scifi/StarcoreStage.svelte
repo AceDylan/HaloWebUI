@@ -45,7 +45,7 @@
 		stroke: rgb(var(--halo-cyan-deep-rgb) / 0.14);
 	}
 	.sf-stage__arc {
-		stroke: rgb(124 58 237 / 0.45);
+		stroke: rgb(var(--scifi-violet-rgb) / 0.45);
 		stroke-width: 2;
 		stroke-linecap: round;
 	}
@@ -59,14 +59,14 @@
 		stroke-dasharray: 1 10.52;
 	}
 	.sf-stage__cross {
-		stroke: rgb(var(--halo-cyan-deep-rgb) / 0.5);
+		stroke: rgb(184 146 79 / 0.85);
 		stroke-width: 1.5;
 	}
 	.sf-stage__r4 {
-		stroke: rgb(124 58 237 / 0.1);
+		stroke: rgb(var(--scifi-violet-rgb) / 0.1);
 	}
 	.sf-stage__stars {
-		fill: rgb(var(--halo-cyan-deep-rgb) / 0.5);
+		fill: rgb(184 146 79 / 0.6);
 		stroke: none;
 	}
 	:global(.dark) .sf-stage__r1 {

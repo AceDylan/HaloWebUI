@@ -12,6 +12,7 @@ const scifiCss = readSrc('../../scifi.css');
 const scifiCinemaCss = readSrc('../../scifi-cinema.css');
 const scifiInstrumentsCss = readSrc('../../scifi-instruments.css');
 const scifiModesCss = readSrc('../../scifi-modes.css');
+const starcoreLightCss = readSrc('../../starcore-light.css');
 const appHtml = readSrc('../../app.html');
 const selectorSvelte = readSrc('../components/chat/ModelSelector/Selector.svelte');
 const navbarSvelte = readSrc('../components/chat/Navbar.svelte');
@@ -20,13 +21,14 @@ const interfacePrefsSvelte = readSrc('../components/settings/InterfacePreference
 const hubEmbedTs = readSrc('./hub-embed.ts');
 
 const STARCORE_TOKENS = {
-	'--sc-bg': '#F5F7FC',
+	'--sc-bg': '#F5F6F9',
 	'--sc-surface': '#FFFFFF',
-	'--sc-text': '#18233A',
-	'--sc-muted': '#52627A',
-	'--sc-border': '#DCE4F0',
-	'--sc-accent': '#4338CA',
-	'--sc-focus': '#4338CA',
+	'--sc-text': '#131D33',
+	'--sc-muted': '#525E76',
+	'--sc-border': '#DFE4ED',
+	'--sc-accent': '#1F3F8F',
+	'--sc-focus': '#1F3F8F',
+	'--sc-gold': '#B8924F',
 	'--sc-radius-card': '16px',
 	'--sc-radius-control': '10px'
 } as const;
@@ -87,13 +89,13 @@ const contrastRatio = (fgHex: string, bgHex: string) => {
 	return (Math.max(l1, l2) + 0.05) / (Math.min(l1, l2) + 0.05);
 };
 
-describe('Starcore Light v1 theme contract', () => {
+describe('Starcore Light v2 theme contract', () => {
 	const lightTokens = collectDecls(haloCss, 'html:not(.dark)');
 	const defaultLightTokens = collectDecls(haloCss, 'html:not(.dark):not([data-halo-accent])');
 	const presetLightTokens = collectDecls(haloCss, 'html:not(.dark)[data-halo-accent]');
 	const darkTokens = collectDecls(haloCss, '.dark');
 
-	it('defines all 9 Starcore Light v1 tokens and spacing scale inside html:not(.dark) without polluting .dark', () => {
+	it('defines all 10 Starcore Light v2 tokens and spacing scale inside html:not(.dark) without polluting .dark', () => {
 		for (const [name, expected] of Object.entries(STARCORE_TOKENS)) {
 			expect(lightTokens[name], name).toBe(expected);
 			expect(darkTokens[name], `.dark must not override ${name}`).toBeUndefined();
@@ -119,7 +121,7 @@ describe('Starcore Light v1 theme contract', () => {
 		const accent = lightTokens['--sc-accent'];
 		const focus = lightTokens['--sc-focus'];
 
-		// White label on primary indigo CTA button
+		// White label on primary sapphire CTA button
 		expect(contrastRatio('#FFFFFF', accent)).toBeGreaterThanOrEqual(4.5);
 		// Focus/accent against white surface and light canvas
 		expect(contrastRatio(focus, surface)).toBeGreaterThanOrEqual(4.5);
@@ -130,6 +132,22 @@ describe('Starcore Light v1 theme contract', () => {
 		// Muted secondary text against white surface and light canvas
 		expect(contrastRatio(muted, surface)).toBeGreaterThanOrEqual(4.5);
 		expect(contrastRatio(muted, bg)).toBeGreaterThanOrEqual(4.5);
+	});
+
+	it('keeps the light drawing scoped to light, still, and out of text colours', () => {
+		postcss.parse(starcoreLightCss).walkRules((rule: Rule) => {
+			for (const sel of rule.selectors) expect(norm(sel)).toMatch(/^html\.halo-scifi:not\(\.dark\) /);
+			rule.walkDecls((decl) => {
+				expect(decl.value, `${rule.selector} ${decl.prop}`).not.toMatch(/\binfinite\b/);
+				if (decl.prop === 'color') expect(decl.value).not.toContain('--sc-gold');
+			});
+		});
+	});
+
+	it('leaves no Starcore Light v1 indigo behind', () => {
+		const v1 = /#(?:4338ca|3730a3|6366f1|818cf8|f5f7fc)\b|\b(?:67 56 202|99 102 241)\b/i;
+		for (const css of [haloCss, scifiCss, scifiCinemaCss, scifiInstrumentsCss, scifiModesCss, starcoreLightCss])
+			expect(css.match(v1)?.[0]).toBeUndefined();
 	});
 
 	it('preserves existing theme IDs, storage keys and Hub theme compatibility without overwriting user choices', () => {
@@ -145,10 +163,10 @@ describe('Starcore Light v1 theme contract', () => {
 	it('routes primary controls through --halo-action and --halo-focus so accent presets still take effect', () => {
 		expect(lightTokens['--halo-action']).toBe('var(--sc-accent)');
 		expect(defaultLightTokens['--halo-focus']).toBe('var(--sc-focus)');
-		expect(defaultLightTokens['--color-primary-600']).toBe('#4338ca');
-		// Under a non-default preset, --halo-action maps to the preset's 600 step (not hardcoded indigo)
+		expect(defaultLightTokens['--color-primary-600']).toBe('#1f3f8f');
+		// Under a non-default preset, --halo-action maps to the preset's 600 step (not hardcoded sapphire)
 		expect(presetLightTokens['--halo-action']).toBe('var(--color-primary-600)');
-		expect(presetLightTokens['--halo-action']).not.toBe('#4338CA');
+		expect(presetLightTokens['--halo-action']).not.toBe('#1F3F8F');
 		expect(presetLightTokens['--halo-action']).not.toBe('var(--sc-accent)');
 
 		// Light sci-fi focus only pins --sc-focus when no accent preset is active
@@ -276,7 +294,7 @@ describe('Starcore Light v1 theme contract', () => {
 		expect(lightSidebarScifi['box-shadow']).toContain('inset 3px 0 0 var(--halo-action)');
 
 		// High contrast rules still appear after the Starcore Light token block so hc can deepen borders
-		const scIdx = haloCss.indexOf('--sc-border: #DCE4F0;');
+		const scIdx = haloCss.indexOf('--sc-border: #DFE4ED;');
 		const hcIdx = haloCss.indexOf('html.halo-hc:not(.dark)');
 		expect(scIdx).toBeGreaterThan(-1);
 		expect(hcIdx).toBeGreaterThan(scIdx);

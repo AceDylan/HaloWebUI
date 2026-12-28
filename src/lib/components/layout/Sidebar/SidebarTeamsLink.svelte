@@ -67,16 +67,16 @@
 		border-radius: var(--sc-radius-control, 10px);
 		border-color: var(--surface-border);
 		background-color: var(--sc-surface, #ffffff);
-		color: var(--sc-text, #18233a);
+		color: var(--sc-text, #131d33);
 		box-shadow: 0 1px 2px oklch(0.2 0.03 268 / 0.03);
 	}
 	:global(html:not(.dark)) .halo-teams-inline > span:first-child {
-		color: var(--sc-muted, #52627a);
+		color: var(--sc-muted, #525e76);
 	}
 	:global(html:not(.dark)) .halo-teams-inline:hover {
 		border-color: var(--surface-border-strong);
-		background-color: var(--sc-bg, #f5f7fc);
-		color: var(--sc-text, #18233a);
+		background-color: var(--sc-bg, #f5f6f9);
+		color: var(--sc-text, #131d33);
 	}
 	:global(html:not(.dark)) .halo-teams-inline.halo-teams-active,
 	:global(html:not(.dark)) .halo-teams-inline[aria-current='page'] {

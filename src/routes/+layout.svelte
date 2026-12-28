@@ -39,6 +39,7 @@
 	import '../scifi-cinema.css';
 	import '../scifi-instruments.css';
 	import '../halo-orbit.css';
+	import '../starcore-light.css';
 	// last: it stops endless repainting animations of the sheets above on touch screens
 	import '../motion-gate.css';
 

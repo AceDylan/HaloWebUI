@@ -97,7 +97,7 @@
 		stroke: rgb(var(--halo-cyan-deep-rgb) / 0.45);
 	}
 	.sf-empty__arc {
-		stroke: #7c3aed;
+		stroke: rgb(var(--scifi-violet-rgb));
 		stroke-width: 2;
 		stroke-linecap: round;
 	}

@@ -42,7 +42,7 @@ html.dark body:not(:has(.halo-hero)) .halo-scifi-nebula {
 html:not(.dark) .halo-scifi-nebula {
 	opacity: 0.2;
 	background:
-		radial-gradient(36% 28% at 72% 20%, rgb(99 102 241 / 0.16), transparent 70%),
+		radial-gradient(36% 28% at 72% 20%, rgb(63 107 201 / 0.16), transparent 70%),
 		radial-gradient(32% 26% at 24% 76%, rgb(var(--halo-cyan-deep-rgb) / 0.14), transparent 70%);
 }
 html:not(.dark) body:not(:has(.halo-hero)) .halo-scifi-nebula {

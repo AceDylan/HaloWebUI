@@ -31,6 +31,7 @@ const GLOBAL_ORDER = [
 	'scifi-cinema.css',
 	'scifi-instruments.css',
 	'halo-orbit.css',
+	'starcore-light.css',
 	'motion-gate.css'
 ];
 /** Animated properties that do not repaint every frame. */

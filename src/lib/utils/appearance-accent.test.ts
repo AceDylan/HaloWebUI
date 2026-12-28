@@ -156,7 +156,7 @@ describe('sci-fi accent contrast', () => {
 			expect(channel).toBeDefined();
 			const ink = luminance(theme[channel!]);
 			// The light lab and the dark glass panel.
-			const page = luminance(night ? '16 18 27' : '248 250 254');
+			const page = luminance(night ? '16 18 27' : '250 251 252');
 			const contrast = (Math.max(ink, page) + 0.05) / (Math.min(ink, page) + 0.05);
 			expect(contrast).toBeGreaterThanOrEqual(4.5);
 		}

@@ -341,7 +341,7 @@
 		filter: drop-shadow(0 0 5px var(--scifi-cyan));
 	}
 	:global(html.halo-scifi) .halo-dock__live {
-		background: linear-gradient(120deg, var(--scifi-text), #7c3aed);
+		background: linear-gradient(120deg, var(--scifi-text), rgb(var(--scifi-violet-rgb)));
 	}
 	:global(html.halo-scifi.dark) .halo-dock__live {
 		color: #03111a;

@@ -2183,7 +2183,7 @@
 											}}
 										>
 											<button
-												class="bg-transparent hover:bg-[var(--sc-bg,#f5f7fc)] text-[var(--sc-muted,#52627a)] hover:text-[var(--sc-text,#18233a)] dark:text-white dark:hover:bg-gray-800 transition rounded-full p-1.5 max-sm:p-2 max-md:min-w-10 max-md:min-h-10 [@media(hover:none)_and_(pointer:coarse)]:min-w-10 [@media(hover:none)_and_(pointer:coarse)]:min-h-10 inline-flex items-center justify-center"
+												class="bg-transparent hover:bg-[var(--sc-bg,#f5f6f9)] text-[var(--sc-muted,#525e76)] hover:text-[var(--sc-text,#131d33)] dark:text-white dark:hover:bg-gray-800 transition rounded-full p-1.5 max-sm:p-2 max-md:min-w-10 max-md:min-h-10 [@media(hover:none)_and_(pointer:coarse)]:min-w-10 [@media(hover:none)_and_(pointer:coarse)]:min-h-10 inline-flex items-center justify-center"
 												type="button"
 												aria-label={$i18n.t('More')}
 												data-halo-input-menu

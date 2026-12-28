@@ -86,12 +86,12 @@
 			transparent,
 			rgb(var(--halo-cyan-deep-rgb)) 18%,
 			#fff 50%,
-			#7c3aed 82%,
+			rgb(var(--scifi-violet-rgb)) 82%,
 			transparent
 		);
 		box-shadow:
 			0 0 18px 2px rgb(var(--halo-cyan-deep-rgb) / 0.45),
-			0 0 60px 8px rgb(124 58 237 / 0.18);
+			0 0 60px 8px rgb(var(--scifi-violet-rgb) / 0.18);
 		animation: halo-relay-beam 900ms cubic-bezier(0.16, 1, 0.3, 1) both;
 	}
 	:global(.dark) .halo-relay__beam {
@@ -181,7 +181,7 @@
 		opacity: 0.65;
 	}
 	.halo-relay__arrow {
-		color: #7c3aed;
+		color: rgb(var(--scifi-violet-rgb));
 	}
 	:global(.dark) .halo-relay__arrow {
 		color: #a78bfa;

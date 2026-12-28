@@ -203,11 +203,11 @@
 	}
 
 	function getLabelClass(step: Step): string {
-		if (step.completed) return 'text-[var(--sc-muted,#52627a)] dark:text-gray-500';
+		if (step.completed) return 'text-[var(--sc-muted,#525e76)] dark:text-gray-500';
 		if (step.tone === 'error') return 'text-red-700 font-medium dark:font-normal dark:text-red-400';
 		if (step.tone === 'warning')
 			return 'text-amber-700 font-medium dark:font-normal dark:text-amber-400';
-		return 'text-[var(--sc-text,#18233a)] font-medium dark:font-normal dark:text-gray-300';
+		return 'text-[var(--sc-text,#131d33)] font-medium dark:font-normal dark:text-gray-300';
 	}
 </script>
 
@@ -273,7 +273,7 @@
 					{step.label}
 				</span>
 				{#if step.active}
-					<span class="text-2xs text-[var(--sc-muted,#52627a)] dark:text-gray-500/80 tabular-nums font-mono">
+					<span class="text-2xs text-[var(--sc-muted,#525e76)] dark:text-gray-500/80 tabular-nums font-mono">
 						{formatElapsedSeconds(elapsed)}
 					</span>
 				{/if}

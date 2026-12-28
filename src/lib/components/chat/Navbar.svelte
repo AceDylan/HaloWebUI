@@ -98,7 +98,7 @@
 				     Hub, so this is the only place it shows. -->
 				{#if $chatId && title}
 					<div
-						class="hidden sm:flex min-w-0 max-w-[40%] shrink items-center self-start py-2 pl-2 pr-1 text-xsm text-[var(--sc-muted,#52627a)] dark:text-gray-400"
+						class="hidden sm:flex min-w-0 max-w-[40%] shrink items-center self-start py-2 pl-2 pr-1 text-xsm text-[var(--sc-muted,#525e76)] dark:text-gray-400"
 						{title}
 						data-halo-navbar-chat-title
 					>

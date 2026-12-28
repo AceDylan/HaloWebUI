@@ -23,7 +23,8 @@
 	--scifi-cyan: rgb(var(--halo-cyan-deep-rgb));
 	/* The glow colour is too light for small labels on the lab background. */
 	--scifi-text: rgb(var(--halo-cyan-700-rgb));
-	--scifi-violet: #7c3aed;
+	--scifi-violet-rgb: 124 58 237;
+	--scifi-violet: rgb(var(--scifi-violet-rgb));
 	--scifi-magenta: #db2777;
 	--scifi-line: rgb(var(--halo-cyan-deep-rgb) / 0.16);
 	--scifi-glow: rgb(var(--halo-cyan-deep-rgb) / 0.22);
@@ -40,17 +41,18 @@
 /* The light theme's layer speaks the app's own accent. The default accent is ion blue, but the ramp
    above is cyan, so white pages carried two blues and a teal; by day the default ramp is ion blue too
    (the same value the Hub, notes, monitor and gateway use). A chosen accent (data-halo-accent) and
-   the dark theme keep their ramps. Violet stays, magenta softens: on white it read as an alert. */
+   the dark theme keep their ramps. Violet steps back to a lighter sapphire and magenta to champagne gold (--sc-gold): on white the pair read as an alert. */
 html:not(.dark):not([data-halo-accent]) {
-	--halo-cyan-deep-rgb: 67 56 202;
-	--halo-cyan-700-rgb: 55 48 163;
-	--halo-cyan-800-rgb: 49 46 129;
-	--halo-cyan-500-rgb: 99 102 241;
-	--halo-cyan-400-rgb: 129 140 248;
+	--halo-cyan-deep-rgb: 31 63 143;
+	--halo-cyan-700-rgb: 22 48 111;
+	--halo-cyan-800-rgb: 18 38 89;
+	--halo-cyan-500-rgb: 63 107 201;
+	--halo-cyan-400-rgb: 127 156 216;
 }
 html:not(.dark) {
-	--scifi-violet: #6366f1;
-	--scifi-magenta: #818cf8;
+	--scifi-violet-rgb: 63 107 201;
+	--scifi-violet: rgb(var(--scifi-violet-rgb));
+	--scifi-magenta: var(--sc-gold);
 	--scifi-line: var(--surface-border);
 	--scifi-glow: rgb(var(--halo-cyan-deep-rgb) / 0.14);
 }
@@ -113,7 +115,7 @@ html.halo-scifi:not(.dark) [data-halo-main] {
 				90deg,
 				transparent 6%,
 				rgb(var(--halo-cyan-deep-rgb) / 0.42) 32%,
-				rgb(99 102 241 / 0.28) 64%,
+				color-mix(in srgb, var(--sc-gold) 45%, transparent) 64%,
 				transparent 94%
 			)
 			0 0 / 100% 1px no-repeat,
@@ -191,7 +193,7 @@ html.dark body:has(.halo-hero) .halo-scifi-floor {
 body:not(:has(.halo-hero)) .halo-scifi-bg .halo-starfield {
 	opacity: 0.55;
 }
-/* Light Starcore v1: keep empty landing starcore aura restrained, hide backdrop noise on chat views. */
+/* Light Starcore: keep empty landing starcore aura restrained, hide backdrop noise on chat views. */
 html.halo-scifi:not(.dark) body:has(.halo-hero) .halo-scifi-bg::before {
 	opacity: 0.2;
 }
@@ -438,7 +440,7 @@ html.halo-scifi.dark :is(.halo-greeting, .halo-mode-title) {
 	filter: drop-shadow(0 0 22px rgb(var(--halo-cyan-neon-rgb) / 0.28));
 }
 html.halo-scifi:not(.dark) :is(.halo-greeting, .halo-mode-title) {
-	background: linear-gradient(100deg, var(--sc-text) 0%, rgb(var(--halo-cyan-deep-rgb)) 52%, #6366f1 100%);
+	background: linear-gradient(100deg, var(--sc-text) 0%, rgb(var(--halo-cyan-deep-rgb)) 52%, #3f6bc9 100%);
 	-webkit-background-clip: text;
 	background-clip: text;
 	color: transparent;

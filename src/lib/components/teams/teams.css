@@ -560,22 +560,22 @@ html.halo-hc.dark [data-teams-ui] {
 		0 22px 48px -30px hsl(222 45% 25% / 0.36);
 }
 :is([data-wb-kind='answer'], [data-sc-kind='answer']) {
-	--sc-hue: 28 92% 46%;
+	--sc-hue: 28 66% 40%;
 }
 :is([data-wb-kind='discuss'], [data-sc-kind='discuss']) {
-	--sc-hue: 250 78% 58%;
+	--sc-hue: 238 40% 50%;
 }
 :is([data-wb-kind='team'], [data-sc-kind='team']) {
-	--sc-hue: 212 96% 50%;
+	--sc-hue: 221 60% 40%;
 }
 :is([data-wb-kind='image'], [data-sc-kind='image']) {
-	--sc-hue: 186 88% 36%;
+	--sc-hue: 190 60% 31%;
 }
 :is([data-wb-kind='video'], [data-sc-kind='video']) {
-	--sc-hue: 318 76% 50%;
+	--sc-hue: 334 48% 43%;
 }
 :is([data-wb-kind='auto'], [data-sc-kind='auto']) {
-	--sc-hue: 168 76% 34%;
+	--sc-hue: 168 52% 30%;
 }
 .dark :is([data-wb-kind], [data-sc-kind]) {
 	--sc-hue-2: 258 90% 76%;

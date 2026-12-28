@@ -6,7 +6,7 @@
  * stream up to that point (each event carries the task status after it, computed by Hermes).
  * The live view additionally trusts Hermes' authoritative snapshot for the current state.
  */
-import type { HermesModel, LiveTask, TeamEvent, TeamExecutor, VaultArchive } from '$lib/apis/teams';
+import type { HermesModel, LiveTask, PlanCritiqueItem, TeamEvent, TeamExecutor, TeamPlan, VaultArchive } from '$lib/apis/teams';
 
 export type TaskState = { status: string; sub_status: string };
 
@@ -885,3 +885,16 @@ export const workflowBadgeClass = (workflow: string | null | undefined): string 
 		: workflow === 'work'
 			? 'bg-amber-500/15 text-amber-800 ring-1 ring-inset ring-amber-600/30 dark:text-amber-300'
 			: 'bg-cyan-500/12 text-cyan-800 ring-1 ring-inset ring-cyan-600/30 dark:text-cyan-300';
+
+/** 「挑一遍」 is there for the lead's own division of work, of more than two tasks (a /work template is fixed). */
+export const canCritiquePlan = (plan?: TeamPlan | null): boolean =>
+	!!plan && (!plan.workflow || plan.workflow === 'auto') && plan.effort !== 'quick' && plan.tasks.length > 2;
+
+export const CRITIQUE_KIND: Record<PlanCritiqueItem['kind'], string> = { missing: '漏了', extra: '多余', change: '要改' };
+
+/** The ticked findings as what the lead reads when it plans again. */
+export const critiqueFeedback = (items: PlanCritiqueItem[]): string =>
+	['按下面几条改计划，其他保持不变：', ...items.map((item, i) => {
+		const about = item.task ? `（${item.task}）` : '';
+		return `${i + 1}. ${CRITIQUE_KIND[item.kind]}${about}：${item.problem}${item.fix ? `。改法：${item.fix}` : ''}`;
+	})].join('\n');

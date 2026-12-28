@@ -21,6 +21,7 @@
 		getTeamEvents,
 		getTeamsMeta,
 		replanTeam,
+		critiqueTeamPlan,
 		type LiveSnapshot,
 		type TeamControlResult,
 		type Team,
@@ -586,6 +587,10 @@
 	const approve = () => act(() => approveTeam(localStorage.token, teamId), '已批准，成员开始工作');
 	const replan = (feedback: string, project?: string) =>
 		act(() => replanTeam(localStorage.token, teamId, feedback, project));
+	const critique = () =>
+		act(async () => {
+			team = await critiqueTeamPlan(localStorage.token, teamId);
+		});
 	const cancel = () => act(() => cancelTeam(localStorage.token, teamId), '已取消');
 	const setExecutor = (name: string, executor: TeamExecutor, source: 'user' | 'auto') =>
 		act(async () => {
@@ -1069,6 +1074,7 @@
 						on:approve={approve}
 						on:replan={(e) => replan(e.detail)}
 						on:replan-project={(e) => replan('', e.detail)}
+						on:critique={critique}
 						on:cancel={cancel}
 						on:executor={(e) => setExecutor(e.detail.name, e.detail.executor, e.detail.source)}
 						on:model={(e) => setModel(e.detail.name, e.detail.model, e.detail.source)}

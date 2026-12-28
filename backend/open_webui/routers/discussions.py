@@ -1542,18 +1542,9 @@ class CritiqueForm(BaseModel):
 
 def critique_setup(user, models_map: dict, ambiguous: set, written_by: str, writer_id: str = "") -> dict:
     """Two reviewers of other families than the model that wrote it, and the usual moderator."""
-    from open_webui.utils import assistant_library as lib
     from open_webui.utils import critique as rules
 
-    _, bases = lib.library(models_map, user)
-    usable = []
-    for base in bases:
-        try:
-            seat = room.resolve_seat_model(base["id"], models_map, ambiguous, user)
-        except DiscussError:
-            continue
-        model = resolve_model_from_lookup(models_map, ambiguous, base["id"]) or {}
-        usable.append({"id": seat["model"], "name": seat["name"], "profile": planning_profile(model)})
+    usable = rules.usable(models_map, ambiguous, user)
     if len(usable) < room.MIN_SEATS:
         raise HTTPException(status_code=400, detail=f"能挑毛病的文本模型不到 {room.MIN_SEATS} 个")
     lead = default_lead(usable, lambda b: resolve_model_from_lookup(models_map, ambiguous, b["id"]))

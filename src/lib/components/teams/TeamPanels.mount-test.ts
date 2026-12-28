@@ -268,6 +268,50 @@ describe('PlanReview', () => {
 		expect(target.textContent.replace(/\s+/g, ' ')).toContain('最多 2 可并行 4 个，本机上限 2');
 	});
 
+	it('挑一遍: other models look only when asked, and the lead plans again with what is ticked', async () => {
+		const { default: PlanReview } = await import('./PlanReview.svelte');
+		const tasks = ['查资料', '写方案', '再评审一次'].map((title, i) => ({ key: `T${i + 1}`, title, member: 'a', depends_on: [] }));
+		const plan = { title: '方案', members: [{ name: 'a', role: '调研', executor: 'hermes' }], tasks, layers: [['T1', 'T2', 'T3']], widest_layer: 3 };
+		const team = { id: 'team-1', status: 'plan_ready', plan };
+		await mount(PlanReview, { team });
+		const asked: string[] = [];
+		const feedback: string[] = [];
+		app.$on('critique', () => asked.push('look'));
+		app.$on('replan', (e: CustomEvent<string>) => feedback.push(e.detail));
+		target.querySelector('[data-plan-critique-start]').click();
+		expect(asked).toEqual(['look']);
+
+		app.$set({ team: { ...team, plan_critique: { status: 'running', reviewers: ['claude-opus', 'gemini-pro'], items: [] } } });
+		await sleep(5);
+		expect(target.querySelector('[data-plan-critique="running"]').textContent).toContain('claude-opus、gemini-pro 正在对着目标看这份计划');
+		expect(target.querySelector('[data-plan-critique-start]')).toBeFalsy();
+
+		const items = [
+			{ id: '1', kind: 'extra', task: 'T3', problem: '只有一页，不用再评审', fix: '去掉', by: ['claude-opus', 'gemini-pro'] },
+			{ id: '2', kind: 'missing', task: '', problem: '没人算总价', fix: '', by: ['gemini-pro'] }
+		];
+		app.$set({ team: { ...team, plan_critique: { status: 'done', reviewers: ['claude-opus', 'gemini-pro'], items } } });
+		await sleep(5);
+		const apply = target.querySelector('[data-plan-critique-apply]');
+		expect(apply.hasAttribute('disabled')).toBe(true);
+		const boxes = Array.from(target.querySelectorAll('[data-plan-critique-item] input')) as HTMLInputElement[];
+		expect(boxes).toHaveLength(2);
+		boxes[0].checked = true;
+		boxes[0].dispatchEvent(new Event('change', { bubbles: true }));
+		await sleep(5);
+		expect(apply.textContent).toContain('按勾选的 1 条重做计划');
+		apply.click();
+		expect(feedback).toEqual(['按下面几条改计划，其他保持不变：\n1. 多余（T3）：只有一页，不用再评审。改法：去掉']);
+
+		// a fixed /work flow, or two tasks: nothing to look at
+		app.$set({ team: { ...team, plan: { ...plan, workflow: 'work' } } });
+		await sleep(5);
+		expect(target.querySelector('[data-plan-critique-start]')).toBeFalsy();
+		app.$set({ team: { ...team, plan: { ...plan, tasks: tasks.slice(0, 2), layers: [['T1', 'T2']] } } });
+		await sleep(5);
+		expect(target.querySelector('[data-plan-critique-start]')).toBeFalsy();
+	});
+
 	it('says when the lead read the goal as a quick answer', async () => {
 		const { default: PlanReview } = await import('./PlanReview.svelte');
 		const team = {

@@ -318,6 +318,24 @@ export type TeamDeployState = {
 
 export type TeamVaultMode = 'legacy' | 'reference' | 'off';
 
+/** 「挑一遍」: what models of other companies found in the plan that waits for approval. */
+export type PlanCritiqueItem = {
+	id: string;
+	kind: 'missing' | 'extra' | 'change';
+	/** The task it is about ("" = the plan as a whole). */
+	task: string;
+	problem: string;
+	fix: string;
+	by: string[];
+};
+export type PlanCritique = {
+	status: 'running' | 'done' | 'failed';
+	started_at?: number | null;
+	reviewers?: string[] | null;
+	items?: PlanCritiqueItem[] | null;
+	error?: string | null;
+};
+
 export type Team = {
 	vault_mode?: TeamVaultMode;
 	id: string;
@@ -327,6 +345,8 @@ export type Team = {
 	status: TeamStatus;
 	phase: string | null;
 	plan?: TeamPlan | null;
+	/** Of the plan on screen; gone once the lead plans again. */
+	plan_critique?: PlanCritique | null;
 	auto_deploy?: boolean;
 	delivery_policy?: 'manual'|'analysis'|'auto'|null;
 	workflow?: TeamWorkflow;
@@ -1034,6 +1054,10 @@ export const getTeam = (token: string, teamId: string) =>
 		live_error: string | null;
 		stage?: TeamStage | null;
 	}>(token, 'GET', `/${id(teamId)}`);
+
+/** 「挑一遍」: two models of other companies look at the plan; what they find comes with getTeam. */
+export const critiqueTeamPlan = (token: string, teamId: string) =>
+	request<Team>(token, 'POST', `/${id(teamId)}/plan/critique`);
 
 /** ``project``: undefined keeps the plan's place; "" or "none" = a fresh directory; a path = that repository. */
 export const replanTeam = (token: string, teamId: string, feedback: string, project?: string) =>

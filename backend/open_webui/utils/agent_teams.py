@@ -1076,6 +1076,10 @@ def public_team(team: AgentTeamModel, *, with_plan: bool = True) -> dict:
     data["vault_mode"] = team_vault_mode(meta)
     data["delivery_policy"] = meta.get("delivery_policy")
     data["auto_start"] = bool(meta.get("auto_start"))
+    if with_plan and meta.get("plan_critique"):
+        from open_webui.utils.plan_critique import public as public_critique
+
+        data["plan_critique"] = public_critique(meta, plan)  # 「挑一遍」
     data["auto_deploy"] = auto_deploys(plan, meta)
     # A /work goal that named no project is planned free-form in a fresh directory (Hermes marks the
     # plan fresh_from): the requested workflow and profile no longer describe it.

@@ -506,6 +506,17 @@ def _replan(team, user, target, feedback: str, project: Optional[str] = None, ac
     return updated
 
 
+@router.post("/{team_id}/plan/critique", dependencies=[Depends(_enabled)])
+async def critique_plan(request: Request, team_id: str, user=Depends(get_verified_user)):
+    """「挑一遍」: other models look at the plan that waits for approval (utils/plan_critique.py)."""
+    from open_webui.utils import plan_critique
+
+    try:
+        return public_team(await plan_critique.start(request, user, _own(team_id, user)))
+    except TeamsError as exc:
+        _raise(exc)
+
+
 @router.put("/{team_id}/plan", dependencies=[Depends(_enabled)])
 async def edit_plan(request: Request, team_id: str, form: PlanEditForm, user=Depends(get_verified_user)):
     team = _own(team_id, user)

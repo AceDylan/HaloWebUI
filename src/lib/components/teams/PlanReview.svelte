@@ -3,6 +3,7 @@
 	import { createEventDispatcher } from 'svelte';
 
 	import type { HermesModel, Team, TeamExecutor, TeamPlanMember, TeamsMeta } from '$lib/apis/teams';
+	import PlanCritique from './PlanCritique.svelte';
 	import AssistantChoiceTag from './AssistantChoiceTag.svelte';
 	import RunnerStatus from './RunnerStatus.svelte';
 	import StatusChip from './StatusChip.svelte';
@@ -14,6 +15,7 @@
 	import StrategyLine from './deck/StrategyLine.svelte';
 	import {
 		avatarKind,
+		canCritiquePlan,
 		EXECUTOR_OPTIONS,
 		KIND_LABEL,
 		memberModelOptions,
@@ -47,6 +49,8 @@
 		replan: string;
 		/** Plan again in another place: a repository path, or "none" for a fresh directory. */
 		'replan-project': string;
+		/** 「挑一遍」: other models look at this plan. */
+		critique: void;
 		cancel: void;
 		executor: { name: string; executor: TeamExecutor; source: 'user' | 'auto' };
 		/** source auto: back to the lead's recommendation. */
@@ -686,6 +690,16 @@
 			</ol>
 		</DeckPanel>
 
+		{#if team.plan_critique}
+			<PlanCritique
+				look={team.plan_critique}
+				{editable}
+				{busy}
+				on:apply={(e) => dispatch('replan', e.detail)}
+				on:again={() => dispatch('critique')}
+			/>
+		{/if}
+
 		{#if editable}
 			<div class="dock-wrap sticky -bottom-6 z-10 -mx-2 px-2 pb-9 pt-6">
 				<div class="dock dk-panel flex flex-col gap-2 px-4 py-3" data-sc-kind="team" data-tone="user">
@@ -719,6 +733,16 @@
 							aria-expanded={showFeedback}
 							on:click={() => (showFeedback = !showFeedback)}>按意见重新规划</button
 						>
+						{#if canCritiquePlan(plan) && !team.plan_critique}
+							<button
+								type="button"
+								class="tm-btn-ghost !px-3.5 !py-2 !text-sm"
+								disabled={busy}
+								title="一两个别家的模型对着目标看这份计划：漏了什么、哪步多余、怎么改。大约两次模型调用，要不要改由你勾选"
+								on:click={() => dispatch('critique')}
+								data-plan-critique-start>挑一遍</button
+							>
+						{/if}
 						<button
 							type="button"
 							class="rounded-xl px-3 py-2 text-sm text-gray-500 transition hover:text-red-600 disabled:opacity-50"

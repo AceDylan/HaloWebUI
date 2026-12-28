@@ -10,7 +10,7 @@ from __future__ import annotations
 import re
 from typing import Any
 
-from open_webui.utils.discussion_profiles import family_of
+from open_webui.utils.discussion_profiles import family_of, planning_profile
 
 TARGET_MAX_CHARS = 24000
 MAX_ITEMS = 5
@@ -37,6 +37,23 @@ def plain_target(content: Any) -> str:
 
     text = html_cards_as_text(_RECORDS.sub("", content if isinstance(content, str) else ""))
     return re.sub(r"\n{3,}", "\n\n", text).strip()[:TARGET_MAX_CHARS]
+
+
+def usable(models_map: dict, ambiguous: set, user: Any) -> list[dict]:
+    """The text models this user may ask, in their own order: ``[{"id", "name", "profile"}]``."""
+    from open_webui.utils import assistant_library as lib
+    from open_webui.utils import discussion_room as room
+    from open_webui.utils.model_identity import resolve_model_from_lookup
+
+    out = []
+    for base in lib.library(models_map, user)[1]:
+        try:
+            seat = room.resolve_seat_model(base["id"], models_map, ambiguous, user)
+        except room.DiscussError:
+            continue
+        model = resolve_model_from_lookup(models_map, ambiguous, base["id"]) or {}
+        out.append({"id": seat["model"], "name": seat["name"], "profile": planning_profile(model)})
+    return out
 
 
 def reviewers(bases: list[dict], *, written_by: str = "", writer_id: str = "", count: int = 2) -> list[dict]:

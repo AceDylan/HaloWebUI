@@ -1,6 +1,8 @@
 <script lang="ts">
 	import { consumeWorkspaceItem } from './search-link';
 	export let linkedItem = '';
+	/** The 日志 page's 草稿 tab: takes one of the user's own notes over as the entry being written. */
+	export let onUse: ((id: string) => void) | null = null;
 	import { toast } from 'svelte-sonner';
 	import { formatError } from '$lib/utils/format-error';
 	import { onMount, onDestroy, getContext } from 'svelte';
@@ -786,7 +788,7 @@
 					tabindex="0"
 				>
 					<div class="flex-1 min-w-0">
-						<div class="font-medium text-sm truncate" dir="auto">{note.title}</div>
+						<div class="font-medium text-sm truncate" dir="auto">{note.title || '未命名草稿'}</div>
 						{#if note.content}
 							<div
 								class="text-xs text-gray-500 dark:text-gray-400 truncate mt-0.5 max-w-[400px]"
@@ -822,6 +824,14 @@
 					</div>
 
 					<div class="flex gap-1 items-center opacity-0 group-hover:opacity-100 focus-within:opacity-100 halo-touch-reveal transition ml-2">
+						{#if onUse && note.user_id === $user?.id}
+							<Tooltip content="拿来写日志（存入日志后这份草稿会移除）">
+								<button
+									class="workspace-chip"
+									on:click|stopPropagation={() => onUse?.(note.id)}>写进日志</button
+								>
+							</Tooltip>
+						{/if}
 						<Tooltip content={$i18n.t('Copy')}>
 							<button
 								class="p-1.5 rounded-lg hover:bg-gray-200 dark:hover:bg-gray-700 text-gray-500 transition"

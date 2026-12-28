@@ -108,6 +108,23 @@ def kb(tmp_path, monkeypatch):
     return root
 
 
+def test_journal_lists_today_and_earlier_days(kb):
+    month = kb / "日志" / "2026-12"
+    month.mkdir(parents=True)
+    head = "---\nkind: journal\n---\n\n# 日志\n\n"
+    (month / "2026-12-27.md").write_text(head + "## 10:30 相机取景框\n\n修好了\n\n### 细节\n\n## 22:00 晚饭\n\n火锅\n")
+    (month / "随便.md").write_text("不是某一天")
+    out = vault_notes.journal_days(today="2026-12-28")
+    assert out["today"] == {"date": "2026-12-28", "path": "日志/2026-12/2026-12-28.md", "content": ""}
+    assert out["days"] == [{"date": "2026-12-27", "path": "日志/2026-12/2026-12-27.md",
+                            "entries": ["10:30 相机取景框", "22:00 晚饭"]}]
+    (month / "2026-12-28.md").write_text(head + "## 09:00 晨跑\n\n五公里\n")
+    out = vault_notes.journal_days(today="2026-12-28")
+    assert "五公里" in out["today"]["content"] and [d["date"] for d in out["days"]] == ["2026-12-27"]
+    # the modes find an entry by the subject in its heading
+    assert [h["path"] for h in vault_notes.related_notes("相机取景框")] == ["日志/2026-12/2026-12-27.md"]
+
+
 def test_related_notes_find_the_subject_not_stray_words(kb):
     hits = vault_notes.related_notes("当前 HaloWebUI 自动分流有优化空间吗")
     assert hits[0]["path"] == "项目/HaloWebUI/自动分流与共享标题.md"

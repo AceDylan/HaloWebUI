@@ -100,9 +100,12 @@
 		ArrowRight,
 		Bookmark as BookmarkIcon,
 		Columns2,
-		ImagePlus
+		ImagePlus,
+		NotebookPen
 	} from 'lucide-svelte';
 	import BranchCompare from './BranchCompare.svelte';
+	import ExcerptEditor from '$lib/components/common/ExcerptEditor.svelte';
+	import { excerptText, type Excerpt } from '$lib/utils/chat-excerpt';
 	import { branchAnswers, chatAnswers } from '$lib/utils/branch-compare';
 	import { handOff, HANDOFF_PATH, replyHandoff } from '$lib/utils/handoff';
 	import { DropdownMenu } from 'bits-ui';
@@ -936,6 +939,20 @@
 		goto(HANDOFF_PATH.video);
 	};
 
+	// 记到日志: this reply, edited first, into today's log in the vault (admin: it is theirs).
+	let journalEntry: Excerpt | null = null;
+	$: journalable =
+		$user?.role === 'admin' && bookmarkable && message?.done !== false && !!message?.content;
+	const openJournalEntry = () => {
+		showMoreMenu = false;
+		journalEntry = {
+			chatId,
+			messageId: message.id,
+			title: $chatTitle || '',
+			content: excerptText(message.content, 'assistant').trim()
+		};
+	};
+
 	const toggleStats = async () => {
 		showStats = !showStats;
 		if (!showStats) return;
@@ -1314,6 +1331,10 @@
 		: (reportNotice && splitRunReport(message?.content, reportNotice.runId)?.body) ||
 			message?.content;
 </script>
+
+{#if journalEntry}
+	<ExcerptEditor excerpt={journalEntry} journal close={() => (journalEntry = null)} />
+{/if}
 
 {#if showCompare}
 	<BranchCompare bind:show={showCompare} {history} messageId={message.id} />
@@ -2299,6 +2320,13 @@
 												</DropdownMenu.Item>
 											{/if}
 
+											{#if journalable}
+												<DropdownMenu.Item class={menuItemClass} data-halo-journal-menu on:click={openJournalEntry}>
+													<NotebookPen class="w-4 h-4 shrink-0" strokeWidth={1.75} />
+													<span>记到日志</span>
+												</DropdownMenu.Item>
+											{/if}
+
 											{#if message.usage}
 												<DropdownMenu.Item
 													class={menuItemClass}
@@ -2829,6 +2857,13 @@
 															fill={bookmarked ? 'currentColor' : 'none'}
 														/>
 														<span>{bookmarked ? '取消收藏' : '收藏'}</span>
+													</DropdownMenu.Item>
+												{/if}
+
+												{#if journalable}
+													<DropdownMenu.Item class={menuItemClass} data-halo-journal-menu on:click={openJournalEntry}>
+														<NotebookPen class="w-4 h-4 shrink-0" strokeWidth={1.75} />
+														<span>记到日志</span>
 													</DropdownMenu.Item>
 												{/if}
 

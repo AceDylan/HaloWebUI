@@ -1,10 +1,10 @@
 <script lang="ts">
 	/**
 	 * Icons of the chat and its modes (对话 / Hermes / 精答 / 讨论 / 协作 / 生图 / 视频) and of the library
-	 * (精答 / 讨论 / 生图 / 视频 / 助手 / 提示词 / 定时 / 笔记 / 收藏), the same everywhere they appear. 生图 (studio) is
+	 * (精答 / 讨论 / 生图 / 视频 / 助手 / 提示词 / 定时 / 日志 / 笔记 / 收藏), the same everywhere they appear. 生图 (studio) is
 	 * the image icon at the end.
 	 */
-	export let mode: 'chat' | 'answer' | 'discuss' | 'teams' | 'studio' | 'video' | 'gallery' | 'videos' | 'assistants' | 'prompts' | 'schedules' | 'notes' | 'bookmarks' | string;
+	export let mode: 'chat' | 'answer' | 'discuss' | 'teams' | 'studio' | 'video' | 'gallery' | 'videos' | 'assistants' | 'prompts' | 'schedules' | 'journal' | 'notes' | 'bookmarks' | string;
 	export let className = 'size-5';
 </script>
 
@@ -48,6 +48,10 @@
 {:else if mode === 'schedules'}
 	<svg class={className} viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"
 		><circle cx="12" cy="13" r="8" /><path d="M12 9v4l2.5 1.5" /><path d="M5 3 2 6" /><path d="m22 6-3-3" /></svg
+	>
+{:else if mode === 'journal'}
+	<svg class={className} viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"
+		><path d="M13.4 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-7.4" /><path d="M2 7h4" /><path d="M2 12h4" /><path d="M2 17h4" /><path d="M21.4 5.6a2.1 2.1 0 0 0-3-3l-5 5a2 2 0 0 0-.5.9l-.9 3.5 3.5-.9a2 2 0 0 0 .9-.5z" /></svg
 	>
 {:else if mode === 'notes'}
 	<svg class={className} viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"

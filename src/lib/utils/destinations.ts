@@ -63,7 +63,7 @@ export const teamsDestination = (
 			}
 		: null;
 
-/** The library: the workbenches (精答 / 讨论 / 生图 / 视频), then what is kept for reuse (助手 / 提示词 / 定时). */
+/** The library: the workbenches (精答 / 讨论 / 生图 / 视频 / 日志), then what is kept for reuse (助手 / 提示词 / 定时). */
 export const libraryDestinations = (
 	config: ConfigLike,
 	user: UserLike,
@@ -106,6 +106,15 @@ export const libraryDestinations = (
 			title: '视频工作台：交给 Hermes 或 runner 做视频，视频库也在这里',
 			match: ['/workspace/videos'],
 			show: canUseHermes(config, user, models)
+		},
+		{
+			// the page of the private notes (its 草稿 tab); the log itself is the owner's vault
+			key: 'journal',
+			href: '/workspace/notes',
+			label: '日志',
+			title: '日志：写今天的记录，用你的模型整理，存进笔记库；草稿和笔记也在这里',
+			match: ['/workspace/notes'],
+			show: admin
 		},
 		{
 			key: 'assistants',
@@ -151,7 +160,7 @@ export const toolboxDestinations = (user: UserLike): Destination[] => {
 			label: '笔记',
 			title: '笔记：随手记下的内容，可以带进对话',
 			match: ['/workspace/notes'],
-			show: !!user
+			show: !!user && !admin // an admin's is 日志, in the library
 		},
 		{
 			key: 'knowledge',

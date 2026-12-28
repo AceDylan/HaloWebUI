@@ -80,3 +80,31 @@ def test_long_question_source_evidence_uses_only_rich_plugin_route(monkeypatch, 
     assert len(seen[0][2]["question"]) == 8000 and seen[0][2]["evidence"]["web"][0]["n"] == 3
     with pytest.raises(ValidationError):
         vault_router.SaveVaultNoteForm(**payload, question="q" * 8001)
+
+
+def test_journal_entry_goes_to_hermes_once_and_keeps_its_refusal(monkeypatch):
+    from pydantic import ValidationError
+
+    seen = []
+
+    async def target(*_):
+        return object()
+
+    async def call(_, method, path, **kwargs):
+        seen.append((method, path, kwargs["json_body"]))
+        if len(seen) > 1:
+            raise TeamsError(400, "日志没有写入：疑似凭据")
+        return {"ok": True, "action": "created", "path": "日志/2026-12/2026-12-28.md"}
+
+    monkeypatch.setattr(vault_router, "hermes_target", target)
+    monkeypatch.setattr(vault_router, "hermes_call", call)
+    form = vault_router.JournalEntryForm(title="晚饭", content="火锅", key="draft-1:abcdef")
+    out = asyncio.run(vault_router.add_journal_entry(object(), form, SimpleNamespace(id="u")))
+    assert out["path"].startswith("日志/")
+    assert seen == [("POST", "/journal", {"title": "晚饭", "content": "火锅", "key": "draft-1:abcdef"})]
+    with pytest.raises(HTTPException) as exc:
+        asyncio.run(vault_router.add_journal_entry(object(), form, SimpleNamespace(id="u")))
+    assert (exc.value.status_code, exc.value.detail) == (400, "日志没有写入：疑似凭据")
+    for bad in ({"content": ""}, {"key": "短"}, {"content": "字" * 32001}):
+        with pytest.raises(ValidationError):
+            vault_router.JournalEntryForm(**{"content": "x", "key": "draft-1:abcdef", **bad})

@@ -1190,6 +1190,69 @@ def test_a_finished_or_failed_discussion_is_pushed_to_whoever_left(env, monkeypa
     assert any(e["type"] == "chat:completion" and "没做完" in e["data"]["title"] for e in env.events)
 
 
+def test_what_the_participants_object_to_goes_under_the_reply_that_is_out(env, monkeypatch):
+    from open_webui.utils import hermes_notify, message_card, mode_dispatch
+
+    origin = _origin_chat()
+    _, run_chat_id, _ = _run_dispatch(env, monkeypatch, origin)
+    ask = asyncio.run(api.get_discussion(run_chat_id, USER))["asks"][0]
+    told, section = [], "## 参与者复核\n- **a**：漏了备份"
+    written = ask["conclusion"]["content"].rstrip()
+
+    async def tell(user_id, chat_id, message_id, entry, content=None):
+        told.append((chat_id, message_id, content))
+
+    monkeypatch.setattr(message_card, "tell", tell)
+
+    def deliver(text):
+        chat = chats_mod.Chats.get_chat_by_id(origin)
+        payload = json.loads(json.dumps(chat.chat))
+        _, reply = hermes_notify.append_report_turn(payload, "通知", text, {"model": "m"}, source="discuss",
+                                                    run_id=f"discuss:{run_chat_id}:{ask['id']}")
+        chats_mod.Chats.update_chat_by_id(origin, payload, update_title=False)
+        return reply
+
+    def reply_text(message_id):
+        return chats_mod.Chats.get_chat_by_id(origin).chat["history"]["messages"][message_id]["content"]
+
+    def amend():
+        return asyncio.run(mode_dispatch.amend_report("discuss", run_chat_id, ask, written, section))
+
+    assert amend() is False  # nothing is out yet: it goes with the conclusion
+    message_id = deliver(f"{written}\n\n来源：[1] https://example.org")
+    current = chats_mod.Chats.get_chat_by_id(origin).chat["history"]["currentId"]
+    assert amend() is True
+    # right under what they checked, before the sources; the chat stays where it was
+    assert reply_text(message_id) == f"{written}\n\n{section}\n\n来源：[1] https://example.org"
+    assert chats_mod.Chats.get_chat_by_id(origin).chat["history"]["currentId"] == current
+    assert told == [(origin, message_id, reply_text(message_id))]
+    assert amend() is False and len(told) == 1  # once
+
+    # edited by the user meanwhile: their text stays, the check goes to the end
+    chats_mod.Chats.upsert_message_to_chat_by_id_and_message_id(origin, message_id, {"content": "我改过的结论"})
+    assert amend() is True and reply_text(message_id) == f"我改过的结论\n\n{section}"
+    # the whole way: the report is still on its way when the check ends
+    order = []
+
+    async def slow_report(*args, **kwargs):
+        await asyncio.sleep(0.02)
+        order.append("report")
+
+    async def amended(*args):
+        order.append("check")
+
+    monkeypatch.setattr(mode_dispatch, "report_back", slow_report)
+    monkeypatch.setattr(mode_dispatch, "amend_report", amended)
+
+    async def both():
+        mode_dispatch.report_back_later(env.request, "discuss", run_chat_id, ask)
+        mode_dispatch.amend_report_later("discuss", run_chat_id, ask, written, section)
+        await asyncio.gather(*list(mode_dispatch._background))
+
+    asyncio.run(both())
+    assert order == ["report", "check"] and not mode_dispatch._delivering
+
+
 def test_after_done_sends_a_dispatched_conclusion_back(env, monkeypatch):
     from open_webui.utils import mode_chats, mode_dispatch
 

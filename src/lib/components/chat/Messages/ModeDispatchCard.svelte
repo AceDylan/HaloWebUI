@@ -216,6 +216,8 @@
 		? findResult(history, `${kind}:${chatId}:${currentRunId}`) ||
 			(report?.run_id === currentRunId ? (report?.message_id ?? null) : null)
 		: null;
+	// 讨论: the conclusion is back while the participants still check it
+	$: checking = !!resultId && kind === 'discuss' && status === 'concluding' && ask?.conclusion?.status === 'done';
 	// the report back follows the picture (or follows the text when none is drawn)
 	$: reportFrom = picture?.endedAt || endedAt;
 	$: arriving = done && !drawing && !resultId && reportFrom > 0 && clock - reportFrom < ARRIVING_MS;
@@ -545,6 +547,19 @@
 			</svelte:fragment>
 
 			<svelte:fragment slot="foot">
+				{#if checking}
+					<div
+						class="wb-shell-foot flex flex-wrap items-center gap-x-3 gap-y-1.5 text-xs text-gray-600 dark:text-gray-300"
+						data-mode-dispatch-checking
+					>
+						<span class="min-w-0 flex-1"
+							><span class="font-medium text-gray-900 dark:text-gray-100">结论已发回</span>，参与者还在复核；有异议会补在结论下面。</span
+						>
+						<button type="button" class="tm-btn-ghost md-jump !px-2.5 !py-1 !text-xs" on:click={jump} data-mode-dispatch-jump
+							>看结果 ↓</button
+						>
+					</div>
+				{/if}
 				{#if done}
 					<div
 						class="wb-shell-foot flex flex-wrap items-center gap-x-3 gap-y-1.5 text-xs text-gray-600 dark:text-gray-300"

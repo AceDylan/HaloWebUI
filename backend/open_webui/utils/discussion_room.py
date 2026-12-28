@@ -1718,6 +1718,9 @@ class LiveDiscussion:
     call_model: CallModel
     persist: Persist
     after_done: Optional[Callable[[dict], Awaitable[None]]] = None
+    # after_done ran while 参与者复核 was still going: what they object to, for the reply that is out
+    after_signoff: Optional[Callable[[dict, str, str], Awaitable[None]]] = None
+    handover: Optional[asyncio.Task] = None
     # it ended with an error (not a stop): whoever left the page is told as well
     after_failed: Optional[Callable[[dict], Awaitable[None]]] = None
     task: Optional[asyncio.Task] = None
@@ -2088,6 +2091,7 @@ class LiveDiscussion:
         self.ask["signoff"] = signoff
         self.ask["status"] = "concluding"
         await self.send_state()
+        self._hand_over()  # the conclusion does not wait for the check
 
         async def check(seat: dict, item: dict):
             text = ""
@@ -2116,7 +2120,10 @@ class LiveDiscussion:
                 zh = self.ask.get("lang") == "zh"
                 lines = "\n".join(f"- **{item['name']}**{'：' if zh else ': '}{item['text']}" for item in objections)
                 heading = SIGNOFF_HEADINGS["zh" if zh else "en"]
-                conclusion["content"] = f"{conclusion['content'].rstrip()}\n\n## {heading}\n{lines}"
+                written, section = conclusion["content"].rstrip(), f"## {heading}\n{lines}"
+                conclusion["content"] = f"{written}\n\n{section}"
+                if self.handover is not None and self.after_signoff is not None:
+                    await self.after_signoff(self.ask, written, section)
             signoff["status"] = "done"
         except asyncio.CancelledError:
             signoff["status"] = "stopped"
@@ -2129,8 +2136,23 @@ class LiveDiscussion:
             self.save()
             await self.send_state()
 
+    def _hand_over(self):
+        """after_done, once per conclusion, beside whatever still runs."""
+        if self.after_done is None or self.ask.get("handedOver"):
+            return
+
+        async def go():
+            try:
+                await self.after_done(self.ask)
+            except Exception:
+                log.exception("discussion %s after-done hook failed", self.chat_id)
+
+        self.ask["handedOver"] = True
+        self.handover = asyncio.create_task(go())
+
     async def _run_conclusion(self):
         self.ask.pop("signoff", None)
+        self.ask.pop("handedOver", None)
         conclusion = self.ask["conclusion"]
         if conclusion.get("content") and conclusion.get("status") == "done":
             self.ask["previousConclusions"].append(
@@ -2561,12 +2583,15 @@ class LiveDiscussion:
             await self.send("end", status=self.ask["status"])
             if LIVE.get(self.chat_id) is self:
                 LIVE.pop(self.chat_id)
-            hook = {"done": self.after_done, "error": self.after_failed}.get(self.ask["status"])
-            if hook:
+            if self.ask["status"] == "done":
+                self._hand_over()
+            elif self.ask["status"] == "error" and self.after_failed is not None:
                 try:
-                    await hook(self.ask)
+                    await self.after_failed(self.ask)
                 except Exception:
-                    log.exception("discussion %s after-done hook failed", self.chat_id)
+                    log.exception("discussion %s after-failed hook failed", self.chat_id)
+            if self.handover is not None:
+                await self.handover
 
 
 def _brief(target: dict, key: str, with_content: bool = False) -> dict:

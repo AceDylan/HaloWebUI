@@ -1547,3 +1547,32 @@ def test_a_failure_has_its_own_hook_and_a_stop_has_none():
 
     asyncio.run(stopped())
     assert ended == ["error"]
+
+
+def test_the_conclusion_is_handed_over_before_the_check_and_the_objections_follow():
+    setup = _setup(rounds=1, moderator="c")
+    order = []
+
+    async def after_done(ask):
+        order.append(("out", ask["conclusion"]["content"], (ask.get("signoff") or {}).get("status")))
+
+    async def after_signoff(ask, written, section):
+        order.append(("more", written, section))
+
+    live, _, _, _ = _live(
+        setup, {"a": [["A1"], ["异议：漏了备份"]], "b": [["B1"], ["确认"]], "c": [["## 结论\n用 Postgres"]]},
+        signoff=True, after_done=after_done, delay=0.01,
+    )
+    live.after_signoff = after_signoff
+    asyncio.run(live.run())
+    assert order[0] == ("out", "## 结论\n用 Postgres", "running")
+    assert order[1] == ("more", "## 结论\n用 Postgres", "## 参与者复核\n- **a**：漏了备份") and len(order) == 2
+    assert live.ask["status"] == "done" and live.ask["conclusion"]["content"].endswith("漏了备份")
+
+    # everybody agrees: handed over once, nothing to add
+    order.clear()
+    live, _, _, _ = _live(setup, {"a": [["A1"], ["确认"]], "b": [["B1"], ["确认"]], "c": [["## 结论\n好"]]},
+                          signoff=True, after_done=after_done)
+    live.after_signoff = after_signoff
+    asyncio.run(live.run())
+    assert [kind for kind, *_ in order] == ["out"]

@@ -397,16 +397,24 @@ async def _after_done(request: Request, user, chat_id: str, ask: dict) -> None:
     await _tell(request, user, chat_id, ask, title, answer)
 
 
+async def _after_signoff(request: Request, chat_id: str, ask: dict, written: str, section: str) -> None:
+    """The participants' objections came after the conclusion had gone back to its chat: under it."""
+    if ask.get("origin"):
+        from open_webui.utils import mode_dispatch
+
+        mode_dispatch.amend_report_later("discuss", chat_id, ask, written, section)
+
+
 async def _after_failed(request: Request, user, chat_id: str, ask: dict) -> None:
     """A discussion that ended with an error says so, wherever it was started: nobody else would."""
     if Chats.get_chat_by_id_and_user_id(chat_id, user.id) is None:
         return
     reason = room._clean_text(ask.get("error") or "", 200) or "原因未知"
     await _tell(request, user, chat_id, ask, f"讨论没做完：{room._clean_text(ask.get('question') or '', 60)}",
-                f"{reason}。打开后可以从停下的地方继续。")
+                f"{reason}。打开后可以从停下的地方继续。", failed=True)
 
 
-async def _tell(request: Request, user, chat_id: str, ask: dict, title: str, text: str) -> None:
+async def _tell(request: Request, user, chat_id: str, ask: dict, title: str, text: str, *, failed: bool = False) -> None:
     """The app's toast for whoever is on another page, and the away push (设置里的通知) for whoever has
     left: as for a chat's reply, only when no tab of theirs is on screen."""
     try:
@@ -421,7 +429,6 @@ async def _tell(request: Request, user, chat_id: str, ask: dict, title: str, tex
 
         origin = (ask.get("origin") or {}).get("chatId")
         url = f"{request.app.state.config.WEBUI_URL}/{f'c/{origin}' if origin else f'discuss/{chat_id}'}"
-        failed = ask.get("status") != "done"
         heading = title if failed else f"讨论好了：{title or room._clean_text(ask.get('question') or '', 60)}"
         summary = _webhook_summary(text)
         schedule_away_webhook(
@@ -1136,6 +1143,9 @@ def _start(
     async def after_done(done_ask: dict):
         await _after_done(request, user, chat_id, done_ask)
 
+    async def after_signoff(checked_ask: dict, written: str, section: str):
+        await _after_signoff(request, chat_id, checked_ask, written, section)
+
     async def after_failed(failed_ask: dict):
         await _after_failed(request, user, chat_id, failed_ask)
 
@@ -1192,6 +1202,7 @@ def _start(
         persist=lambda current: _persist_ask(chat_id, current, setup),
         after_done=after_done,
         after_failed=after_failed,
+        after_signoff=after_signoff,
         conclude_only=conclude_only,
         from_round=from_round,
         search=search,

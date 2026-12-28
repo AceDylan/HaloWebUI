@@ -261,6 +261,25 @@ describe('ModeDispatchCard', () => {
 		expect(answers.stopAnswer.mock.calls[0].slice(1)).toEqual(['run-4', 'worker-1']);
 	});
 
+	it('讨论: the conclusion is there to read while the participants still check it', async () => {
+		const ask = {
+			id: 'd-ask', executionId: 'w-1', userMessageId: 'u', question: '选哪个？', lang: 'zh', mode: 'roundtable', rounds: 1,
+			seats: [{ id: 's1', model: 'a', name: 'a', label: 'a' }], moderator: { model: 'c', name: 'c' }, status: 'concluding', round: 1,
+			turns: [{ id: 'r1-s1', round: 1, seat: 's1', status: 'done', content: 'x' }], interjections: [],
+			conclusion: { status: 'done', content: '## 结论\n用 A' }, previousConclusions: [], startedAt: Date.now(), usage: {},
+			signoff: { status: 'running', items: [{ seat: 's1', name: 'a', status: 'waiting' }] },
+			origin: { chatId: 'chat-1', messageId: 'r1' }
+		};
+		discussions.getDiscussion.mockResolvedValue({ id: 'disc-1', asks: [ask] });
+		const history = {
+			messages: { n1: { id: 'n1', role: 'user', hermes_notice: { run_id: 'discuss:disc-1:d-ask' }, childrenIds: ['a1'] } } as Record<string, unknown>
+		};
+		await mount({ kind: 'discuss', chatId: 'disc-1', history });
+		await until(() => !!target.querySelector('[data-mode-dispatch-checking]'), 'the way to the conclusion');
+		expect(text('[data-mode-dispatch-checking]')).toContain('有异议会补在结论下面');
+		expect(target.querySelector('[data-mode-dispatch-jump]')).toBeTruthy();
+	});
+
 	it('讨论: what the moderator asks is tapped, and a line added, without leaving the chat', async () => {
 		const ask = {
 			id: 'd-ask', executionId: 'w-1', userMessageId: 'u', question: '买哪台扫地机？', lang: 'zh', mode: 'roundtable', rounds: 2,

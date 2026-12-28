@@ -208,13 +208,13 @@ describe('DiscussHome', () => {
 		localStorage.removeItem('halo.discuss.last');
 		const target = await mount();
 		await until(() => target.querySelectorAll('[data-discuss-quick]').length === 4);
-		const cards = [...target.querySelectorAll('[data-discuss-quick]')] as any[];
+		const cards = [...target.querySelectorAll('[data-discuss-quick]')] as HTMLElement[];
 		expect(cards.map((c) => c.getAttribute('data-discuss-quick'))).toEqual(['审一下这份方案', '买哪个', '两个 AI 说法不一，听谁的', '这件事要不要做']);
 		const words = cards.map((c) => c.textContent).join(' ');
 		for (const format of ['圆桌讨论', '正反辩论', '独立评审', '头脑风暴']) expect(words).not.toContain(format);
 		cards[1].click();
 		await sleep(20);
-		expect((target.querySelector('#discuss-question') as any).value).toContain('预算：');
+		expect((target.querySelector('#discuss-question') as HTMLTextAreaElement).value).toContain('预算：');
 		expect(target.querySelector('[data-discuss-smart="on"]')!.getAttribute('aria-checked')).toBe('true');
 	});
 

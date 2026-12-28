@@ -1027,7 +1027,7 @@
 	};
 
 	// 「挑毛病」: a finished reply with something written in it (not a run's card, not a check itself).
-	$: critique = (message as any)?.critique as { chat_id?: string } | undefined;
+	$: critique = (message as { critique?: { chat_id?: string } } | undefined)?.critique;
 	$: critiquable = Boolean(
 		bookmarkable &&
 			message?.done &&

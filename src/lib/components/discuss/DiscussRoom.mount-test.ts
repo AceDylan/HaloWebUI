@@ -258,7 +258,7 @@ describe('DiscussRoom', () => {
 		api.getDiscussion.mockResolvedValue(discussion(ask));
 		let target = await mount();
 		await until(() => !!target.querySelector('[data-discuss-glance]'));
-		expect([...target.querySelectorAll('[data-discuss-glance] li')].map((li: any) => li.textContent)).toEqual(['要不要上集群', '备份谁来做']);
+		expect([...target.querySelectorAll('[data-discuss-glance] li')].map((li) => li.textContent)).toEqual(['要不要上集群', '备份谁来做']);
 
 		api.getDiscussion.mockResolvedValue(
 			discussion({
@@ -268,12 +268,29 @@ describe('DiscussRoom', () => {
 				turns: runningAsk().turns.map((t) => ({ ...t, status: 'done', content: 'x' })),
 				conclusion: { status: 'done', model: 'm-b', name: 'claude-chat', content: '## 结论\n用 Postgres' },
 				adapt: { kind: 'agreed', round: 1, planned: 2, reason: '都选 Postgres' }
-			} as any)
+			} as unknown as ReturnType<typeof runningAsk>)
 		);
 		target = await mount();
 		await until(() => !!target.querySelector('[data-discuss-adapt="agreed"]'));
 		expect(target.querySelector('[data-discuss-adapt]')!.textContent).toContain('没有开第二轮：都选 Postgres');
 		expect(target.querySelector('[data-discuss-continue]')).toBeTruthy(); // 「再讨论一轮」 is still there
+	});
+
+	it('a discussion that finishes on screen keeps what was said where it is', async () => {
+		api.getDiscussion.mockResolvedValue(discussion(runningAsk()));
+		const target = await mount();
+		await until(() => !!target.querySelector('[data-discuss-turn="r1-s1"]'));
+		const done = {
+			...runningAsk(),
+			status: 'done',
+			turns: runningAsk().turns.map((t) => ({ ...t, status: 'done', content: 'x' })),
+			conclusion: { status: 'done', model: 'm-b', name: 'claude-chat', content: '## 结论\n用 Postgres' }
+		};
+		emit({ kind: 'state', chatId: 'chat1', askId: 'ask1', v: 2, ask: done });
+		await until(() => !!target.querySelector('[data-discuss-conclusion="done"]'));
+		const html = target.innerHTML;
+		expect(html.indexOf('data-discuss-turn=')).toBeGreaterThan(-1);
+		expect(html.indexOf('data-discuss-turn=')).toBeLessThan(html.indexOf('data-discuss-conclusion="done"'));
 	});
 
 	it('shows the web notes, links [n] to them and retries a failed seat', async () => {
@@ -302,6 +319,10 @@ describe('DiscussRoom', () => {
 		await until(() => (target.querySelector('[data-discuss-answer]')?.textContent ?? '').includes('Postgres'));
 		expect(target.querySelector('[data-discuss-research="done"]')!.textContent).toContain('资料 · 2 个来源');
 		expect(target.querySelector('[data-discuss-research="done"]')!.textContent).toContain('postgresql.org');
+		// finished: what was said is folded, and says that one of them did not get through
+		expect(target.querySelector('[data-discuss-unfold]')!.textContent).toContain('有没说完的');
+		(target.querySelector('[data-discuss-unfold]') as HTMLElement).click();
+		await until(() => !!target.querySelector('[data-discuss-turn="r1-s1"]'));
 		// a seat's 补查 between rounds: on the notes and on its turn
 		expect(target.querySelector('[data-discuss-lookup="done"]')!.textContent).toContain('第 1 轮后补查');
 		expect(target.querySelector('[data-discuss-lookup="done"]')!.textContent).toContain('新增 1 个来源');
@@ -380,6 +401,13 @@ describe('DiscussRoom', () => {
 		await until(() => !!document.querySelector('.modal img'));
 		expect(document.querySelector('.modal img')!.getAttribute('src')).toBe('/api/v1/files/p1/content');
 		expect(target.querySelector('[data-discuss-status]')!.getAttribute('data-discuss-status')).toBe('done');
+		// the conclusion comes first; what was said is one line under it, a click away
+		const html = target.innerHTML;
+		expect(html.indexOf('data-discuss-conclusion="done"')).toBeLessThan(html.indexOf('data-discuss-unfold'));
+		expect(target.querySelector('[data-discuss-turn]')).toBeFalsy();
+		expect(target.querySelector('[data-discuss-unfold]')!.textContent!.replace(/\s+/g, ' ').trim()).toBe('看讨论过程：1 轮 · 2 段发言');
+		(target.querySelector('[data-discuss-unfold]') as HTMLElement).click();
+		await until(() => !!target.querySelector('[data-discuss-turn="r1-s1"]'));
 		expect(target.querySelector('[data-discuss-turn="r1-s1"]')!.textContent).toContain('12s · 1.2k tokens');
 		expect(target.querySelector('[data-discuss-input]')!.getAttribute('placeholder')).toContain('追问');
 		expect(target.querySelector('[data-discuss-continue]')).toBeTruthy();

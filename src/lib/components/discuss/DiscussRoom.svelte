@@ -418,6 +418,10 @@
 	let retrying = '';
 	// Earlier questions show their question and conclusion; their turns fold away until asked for.
 	let openedAsks = new Set<string>();
+	// A question that is finished when the page opens it: the conclusion first, what was said folded
+	// under it. One that finishes while it is on screen keeps its place (nothing jumps).
+	let watched = new Set<string>();
+	$: if (last && isLive(last.status) && !watched.has(last.id)) watched = watched.add(last.id);
 	const toggleAsk = (id: string, e?: Event) =>
 		keepPlace(e?.currentTarget ?? null, () => {
 			openedAsks.has(id) ? openedAsks.delete(id) : openedAsks.add(id);
@@ -668,6 +672,23 @@
 					{@const isLast = ai === asks.length - 1}
 					{@const folded = !isLast && !openedConsoles.has(ask.id)}
 					{@const askSteps = stepsOf(ask, isLast, $now)}
+					{@const concluded = ask.status === 'done' && !watched.has(ask.id)}
+					{@const conclusionProps = {
+						ask,
+						next:
+							ask === last && settled
+								? {
+										chat: continueInChat,
+										answer: toAnswer,
+										team: teamsEnabled ? toTeams : null,
+										studio: studioAllowed ? toStudio : null,
+										hermes: canHandOff ? openHermes : null
+									}
+								: null,
+						rewrite: ask === last && canConclude ? conclude : null,
+						finish: ask.status === 'done' ? finishFor(ask) : null,
+						busy
+					}}
 					<section class="flex flex-col gap-5" data-discuss-ask={ask.id} in:fade={{ duration: 200 }}>
 						<RunConsole
 							kind="discuss"
@@ -852,6 +873,12 @@
 								{/if}
 							</svelte:fragment>
 						</RunConsole>
+						{#if concluded}
+							<ConclusionCard {...conclusionProps} />
+							{#if adaptText(ask.adapt)}
+								<p class="text-[11.5px] text-gray-500 dark:text-gray-400" data-discuss-adapt={ask.adapt?.kind}>{adaptText(ask.adapt)}</p>
+							{/if}
+						{/if}
 						{#if !folded}
 							<SeatAssistants {ask} undoable={isLast && !liveNow} {busy} on:undo={(e) => undoAssistant(e.detail)} />
 						{/if}
@@ -862,17 +889,17 @@
 							<ResearchPanel research={ask.research} />
 						{/if}
 
-						{#if ai < asks.length - 1 && !openedAsks.has(ask.id)}
+						{#if (!isLast || concluded) && !openedAsks.has(ask.id)}
 							<button
 								type="button"
 								class="dc-chip w-fit"
 								on:click={(e) => toggleAsk(ask.id, e)}
 								data-discuss-unfold={ask.id}
 							>
-								展开 {rounds.length} 轮 · {ask.turns.length} 段发言
+								看讨论过程：{rounds.length} 轮 · {ask.turns.length} 段发言{#if ask.turns.some((t) => t.status === 'error')} · 有没说完的{/if}
 							</button>
 						{:else}
-						{#if ai < asks.length - 1}
+						{#if !isLast || concluded}
 							<button type="button" class="dc-chip w-fit" on:click={(e) => toggleAsk(ask.id, e)}>收起发言</button>
 						{/if}
 						{#each rounds as { round, turns } (round)}
@@ -926,27 +953,15 @@
 							{/each}
 						{/if}
 
-						{#if adaptText(ask.adapt)}
-							<p class="text-center text-[11.5px] text-gray-500 dark:text-gray-400" data-discuss-adapt={ask.adapt?.kind}>
-								{adaptText(ask.adapt)}
-							</p>
-						{/if}
+						{#if !concluded}
+							{#if adaptText(ask.adapt)}
+								<p class="text-center text-[11.5px] text-gray-500 dark:text-gray-400" data-discuss-adapt={ask.adapt?.kind}>
+									{adaptText(ask.adapt)}
+								</p>
+							{/if}
 
-						<ConclusionCard
-							{ask}
-							next={ask === last && settled
-								? {
-										chat: continueInChat,
-										answer: toAnswer,
-										team: teamsEnabled ? toTeams : null,
-										studio: studioAllowed ? toStudio : null,
-										hermes: canHandOff ? openHermes : null
-									}
-								: null}
-							rewrite={ask === last && canConclude ? conclude : null}
-							finish={ask.status === 'done' ? finishFor(ask) : null}
-							{busy}
-						/>
+							<ConclusionCard {...conclusionProps} />
+						{/if}
 
 					</section>
 				{/each}

@@ -1,5 +1,5 @@
 /* =====================================================================================
-   Starcore Light v2: porcelain, sapphire, champagne gold. The light theme's own drawing of
+   Starcore Light v3: porcelain, sapphire, champagne gold. The light theme's own drawing of
    the sci-fi layer, imported after the sheets it calms (scifi, scifi-cinema, halo-orbit) and
    before motion-gate.css. Everything is scoped to html.halo-scifi:not(.dark), so the dark
    theme and the 科幻特效 switch do not notice it. The same language is drawn in the Hub, the
@@ -260,4 +260,100 @@ html.halo-scifi:not(.dark) .halo-orbit__badge {
 	box-shadow:
 		0 0 0 1px color-mix(in srgb, var(--a1) 45%, var(--sc-border)),
 		0 2px 6px -2px rgb(19 29 51 / 0.2);
+}
+
+/* ------------------------------------------------------------------ v3: one sapphire dial, everything else quiet
+   In the orbit the core's plate is a deep sapphire face in a porcelain bezel, the same watch as in
+   the Hub, the monitor and the gateway. A chosen accent tints it. The plain landing keeps its white
+   plate: the greeting is written on it. */
+html.halo-scifi:not(.dark) .halo-orbit {
+	--dial-hi: color-mix(in srgb, rgb(var(--halo-cyan-deep-rgb)) 84%, #ffffff);
+	--dial-mid: rgb(var(--halo-cyan-deep-rgb));
+	--dial-low: color-mix(in srgb, rgb(var(--halo-cyan-deep-rgb)) 42%, #050c22);
+}
+html.halo-scifi:not(.dark) .halo-orbit .halo-reactor::before {
+	border: 0;
+	background: radial-gradient(
+			circle closest-side,
+			transparent 85%,
+			var(--sc-gold) 85.4%,
+			var(--sc-gold) 86%,
+			#ffffff 86.6%,
+			#edf0f6 100%
+		),
+		radial-gradient(90% 60% at 50% 6%, rgb(255 255 255 / 0.2), transparent 62%),
+		conic-gradient(
+			from 18deg,
+			rgb(255 255 255 / 0.13),
+			transparent 9%,
+			rgb(255 255 255 / 0.08) 17%,
+			transparent 27%,
+			rgb(255 255 255 / 0.12) 38%,
+			transparent 49%,
+			rgb(255 255 255 / 0.1) 59%,
+			transparent 68%,
+			rgb(255 255 255 / 0.07) 78%,
+			transparent 88%,
+			rgb(255 255 255 / 0.13)
+		),
+		radial-gradient(
+			circle closest-side,
+			var(--dial-hi) 0%,
+			var(--dial-mid) 32%,
+			var(--dial-low) 86%
+		);
+	box-shadow:
+		0 0 0 1px rgb(19 29 51 / 0.1),
+		0 2px 4px rgb(19 29 51 / 0.08),
+		0 30px 60px -24px rgb(19 29 51 / 0.42);
+}
+html.halo-scifi:not(.dark) .halo-orbit .halo-reactor__inner {
+	stroke: rgb(255 255 255 / 0.22);
+}
+/* the caption stays inside the face: white ink must never run onto the porcelain bezel */
+html.halo-scifi:not(.dark) .halo-orbit__core-tag :is(.halo-orbit__name, .halo-orbit__meta) {
+	max-width: 84%;
+}
+html.halo-scifi:not(.dark) .halo-orbit__core-tag .halo-orbit__meta {
+	max-width: 60%;
+}
+html.halo-scifi:not(.dark) .halo-orbit.is-compact .halo-orbit__core-tag .halo-orbit__name {
+	max-width: 90%;
+	font-size: calc(11px * var(--unit));
+}
+html.halo-scifi:not(.dark) .halo-orbit.is-compact .halo-orbit__core-tag .halo-orbit__meta {
+	display: none; /* no room for a second row on the small dial; the model bar above names the connection */
+}
+html.halo-scifi:not(.dark) .halo-orbit__core-tag .halo-orbit__name {
+	color: #ffffff;
+	font-family: var(--font-display);
+	font-weight: 500;
+	letter-spacing: 0;
+}
+html.halo-scifi:not(.dark) .halo-orbit__core-tag :is(.halo-orbit__meta, .halo-orbit__kind) {
+	color: #d5dff3;
+}
+html.halo-scifi:not(.dark) .halo-orbit__core-tag .halo-orbit__conn {
+	color: #ffffff;
+	background: rgb(255 255 255 / 0.12);
+	box-shadow: inset 0 0 0 1px rgb(255 255 255 / 0.24);
+}
+/* model labels: white plates without a coloured frame, the colour stays in the model's own mark */
+html.halo-scifi:not(.dark) .halo-orbit__tag {
+	border-color: rgb(19 29 51 / 0.06);
+	border-radius: 0.625rem;
+	box-shadow:
+		0 1px 2px rgb(19 29 51 / 0.05),
+		0 12px 22px -14px rgb(19 29 51 / 0.28);
+}
+html.halo-scifi:not(.dark) .halo-orbit__node:is(:hover, :focus-visible) .halo-orbit__tag {
+	border-color: var(--a1);
+}
+/* the composer in focus: one crisp hairline and a soft halo instead of a thick frame */
+html.halo-scifi:not(.dark) :is(.halo-composer, [data-scifi-conduit]):focus-within {
+	border-color: var(--halo-focus);
+	box-shadow:
+		0 0 0 5px color-mix(in srgb, var(--halo-focus) 9%, transparent),
+		0 1px 2px rgb(19 29 51 / 0.05),
+		0 24px 48px -24px color-mix(in srgb, var(--halo-focus) 38%, transparent);
 }

@@ -1675,3 +1675,22 @@ def test_a_follow_up_under_a_critique_has_the_checked_reply_at_hand(env):
     ask = asyncio.run(api.get_discussion(asyncio.run(scenario()), USER))["asks"][-1]
     assert ask["mode"] == "compare" and not ask.get("critique")
     assert "用 SQLite，它支持多写。" in str(env.calls[0][1])
+
+
+def test_a_discussion_looks_things_up_unless_told_not_to(env):
+    form = {"question": "买哪个？", "seats": [api.SeatForm(model="a"), api.SeatForm(model="b")], "rounds": 1, "moderator": "c"}
+    assert api.CreateForm(**form).research is True
+
+    def research_of(**extra):
+        async def scenario():
+            detail = await api.create_discussion(env.request, api.CreateForm(**{**form, **extra}), USER)
+            await _settle(detail["id"])
+            return detail["asks"][0].get("research")
+
+        return asyncio.run(scenario())
+
+    # the admin turned web search off: nothing is looked up, and nothing reads as failed
+    env.request.app.state.config = SimpleNamespace(ENABLE_WEB_SEARCH=False)
+    assert research_of() is None
+    env.request.app.state.config = SimpleNamespace(ENABLE_WEB_SEARCH=True)
+    assert research_of(research=False) is None

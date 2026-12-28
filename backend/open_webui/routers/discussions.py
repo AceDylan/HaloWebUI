@@ -56,7 +56,8 @@ class CreateForm(BaseModel):
     seats: list[SeatForm] = []
     rounds: Optional[int] = None
     moderator: Optional[str] = None
-    research: bool = False
+    # 联网查资料 before the first round, unless the user turned it off
+    research: bool = True
     local_inspect: bool = False
     files: list[str] = []
     # the conversation a discussion was started from (text, title, chat_id): background for every seat
@@ -115,6 +116,11 @@ async def _models(request: Request, user) -> tuple[dict, set]:
         getattr(request.state, "MODELS", None) or {},
         getattr(request.state, "MODELS_AMBIGUOUS", set()) or set(),
     )
+
+
+def web_search_on(request: Request) -> bool:
+    """Whether the admin left web search on: a discussion asks for it by default."""
+    return bool(getattr(request.app.state.config, "ENABLE_WEB_SEARCH", True))
 
 
 def _own(chat_id: str, user):
@@ -1408,7 +1414,7 @@ async def create_discussion(request: Request, form: CreateForm, user=Depends(get
                 "seats": [seat.model_dump() for seat in form.seats],
                 "rounds": form.rounds,
                 "moderator": form.moderator,
-                "research": form.research,
+                "research": form.research and web_search_on(request),
                 "localInspect": form.local_inspect,
                 "autoMatch": form.auto_match,
                 "smart": form.smart,

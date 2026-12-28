@@ -63,7 +63,8 @@
 	let seats: SeatDraft[] = [];
 	let rounds = 2;
 	let moderator = '';
-	let research = false;
+	// 联网查资料: on unless the user turned it off
+	let research = true;
 	let localInspect = false;
 	// 主持人安排 (the default): the moderator reads the question and chooses the format, the rounds,
 	// the seats and their roles; off, the user sets the table
@@ -110,7 +111,7 @@
 			error:missing.includes(f.id) ? '附件已失效，请移除或补传' : undefined,
 			preview:f.type === 'image' && !missing.includes(f.id) ? WEBUI_API_BASE_URL + '/files/' + encodeURIComponent(f.id) + '/content' : undefined}));
 		const o = d.options;
-		research = o.research === true; localInspect = o.localInspect === true;
+		research = o.research !== false; localInspect = o.localInspect === true;
 		if (o.mode && MODES.some((m) => m.value === o.mode)) mode = o.mode;
 		if (Array.isArray(o.seats)) seats = o.seats.filter((a) => a && modelById(choices,a.model)).slice(0,MAX_SEATS);
 		if (o.moderator && modelById(choices,o.moderator)) moderator = o.moderator;
@@ -272,7 +273,8 @@
 			}));
 		}
 		if (saved?.mode && MODES.some((m) => m.value === saved.mode)) mode = saved.mode;
-		research = saved?.research === true;
+		// (setups saved before v 2 hold the old default, off, not a choice)
+		research = !(saved?.v >= 2 && saved.research === false);
 		autoMatch = saved?.autoMatch !== false;
 		// models ticked in a chat or named in the link: the user has chosen the table
 		smart = saved?.smart !== false && !handed.length && fromUrl.length < MIN_SEATS;
@@ -387,7 +389,7 @@
 			auto_match: smart || autoMatch,
 			rounds,
 			moderator,
-			research,
+			research: research && webSearchEnabled,
 			...(canLocalInspect && localInspect ? { local_inspect: true } : {}),
 			files: attachments.filter((a) => a.id).map((a) => a.id!),
 			context: background
@@ -424,7 +426,7 @@
 			attachments.forEach((a) => a.preview && URL.revokeObjectURL(a.preview));
 			attachments = [];
 			try {
-				localStorage.setItem(settingsKey(draftOwner), JSON.stringify({ mode, seats, rounds, moderator, research, autoMatch, smart }));
+				localStorage.setItem(settingsKey(draftOwner), JSON.stringify({ v: 2, mode, seats, rounds, moderator, research, autoMatch, smart }));
 			} catch {
 				// storage unavailable: defaults next time
 			}

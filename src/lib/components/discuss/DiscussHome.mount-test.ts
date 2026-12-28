@@ -178,8 +178,7 @@ describe('DiscussHome', () => {
 		box.dispatchEvent(new (globalThis as any).Event('input'));
 		await sleep(20);
 		expect(start.disabled).toBe(false);
-		(target.querySelector('[data-discuss-research-toggle]') as any).click();
-		await sleep(20);
+		// 联网查资料 is on by itself
 		expect(target.querySelector('[data-discuss-research-toggle]')!.getAttribute('aria-pressed')).toBe('true');
 		api.createDiscussion.mockResolvedValue({ id: 'new1', asks: [] });
 		target.querySelector('[data-discuss-composer]')!.dispatchEvent(new (globalThis as any).Event('submit', { cancelable: true }));
@@ -203,6 +202,21 @@ describe('DiscussHome', () => {
 		});
 		expect(nav.goto).toHaveBeenCalledWith('/discuss/new1');
 		expect(JSON.parse(localStorage.getItem('halo.discuss.last')!)).toMatchObject({ mode: 'debate', research: true });
+	});
+
+	it('联网查资料: on by default, off only when it was turned off since', async () => {
+		const pressed = async (saved: Record<string, unknown> | null) => {
+			if (saved) localStorage.setItem('halo.discuss.last', JSON.stringify(saved));
+			const target = await mount();
+			await until(() => !!target.querySelector('[data-discuss-research-toggle]'));
+			const on = target.querySelector('[data-discuss-research-toggle]')!.getAttribute('aria-pressed');
+			localStorage.removeItem('halo.discuss.last');
+			return on;
+		};
+		expect(await pressed(null)).toBe('true');
+		// saved while off was the default: not a choice
+		expect(await pressed({ smart: true, research: false })).toBe('true');
+		expect(await pressed({ v: 2, smart: true, research: false })).toBe('false');
 	});
 
 	it('uploads dropped files with a progress ring and sends their ids', async () => {

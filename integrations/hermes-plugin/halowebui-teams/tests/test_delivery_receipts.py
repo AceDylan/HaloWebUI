@@ -107,6 +107,7 @@ def test_board_delivers_independent_notice_past_an_unknown_one(tmp_path, monkeyp
     monkeypatch.setattr(notify, "pending", lambda *_: [(k, "ask", {"id": k}) for k in ("one", "two")])
     monkeypatch.setattr(notify, "ask_message", lambda team, task, waited=0: (task["id"], []))
     monkeypatch.setattr(notify, "_remember", lambda slug, keys: team["notified"].extend(keys))
+    monkeypatch.setattr(notify, "update_team", lambda slug, change: change(team))
     monkeypatch.setattr(notify, "_tick_progress", lambda *_: None)
     monkeypatch.setattr(tg, "markup", lambda *_: None)
     monkeypatch.setattr(tg, "remember_message", lambda *_: None)

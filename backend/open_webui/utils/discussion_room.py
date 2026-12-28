@@ -2551,9 +2551,12 @@ class LiveDiscussion:
                     round_index += 1
             await self._end_clarify()
             signoff = self.ask.get("signoff") or {}
-            if not (self.resume and self.ask["conclusion"].get("status") == "done" and signoff.get("status") in {"running", "stopped"}):
+            if self.resume and self.ask["conclusion"].get("status") == "done" and signoff.get("status") in {"running", "stopped"}:
+                # picked up during 参与者复核: the conclusion stands, only the check runs again. The hand-over
+                # may have died with the process; a repeat finds the delivered one, and objections follow it.
+                self.ask.pop("handedOver", None)
+            else:
                 await self._run_conclusion()
-            # picked up during 参与者复核: the conclusion stands, only the check runs again
             await self._run_signoff()
             if self.ask["conclusion"]["status"] == "done":
                 self.ask["status"] = "done"

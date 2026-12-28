@@ -1417,6 +1417,30 @@ def test_resume_during_the_check_keeps_the_conclusion():
     assert live.ask["status"] == "done"
 
 
+def test_resume_during_the_check_hands_the_conclusion_over_again_and_the_objections_follow():
+    # the process died after handedOver was saved: nobody knows whether the report arrived
+    setup = _setup(rounds=1, moderator="c")
+    order = []
+
+    async def after_done(ask):
+        order.append(("out", ask["conclusion"]["content"]))
+
+    async def after_signoff(ask, written, section):
+        order.append(("more", written, section))
+
+    live, _, _, _ = _live(
+        setup, {"a": [["确认"]], "b": [["异议：漏了备份"]]}, signoff=True, after_done=after_done, delay=0.01
+    )
+    live.after_signoff = after_signoff
+    _done(live.ask, 1, "s1", "x")
+    _done(live.ask, 1, "s2", "y")
+    live.ask["conclusion"].update({"status": "done", "content": "## 结论\n好", "model": "c", "name": "c"})
+    live.ask.update({"signoff": {"status": "running", "items": []}, "handedOver": True, "status": "stopped"})
+    live.resume = True
+    asyncio.run(live.run())
+    assert order == [("out", "## 结论\n好"), ("more", "## 结论\n好", "## 参与者复核\n- **b**：漏了备份")]
+
+
 def test_the_check_is_on_unless_turned_off(monkeypatch):
     monkeypatch.delenv(room.SIGNOFF_ENV, raising=False)
     assert room.signoff_enabled() is True

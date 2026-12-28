@@ -149,9 +149,9 @@ describe('CommandPalette', () => {
 			'go:discuss',
 			'go:studio',
 			'go:video',
+			'go:journal',
 			'go:assistants',
-			'go:prompts',
-			'go:schedules'
+			'go:prompts'
 		]);
 		expect(ids()).not.toContain('go:auto');
 		expect(ids()).toContain('chat:d1');

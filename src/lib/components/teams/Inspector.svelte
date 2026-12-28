@@ -559,7 +559,7 @@
 						embedded
 						questions={asked}
 						runner={task.member}
-						runId="team:{teamId}:{task.id}:{task.attempts?.length ?? 0}"
+						runId="team:{teamId}:{task.id}:{task.attempts ?? 0}"
 						{sending}
 						onSend={(text) => void send(text)}
 					/>

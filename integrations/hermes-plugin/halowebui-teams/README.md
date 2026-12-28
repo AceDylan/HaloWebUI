@@ -140,7 +140,8 @@ is the Hermes side. It adds no service, port or second task store:
 * **Telegram** (`tg.py`, `notify.py`, `link.py`): `/team <目标>` starts a team from Telegram
   (HaloWebUI creates and plans it through its `/api/v1/teams/hermes/*` routes; the plan card comes
   back with 批准 / 取消 buttons, a reply re-plans; code-change goals on git projects auto-promote to
-  `/work 快速` while still waiting for approval unless `直接` is given; `/team 多模型 …` picks the
+  `/work 快速` — or to the standard `/work`, whose plan another company's model reviews, when the lead judges
+  the change big (`workflow.promotion`) — while still waiting for approval unless `直接` is given; `/team 多模型 …` picks the
   legacy `dev_pipeline` workflow, `直接` starts without approval — both in either order, see
   `tg.split_team_args`), `/team` lists recent teams; the bridge loop sends
   a notice when a member asks something, a task fails, or the team finishes (with the start of

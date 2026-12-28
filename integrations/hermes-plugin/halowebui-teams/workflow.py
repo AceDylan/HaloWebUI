@@ -256,6 +256,21 @@ def promotion_prefs(
     return {**prefs, **named}
 
 
+def promotion(parsed: dict, prefs: dict[str, str], library: Optional[dict] = None, *, goal: str = "",
+              feedback: str = "") -> tuple[str, Optional[dict[str, str]], str]:
+    """How a free-form goal that changes a repository goes through /work: ``(preset, its runners, why it
+    is a big one)``. The lead judged the size: a big change takes the standard preset, where another
+    company's model reviews the plan before anyone writes code; a small one the ``fast`` preset. A big
+    one whose named runners do not fit the standard steps still gets ``fast``; runners None when
+    neither fits (the lead's own plan is kept)."""
+    if str(parsed.get("size") or "").strip().lower() == "big":
+        chosen = promotion_prefs(parsed, prefs, library, goal=goal, feedback=feedback, preset="")
+        if chosen is not None:
+            why = " ".join(str(parsed.get("size_reason") or "").split()).strip("。.（）() ")[:40]
+            return "", chosen, why or "牵涉的地方多"
+    return "fast", promotion_prefs(parsed, prefs, library, goal=goal, feedback=feedback), ""
+
+
 def normalize_workflow(value: Any) -> str:
     raw = str(value or "").strip().lower()
     return raw if raw in WORKFLOWS else "auto"
@@ -368,8 +383,10 @@ def build_pipeline_plan(
     promoted_from: str = "",
     lead_model: Optional[dict] = None,
     work_preset: str = "",
+    big: str = "",
 ) -> dict:
-    """Build a deterministic raw plan dict matching the reference diagram, ready for ``validate_plan``."""
+    """Build a deterministic raw plan dict matching the reference diagram, ready for ``validate_plan``.
+    ``big``: why the lead took the goal for a big change (``promotion``), said in the summary."""
     wf = normalize_workflow(workflow)
     prefs = normalize_runner_prefs(runner_prefs)
     preset = normalize_work_preset(work_preset) if wf == "work" else ""
@@ -404,7 +421,8 @@ def build_pipeline_plan(
         flow_text = built["flow"]
         if promoted_from == "auto" and not read_only:
             summary = (
-                f"检测到需改动仓库代码，已自动切入工作流（/work{preset_tag}）并开启完成后自动部署："
+                f"检测到需改动仓库代码，{f'而且是大活（{big}），' if big else ''}"
+                f"已自动切入工作流（/work{preset_tag}）并开启完成后自动部署："
                 f"{flow_text}。"
             )
         else:

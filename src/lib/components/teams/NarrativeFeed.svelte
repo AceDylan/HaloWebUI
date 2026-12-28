@@ -643,7 +643,7 @@
 									<!-- Answer right here, while the task still waits for it -->
 									{@const asked = actionable ? parseMemberQuestions(askedText(item)) : []}
 									{#if actionable && asked.length}
-										<div class="mt-2" on:click|stopPropagation data-inline-questions={item.id}>
+										<div class="mt-2" role="presentation" on:click|stopPropagation data-inline-questions={item.id}>
 											<RunQuestionCard
 												embedded
 												questions={asked}

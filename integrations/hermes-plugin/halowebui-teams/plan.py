@@ -43,6 +43,7 @@ SYSTEM_PROMPT = """你是一个多代理团队的负责人（team-lead）。用�
   "summary": "一两句话说明你打算怎么分工",
   "effort": "quick（只有快答才写这个键，见下）",
   "repo_change": true（只有给了「项目」才写这个键，见下）,
+  "size": "small 或 big（只有 repo_change 为 true 才写，见下）", "size_reason": "为什么算大活（20 个字以内，size 为 big 才写）",
   "members": [
     {"name": "backend-dev", "role": "后端开发", {member_assistant}, "kind": "code", "model": "模型名", "focus": "负责什么"}
   ],
@@ -78,6 +79,7 @@ SYSTEM_PROMPT = """你是一个多代理团队的负责人（team-lead）。用�
 - 不要安排需要用户手动操作、需要密钥或会改动生产服务的任务。
 - 如果给了「项目」：团队在这个 git 仓库的独立分支（一个 worktree）上工作，工作目录就是仓库根。任务要指向真实的文件和模块，description 写清改哪些文件、怎么验证（跑哪些测试 / 检查）；并行任务改不同的文件；不要安排 push、合并到主分支、部署、构建镜像的任务——审查、合并、推送和部署由协作台在完成后统一处理。
 - 给了「项目」就要写 repo_change，按用户**这次要的结果**判断（笔记、对话背景只是参考）：要把仓库里的东西改好（修复、新增、优化、重构、改文档 / 样式 / 配置 / 测试，「看下并处理掉」「不对就改」也算）写 true；只要看法、原因、评估、对比、建议、策略、清单、总结、审查报告（「看下有没有问题」「还有优化空间吗」「值得重构吗」）写 false。拿不准写 false。
+- repo_change 为 true 时还要写 size，按活的大小和做错的代价判断。写 "big"：要跨前后端或好几个模块一起改、要改数据结构或迁移已有数据、动到登录权限 / 付款 / 删除数据 / 部署流程、要重做一块功能或界面，或者有好几种做法、选错要返工。写 "small"：改一两处、修一个说得清的问题、调样式文案配置、加一个小按钮小开关。拿不准写 "small"。
 - repo_change 为 false 时：任务都是只读的，不改仓库里的文件；产出完整写进任务结果，确实要落文件的写到 .halo/ 下。"""
 
 USER_TEMPLATE = """协作目标：
@@ -865,7 +867,8 @@ def propose_plan(goal: str, workspace: str, *, feedback: str = "", previous: Opt
                  runner_prefs: Optional[dict[str, str]] = None, work_preset: str = "") -> dict:
     """Ask the lead model for a plan, then validate it. An explicitly chosen ``work`` / ``dev_pipeline``
     (or legacy ``dev_lite``) is built from its template instead. A free-form (``auto``) goal on a git
-    project the lead judges to change the repository is promoted to ``work`` (``fast`` preset). A
+    project the lead judges to change the repository is promoted to ``work``: the ``fast`` preset for
+    a small change, the standard one (its plan is reviewed by another company's model) for a big one. A
     ``work`` goal without a project is planned free-form in a fresh directory (``fresh_from``)."""
     from . import progress, workflow as wf_mod
 
@@ -943,6 +946,7 @@ def propose_plan(goal: str, workspace: str, *, feedback: str = "", previous: Opt
             parsed["lead_model"] = used
             said = parsed.get("stay_free")
             stay_free = said if ask_stay_free is not None and isinstance(said, bool) else prev_stay_free
+            # "size" stays with the lead's text: only the promotion below reads it
             for key in ("workflow", "promoted_from", "fresh_from", "work_preset", "codex_review", "stay_free",
                         "feedback_history", "project", "runner_prefs"):
                 parsed.pop(key, None)  # decided here, never by the lead's text
@@ -955,14 +959,16 @@ def propose_plan(goal: str, workspace: str, *, feedback: str = "", previous: Opt
             if stay_free:
                 parsed["stay_free"] = True
             elif project and parsed["repo_change"]:
-                eff_fast = wf_mod.effective_work_config(runners.work_config(), "fast")
-                chosen = wf_mod.promotion_prefs(parsed, prefs, library, goal=goal, feedback=combined_feedback)
+                promoted, chosen, big = wf_mod.promotion(parsed, prefs, library, goal=goal, feedback=combined_feedback)
                 if chosen is not None:
-                    ship_note = "完成后自动审查并部署" if eff_fast["codex_review"] else "完成后自动部署"
-                    progress.planning_step(team_id, "check", f"要改仓库代码，自动切入「/work 快速」，{ship_note}")
+                    reviewed = wf_mod.effective_work_config(runners.work_config(), promoted)["codex_review"]
+                    ship_note = "完成后自动审查并部署" if reviewed else "完成后自动部署"
+                    entry = "/work 快速" if promoted == "fast" else "/work"
+                    size_note = f"是大活（{big}），规划先让另一家模型审一遍；" if big else ""
+                    progress.planning_step(team_id, "check", f"要改仓库代码，{size_note}自动切入「{entry}」，{ship_note}")
                     parsed = wf_mod.build_pipeline_plan(
-                        goal, workflow="work", work_preset="fast", project=project, feedback=combined_feedback,
-                        runner_prefs=chosen, inputs=inputs, promoted_from="auto", lead_model=used)
+                        goal, workflow="work", work_preset=promoted, project=project, feedback=combined_feedback,
+                        runner_prefs=chosen, inputs=inputs, promoted_from="auto", lead_model=used, big=big)
                     from_template = True
             if all_feedbacks:
                 parsed["feedback_history"] = all_feedbacks

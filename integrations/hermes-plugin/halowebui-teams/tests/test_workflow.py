@@ -193,6 +193,28 @@ def test_repo_change_is_promoted_whatever_the_notes_say(pkg, availability, lead)
     assert plan["lead_model"]["model"] == "gpt-chat"  # the model that judged it, not a placeholder
 
 
+def test_a_big_change_takes_the_standard_steps_with_its_plan_reviewed(pkg, availability, lead):
+    import halowebui_teams.workflow as wf
+
+    lead.says(repo_change=True)
+    lead.answer.update(size="big", size_reason="要改数据库和前后端。")
+    plan = _plan(pkg, "给 HaloWebUI 加家庭共享相册")
+    assert (plan["workflow"], plan.get("work_preset") or "", plan["promoted_from"]) == ("work", "", "auto")
+    # the plan is reviewed by another company's model before anyone writes code
+    review = next(t for t in plan["tasks"] if t.get("step") == "plan_review")
+    by = {m["name"]: m["executor"] for m in plan["members"]}
+    planner = next(t for t in plan["tasks"] if t.get("step") == "plan")
+    assert wf.runners.family_of(by[review["member"]]) != wf.runners.family_of(by[planner["member"]])
+    assert "是大活（要改数据库和前后端）" in plan["summary"]
+    assert "size" not in plan and "size_reason" not in plan
+    # judged small, or not judged: as before
+    for size in ("small", "", None, "巨大"):
+        lead.answer["size"] = size
+        assert _plan(pkg, "修一下 HaloWebUI 下拉框错位")["work_preset"] == "fast"
+    # the lead is told how to judge it
+    assert '"big"' in lead.prompts[0][0]["content"] and "拿不准写 \"small\"" in lead.prompts[0][0]["content"]
+
+
 def test_analysis_of_a_project_is_not_promoted_and_ships_nothing(pkg, availability, lead):
     lead.says(repo_change=False)
     plan = _plan(pkg, "hub书签服务的UI还有优化空间吗 给个策略")

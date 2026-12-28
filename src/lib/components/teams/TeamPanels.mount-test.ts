@@ -251,6 +251,23 @@ describe('PlanReview', () => {
 		expect(target.querySelector('[data-plan-effort]')).toBeFalsy();
 	});
 
+	it('says how many members the host really runs at once', async () => {
+		const { default: PlanReview } = await import('./PlanReview.svelte');
+		const members = ['a', 'b', 'c', 'd'].map((name) => ({ name, role: name, executor: 'hermes' }));
+		const team = {
+			id: 'team-1', status: 'plan_ready',
+			plan: {
+				title: '四路调研', members, layers: [['T1', 'T2', 'T3', 'T4']], widest_layer: 4,
+				tasks: members.map((m, i) => ({ key: `T${i + 1}`, title: m.name, member: m.name, depends_on: [] }))
+			}
+		};
+		await mount(PlanReview, { team });
+		expect(target.textContent.replace(/\s+/g, ' ')).toContain('最多 3 可并行 4 个，本机上限 3');
+		app.$set({ parallelCap: 2 });
+		await sleep(5);
+		expect(target.textContent.replace(/\s+/g, ' ')).toContain('最多 2 可并行 4 个，本机上限 2');
+	});
+
 	it('says when the lead read the goal as a quick answer', async () => {
 		const { default: PlanReview } = await import('./PlanReview.svelte');
 		const team = {

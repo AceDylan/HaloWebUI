@@ -159,6 +159,7 @@
 	let projects: NonNullable<TeamsMeta['projects']> = [];
 	let hermesModels: NonNullable<TeamsMeta['hermes_models']> = [];
 	let registryError = '';
+	let parallelCap = 3;
 	let checking = false;
 	let metaRequested = false;
 	let goalOpen = false;
@@ -604,6 +605,7 @@
 		try {
 			const meta = await getTeamsMeta(localStorage.token);
 			registry = meta.registry;
+			parallelCap = meta.parallel_cap ?? parallelCap;
 			projects = meta.projects ?? [];
 			hermesModels = meta.hermes_models ?? [];
 			registryError = '';
@@ -1063,6 +1065,7 @@
 						{checking}
 						{projects}
 						models={hermesModels}
+						{parallelCap}
 						on:approve={approve}
 						on:replan={(e) => replan(e.detail)}
 						on:replan-project={(e) => replan('', e.detail)}

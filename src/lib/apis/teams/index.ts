@@ -765,6 +765,8 @@ export type TeamsMeta = {
 		cache_seconds: number;
 	};
 	assistants: AssistantRef[];
+	/** Members the host runs at the same time (an older plugin does not say). */
+	parallel_cap?: number;
 	/** Git repositories on the Hermes host a team can work in (its own branch, a worktree). */
 	projects?: { path: string; name: string; aliases: string[] }[];
 	/** The user's own image templates (HaloWebUI 生图模板): styles 「为结果配图」 can draw in. */

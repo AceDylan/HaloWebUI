@@ -617,7 +617,8 @@ export const dispatchForModel = (
 
 /** What the chat remembers between messages: the model, never a dispatch. */
 export const hermesOptionsToKeep = (value: unknown): HermesRunOptions => {
-	const { continue_run: _sent, delivery: _delivery, ...kept } = normalizeHermesRunOptions(value);
+	const { continue_run: _sent, ...kept } = normalizeHermesRunOptions(value);
+	delete kept.delivery;
 	return { ...kept, dispatch: '' };
 };
 

@@ -32,7 +32,8 @@
 	 */
 	export let team: Team;
 	export let busy = false;
-	export let parallelCap = 2;
+	/** Members the host runs at the same time (Hermes says how many: TeamsMeta.parallel_cap). */
+	export let parallelCap = 3;
 	export let registry: TeamsMeta['registry'] | null = null;
 	export let registryError = '';
 	export let checking = false;

@@ -471,7 +471,7 @@ async def _meta(request):
     else:
         result = await asyncio.to_thread(catalog)
         registry = await asyncio.to_thread(runners.public_registry)
-    return _json_response({**result, "registry": registry})
+    return _json_response({**result, "registry": registry, "parallel_cap": await asyncio.to_thread(capacity.members_at_once)})
 
 
 async def _runners_check(request):

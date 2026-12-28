@@ -37,6 +37,14 @@ def test_missing_memory_stops_dispatch(monkeypatch):
     assert real_sample().heavy == 0
 
 
+@pytest.mark.parametrize("configured, shown", [(None, 3), (2, 2), (6, 3)])
+def test_the_pages_say_what_the_host_really_runs_at_once(monkeypatch, configured, shown):
+    from halowebui_teams import reclaude
+
+    monkeypatch.setattr(reclaude, "_host_cap", lambda: configured)
+    assert capacity.members_at_once() == shown
+
+
 def test_recovery_does_not_flap_or_drop_work(setup, monkeypatch):
     budget = capacity.Budget(0, 0, "critical")
     monkeypatch.setattr(capacity, "sample", lambda: budget)
@@ -92,7 +100,7 @@ def test_meta_overlaps_catalog_and_registry_and_reads_config_once(monkeypatch):
     monkeypatch.setattr(runners, "public_registry", part)
     monkeypatch.setattr(api, "_json_response", lambda data: data)
     data = asyncio.run(api._meta(None))
-    assert set(data) == {"lead_model", "hermes_models", "registry", "assistants", "projects"}
+    assert set(data) == {"lead_model", "hermes_models", "registry", "assistants", "projects", "parallel_cap"}
     assert len(reads) == 1
 
 

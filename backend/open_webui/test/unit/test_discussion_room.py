@@ -422,7 +422,7 @@ def test_strip_think():
 # --- runner -----------------------------------------------------------------------------------
 
 
-def _live(setup, replies, *, delay=0.0, persist=None, after_done=None, signoff=False):
+def _live(setup, replies, *, delay=0.0, persist=None, after_done=None, signoff=False, glance=False):
     """replies: model -> list of streams/exceptions, consumed in call order."""
     events, calls, saved = [], [], []
     queues = {model: list(items) for model, items in replies.items()}
@@ -450,6 +450,7 @@ def _live(setup, replies, *, delay=0.0, persist=None, after_done=None, signoff=F
         retry_delays=(0, 0, 0),
         stand_in_delays=(0,),
         signoff=signoff,
+        glance=glance,
     )
     return live, events, calls, saved
 
@@ -1250,6 +1251,55 @@ def test_a_roundtable_ends_early_when_everyone_agrees():
     conclusion_prompt = calls[-1][1]
     assert "Final stances:" in conclusion_prompt[1]["content"] and "同意 — 用 Postgres" in conclusion_prompt[1]["content"]
     assert "positions must agree with them" in conclusion_prompt[0]["content"]
+
+
+def test_a_roundtable_that_agrees_at_once_is_concluded_without_a_second_round():
+    setup = _setup(rounds=2, moderator="c")
+    look = '```json\n{"agree": true, "why": "都选 Postgres，差别只在备份方式", "points": ["不该出现"]}\n```'
+    live, events, calls, saved = _live(
+        setup, {"a": [["A1"]], "b": [["B1"]], "c": [[look], ["## 结论\n用 Postgres"]]}, glance=True
+    )
+    asyncio.run(live.run())
+    ask = live.ask
+    assert ask["status"] == "done" and [t["id"] for t in ask["turns"]] == ["r1-s1", "r1-s2"]
+    assert ask["adapt"] == {"kind": "agreed", "round": 1, "planned": 2, "reason": "都选 Postgres，差别只在备份方式"}
+    assert ask["rounds"] == 1 and ask["glance"]["points"] == []
+    assert [model for model, _ in calls] == ["a", "b", "c", "c"]
+    assert "A1" in calls[2][1][1]["content"] and "B1" in calls[2][1][1]["content"]
+
+
+def test_a_second_round_is_about_the_points_the_moderator_found_open():
+    setup = _setup(rounds=2, moderator="c")
+    look = '{"agree": false, "why": "规模估计不同", "points": ["a 说要上集群，b 说单机够用", "备份谁来做", "三", "四"]}'
+    live, _, calls, _ = _live(
+        setup, {"a": [["A1"], ["A2"]], "b": [["B1"], ["B2"]], "c": [[look], ["## 结论\n好"]]}, glance=True
+    )
+    asyncio.run(live.run())
+    ask = live.ask
+    assert [t["round"] for t in ask["turns"]] == [1, 1, 2, 2] and not ask.get("adapt")
+    assert ask["glance"]["points"] == ["a 说要上集群，b 说单机够用", "备份谁来做", "三"]
+    second = calls[3][1][1]["content"]
+    assert "Discuss only these" in second and "1. a 说要上集群，b 说单机够用" in second
+
+
+def test_the_look_at_round_one_never_holds_a_discussion_up():
+    setup = _setup(rounds=2, moderator="c")
+    script = {"a": [["A1"], ["A2"]], "b": [["B1"], ["B2"]]}
+    # it could not be read: the rounds go on as planned
+    live, _, _, _ = _live(setup, {**script, "c": [["看起来差不多"], ["## 结论\n好"]]}, glance=True)
+    asyncio.run(live.run())
+    assert live.ask["status"] == "done" and len(live.ask["turns"]) == 4 and live.ask["glance"]["status"] == "error"
+    assert "Discuss only these" not in str(room.build_turn_messages(setup=setup, ask=live.ask, seat=setup["seats"][0], round_index=2, history=[]))
+    # the user said something during round 1: the next round has it to answer, no look
+    live, _, calls, _ = _live(setup, {**script, "c": [["## 结论\n好"]]}, glance=True)
+    live.ask["interjections"] = [{"text": "预算只有 5000", "afterRound": 1}]
+    asyncio.run(live.run())
+    assert [model for model, _ in calls] == ["a", "b", "a", "b", "c"] and not live.ask.get("glance")
+    # one planned round, or a format of its own: nothing to look for
+    for other in (_setup(rounds=1, moderator="c"), _setup(mode="brainstorm", rounds=2, moderator="c")):
+        live, _, calls, _ = _live(other, {**script, "c": [["## 结论\n好"]]}, glance=True)
+        asyncio.run(live.run())
+        assert not live.ask.get("glance")
 
 
 def test_one_more_round_when_the_last_one_still_has_an_objection_but_only_once():

@@ -904,6 +904,14 @@
 										</p>
 									</div>
 								{/each}
+								{#if round === 1 && ask.glance?.points?.length}
+									<div class="dc-section px-4 py-3" data-kind="disagree" data-discuss-glance>
+										<div class="mb-1 text-[12.5px] font-semibold text-gray-800 dark:text-gray-100">主持人看出的分歧，第二轮只谈这些</div>
+										<ol class="list-decimal pl-5 text-xsm leading-relaxed text-gray-700 dark:text-gray-200">
+											{#each ask.glance.points as point}<li>{point}</li>{/each}
+										</ol>
+									</div>
+								{/if}
 							</div>
 						{/each}
 

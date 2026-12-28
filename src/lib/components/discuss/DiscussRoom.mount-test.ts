@@ -245,6 +245,37 @@ describe('DiscussRoom', () => {
 		expect(target.querySelector('[data-discuss-seat-assistant="s1"]')!.textContent).not.toContain('通用角色'); // not yet matched
 	}, 90000);
 
+	it('圆桌: the open points after round 1, or why there was no second one', async () => {
+		const ask = runningAsk();
+		Object.assign(ask, {
+			round: 2,
+			turns: [
+				...ask.turns.map((t) => ({ ...t, status: 'done', content: 'x' })),
+				{ id: 'r2-s1', round: 2, seat: 's1', status: 'streaming', content: '' }
+			],
+			glance: { status: 'done', agree: false, why: '', points: ['要不要上集群', '备份谁来做'] }
+		});
+		api.getDiscussion.mockResolvedValue(discussion(ask));
+		let target = await mount();
+		await until(() => !!target.querySelector('[data-discuss-glance]'));
+		expect([...target.querySelectorAll('[data-discuss-glance] li')].map((li: any) => li.textContent)).toEqual(['要不要上集群', '备份谁来做']);
+
+		api.getDiscussion.mockResolvedValue(
+			discussion({
+				...runningAsk(),
+				status: 'done',
+				rounds: 1,
+				turns: runningAsk().turns.map((t) => ({ ...t, status: 'done', content: 'x' })),
+				conclusion: { status: 'done', model: 'm-b', name: 'claude-chat', content: '## 结论\n用 Postgres' },
+				adapt: { kind: 'agreed', round: 1, planned: 2, reason: '都选 Postgres' }
+			} as any)
+		);
+		target = await mount();
+		await until(() => !!target.querySelector('[data-discuss-adapt="agreed"]'));
+		expect(target.querySelector('[data-discuss-adapt]')!.textContent).toContain('没有开第二轮：都选 Postgres');
+		expect(target.querySelector('[data-discuss-continue]')).toBeTruthy(); // 「再讨论一轮」 is still there
+	});
+
 	it('shows the web notes, links [n] to them and retries a failed seat', async () => {
 		const ask = runningAsk();
 		const sources = [

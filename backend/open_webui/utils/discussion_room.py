@@ -59,6 +59,9 @@ DUTY_MAX_CHARS = 120
 MATCH_TIMEOUT_SECONDS = 165  # 辅助决策模型 (up to 60s) and then the dispatcher
 # 主持人安排: the moderator reads the question and staffs the discussion (format, rounds, seats)
 PLAN_TIMEOUT_SECONDS = 90
+# the moderator's look at a roundtable's first round (LiveDiscussion._run_glance)
+GLANCE_TIMEOUT_SECONDS = 60
+GLANCE_MAX_POINTS = 3
 PLAN_POOL_MAX = 40
 ASSIST_MODES = ("auto", "pick", "generic")
 INTERJECTION_MAX_CHARS = 1000
@@ -576,6 +579,43 @@ def take_signoff(text: str) -> tuple[str, str]:
     return "unclear", _clean_text(text, SIGNOFF_MAX_CHARS)
 
 
+def glance_points(ask: dict, round_index: int) -> list[str]:
+    """What round 2 of a roundtable is about: the points the moderator found open after round 1."""
+    glance = ask.get("glance") or {}
+    return [str(p) for p in glance.get("points") or []] if round_index == 2 and glance.get("status") == "done" else []
+
+
+def glance_from(raw: dict) -> dict:
+    """The moderator's look at round 1, as answered: agreed (and why), or the open points."""
+    points = [p for p in (_clean_text(x, 160) for x in raw.get("points") or [] if isinstance(x, str)) if p]
+    agree = raw.get("agree")
+    if not isinstance(agree, bool):
+        raise ValueError("没说清是否一致")
+    return {"agree": agree, "why": _clean_text(raw.get("why"), 160), "points": [] if agree else points[:GLANCE_MAX_POINTS]}
+
+
+def build_glance_messages(*, ask: dict, seats: list[dict]) -> list[dict]:
+    """The moderator reads round 1 of a roundtable: is another round worth it, and about what."""
+    lang = "Simplified Chinese" if ask.get("lang") == "zh" else "the language of the question"
+    system = (
+        "You moderate a discussion. Every participant has given an independent answer. Decide whether a second round is "
+        'worth it. Reply with one JSON object only: {"agree": true or false, "why": "<one short sentence>", "points": ["..."]}\n'
+        "- agree: true when following any of the answers would lead the user to the same decision, and the remaining "
+        "differences would not change what they should do. Then points is [].\n"
+        "- agree: false when they contradict each other on something that matters, or one raised a serious risk or fact the "
+        f"others missed. Then points lists the 1-{GLANCE_MAX_POINTS} open points, most consequential first: one short sentence "
+        "each, naming who holds what. Leave out differences of wording, detail or taste.\n"
+        f"Write why and points in {lang}."
+    )
+    return [
+        {"role": "system", "content": system},
+        {
+            "role": "user",
+            "content": f"User question:\n{ask.get('question') or ''}\n\nThe answers:\n\n{_transcript(ask, seats, upto_round=2)}",
+        },
+    ]
+
+
 def build_signoff_messages(*, ask: dict, seat: dict) -> list[dict]:
     """One seat checks the finished conclusion: is it stated right, is a fact in it wrong."""
     zh = ask.get("lang") == "zh"
@@ -856,6 +896,15 @@ def build_turn_messages(
                 f"Round {round_index} of {total_rounds}: respond to the others. Say where you agree or disagree and why, "
                 "correct mistakes, add what is missing. If you changed your mind, say so plainly."
             )
+            points = glance_points(ask, round_index)
+            if points:
+                task = (
+                    f"Round {round_index} of {total_rounds}: the moderator read round 1 and found these points still open. "
+                    "Discuss only these; leave out what is already agreed:\n"
+                    + "\n".join(f"{i}. {point}" for i, point in enumerate(points, 1))
+                    + "\nFor each: say which side is right and why, or what fact would settle it. Correct an outright mistake "
+                    "in the other answers if you see one. If you changed your mind, say so plainly."
+                )
 
     sees = seat.get("vision", True) is not False
     gets_images = bool(images) and sees and round_index == 1
@@ -1463,7 +1512,7 @@ def new_ask(
 
 def ask_usage(ask: dict) -> dict:
     totals: dict[str, int] = {}
-    for item in [*(ask.get("turns") or []), ask.get("conclusion") or {}, *((ask.get("signoff") or {}).get("items") or [])]:
+    for item in [*(ask.get("turns") or []), ask.get("glance") or {}, ask.get("conclusion") or {}, *((ask.get("signoff") or {}).get("items") or [])]:
         for key, value in (item.get("usage") or {}).items():
             if isinstance(value, int):
                 totals[key] = totals.get(key, 0) + value
@@ -1580,6 +1629,8 @@ class LiveDiscussion:
     # 圆桌讨论: end early when everyone agrees, one more round when someone still objects (off for
     # 「再讨论一轮」: the user asked for exactly one)
     adapt_rounds: bool = True
+    # the moderator reads round 1 of a roundtable before a second one starts
+    glance: bool = True
     # 参与者复核 after the conclusion
     signoff: bool = field(default_factory=signoff_enabled)
 
@@ -1765,6 +1816,63 @@ class LiveDiscussion:
             seen.add(seat["model"])
             out.append(seat)
         return out[:MAX_STAND_INS]
+
+    async def _run_glance(self, round_index: int):
+        """圆桌讨论 after round 1: the moderator looks once. Everyone says the same → no second round,
+        straight to the conclusion (「再讨论一轮」 is still there); else the open points are what
+        round 2 is about. When the look fails, the rounds go on as planned."""
+        planned = int(self.ask["rounds"])
+
+        def added() -> bool:
+            """The user said something since: the next round has it to answer."""
+            return any((note.get("afterRound") or 0) >= 1 for note in self.ask.get("interjections") or [])
+
+        if (
+            not (self.glance and self.adapt_rounds)
+            or self.setup["mode"] != "roundtable"
+            or round_index != 1
+            or planned <= 1
+            or self.ask.get("glance")
+            or added()
+            or sum(1 for t in self.ask["turns"] if t.get("round") == 1 and t.get("status") == "done") < MIN_SEATS
+        ):
+            return
+        glance = {"status": "running", "startedAt": now_ms(), "endedAt": None}
+        self.ask["glance"] = glance
+        await self.send_state()
+
+        async def answer() -> str:
+            text = ""
+            messages = build_glance_messages(ask=self.ask, seats=self.setup["seats"])
+            async for kind, part in iterate_completion(await self.call_model(self.ask["moderator"]["model"], messages)):
+                if kind == "content":
+                    text += part
+                elif kind == "usage":
+                    glance["usage"] = part
+            return text
+
+        try:
+            from open_webui.utils.assistant_library import parse_json_object
+
+            glance.update(glance_from(parse_json_object(await asyncio.wait_for(answer(), GLANCE_TIMEOUT_SECONDS))))
+            glance["status"] = "done"
+        except asyncio.CancelledError:
+            self.ask.pop("glance", None)
+            raise
+        except Exception as exc:
+            log.info("discussion %s: the look at round 1 failed: %s", self.chat_id, _user_error(exc, 120))
+            glance["status"] = "error"
+        glance["endedAt"] = now_ms()
+        if glance.get("agree") and not added():
+            self.ask["adapt"] = {"kind": "agreed", "round": 1, "planned": planned, "reason": glance.get("why") or ""}
+            self.ask["rounds"] = 1
+        self.save()
+        await self.send_state()
+
+    async def _after_round(self, round_index: int):
+        """Between rounds: the 补查 the seats asked for, and the moderator's look at round 1."""
+        await asyncio.gather(self._run_lookups(round_index), self._run_glance(round_index))
+        self._adapt_rounds(round_index)
 
     def _adapt_rounds(self, round_index: int):
         """圆桌讨论: end after this round when every seat said 同意; add one round (once, up to
@@ -2123,7 +2231,7 @@ class LiveDiscussion:
         redo = [turn for turn in self.ask["turns"] if turn.get("round") == last and turn.get("status") != "done"]
         self.from_round = last + 1
         if not redo:
-            self._adapt_rounds(last)
+            await self._after_round(last)
             return
         self.ask["round"] = last
         for turn in redo:
@@ -2133,8 +2241,7 @@ class LiveDiscussion:
         self.save()
         if last == 1 and not any(t["status"] == "done" for t in self.ask["turns"] if t.get("round") == 1):
             raise ValueError("第一轮所有参与者都失败了")
-        await self._run_lookups(last)
-        self._adapt_rounds(last)
+        await self._after_round(last)
 
     async def _find_browsers(self):
         if self.browsers is None or not self.ask.get("research"):
@@ -2224,8 +2331,7 @@ class LiveDiscussion:
                     self.save()
                     if round_index == 1 and not any(t["status"] == "done" for t in turns):
                         raise ValueError("第一轮所有参与者都失败了")
-                    await self._run_lookups(round_index)
-                    self._adapt_rounds(round_index)
+                    await self._after_round(round_index)
                     round_index += 1
             signoff = self.ask.get("signoff") or {}
             if not (self.resume and self.ask["conclusion"].get("status") == "done" and signoff.get("status") in {"running", "stopped"}):

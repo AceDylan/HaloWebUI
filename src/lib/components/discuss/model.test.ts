@@ -304,6 +304,7 @@ describe('参与者复核 and adaptive rounds', () => {
 	it('says why the rounds changed', () => {
 		expect(adaptText(null)).toBe('');
 		expect(adaptText({ kind: 'early', round: 2, planned: 3 })).toBe('第 2 轮大家都表示同意，提前收尾（原定 3 轮）');
+		expect(adaptText({ kind: 'agreed', round: 1, planned: 2, reason: '都选 Postgres' })).toBe('第一轮大家说法一致，没有开第二轮：都选 Postgres');
 		expect(adaptText({ kind: 'extra', round: 3, planned: 2 })).toBe('第 2 轮仍有人反对，自动加了第 3 轮');
 	});
 });

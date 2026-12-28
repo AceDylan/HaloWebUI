@@ -311,6 +311,8 @@ def report_of(kind: str, chat_id: str, run: dict) -> tuple[str, str, str]:
         moderator = ((run.get("conclusion") or {}).get("name") or (run.get("moderator") or {}).get("name") or "主持人")
         notice = (f"{MODES[kind]['notice']} 「{question}」：{len(seats)} 个模型{mode}（{'、'.join(seats)}），"
                   f"下面是 {moderator} 整理的结论。讨论台：/discuss/{chat_id}")
+        if (run.get("adapt") or {}).get("kind") == "agreed":
+            notice += " · 第一轮说法一致，没有开第二轮"
         if run.get("critique"):
             by = (run["critique"].get("model") or "").strip()
             notice = (f"{MODES[kind]['notice']} 「{question}」：{len(seats)} 个模型挑毛病（{'、'.join(seats)}），只找"

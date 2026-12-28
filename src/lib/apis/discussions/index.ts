@@ -247,8 +247,11 @@ export type DiscussAsk = {
 	error?: string | null;
 	illustration?: ModeIllustration | null;
 	card?: ModeCard | null;
-	/** 圆桌讨论 changed its rounds: everyone agreed early, or the last round still had an objection */
-	adapt?: { kind: 'early' | 'extra'; round: number; planned: number } | null;
+	/** 圆桌讨论 changed its rounds: the first round already agreed (`reason`: why, in the moderator's
+	 * words), everyone agreed early, or the last round still had an objection */
+	adapt?: { kind: 'agreed' | 'early' | 'extra'; round: number; planned: number; reason?: string } | null;
+	/** 圆桌讨论: the moderator's look at round 1 — agreed, or the open points round 2 is about */
+	glance?: { status: 'running' | 'done' | 'error'; agree?: boolean; why?: string; points?: string[] } | null;
 	signoff?: DiscussSignoff | null;
 };
 

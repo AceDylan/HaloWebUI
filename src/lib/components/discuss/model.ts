@@ -203,6 +203,8 @@ export const signoffText = (signoff: DiscussSignoff | null | undefined): string 
 /** Why the rounds changed (圆桌讨论), or '' when they ran as planned. */
 export const adaptText = (adapt: DiscussAsk['adapt']): string => {
 	if (!adapt) return '';
+	if (adapt.kind === 'agreed')
+		return `第一轮大家说法一致，没有开第二轮${adapt.reason ? `：${adapt.reason}` : ''}`;
 	return adapt.kind === 'early'
 		? `第 ${adapt.round} 轮大家都表示同意，提前收尾（原定 ${adapt.planned} 轮）`
 		: `第 ${adapt.planned} 轮仍有人反对，自动加了第 ${adapt.round} 轮`;
@@ -492,6 +494,7 @@ export const askActivity = (ask: DiscussAsk | null | undefined): string => {
 		if (ask.matching?.status === 'running') return '在给每个席位匹配助手';
 		if (ask.localInspect?.status === 'running') return '在本机只读取证';
 		if (ask.research?.status === 'running') return '在网上查资料，查完放上讨论桌';
+		if (ask.glance?.status === 'running') return `主持人 ${ask.moderator?.name ?? ''} 在看第一轮说法是否一致`;
 		const speaking = speakersOf(ask);
 		if (speaking.length) return `${speaking.join('、')} ${ask.critique ? '在找错误和遗漏' : '在发言'}`;
 		return ask.round ? `第 ${ask.round}/${ask.rounds} 轮` : '准备开始';

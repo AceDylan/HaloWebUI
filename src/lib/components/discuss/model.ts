@@ -768,3 +768,16 @@ export const linkCitations = (markdown: string, sources: ResearchSource[] | null
 		)
 		.join('');
 };
+
+/** 「后来怎么样」 in words (讨论台's page asks some weeks after a choice was settled). */
+export const OUTCOME_LABEL: Record<'good' | 'bad' | 'no' | 'later', string> = {
+	good: '照做了，挺好',
+	bad: '照做了，不理想',
+	no: '没照它做',
+	later: '还没定'
+};
+/** What is said beside the conclusion it was noted for (not beside one written since). */
+export const outcomeText = (note: { value: string; at: number } | null | undefined, writtenAt?: number | null): string =>
+	note && (note.value === 'good' || note.value === 'bad' || note.value === 'no') && note.at >= (writtenAt ?? 0)
+		? `后来：${OUTCOME_LABEL[note.value]}`
+		: '';

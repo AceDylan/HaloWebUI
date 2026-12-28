@@ -38,6 +38,7 @@
 	import { warp } from '$lib/components/scifi/scifi';
 	import { now, timeAgo } from '$lib/components/teams/clock';
 	import SeatAvatar from './SeatAvatar.svelte';
+	import LookBack from './LookBack.svelte';
 	import SeatPicker from './SeatPicker.svelte';
 	import {
 		defaultLead,
@@ -930,6 +931,8 @@
 					预计调用 <span class="tm-num font-medium text-gray-500 dark:text-gray-400">{seats.length} 位 × {rounds} 轮 + 1 = {seats.length * rounds + 1} 次</span>；结论完成后可「交给 Hermes」执行。
 				{/if}
 			</p>
+
+			<LookBack />
 
 			<section class="tm-rise mt-5" style="--i:2" aria-label="快速开始">
 				<div class="mb-2"><span class="tm-eyebrow">快速开始</span></div>

@@ -1887,3 +1887,52 @@ def test_a_discussion_looks_things_up_unless_told_not_to(env):
     assert research_of() is None
     env.request.app.state.config = SimpleNamespace(ENABLE_WEB_SEARCH=True)
     assert research_of(research=False) is None
+
+
+def test_a_choice_settled_weeks_ago_is_asked_about_once(env, monkeypatch):
+    from open_webui.utils import discussion_outcomes as outcomes
+
+    now = int(__import__("time").time())
+    chats = chats_mod.Chats
+
+    def aged(chat_id, days, **meta):
+        """As if it had been over for this long."""
+        with chats_mod.get_db() as db:
+            row = db.get(chats_mod.Chat, chat_id)
+            row.updated_at = now - days * 86400
+            row.meta = {**row.meta, "discussion_room": {**row.meta["discussion_room"], "updatedAt": (now - days * 86400) * 1000, **meta}}
+            db.commit()
+
+    def asked():
+        return asyncio.run(api.look_back(USER))["item"]
+
+    choice = _discuss_first(env, question="用 Postgres 还是 SQLite？", seats=["a", "c"], moderator="c")
+    plain = _discuss_first(env, question="讲讲事务隔离级别", seats=["a", "c"], moderator="c")
+    assert asked() is None  # too early to know
+    aged(plain, 20)
+    assert asked() is None  # nothing was chosen there
+    aged(choice, 200)
+    assert asked() is None  # too long ago
+    aged(choice, 20, status="error")
+    assert asked() is None
+    aged(choice, 20, status="done")
+    item = asked()
+    assert item["id"] == choice and item["question"].startswith("用 Postgres") and item["preview"]
+    assert asyncio.run(api.look_back(SimpleNamespace(id="u2", role="user")))["item"] is None
+
+    # one tap keeps it, and the list stays in its order
+    before = chats.get_chat_by_id(choice).updated_at
+    asyncio.run(api.note_outcome(choice, api.OutcomeForm(ask_id=item["ask_id"], value="good"), USER))
+    assert asked() is None and chats.get_chat_by_id(choice).updated_at == before
+    detail = asyncio.run(api.get_discussion(choice, USER))
+    assert detail["outcomes"][item["ask_id"]]["value"] == "good"
+    # 还没定: asked again a month later
+    told = {item["ask_id"]: {"value": "later", "at": (now - 10 * 86400) * 1000}}
+    chats.set_chat_meta_value_by_id(choice, outcomes.KEY, told)
+    assert asked() is None
+    aged(choice, 50)
+    chats.set_chat_meta_value_by_id(choice, outcomes.KEY, {item["ask_id"]: {"value": "later", "at": (now - 31 * 86400) * 1000}})
+    assert asked()["id"] == choice
+    with pytest.raises(HTTPException) as refused:
+        asyncio.run(api.note_outcome(choice, api.OutcomeForm(ask_id="nope", value="good"), USER))
+    assert refused.value.status_code == 404

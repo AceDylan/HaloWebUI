@@ -9,6 +9,8 @@ const api = vi.hoisted(() => ({
 	listDiscussions: vi.fn(),
 	createDiscussion: vi.fn(),
 	deleteDiscussion: vi.fn(),
+	getDiscussionLookBack: vi.fn(),
+	noteDiscussionOutcome: vi.fn(),
 	DiscussApiError: class DiscussApiError extends Error {
 		status: number;
 		constructor(status: number, message: string) {
@@ -77,6 +79,9 @@ beforeEach(() => {
 		{ id: 'f.claude-chat', name: 'claude-chat', selection_id: 'm-claude' }
 	]);
 	stores.config.set({ hermes_agent_model_ids: ['hermes-agent'] } as any);
+	api.noteDiscussionOutcome.mockReset();
+	api.getDiscussionLookBack.mockReset();
+	api.getDiscussionLookBack.mockResolvedValue({ item: null });
 	api.listDiscussions.mockResolvedValue({
 		items: [
 			{
@@ -216,6 +221,33 @@ describe('DiscussHome', () => {
 		await sleep(20);
 		expect((target.querySelector('#discuss-question') as HTMLTextAreaElement).value).toContain('预算：');
 		expect(target.querySelector('[data-discuss-smart="on"]')!.getAttribute('aria-checked')).toBe('true');
+	});
+
+	it('后来怎么样: asks once about a choice settled weeks ago, and a tap keeps the answer', async () => {
+		let target = await mount();
+		await until(() => !!target.querySelector('[data-discuss-row="d1"]'));
+		expect(target.querySelector('[data-discuss-look-back]')).toBeFalsy();
+		app.$destroy();
+
+		api.getDiscussionLookBack.mockResolvedValue({
+			item: { id: 'd7', ask_id: 'q7', title: '选型', question: '用 Postgres 还是 SQLite？', preview: '用 Postgres', updated_at: Math.floor(Date.now() / 1000) - 22 * 86400 }
+		});
+		api.noteDiscussionOutcome.mockResolvedValue({ value: 'good', at: 1 });
+		target = await mount();
+		await until(() => !!target.querySelector('[data-discuss-look-back="d7"]'));
+		const card = target.querySelector('[data-discuss-look-back]')!;
+		expect(card.textContent!.replace(/\s+/g, ' ')).toContain('3 周前讨论过「用 Postgres 还是 SQLite？」，后来怎么样？');
+		expect((Array.from(card.querySelectorAll('[data-look-back]')) as HTMLElement[]).map((b) => b.textContent)).toEqual(['照做了，挺好', '照做了，不理想', '没照它做', '还没定']);
+		(card.querySelector('[data-look-back="good"]') as HTMLElement).click();
+		await until(() => target.querySelector('[data-discuss-look-back]')!.textContent!.includes('记下了：照做了，挺好'));
+		expect(api.noteDiscussionOutcome).toHaveBeenCalledWith(localStorage.token, 'd7', 'q7', 'good');
+		app.$destroy();
+
+		target = await mount();
+		await until(() => !!target.querySelector('[data-look-back-skip]'));
+		(target.querySelector('[data-look-back-skip]') as HTMLElement).click();
+		await until(() => !target.querySelector('[data-discuss-look-back]'));
+		expect(api.noteDiscussionOutcome).toHaveBeenLastCalledWith(localStorage.token, 'd7', 'q7', 'skip');
 	});
 
 	it('联网查资料: on by default, off only when it was turned off since', async () => {

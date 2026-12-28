@@ -272,6 +272,8 @@ export type Discussion = {
 	setup: DiscussSetup;
 	asks: DiscussAsk[];
 	running: boolean;
+	/** 「后来怎么样」, by question */
+	outcomes?: Record<string, DiscussOutcomeNote>;
 	/** Creating it again returned the discussion already started for this question. */
 	deduplicated?: boolean;
 };
@@ -299,6 +301,10 @@ export type DiscussionSummary = {
 	/** 结论配图 of the last conclusion: whether it is still being drawn. */
 	picture?: Pick<ModeIllustration, 'status' | 'startedAt'> | null;
 };
+
+/** How a conclusion turned out: 照做了，挺好 / 照做了，不理想 / 没照它做 / 还没定 / 别问这条. */
+export type DiscussOutcome = 'good' | 'bad' | 'no' | 'later' | 'skip';
+export type DiscussOutcomeNote = { value: DiscussOutcome; at: number };
 
 export class DiscussApiError extends Error {
 	status: number;
@@ -373,6 +379,13 @@ export const getDiscussion = (token: string, chatId: string) =>
 
 export const askDiscussion = (token: string, chatId: string, question: string, rounds?: number, parentAskId?: string) =>
 	request<Discussion>(token, 'POST', `/${id(chatId)}/ask`, { question, rounds: rounds ?? null, parent_ask_id: parentAskId });
+
+/** 「后来怎么样」: one choice settled some weeks ago that has no outcome yet. */
+export type DiscussLookBack = { id: string; ask_id: string; title: string; question: string; preview: string; updated_at: number };
+export const getDiscussionLookBack = (token: string) =>
+	request<{ item: DiscussLookBack | null }>(token, 'GET', '/look-back');
+export const noteDiscussionOutcome = (token: string, chatId: string, askId: string, value: DiscussOutcome) =>
+	request<DiscussOutcomeNote>(token, 'POST', `/${id(chatId)}/outcome`, { ask_id: askId, value });
 
 export const interjectDiscussion = (token: string, chatId: string, text: string, askId: string, executionId: string) =>
 	request<{ ok: boolean }>(token, 'POST', `/${id(chatId)}/interject`, { text, ask_id: askId, execution_id: executionId });

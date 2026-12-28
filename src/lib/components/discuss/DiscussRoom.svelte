@@ -104,6 +104,7 @@
 	// later question's when 「发回原对话」 is pressed
 	$: sentFrom = asks.find((a) => a.origin?.chatId)?.origin?.chatId ?? '';
 	$: sendable = Boolean(sentFrom && last && !last.origin?.chatId && last.status === 'done' && last.conclusion?.status === 'done');
+	$: outcomes = discussion?.outcomes ?? {};
 	$: sent = Boolean(last && last.status === 'done' && discussion?.report?.run_id === last.id && discussion.report?.message_id);
 	$: delivered = Boolean(last?.origin?.chatId && sent);
 	$: awaitingDelivery = Boolean(last?.origin?.chatId && last.status === 'done' && !delivered);
@@ -694,6 +695,7 @@
 								: null,
 						rewrite: ask === last && canConclude ? conclude : null,
 						finish: ask.status === 'done' ? finishFor(ask) : null,
+						outcome: outcomes[ask.id] ?? null,
 						busy
 					}}
 					<section class="flex flex-col gap-5" data-discuss-ask={ask.id} in:fade={{ duration: 200 }}>

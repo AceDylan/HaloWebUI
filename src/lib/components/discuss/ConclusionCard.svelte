@@ -2,7 +2,7 @@
 	import AnswerAttribution from '$lib/components/discuss/AnswerAttribution.svelte';
 	import { toast } from 'svelte-sonner';
 
-	import type { DiscussAsk } from '$lib/apis/discussions';
+	import type { DiscussAsk, DiscussOutcomeNote } from '$lib/apis/discussions';
 	import type { VaultSaveCategory } from '$lib/apis/vault';
 	import { copyToClipboard } from '$lib/utils';
 	import { user } from '$lib/stores';
@@ -18,6 +18,7 @@
 		cardDesigning,
 		cardHtml,
 		domainOf,
+		outcomeText,
 		linkCitations,
 		parseSections,
 		pictureState,
@@ -42,6 +43,8 @@
 	/** 「重写结论」 on a conclusion that failed (only once the question has settled). */
 	export let rewrite: (() => void) | null = null;
 	export let busy = false;
+	/** 「后来怎么样」 of this conclusion, once the user said. */
+	export let outcome: DiscussOutcomeNote | null = null;
 	/** 「生成 HTML 卡片」 / 「生成配图」 for this finished conclusion (nothing makes them on its own). */
 	export let finish: {
 		card: () => Promise<unknown>;
@@ -134,7 +137,7 @@
 					{:else if state === 'streaming'}
 						· {conclusion.thinking && !conclusion.content ? '思考中…' : '正在写结论…'}
 					{:else if state === 'done'}
-						{[took !== null ? `用时 ${took}s` : '', total ? `本问共 ${tokens(total)} tokens` : '', checked, drawing ? '正在配图…' : '', designing ? '正在排版卡片…' : '', ...unmade]
+						{[took !== null ? `用时 ${took}s` : '', total ? `本问共 ${tokens(total)} tokens` : '', checked, outcomeText(outcome, conclusion.endedAt), drawing ? '正在配图…' : '', designing ? '正在排版卡片…' : '', ...unmade]
 							.filter(Boolean)
 							.map((s) => ` · ${s}`)
 							.join('')}

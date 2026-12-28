@@ -445,10 +445,12 @@ describe('DiscussRoom', () => {
 			},
 			illustration: { status: 'ready', url: '/api/v1/files/p1/content', model: 'gpt-image', template: '手绘万能图', startedAt: 1 }
 		});
-		api.getDiscussion.mockResolvedValue({ ...discussion(ask), title: '数据库选型' });
+		api.getDiscussion.mockResolvedValue({ ...discussion(ask), title: '数据库选型', outcomes: { [ask.id]: { value: 'bad', at: 20000 } } });
 		const target = await mount();
 		await until(() => (target.querySelector('[data-discuss-answer]')?.textContent ?? '').includes('Postgres'));
 		expect(target.querySelector('[data-discuss-title]')!.textContent).toBe('数据库选型');
+		// 「后来怎么样」, noted weeks later, beside the conclusion it was about
+		expect(target.querySelector('[data-discuss-conclusion]')!.textContent).toContain('后来：照做了，不理想');
 		// 带去协作 (copy, 存笔记) stay in sight; the rest is behind 「更多」
 		expect(target.querySelector('[data-discuss-copy-conclusion]')).toBeTruthy();
 		for (const tucked of ['[data-discuss-to-chat]', '[data-make-card]', '[data-discuss-hermes]', '[data-halo-speak-button]'])

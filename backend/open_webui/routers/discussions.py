@@ -9,7 +9,7 @@ from copy import deepcopy
 import json
 import logging
 import time
-from typing import Any, Awaitable, Callable, Optional
+from typing import Any, Awaitable, Callable, Literal, Optional
 
 from fastapi import APIRouter, Depends, HTTPException, Request
 from pydantic import BaseModel, Field
@@ -194,6 +194,7 @@ def _detail(chat_id: str, user) -> dict:
         "title": chat.title,
         "folder_id": chat.folder_id,
         "report": (chat.meta or {}).get("dispatch_report"),
+        "outcomes": (chat.meta or {}).get("discussion_outcomes") or {},
         "updated_at": chat.updated_at,
         "created_at": chat.created_at,
         "setup": _setup_of(chat),
@@ -1334,6 +1335,26 @@ async def list_discussions(
     }
 
 
+@router.get("/look-back")
+async def look_back(user=Depends(get_verified_user)):
+    """「后来怎么样」: one choice settled here some weeks ago that has no outcome yet, or null."""
+    import time
+
+    from open_webui.utils import discussion_outcomes as outcomes
+
+    now = int(time.time())
+    rows, _more = Chats.page_chats_with_meta_key(user.id, META_KEY, limit=outcomes.LOOK, before=(now - outcomes.AFTER, ""))
+    for row in rows:
+        summary = row["meta"].get(META_KEY)
+        if not outcomes.due(row["meta"], row["updated_at"], summary, now):
+            continue
+        asks = _asks_of(_own(row["id"], user))
+        if asks:
+            return {"item": {"id": row["id"], "ask_id": asks[-1]["id"], "title": row["title"], "question": summary["question"],
+                             "preview": summary["preview"], "updated_at": row["updated_at"]}}
+    return {"item": None}
+
+
 def _open(
     request: Request,
     user,
@@ -1878,6 +1899,26 @@ async def undo_assistant(chat_id: str, form: UndoAssistantForm, user=Depends(get
     ]
     _persist_ask(chat_id, ask, _setup_of(chat))
     return _detail(chat_id, user)
+
+
+class OutcomeForm(BaseModel):
+    ask_id: str = Field(max_length=120)
+    # 照做了，挺好 / 照做了，不理想 / 没照它做 / 还没定 / 别问这条
+    value: Literal["good", "bad", "no", "later", "skip"]
+
+
+@router.post("/{chat_id}/outcome")
+async def note_outcome(chat_id: str, form: OutcomeForm, user=Depends(get_verified_user)):
+    """How a conclusion turned out, in one tap; a second tap says something else."""
+    from open_webui.utils import discussion_outcomes as outcomes
+
+    chat = _own(chat_id, user)
+    ask = next((a for a in _asks_of(chat) if a.get("id") == form.ask_id), None)
+    if ask is None or (ask.get("conclusion") or {}).get("status") != "done":
+        raise HTTPException(status_code=404, detail="没有这个结论")
+    entry = {"value": form.value, "at": room.now_ms()}
+    Chats.set_chat_meta_value_by_id(chat_id, outcomes.KEY, {**((chat.meta or {}).get(outcomes.KEY) or {}), form.ask_id: entry})
+    return entry
 
 
 class FinishForm(BaseModel):

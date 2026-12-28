@@ -87,6 +87,19 @@
 	$: creates = writes.filter((p) => p.action === 'create').length;
 	$: mayWrite = plan?.assistant_library?.may_write ?? true;
 	let openPrompt: string | null = null;
+	/** A phone starts with one screen of what matters; the rest is there on a tap (wider: always). */
+	let more = false;
+	$: shipping = !plan?.project
+		? ''
+		: plan.repo_change === false || team.delivery_policy === 'analysis'
+			? '只做分析，不改仓库、不部署'
+			: team.auto_deploy === false
+				? '保留团队分支，等待手动发布'
+				: plan.project.deploy_profile?.codex_review === false ||
+					  plan.codex_review === false ||
+					  (plan.workflow === 'work' && plan.codex_review !== true)
+					? '有代码改动时完成后自动发布部署，无改动自动清理'
+					: '有代码改动时完成后自动审查并部署，无改动自动清理';
 	// 流程链: the plan's own dependency layers, who runs each (the runner that will really run it),
 	// then shipping when it changes a project
 	$: runnerOf = (name: string) => {
@@ -134,7 +147,7 @@
 </script>
 
 {#if plan}
-	<div class="flex flex-col gap-4" data-plan-review>
+	<div class="flex flex-col gap-4" data-plan-review data-more={more}>
 		<!-- 任务简报: what the lead plans, the chain it runs, the figures that size it -->
 		<DeckPanel label="负责人的计划" class="brief" data-plan-brief>
 			<div class="brief-head">
@@ -182,17 +195,17 @@
 						{/if}
 					</div>
 					{#if plan.summary}
-						<p class="brief-summary max-w-3xl whitespace-pre-wrap leading-relaxed text-gray-700 dark:text-gray-200">
+						<p class="brief-summary {more ? '' : 'max-md:line-clamp-4'} max-w-3xl whitespace-pre-wrap leading-relaxed text-gray-700 dark:text-gray-200">
 							{plan.summary}
 						</p>
 					{/if}
 					{#if strategy}
-						<div class="max-w-3xl" data-plan-strategy>
+						<div class="plan-more max-w-3xl" data-plan-strategy>
 							<StrategyLine {strategy} />
 						</div>
 					{/if}
 					{#if lead?.model}
-						<p class="text-xs text-gray-500" data-lead-model>
+						<p class="plan-more text-xs text-gray-500" data-lead-model>
 							负责人用 <span class="font-mono text-gray-700 dark:text-gray-300">{lead.model}</span
 							>{lead.label ? `（${lead.label}）` : ''}做的计划{#if lead.fallback_from?.length}，<span
 									class="text-amber-700 dark:text-amber-300"
@@ -200,15 +213,43 @@
 								>{/if}
 						</p>
 					{/if}
-					<DecisionNote trace={plan.decider} />
+					<div class="plan-more"><DecisionNote trace={plan.decider} /></div>
 				</div>
 			</div>
+			<!-- the phone's one screen: what will be done, where, whether it ships by itself, what is wrong -->
+			<div class="dk-row flex flex-col gap-2.5 text-xsm text-gray-700 md:hidden dark:text-gray-200" data-plan-glance>
+				<ol class="flex flex-col gap-1.5" aria-label="要做的事">
+					{#each layers as layer, depth}
+						{#each layer as key, i (key)}
+							<li class="flex min-w-0 items-baseline gap-2">
+								<span class="tm-num w-4 shrink-0 text-right text-2xs text-gray-500">{i === 0 ? depth + 1 : ''}</span>
+								<span class="min-w-0 break-words text-gray-900 dark:text-gray-100">{byKey.get(key)?.title ?? key}</span>
+							</li>
+						{/each}
+					{/each}
+				</ol>
+				<p class="text-xs leading-relaxed">
+					{plan.project ? `在 ${plan.project.name} 里做，用自己的分支` : '在一个新的工作目录里做'} · {memberCount} 位成员{parallel > 1
+						? `，最多 ${parallel} 个同时做`
+						: ''}
+				</p>
+				{#if shipping}
+					<p class="self-start rounded-lg bg-sky-500/10 px-2.5 py-1 text-xs font-medium text-sky-800 dark:text-sky-200" data-plan-glance-ship>
+						做完后：{shipping}
+					</p>
+				{/if}
+				{#if blocked}
+					<p class="text-xs text-red-700 dark:text-red-300" data-plan-glance-blocked>{blocked} 位成员现在没有可用的执行来源，展开下面可以换</p>
+				{:else if fallbackCount}
+					<p class="text-xs text-amber-800 dark:text-amber-200">{fallbackCount} 位成员已改用备选的执行来源</p>
+				{/if}
+			</div>
 			{#if planNodes.length}
-				<div class="dk-row" data-plan-pipeline>
+				<div class="dk-row plan-more" data-plan-pipeline>
 					<PipelineStrip nodes={planNodes} label="计划的流程" />
 				</div>
 			{/if}
-			<dl class="dk-row brief-stats" data-plan-stats>
+			<dl class="dk-row brief-stats plan-more" data-plan-stats>
 				<div class="dk-readout">
 					<dt>成员</dt>
 					<dd><b>1 + {memberCount}</b> <span class="brief-note">负责人 + 成员</span></dd>
@@ -243,6 +284,16 @@
 			</dl>
 		</DeckPanel>
 
+		<button
+			type="button"
+			class="tm-btn-ghost min-h-11 w-full justify-center md:!hidden"
+			aria-expanded={more}
+			aria-controls="plan-details"
+			on:click={() => (more = !more)}
+			data-plan-more>{more ? '收起成员、模型和任务说明' : '看成员、模型和任务说明，也可以在里面改'}</button
+		>
+
+		<div id="plan-details" class="plan-more flex flex-col gap-4">
 		<section
 			class="dk-panel flex flex-col gap-1.5 px-4 py-3 text-xsm text-gray-700 dark:text-gray-200"
 			data-sc-kind="team"
@@ -332,14 +383,7 @@
 					<span
 						class="ml-auto rounded-full bg-sky-500/10 px-2 py-0.5 text-2xs text-sky-700 ring-1 ring-inset ring-sky-500/20 dark:text-sky-300"
 						data-plan-auto-deploy-note
-						>{plan.repo_change === false || team.delivery_policy==='analysis'
-							? '只做分析，不改仓库、不部署'
-							: team.auto_deploy===false ? '保留团队分支，等待手动发布'
-							: plan.project.deploy_profile?.codex_review === false ||
-								  plan.codex_review === false ||
-								  (plan.workflow === 'work' && plan.codex_review !== true)
-								? '有代码改动时完成后自动发布部署，无改动自动清理'
-								: '有代码改动时完成后自动审查并部署，无改动自动清理'}</span
+						>{shipping}</span
 					>
 				</div>
 			{/if}
@@ -690,6 +734,8 @@
 			</ol>
 		</DeckPanel>
 
+		</div>
+
 		{#if team.plan_critique}
 			<PlanCritique
 				look={team.plan_critique}
@@ -703,7 +749,7 @@
 		{#if editable}
 			<div class="dock-wrap sticky -bottom-6 z-10 -mx-2 px-2 pb-9 pt-6">
 				<div class="dock dk-panel flex flex-col gap-2 px-4 py-3" data-sc-kind="team" data-tone="user">
-					<p class="text-xs text-gray-500">
+					<p class="text-xs text-gray-500 max-md:hidden">
 						批准后成员才开始工作（普通聊天不会自动启动多代理）。每个成员会消耗模型额度；可以随时暂停派发或停止。
 					</p>
 					<div class="flex flex-wrap items-center gap-2">
@@ -795,6 +841,11 @@
 		}
 		.brief-summary {
 			font-size: 13.5px;
+		}
+	}
+	@media (max-width: 767px) {
+		[data-more='false'] .plan-more {
+			display: none;
 		}
 	}
 	.brief-stats {

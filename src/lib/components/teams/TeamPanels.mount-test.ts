@@ -268,6 +268,36 @@ describe('PlanReview', () => {
 		expect(target.textContent.replace(/\s+/g, ' ')).toContain('最多 2 可并行 4 个，本机上限 2');
 	});
 
+	it('on a phone starts with what will be done and whether it ships; members and models open on a tap', async () => {
+		const { default: PlanReview } = await import('./PlanReview.svelte');
+		const team = {
+			id: 'team-1', status: 'plan_ready', auto_deploy: true,
+			plan: {
+				title: '改首页', project: { path: '/root/halowebui', name: 'HaloWebUI', branch: 'main' },
+				members: [{ name: 'dev', role: '开发', executor: 'codex', runner: null, runner_note: '额度用完' }],
+				tasks: [
+					{ key: 'T1', title: '改首页布局', member: 'dev', depends_on: [], description: '' },
+					{ key: 'T2', title: '补测试', member: 'dev', depends_on: ['T1'], description: '' }
+				],
+				layers: [['T1'], ['T2']], widest_layer: 1
+			}
+		};
+		await mount(PlanReview, { team });
+		const glance = target.querySelector('[data-plan-glance]');
+		expect((Array.from(glance.querySelectorAll('li')) as HTMLElement[]).map((li) => li.textContent!.replace(/\s+/g, ' ').trim())).toEqual(['1 改首页布局', '2 补测试']);
+		expect(glance.textContent).toContain('在 HaloWebUI 里做');
+		expect(target.querySelector('[data-plan-glance-ship]').textContent).toContain('完成后自动审查并部署');
+		expect(target.querySelector('[data-plan-glance-blocked]').textContent).toContain('1 位成员现在没有可用的执行来源');
+		// the rest is folded by the narrow layout alone: a wide screen always has it
+		expect(target.querySelector('[data-plan-review]').getAttribute('data-more')).toBe('false');
+		expect(target.querySelector('#plan-details [data-plan-member="dev"]')).toBeTruthy();
+		const toggle = target.querySelector('[data-plan-more]');
+		toggle.click();
+		await sleep(5);
+		expect(toggle.getAttribute('aria-expanded')).toBe('true');
+		expect(target.querySelector('[data-plan-review]').getAttribute('data-more')).toBe('true');
+	});
+
 	it('挑一遍: other models look only when asked, and the lead plans again with what is ticked', async () => {
 		const { default: PlanReview } = await import('./PlanReview.svelte');
 		const tasks = ['查资料', '写方案', '再评审一次'].map((title, i) => ({ key: `T${i + 1}`, title, member: 'a', depends_on: [] }));

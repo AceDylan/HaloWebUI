@@ -120,6 +120,8 @@ def _make_view(team: dict, stage: dict, tasks: list[dict], *, status: str, board
         "finished_at": finished_at, "eta_seconds": seconds, "eta_high": high, "overtime": bool(overtime),
         "after_approval": stage.get("after_approval"), "after_approval_high": stage.get("after_approval_high"),
         "tasks": tasks, "deploy": deploy, "deploy_pending": deploy_pending, "url": link.team_url(team_id),
+        # stopped for good: every member confirmed, so it can go on (teams._continue_stopped)
+        "can_continue": key == "stopped" and board.get("stop_confirmed") is True,
         "strategy": strategy_line(team.get("strategy") or (team.get("plan") or {}).get("strategy")
                                   or board.get("strategy")),
     }
@@ -465,6 +467,8 @@ def render_telegram(view: dict, *, finalized: bool = False) -> tuple[str, list]:
     row = []
     if not finalized and is_active(view):
         row.append(("🔄 刷新进度", f"cb:pr:{view['team_id']}"))
+    if view.get("can_continue"):
+        row.append(("▶️ 接着做", f"cb:co:{view['team_id']}"))
     if view["url"]:
         row.append(("🌐 打开工作台", "url:" + view["url"]))
     deploy = view["deploy"] or {}

@@ -327,6 +327,87 @@ def test_pause_resume_stop(pkg, team_id, plan_dict):
     assert {ev["key"] for ev in stopped} == {"T1", "T2"}
 
 
+def test_a_stopped_team_goes_on_from_what_was_not_done(pkg, team_id, plan_dict, monkeypatch):
+    first = _create(pkg, team_id, plan_dict)
+    kb = _kb()
+    slug = pkg.common.board_slug(team_id)
+    t1, t2, t3 = (first["tasks"][k] for k in ("T1", "T2", "T3"))
+    with pkg.common.board_conn(slug) as conn:
+        kb.claim_task(conn, t1, claimer="w")
+        kb.complete_task(conn, t1, result="ok", summary="ok")
+        kb.claim_task(conn, t2, claimer="w")
+    with pytest.raises(pkg.teams.TeamError, match="unknown action"):
+        pkg.teams.control(team_id, "restart", owner="u1")
+    assert pkg.teams.control(team_id, "continue", owner="u1") == {"state": "running", "changed": False}  # not stopped
+    for round_no in (1, 2, 3):  # stopping it again and again is not a task that 「反复受阻」
+        assert pkg.teams.control(team_id, "stop", owner="u1")["stop_confirmed"]
+        with pytest.raises(pkg.teams.TeamError):
+            pkg.teams.control(team_id, "continue", owner="someone else")
+        out = pkg.teams.control(team_id, "continue", owner="u1", actor="Ace")
+        assert (out["state"], out["changed"], out["continued"], out["waiting"]) == ("running", True, ["T2"], [])
+        states, snap = _statuses(pkg, team_id)
+        assert states["T1"] == ("done", "done") and states["T2"] == ("ready", "queued") and states["T3"][0] == "todo"
+        assert snap["team"]["phase"] == "running" and snap["team"]["stopped_at"] is None and "stop_confirmed" not in snap["team"]
+        assert kb.read_board_metadata(slug)["archived"] is False and snap["team"]["round"] == round_no
+        with pkg.common.board_conn(slug) as conn:
+            assert "接着做" in [c.body for c in kb.list_comments(conn, t2)][-1]
+            assert len(kb.list_runs(conn, t1)) == 1
+            kb.claim_task(conn, t2, claimer="w")
+    pkg.teams.post_message(team_id, t2, "顺便看下日志", author_name="Ace", owner="u1")  # it takes notes again
+    said = [ev["text"] for ev in pkg.teams.timeline(team_id, "u1")["events"] if ev["type"] == "team"]
+    assert "接着做：T2 从停下的地方继续，做完的保留" in said
+    wrote = []
+    monkeypatch.setattr("halowebui_teams.conclusion.start", lambda slug, **kw: wrote.append(kw) or {"status": "generating"})
+    with pkg.common.board_conn(slug) as conn:
+        kb.complete_task(conn, t2, result="ok", summary="ok")
+        kb.recompute_ready(conn)
+        kb.claim_task(conn, t3, claimer="w")
+        kb.complete_task(conn, t3, result="ok", summary="评审通过")
+    assert pkg.teams.snapshot(team_id, "u1")["team"]["phase"] == "completed"
+    assert wrote == [{"by": "auto", "force": True}]
+
+
+def test_what_had_failed_before_the_stop_comes_back_as_it_was(pkg, team_id, plan_dict):
+    first = _create(pkg, team_id, plan_dict)
+    kb = _kb()
+    slug = pkg.common.board_slug(team_id)
+    with pkg.common.board_conn(slug) as conn:
+        kb.claim_task(conn, first["tasks"]["T1"], claimer="w")
+        kb.block_task(conn, first["tasks"]["T1"], reason="编译失败")
+    pkg.teams.control(team_id, "stop", owner="u1")
+    out = pkg.teams.control(team_id, "continue", owner="u1")
+    assert out["continued"] == ["T2"] and out["waiting"] == ["T1"]
+    states, _ = _statuses(pkg, team_id)
+    assert states["T1"][0] == "blocked" and states["T1"][1] != "stopped" and states["T2"] == ("ready", "queued")
+    assert pkg.teams.retry(team_id, first["tasks"]["T1"], owner="u1")["retried"]
+    with pkg.common.board_conn(slug) as conn:  # it never started: nothing to be told about
+        assert not kb.list_comments(conn, first["tasks"]["T2"])
+
+
+@pytest.mark.parametrize("change, why", [
+    ({"stop_confirmed": False}, "重试停止"),
+    ({"stop_confirmed": None}, "旧版停下"),
+    ({"conclusion": {"status": "generating"}}, "正在写结论"),
+    ({"project": {"path": "/r", "branch": "b", "discarded_at": 5}}, "发布清理或放弃"),
+    ({"project": {"path": "/r", "branch": "b", "deploy": {"status": "running"}}}, "正在发布"),
+    ({"workspace": "/nowhere/at/all"}, "工作目录不在了"),
+])
+def test_a_stopped_team_that_cannot_go_on_says_why_and_stays_stopped(pkg, team_id, plan_dict, change, why):
+    _create(pkg, team_id, plan_dict)
+    slug = pkg.common.board_slug(team_id)
+    pkg.teams.control(team_id, "stop", owner="u1")
+
+    def mutate(rec):
+        rec.update(change)
+        if "stop_confirmed" in change and change["stop_confirmed"] is None:
+            rec.pop("stop_confirmed")
+
+    pkg.common.update_team(slug, mutate)
+    with pytest.raises(pkg.teams.TeamError, match=why):
+        pkg.teams.control(team_id, "continue", owner="u1")
+    assert pkg.common.read_team(slug)["state"] == "stopped"
+
+
 def test_retry_failed_task_keeps_completed_work(pkg, team_id, plan_dict):
     first = _create(pkg, team_id, plan_dict)
     kb = _kb()

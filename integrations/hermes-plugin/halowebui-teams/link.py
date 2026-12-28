@@ -210,6 +210,11 @@ def replan(owner: str, team_id: str, feedback: str, *, revision: str = "") -> di
     return call("POST", f"/teams/{team_id}/replan", owner, {"feedback": feedback[:2000], **({"plan_revision": revision} if revision else {})})
 
 
+def continue_stopped(owner: str, team_id: str) -> dict:
+    """「接着做」 on a stopped team's card: HaloWebUI checks it (a part of a 跨项目协作) and asks Hermes back."""
+    return call("POST", f"/teams/{team_id}/continue", owner, {}, timeout=60)
+
+
 def sync(owner: str, team_id: str) -> dict:
     """A change applied here reopened a finished team: HaloWebUI reads its live state again."""
     return call("POST", f"/teams/{team_id}/sync", owner, {}, timeout=30)

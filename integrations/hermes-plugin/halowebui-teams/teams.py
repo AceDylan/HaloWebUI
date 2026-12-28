@@ -1,6 +1,6 @@
 """Team operations on the Kanban: create a team board from an approved plan, the authoritative
 snapshot, the normalized event timeline (with the task status after every event, so a replay
-is a plain fold), task detail, member messages, pause / resume / stop and retry."""
+is a plain fold), task detail, member messages, pause / resume / stop / continue and retry."""
 
 from __future__ import annotations
 
@@ -1573,6 +1573,7 @@ def _team_text(payload: dict) -> str:
         "resumed": "已恢复派发",
         "dispatch_stopped": "已停止派发，正在确认各成员状态",
         "stopped": "已停止整个协作任务",
+        "continued": _continued_text(payload),
         "completed": "所有任务已完成，负责人开始写结论",
         "concluded": "负责人写好了结论" if payload.get("source") != "assembled" else "结论已按任务记录整理（负责人模型没有回答）",
         "retry": "用户要求重试失败的任务",
@@ -1624,6 +1625,11 @@ def _team_text(payload: dict) -> str:
         "vault_archive_skipped": f"未写入 Obsidian：{payload.get('reason') or ''}",
         "vault_archive_failed": f"Obsidian 自动归档失败：{payload.get('error') or ''}",
     }.get(action, str(action or "团队事件"))
+
+
+def _continued_text(payload: dict) -> str:
+    keys = payload["tasks"] if isinstance(payload.get("tasks"), list) else []
+    return "接着做：" + (f"{'、'.join(keys)} 从停下的地方继续，" if keys else "") + "做完的保留"
 
 
 def _accepted_text(payload: dict) -> str:
@@ -1805,6 +1811,8 @@ def control(team_id: str, action: str, *, owner: Optional[str] = None, actor: st
 
 def _control(slug: str, team: dict, action: str, actor: str) -> dict:
     state = team.get("state")
+    if action == "continue":
+        return _continue_stopped(slug, actor)
     if action not in ("pause", "resume", "stop"):
         raise TeamError(400, "unknown action")
     if state == "stopped" and (action != "stop" or "stop_confirmed" not in team):
@@ -1886,6 +1894,74 @@ def _settle_stopped_board(slug: str, team: dict, actor: str, *, first: bool) -> 
             team = update_team(slug, lambda rec: rec.update(stop_confirmed=True))
             append_event(conn, TEAM_EVENT_TASK, "halo_team", {"action": "stopped", "by": actor})
     return _stop_result(team, changed=first)
+
+
+def _check_continue(team: dict) -> None:
+    """Why a stopped team cannot go on (nothing is touched before this passes)."""
+    if team.get("stop_confirmed") is not True:
+        raise TeamError(409, "还没确认所有成员都停下，先点「重试停止」" if "stop_confirmed" in team
+                        else "这个协作是旧版停下的，没有停止回执，不能接着做；可以重新发起")
+    if (team.get("conclusion") or {}).get("status") == "generating":
+        raise TeamError(409, "负责人正在写结论，写完再接着做")
+    project = team.get("project") or {}
+    if project.get("discarded_at") and not project.get("auto_cleaned"):  # an empty, cleaned-up one comes back
+        raise TeamError(409, "团队分支已经发布清理或放弃，接不上了；可以重新发起")
+    for key, name in (("deploy", "发布"), ("rollback", "回滚")):
+        if (project.get(key) or {}).get("status") == "running":
+            raise TeamError(409, f"正在{name}，等它结束再接着做")
+    if not project and not os.path.isdir(str(team.get("workspace") or "")):
+        raise TeamError(409, "工作目录不在了，做到一半的文件找不回来；可以重新发起")
+
+
+def _continue_stopped(slug: str, actor: str) -> dict:
+    """「接着做」: a stopped team goes on. What is done stays done; what the stop interrupted starts again
+    where it was — in the same conversation when its runner has one, else as a new attempt that is told to
+    look at what is there first; what had already failed or waited for the user comes back as it was.
+    Under the board's dispatch_gate, like the stop."""
+    from . import projects
+    from .vault_archive import workspace_lock
+
+    with _lock:
+        team = read_team(slug) or {}
+        if team.get("state") != "stopped":
+            return {"state": team.get("state"), "changed": False}
+        _check_continue(team)
+        refuse_during_release_fix(slug)
+        with workspace_lock(slug):
+            team = read_team(slug) or team  # the bridge may have removed an empty worktree meanwhile
+            _check_continue(team)
+            try:
+                projects.prepare_followup_locked(slug, team)
+            except projects.ProjectError as exc:
+                raise TeamError(exc.status, "没能接上团队的工作区：" + exc.message) from None
+            stamp, tasks = now(), team.get("tasks") or {}
+            interrupted = {*(team.get("stopped_tasks") or []), *(team.get("terminal_tasks") or [])}
+            goes_on: dict[str, dict] = {}
+            with board_conn(slug) as conn:
+                for tid in sorted(interrupted, key=lambda t: (tasks.get(t) or {}).get("seq") or 0):
+                    task = kb().get_task(conn, tid)
+                    if task is not None and tid in tasks and task.status == "blocked":
+                        goes_on[tid] = quota_holds.after_stop(conn, team, tid, task_executor(team, tid, task.assignee), stamp)
+
+            def mutate(rec: dict) -> None:
+                reopen(rec, stamp)
+                rec.pop("gap_refills", None)
+                for name in ("stopped_at", "stop_confirmed", "stop_pending", "stopped_tasks", "terminal_tasks"):
+                    rec.pop(name, None)
+                for tid, mark in goes_on.items():  # (a crash before the unblock below: quota_holds._reconcile)
+                    rec["tasks"][tid]["quota_resume"] = mark
+
+            team = update_team(slug, mutate)
+        set_board_archived(slug, False)
+        with board_conn(slug) as conn:
+            for tid, mark in goes_on.items():
+                quota_holds.go_on(slug, conn, team, tid, mark)
+            waiting = [tasks[t]["key"] for t in tasks if t not in goes_on
+                       and getattr(kb().get_task(conn, t), "status", "") in ("blocked", "triage")]
+            keys = [tasks[t].get("key") or t for t in goes_on]
+            append_event(conn, TEAM_EVENT_TASK, "halo_team", {"action": "continued", "by": actor, "tasks": keys, "waiting": waiting})
+    nudge_dispatch(slug)
+    return {"state": "running", "changed": True, "continued": keys, "waiting": waiting}
 
 
 def _public_pending(team: dict) -> list[dict]:

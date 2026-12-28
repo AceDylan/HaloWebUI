@@ -69,7 +69,8 @@ is the Hermes side. It adds no service, port or second task store:
   the user applies it; new work on a finished team reopens it and its conclusion is rewritten.
   A task that fails or gets blocked is diagnosed by the lead (cause + one action: retry, retry with
   a note, another runner, skip, ask the user), applied in one click. After the conclusion the
-  lead checks the result against the goal; 「让团队补上」 turns the gaps into a change request.
+  lead checks the result against the goal; 「让团队补上」 puts tasks for the listed gaps
+  on a project team's board at once, and has any other team's lead write them (they start by themselves).
 * **Models of Hermes members** (`plan.member_model` / `task_model`): every member carries a
   `model` (one Hermes has configured; the lead recommends one per member from `hermes_models()`
   with a hint each, else Hermes' default; the user can change it before approval, 「恢复推荐」 goes
@@ -233,9 +234,9 @@ HaloWebUI sends `X-Halo-Owner: <user id>`; a team recorded for another owner is 
 | `GET /v1/halo-teams/{id}/tasks/{task}?log=1` | attempts, comments, redacted log tail |
 | `POST /v1/halo-teams/{id}/tasks/{task}/messages` `{body, author_name}` | a user note on the task (a Kanban comment) |
 | `POST /v1/halo-teams/{id}/tasks/{task}/retry` | unblock a failed / blocked task: a new attempt; finished tasks are not touched |
-| `POST /v1/halo-teams/{id}/control` `{action: pause|resume|stop}` | pause = board archived (the dispatcher skips it, running members go on); stop = final: running members reclaimed / runner stopped, tasks blocked |
+| `POST /v1/halo-teams/{id}/control` `{action: pause|resume|stop|continue}` | pause = board archived (the dispatcher skips it, running members go on); stop: running members reclaimed / runner stopped, tasks blocked, nothing starts by itself again; continue = a stopped team (every member confirmed) goes on: what the stop cut short is queued again, in its runner's conversation when it has one, what is done stays done |
 | `POST /v1/halo-teams/{id}/adjust` `{text, actor}` | 对负责人说: the lead proposes a plan change in the background (202; snapshot `team.change`) |
-| `POST /v1/halo-teams/{id}/adjust/gaps` | the acceptance gaps as a change request |
+| `POST /v1/halo-teams/{id}/adjust/gaps` | 「让团队补上」: tasks for the acceptance gaps, started without another press |
 | `POST /v1/halo-teams/{id}/change/{change}/{apply,discard}` | the user decides on the proposal (apply re-checks it against the board first) |
 | `POST /v1/halo-teams/{id}/tasks/{task}/diagnosis/{apply,again}` | do what the lead suggested for a failed task / diagnose again |
 | `GET /v1/halo-teams/meta` | the lead's model, runners with availability, task kinds, assistant templates |

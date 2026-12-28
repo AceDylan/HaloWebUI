@@ -265,13 +265,13 @@ def _run_env(rn: Runner, args: runner_registry.RunArgs) -> dict:
     return {**args.env, **quota.run_env(rn.name, args.model)}
 
 
-def _resume_text(conn: Any, task_id: str, run_row: int, earlier: dict) -> tuple[str, list]:
-    """What a conversation that goes on after a quota pause is told: how to pick up, and the user's notes
-    it has not seen yet."""
+def _resume_text(conn: Any, task_id: str, run_row: int, earlier: dict, why: str = "") -> tuple[str, list]:
+    """What a conversation that goes on after a quota pause (or after the user's stop) is told: how to pick
+    up, and the user's notes it has not seen yet."""
     raw = earlier.get("delivered_comment_ids")
     seen = [i for i in raw if isinstance(i, int)] if isinstance(raw, list) else []
     notes = _undelivered_notes(conn, task_id, _int(earlier.get("launched_at")), seen)
-    text = quota_holds.RESUME_TEXT
+    text = quota_holds.STOP_RESUME_TEXT if why == "stopped" else quota_holds.RESUME_TEXT
     if notes:
         text += "\n\n用户在这期间给你补充了说明，请一并按说明处理：\n" + "\n".join(
             f"- {redact(r[2], 2000, one_line=False)}" for r in notes)
@@ -281,7 +281,7 @@ def _resume_text(conn: Any, task_id: str, run_row: int, earlier: dict) -> tuple[
 def launch(rn: Runner, slug: str, conn: Any, team: dict, task_id: str, *, previous_run: str = "",
            cwd: str = "", claimed: bool = False, resume: Optional[dict] = None) -> Optional[str]:
     """``claimed``: the caller already claimed the task (under the admission gate). ``resume``: the task
-    goes on after a quota pause (``quota_holds.resume_of``), in the conversation it had when there is one."""
+    goes on after a quota pause or a stop (``quota_holds.resume_of``), in the conversation it had when there is one."""
     if not claimed and kb().claim_task(conn, task_id, ttl_seconds=CLAIM_TTL, claimer=CLAIMER) is None:
         return None
     run_row = conn.execute("SELECT current_run_id FROM tasks WHERE id = ?", (task_id,)).fetchone()[0]
@@ -293,7 +293,7 @@ def launch(rn: Runner, slug: str, conn: Any, team: dict, task_id: str, *, previo
     task_file = TASK_DIR / f"{slug}-{task_id}-{run_id}.md"
     notes: list = []
     if session:
-        text, notes = _resume_text(conn, task_id, run_row, _run_meta(conn, (resume or {}).get("row")))
+        text, notes = _resume_text(conn, task_id, run_row, _run_meta(conn, (resume or {}).get("row")), str((resume or {}).get("why") or ""))
     else:
         text = _task_text(conn, team, task_id)
     task_file.write_text(text, encoding="utf-8")
@@ -965,7 +965,7 @@ def _start_over(rn: Runner, slug: str, conn: Any, task_id: str, run_row: int, *,
     _set_run_meta(conn, run_row, {"runner_phase": "failed"})
     append_event(conn, task_id, "halo_runner", {"phase": "session_lost", "runner": rn.name, "text":
                  f"原来的会话续不上了（{redact(failure, 160) or '会话不存在'}），改由 {rn.name} 开新会话，按交接摘要接着做"}, run_id=run_row)
-    path = handoff.write(slug, conn, team, task_id, taken_from=rn.name, given_to=rn.name, why="额度用完后原会话续不上", row=run_row)
+    path = handoff.write(slug, conn, team, task_id, taken_from=rn.name, given_to=rn.name, why="原来的会话续不上", row=run_row)
     quota_holds.reset_recurrence(conn, task_id)
     close_preserving(conn, run_row, lambda: kb().block_task(conn, task_id, reason="原会话续不上，改开新会话接着做"))
     if path:

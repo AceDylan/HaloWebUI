@@ -616,6 +616,34 @@ def _resume(slug: str, conn: Any, key: str, hold: dict, *, by: str = "", via: st
     return result(key, hold, True, True, text)
 
 
+def after_stop(conn: Any, team: dict, task_id: str, runner: str, stamp: int) -> dict:
+    """The continuation of a task the user's stop interrupted, for when they let the team go on
+    (teams._continue_stopped): its conversation when there is one that can."""
+    latest = kb().latest_run(conn, task_id)
+    row = latest.id if latest else None
+    session = _session_run(conn, runner, row, handoff.place(team, task_id)) if runner != "hermes" and row is not None else ""
+    return {"hold": "", "why": "stopped", "runner": runner, "run_id": session, "row": row, "auto": False, "at": stamp}
+
+
+def go_on(slug: str, conn: Any, team: dict, task_id: str, mark: dict) -> None:
+    """Let a task with ``after_stop``'s mark start again. One that had begun and has no conversation to go
+    on in is told so first: with a handover (a runner), with a note (a Hermes member)."""
+    runner = mark["runner"]
+    if mark["row"] is not None and not mark["run_id"]:
+        if runner == "hermes":
+            kb().add_comment(conn, task_id, handoff.AUTHOR, STOP_NOTE)
+        else:
+            try:
+                path = handoff.write(slug, conn, team, task_id, taken_from=runner, given_to=runner, why="用户停下了整个协作，现在让它接着做", row=mark["row"])
+                update_team(slug, lambda rec: rec["tasks"][task_id].update(
+                    handoff={"path": path, "from": runner, "to": runner, "at": mark["at"]}))
+            except Exception:  # noqa: BLE001 — it starts without one; the board still has every attempt
+                logger.warning("halowebui-teams: no handover for %s on %s", task_id, slug, exc_info=True)
+    reset_recurrence(conn, task_id)  # stopped and let go on again is not the board's 「反复受阻」
+    if _unblock(conn, task_id) and runner == "hermes":
+        resumed(slug, task_id)  # its board starts it: a new worker with the task's whole history
+
+
 def _unblock(conn: Any, key: str) -> bool:
     task = kb().get_task(conn, key)
     return bool(task and (task.status != "blocked" or kb().unblock_task(conn, key)))
@@ -641,6 +669,12 @@ RESUME_TEXT = (
     "- 先用一两步核对工作区现状（git status、已写的文件）和哪些已经做完，不要重做已完成的部分。\n"
     "- 已经执行过的不可逆操作（推送、部署、迁移数据、发消息）不要再做一遍，拿不准就先核对结果。\n"
     "- 完成后照原来的要求在最终回答里写交接摘要。"
+)
+STOP_NOTE = ("这个任务做到一半时，用户停下了整个协作，现在让它接着做。开工前先核对工作目录里已有的文件和改动，"
+             "已经做好的部分不要重做；已经执行过的不可逆操作（推送、部署、迁移数据、发消息）不要再做一遍。")
+STOP_RESUME_TEXT = (
+    "上一轮做到一半时，用户停下了整个协作，现在让你接着做。" + RESUME_TEXT.split("。", 1)[1]
+    + "\n- 如果停下时你在等用户回答，而这个答案现在仍然需要，就按 QUESTION: 协议把问题重新问一遍。"
 )
 
 

@@ -851,7 +851,7 @@ async def _progress_command(source: Any, owner: str, selector: str, event: Any, 
             _anchor_progress_card(view, source.chat_id, getattr(source, "thread_id", None), message_id)
 
 
-async def _progress_callback(query: Any, owner: str, team_id: str, *, refresh: bool) -> None:
+async def _progress_callback(query: Any, owner: str, team_id: str, *, refresh: bool, said: str = "") -> None:
     view = await asyncio.to_thread(chat_progress.resolve_team_view, owner, team_id)
     message = query.message
     if not view or message is None:
@@ -864,9 +864,9 @@ async def _progress_callback(query: Any, owner: str, team_id: str, *, refresh: b
         result = await aedit(chat_id, message.message_id, text, buttons)
         if result in ("ok", "not_modified"):
             _anchor_progress_card(view, chat_id, thread_id, message.message_id, refresh=True)
-            await query.answer("已是最新进度" if result == "not_modified" else "已刷新进度")
+            await query.answer(said or ("已是最新进度" if result == "not_modified" else "已刷新进度"))
         else:
-            await query.answer("暂时无法刷新，发 /team 进度 查看", show_alert=True)
+            await query.answer((said + "。" if said else "") + "暂时无法刷新，发 /team 进度 查看", show_alert=True)
         return
     message_id = await asend(chat_id, text, buttons, thread_id=thread_id)
     if message_id is None:
@@ -1063,6 +1063,11 @@ async def _handle_callback(query: Any) -> None:
             return
         if action in ("pg", "pr"):
             await _progress_callback(query, owner, team_id, refresh=action == "pr")
+            return
+        if action == "co":  # 「接着做」 on a stopped team's card, which follows it again
+            result = await asyncio.to_thread(link.continue_stopped, owner, team_id)
+            await _progress_callback(query, owner, team_id, refresh=True,
+                                     said="▶️ 接着做了，做完的保留" if result.get("changed") else "它已经在做了")
             return
         plan_guard = {}
         if action in ("ap", "cx", "rp"):

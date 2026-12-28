@@ -3,6 +3,7 @@ set, merge / push / discard as explicit actions, and which directories may never
 
 import os
 import subprocess
+from pathlib import Path
 
 import pytest
 
@@ -471,3 +472,24 @@ def test_commit_all_and_merge_succeed_when_gitignore_ignores_halo(pkg, team_id, 
     assert ".halo/plan.md" not in _git(ws, "ls-files")
     merged = projects.merge(slug, pkg.common.read_team(slug))
     assert merged["merged"] is True and (repo / "app.py").read_text() == "print('v2')\n"
+
+
+def test_a_stopped_project_team_goes_on_in_its_own_worktree(pkg, team_id, plan_dict, repo):
+    _create(pkg, team_id, plan_dict, repo)
+    slug = pkg.common.board_slug(team_id)
+    team = pkg.common.read_team(slug)
+    ws, branch = Path(team["workspace"]), team["project"]["branch"]
+    (ws / "app.py").write_text("print('half done')\n")
+    (ws / "new.py").write_text("x = 1\n")
+    pkg.teams.control(team_id, "stop", owner="u1")
+
+    _git(ws, "checkout", "-q", "--detach")  # someone moved the worktree meanwhile: nothing starts in it
+    with pytest.raises(pkg.teams.TeamError, match="没能接上团队的工作区"):
+        pkg.teams.control(team_id, "continue", owner="u1")
+    rec = pkg.common.read_team(slug)
+    assert rec["state"] == "stopped" and rec["stop_confirmed"] and not any("quota_resume" in t for t in rec["tasks"].values())
+
+    _git(ws, "checkout", "-q", branch)
+    assert pkg.teams.control(team_id, "continue", owner="u1")["changed"]
+    assert (ws / "app.py").read_text() == "print('half done')\n" and (ws / "new.py").exists()  # what was under way is still there
+    assert _git(ws, "rev-parse", "--abbrev-ref", "HEAD") == branch

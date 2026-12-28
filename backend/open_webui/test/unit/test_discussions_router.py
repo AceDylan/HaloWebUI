@@ -1126,6 +1126,22 @@ def test_the_conclusion_goes_back_into_the_chat_once(env, monkeypatch):
     # 「把结论放进这个对话」 by hand: the route, quietly
     out = asyncio.run(api.report_back(env.request, run_chat_id, USER))
     assert out["chat_id"] == origin and posted[-1]["quiet"] is True
+    # a later question of the same discussion, asked on its page: only when the user sends it
+    async def follow_up():
+        env.request.state.MODELS = MODELS
+        await api.ask_again(env.request, run_chat_id, api.AskForm(question="那备份呢？"), USER)
+        await _settle(run_chat_id)
+        return (await api.get_discussion(run_chat_id, USER))["asks"][-1]
+
+    later_ask = asyncio.run(follow_up())
+    assert not later_ask.get("origin")
+    asyncio.run(api.report_back(env.request, run_chat_id, USER, api.FinishForm(ask_id=later_ask["id"])))
+    assert posted[-1]["chat_id"] == origin and posted[-1]["run_id"] == f"discuss:{run_chat_id}:{later_ask['id']}"
+    assert "那备份呢" in posted[-1]["notice"]
+    assert asyncio.run(api.get_discussion(run_chat_id, USER))["report"]["run_id"] == later_ask["id"]
+    with pytest.raises(HTTPException) as unknown:
+        asyncio.run(api.report_back(env.request, run_chat_id, USER, api.FinishForm(ask_id="nope")))
+    assert unknown.value.status_code == 404
     # someone else's discussion, or one not dispatched from a chat: refused
     with pytest.raises(HTTPException):
         asyncio.run(api.report_back(env.request, run_chat_id, OTHER))

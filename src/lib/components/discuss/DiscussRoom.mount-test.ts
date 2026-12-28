@@ -318,6 +318,25 @@ describe('DiscussRoom', () => {
 		expect(target.querySelector('[data-clarify-option]')).toBeFalsy();
 	});
 
+	it("a later question's conclusion goes back to the chat when asked to", async () => {
+		const doneAsk = (id: string, extra: Record<string, unknown> = {}) => ({
+			...runningAsk(), id, status: 'done', turns: runningAsk().turns.map((t) => ({ ...t, status: 'done', content: 'x' })),
+			conclusion: { status: 'done', model: 'm-b', name: 'claude-chat', content: '## 结论\n好' }, endedAt: Date.now(), ...extra
+		});
+		const first = doneAsk('ask1', { origin: { chatId: 'c-9', messageId: 'm' } });
+		const room = { ...discussion(first), asks: [first, doneAsk('ask2')], report: { run_id: 'ask1', message_id: 'm1', chat_id: 'c-9' } };
+		api.getDiscussion.mockResolvedValue(room);
+		api.reportBackDiscussion.mockResolvedValue({ message_id: 'm2' });
+		const target = await mount();
+		await until(() => !!target.querySelector('[data-discuss-send="ready"]'));
+		api.getDiscussion.mockResolvedValue({ ...room, report: { run_id: 'ask2', message_id: 'm2', chat_id: 'c-9' } });
+		(target.querySelector('[data-discuss-send-back]') as HTMLElement).click();
+		await until(() => !!target.querySelector('[data-discuss-send="done"]'));
+		expect(api.reportBackDiscussion).toHaveBeenCalledWith('t', 'chat1', 'ask2');
+		(target.querySelector('[data-discuss-open-result]') as HTMLElement).click();
+		expect(nav.goto).toHaveBeenCalledWith('/c/c-9');
+	});
+
 	it('a discussion that finishes on screen keeps what was said where it is', async () => {
 		api.getDiscussion.mockResolvedValue(discussion(runningAsk()));
 		const target = await mount();

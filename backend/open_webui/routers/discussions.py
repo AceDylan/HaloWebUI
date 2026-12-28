@@ -1834,16 +1834,26 @@ async def undo_assistant(chat_id: str, form: UndoAssistantForm, user=Depends(get
     return _detail(chat_id, user)
 
 
+class FinishForm(BaseModel):
+    ask_id: Optional[str] = Field(default=None, max_length=120)
+
+
 @router.post("/{chat_id}/report-back")
-async def report_back(request: Request, chat_id: str, user=Depends(get_verified_user)):
-    """「把结论放进这个对话」: the conclusion of a discussion dispatched from a chat, into that chat
-    now (it goes there by itself when written; this is for when that did not happen)."""
+async def report_back(request: Request, chat_id: str, user=Depends(get_verified_user), form: Optional[FinishForm] = None):
+    """「发回原对话」: a conclusion of a discussion dispatched from a chat, into that chat now. The
+    dispatched question's goes there by itself when written (this is for when that did not happen);
+    a later one, asked in the discussion itself (``ask_id``), only when the user sends it."""
     from open_webui.utils import mode_dispatch
 
     chat = _own(chat_id, user)
-    ask = next((a for a in _asks_of(chat) if a.get("origin")), None)
-    if ask is None:
+    asks = _asks_of(chat)
+    sent = next((a for a in asks if a.get("origin")), None)
+    if sent is None:
         raise HTTPException(status_code=400, detail="这个讨论不是从对话里派发的")
+    ask = next((a for a in asks if a.get("id") == form.ask_id), None) if form and form.ask_id else sent
+    if ask is None:
+        raise HTTPException(status_code=404, detail="没有这个问题")
+    ask = {**ask, "origin": ask.get("origin") or sent["origin"]}
     if chat_id in LIVE and (LIVE[chat_id].ask.get("id") == ask.get("id")):
         raise HTTPException(status_code=409, detail="讨论还在进行")
     if ask.get("status") != "done" or not ((ask.get("conclusion") or {}).get("content") or "").strip():
@@ -1852,10 +1862,6 @@ async def report_back(request: Request, chat_id: str, user=Depends(get_verified_
         return await mode_dispatch.report_back(request, "discuss", chat_id, ask, quiet=True)
     except mode_dispatch.ReportError as exc:
         raise HTTPException(status_code=exc.status_code, detail=exc.detail)
-
-
-class FinishForm(BaseModel):
-    ask_id: Optional[str] = Field(default=None, max_length=120)
 
 
 @router.post("/{chat_id}/card")

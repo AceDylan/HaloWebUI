@@ -100,7 +100,12 @@
 
 	$: title = discussion?.title ?? '讨论';
 	$: last = asks[asks.length - 1] ?? null;
-	$: delivered = Boolean(last?.origin?.chatId && last.status === 'done' && discussion?.report?.run_id === last.id && discussion.report?.message_id);
+	// the chat the discussion was sent from: its question's conclusion goes back there by itself, a
+	// later question's when 「发回原对话」 is pressed
+	$: sentFrom = asks.find((a) => a.origin?.chatId)?.origin?.chatId ?? '';
+	$: sendable = Boolean(sentFrom && last && !last.origin?.chatId && last.status === 'done' && last.conclusion?.status === 'done');
+	$: sent = Boolean(last && last.status === 'done' && discussion?.report?.run_id === last.id && discussion.report?.message_id);
+	$: delivered = Boolean(last?.origin?.chatId && sent);
 	$: awaitingDelivery = Boolean(last?.origin?.chatId && last.status === 'done' && !delivered);
 	$: deliveryLabel = delivered ? '已完成 · 已送达' : awaitingDelivery ? '已完成 · 待送达' : '';
 
@@ -398,18 +403,18 @@
 	};
 	// 「看结果」: the reply the conclusion became in the chat it was sent from
 	const openResult = () => {
-		const origin = last?.origin?.chatId;
+		const origin = last?.origin?.chatId || sentFrom;
 		if (!origin) return;
 		if (discussion?.report?.message_id) pendingMessageReveal.set({ chatId: origin, messageId: discussion.report.message_id });
 		goto(`/c/${origin}`);
 	};
 	// 「重新同步结果」: it did not make it into that chat by itself (the chat stayed busy, a restart)
 	let bringing = false;
-	const bring = async () => {
+	const bring = async (askId?: string) => {
 		if (bringing) return;
 		bringing = true;
 		try {
-			await reportBackDiscussion(localStorage.token, chatId);
+			await (askId ? reportBackDiscussion(localStorage.token, chatId, askId) : reportBackDiscussion(localStorage.token, chatId));
 			await load();
 		} catch (e: any) {
 			toast.error(e?.message || '同步失败');
@@ -843,6 +848,27 @@
 											</button>
 										{/if}
 									</div>
+								{:else if isLast && sendable}
+									<div
+										class="flex min-w-0 flex-1 flex-wrap items-center gap-2 text-xs text-gray-600 dark:text-gray-300"
+										data-discuss-send={sent ? 'done' : 'ready'}
+									>
+										{#if sent}
+											<span class="min-w-0 flex-1">这次的结论也发回原对话了。</span>
+											<button type="button" class="tm-btn-ghost dc-jump !px-2.5 !py-1 !text-xs" on:click={openResult} data-discuss-open-result
+												>到原对话看结果 →</button
+											>
+										{:else}
+											<span class="min-w-0 flex-1">追问的结论只在讨论台，原对话里看不到。</span>
+											<button
+												type="button"
+												class="tm-btn-ghost dc-jump !px-2.5 !py-1 !text-xs disabled:opacity-60"
+												disabled={bringing}
+												on:click={() => bring(ask.id)}
+												data-discuss-send-back>{bringing ? '正在发回…' : '发回原对话'}</button
+											>
+										{/if}
+									</div>
 								{:else if isLast && ask.status === 'done' && ask.origin?.chatId}
 									<div
 										class="flex min-w-0 flex-1 flex-wrap items-center gap-2 text-xs text-gray-600 dark:text-gray-300"
@@ -867,7 +893,7 @@
 												type="button"
 												class="tm-btn-ghost dc-jump !px-2.5 !py-1 !text-xs disabled:opacity-60"
 												disabled={bringing}
-												on:click={bring}
+												on:click={() => bring()}
 												data-discuss-bring>{bringing ? '正在同步…' : '重新同步结果'}</button
 											>
 										{/if}

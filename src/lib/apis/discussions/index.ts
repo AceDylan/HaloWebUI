@@ -424,8 +424,9 @@ export const critiqueReply = (token: string, chatId: string, messageId: string, 
 	});
 
 /** 「把结论放进这个对话」: the conclusion of a discussion sent from a chat, into that chat now. */
-export const reportBackDiscussion = (token: string, chatId: string) =>
-	request<ReportBack>(token, 'POST', `/${id(chatId)}/report-back`);
+/** A conclusion into the chat the discussion was sent from: the dispatched question's, or `askId`'s. */
+export const reportBackDiscussion = (token: string, chatId: string, askId?: string) =>
+	request<ReportBack>(token, 'POST', `/${id(chatId)}/report-back`, askId ? { ask_id: askId } : undefined);
 
 /** 「生成 HTML 卡片」: a conclusion's card (the last question's unless `askId`), designed by AGY. */
 export const makeDiscussionCard = (token: string, chatId: string, askId?: string) =>

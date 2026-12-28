@@ -1071,8 +1071,8 @@ def plan_notice(owner: str, event: str, team: dict, origin: dict) -> dict:
 
 
 GROUP_NEWS = {  # status: (lamp, what the title says, what to do about it)
-    "plan_ready": (card_text.YOURS, "计划好了", "看过各仓库的分工、约定和验收标准，批准后才开始。"),
-    "plan_failed": (card_text.TROUBLE, "计划没做出来", "可以打开重新生成。"),
+    "plan_ready": (card_text.YOURS, "计划好了", "批准后才开始。要改就直接回复这条消息；完整的分工和约定在页面上。"),
+    "plan_failed": (card_text.TROUBLE, "计划没做出来", ""),
     "accepted": (card_text.YOURS, "联合验收通过，等你发布", "还没有发布任何仓库。"),
     "rejected": (card_text.YOURS, "联合验收没通过，等你决定", "还没有发布任何仓库：可以交回去返工、重新验收，或者看过后当作通过。"),
     "release_failed": (card_text.TROUBLE, "发布停住了，等你决定", "后面的仓库还没发布；已发布的可以保留，也可以回滚。"),
@@ -1081,7 +1081,8 @@ GROUP_NEWS = {  # status: (lamp, what the title says, what to do about it)
 
 
 def group_message(group: dict) -> Optional[tuple[str, list]]:
-    """A 跨项目协作 that waits for the user, or is done; decided on its page. None: nothing to tell."""
+    """A 跨项目协作 that waits for the user, or is done, without its buttons' owner (``group_notice`` adds the
+    choices, group_cards.py). None: nothing to tell."""
     news = GROUP_NEWS.get(str(group.get("status") or ""))
     if news is None:
         return None
@@ -1096,7 +1097,8 @@ def group_message(group: dict) -> Optional[tuple[str, list]]:
     rows = []
     for part in parts[:8]:
         waits = [str(d) for d in part.get("depends_on") or [] if d not in left_out]
-        note = {"plan_ready": f"等 {'、'.join(waits)}" if waits else "先做", "rejected": clip(issues.get(part.get("key")), 160),
+        does = clip(" ".join(str(part.get("goal") or "").split()), 90)
+        note = {"plan_ready": (f"等 {'、'.join(waits)}" if waits else "先做") + (f"：{does}" if does else ""), "rejected": clip(issues.get(part.get("key")), 160),
                 "release_failed": {"released": "已发布", "release_failed": "没成功"}.get(part.get("state"), "还没发布")
                 }.get(group["status"]) or ""
         rows.append(f"<b>{esc(clip(part.get('name'), 40))}</b>" + (f" · {esc(note)}" if note else ""))
@@ -1124,5 +1126,11 @@ def group_notice(owner: str, group: dict) -> dict:
     message = group_message(group) if group.get("id") else None
     if message is None:
         return {"sent": False, "reason": "nothing to tell"}
-    message_id = telegram.send(chat, *message)
+    from . import group_cards
+
+    entry = group_cards.entry_of(owner, group)
+    choices = group_cards.buttons(entry)
+    message_id = telegram.send(chat, message[0], [*choices, *message[1]])
+    if message_id is not None and choices:
+        telegram.remember_message(chat, message_id, entry)
     return {"sent": True, "message_id": message_id} if message_id is not None else {"sent": False, "reason": "send failed"}

@@ -76,11 +76,12 @@ class Hermes:
             return {"sent": True}
         if path == "/plan":
             return {"ok": True, "plan": {**MEMBER_PLAN, "title": "工作：在 templates/ 里"}}
-        if method == "POST" and path == "":
+        if method == "POST" and path in ("", "/start/inputs-v1"):
             team_id = json_body["team_id"]
             self.teams[team_id] = {"team_id": team_id, "board": f"halo-{team_id[:8]}", "phase": "running", "state": "running",
                                    "workspace": f"/w/{team_id[:4]}", "goal": json_body["goal"], "auto_deploy": json_body["auto_deploy"]}
-            return {"board": f"halo-{team_id[:8]}", "team_id": team_id}
+            return {"board": f"halo-{team_id[:8]}", "team_id": team_id,
+                    **({"input_delivery_v1": {"copied": list(range(len(json_body["inputs"]))), "missing": []}} if path else {})}
         team_id, _, action = path.strip("/").partition("/")
         live = self.teams.get(team_id)
         if live is None:
@@ -650,3 +651,86 @@ def test_what_waits_for_the_user_takes_no_room_in_a_sweep(world):
               stored("自动发布", "accepted", 102, settings={"auto_release": True}),
               stored("规划中暂停", "planning", 103, state={"items": {}, "paused": True})]
     assert {g.id for g in AgentTeamGroups.working(limit=4)} == set(moving)
+
+
+# --- files that come with the goal ---------------------------------------------------------------------------
+
+@pytest.fixture
+def uploads(monkeypatch):
+    rows = {"f1": {"name": "接口.pdf", "path": "/d/f1.pdf"}, "f2": {"name": "图.png", "path": "/d/f2.png"},
+            "f3": {"name": "接口.pdf", "path": "/d/f3.pdf"}}
+    monkeypatch.setattr(router, "input_files", lambda ids, user: [rows[i] for i in ids if i in rows])
+
+
+def test_each_repository_gets_the_files_the_plan_gives_it(world, uploads):
+    world.hermes.plan = {**world.hermes.plan, "projects": [
+        {**p, "files": {"hub": ["接口.pdf"]}.get(p["key"], [])} for p in world.hermes.plan["projects"]]}
+    made = ok(world.client.post("/g/", json={"goal": "做登录", "projects": ["/p/hub", "/p/web", "/p/monitor"], "files": ["f1", "f2", "f3"]}))
+    until(world, made["id"], "plan_ready")
+    group = ok(world.client.get(f"/g/{made['id']}"))
+    assert group["files"] == ["接口.pdf", "图.png", "接口 (2).pdf"]
+    assert next(b for _m, p, b in world.hermes.calls if p == "/groups/plan")["files"] == group["files"]
+    given = {p["key"]: p["files"] for p in group["plan"]["projects"]}
+    # the two the lead gave to nobody go to every repository that has work
+    assert given["hub"] == group["files"] and given["web"] == ["图.png", "接口 (2).pdf"]
+
+    # the user's own division is taken as it is; a page from before keeps what the plan had
+    rows = [{k: p.get(k) for k in ("key", "path", "goal", "depends_on", "skip", "reason", "files")} for p in group["plan"]["projects"]]
+    for row in rows:
+        row["files"] = ["图.png", "别人的.txt"] if row["key"] != "hub" else []
+    saved = ok(world.client.put(f"/g/{made['id']}/plan", json={"revision": group["revision"], "projects": rows}))
+    assert {p["key"]: p["files"] for p in saved["plan"]["projects"]}["web"] == ["图.png"]
+    for row in rows:
+        row.pop("files")
+    saved = ok(world.client.put(f"/g/{made['id']}/plan", json={"revision": saved["revision"], "projects": rows}))
+    assert {p["key"]: p["files"] for p in saved["plan"]["projects"]}["web"] == ["图.png"]
+
+    ok(world.client.post(f"/g/{made['id']}/approve"))
+    tick()
+    items = groups.items_of(AgentTeamGroups.get(made["id"], "u1"))
+    teams = {k: AgentTeams.get(i["team_id"], "u1") for k, i in items.items() if i.get("team_id")}
+    assert not teams_utils.team_inputs(teams["hub"])
+    assert [i["path"] for i in teams_utils.team_inputs(teams["monitor"])] == ["/d/f2.png"]
+    # its team starts with them, by the entrance that says whether they arrived
+    assert teams["monitor"].status == "running"
+    assert [b["inputs"] for _m, p, b in world.hermes.calls if p == "/start/inputs-v1"] == [[{"name": "图.png", "path": "/d/f2.png"}]]
+
+
+def test_a_file_that_is_not_there_is_said_before_anything_starts(world, uploads):
+    refused = world.client.post("/g/", json={"goal": "做登录", "projects": ["/p/hub", "/p/web"], "files": ["f1", "gone"]})
+    assert refused.status_code == 404 and "附件找不到" in refused.json()["detail"]
+    plain = ok(world.client.post("/g/", json={"goal": "做登录", "projects": ["/p/hub", "/p/web"]}))
+    assert plain["files"] == []
+
+
+# --- decided in Telegram -------------------------------------------------------------------------------------
+
+@pytest.fixture
+def telegram(world):
+    world.client.app.dependency_overrides[router._hermes_caller] = lambda: (world.user, None)
+    return lambda group_id, **form: world.client.post(f"/g/hermes/{group_id}/decide", json=form)
+
+
+def test_a_press_in_telegram_does_what_the_page_does_for_the_round_it_was_about(world, telegram):
+    made = ok(world.client.post("/g/", json={"goal": "做登录", "projects": ["/p/hub", "/p/web", "/p/monitor"]}))
+    until(world, made["id"], "plan_ready")
+    now = ok(world.client.get(f"/g/{made['id']}"))
+    old = telegram(made["id"], action="approve", revision=now["revision"] - 1)
+    assert old.status_code == 409 and "计划已经变过" in old.json()["detail"]
+    assert ok(telegram(made["id"], action="approve", revision=now["revision"]))["status"] == "running"
+    assert telegram(made["id"], action="approve", revision=now["revision"]).status_code == 409  # twice
+
+    group = AgentTeamGroups.get(made["id"], "u1")
+    group = AgentTeamGroups.update(group, status="rejected", state={**group.state, "acceptance": {"attempt": 2, "verdict": "fail", "issues": {}}})
+    assert telegram(made["id"], action="override", attempt=1).status_code == 409
+    assert telegram(made["id"], action="rework", attempt=2).status_code == 409  # it did not say which repository
+    assert ok(telegram(made["id"], action="override", attempt=2))["status"] == "accepted"
+    assert ok(telegram(made["id"], action="release", attempt=2))["status"] == "releasing"
+
+
+def test_telegram_decides_only_the_owners_groups_and_only_with_hermes_key(world, telegram):
+    made = ok(world.client.post("/g/", json={"goal": "做登录", "projects": ["/p/hub", "/p/web"]}))
+    world.client.app.dependency_overrides[router._hermes_caller] = lambda: (SimpleNamespace(id="u2", role="user", name="B"), None)
+    assert telegram(made["id"], action="cancel").status_code == 404
+    world.client.app.dependency_overrides.pop(router._hermes_caller)
+    assert telegram(made["id"], action="cancel").status_code == 401

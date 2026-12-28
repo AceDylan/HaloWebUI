@@ -271,7 +271,7 @@ export type PlanDraft = {
 	acceptance: string;
 	max_parallel: number;
 	auto_release: boolean;
-	projects: { key: string; name: string; path: string; goal: string; depends_on: string[]; skip: boolean; reason: string }[];
+	projects: { key: string; name: string; path: string; goal: string; depends_on: string[]; skip: boolean; reason: string; files: string[] }[];
 };
 
 export const draftOf = (group: Pick<TeamGroup, 'plan' | 'settings'>): PlanDraft => {
@@ -288,7 +288,8 @@ export const draftOf = (group: Pick<TeamGroup, 'plan' | 'settings'>): PlanDraft 
 			goal: p.goal ?? '',
 			depends_on: [...(p.depends_on ?? [])],
 			skip: !!p.skip,
-			reason: p.reason ?? ''
+			reason: p.reason ?? '',
+			files: [...(p.files ?? [])]
 		}))
 	};
 };

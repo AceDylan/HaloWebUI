@@ -66,7 +66,7 @@ def _names(repos: list[dict]) -> dict[str, str]:
     return names
 
 
-def validate(raw: Any, repos: list[dict]) -> tuple[Optional[dict], list[str]]:
+def validate(raw: Any, repos: list[dict], files: Any = None) -> tuple[Optional[dict], list[str]]:
     """The lead's (or the user's edited) plan, checked: every repository once, known dependencies, no cycle."""
     if not isinstance(raw, dict):
         return None, ["返回的不是 JSON 对象"]
@@ -99,7 +99,8 @@ def validate(raw: Any, repos: list[dict]) -> tuple[Optional[dict], list[str]]:
                 errors.append(f"{repo['key']} 依赖了不存在的仓库：{redact(dep, 60)}")
             elif name != repo["key"] and name not in depends:
                 depends.append(name)
-        items.append({"key": repo["key"], "name": repo["name"], "path": repo["path"], "branch": repo.get("branch") or "",
+        wanted = [str(f) for f in item.get("files") or []] if isinstance(item.get("files"), list) else []
+        items.append({"key": repo["key"], **({"files": [f for f in files if f in wanted and not skip]} if files else {}), "name": repo["name"], "path": repo["path"], "branch": repo.get("branch") or "",
                       "goal": goal, "depends_on": depends, "skip": skip, "reason": redact(item.get("reason") or "", 300),
                       "dirty": bool(repo.get("dirty")), "deploy_profile": repo.get("deploy_profile") or {}})
     if items and all(i["skip"] for i in items):
@@ -114,13 +115,16 @@ def validate(raw: Any, repos: list[dict]) -> tuple[Optional[dict], list[str]]:
             "contract": redact(raw.get("contract") or "", CONTRACT_MAX, one_line=False), "projects": items, "acceptance": acceptance}, []
 
 
-def _messages(goal: str, repos: list[dict], feedback: str, previous: Optional[dict]) -> list[dict]:
+def _messages(goal: str, repos: list[dict], feedback: str, previous: Optional[dict], files: Any = None) -> list[dict]:
     each = max(900, 9000 // max(1, len(repos)))
     shelf = "\n\n".join(f"### {r['key']}\n{projects.context_text(r['path'], each)}" for r in repos)
     text = f"目标：\n{goal.strip()[:6000]}\n\n要一起改的仓库：\n{shelf}\n"
+    if files:
+        text += ("\n用户随目标带了附件（开工时放进仓库工作目录的 inputs/ 下，成员可以直接读）：\n" + "\n".join(f"- {f}" for f in files)
+                 + "\n在每个仓库里多写一项 \"files\"：它用得上的附件名，原样照抄；用不上就写 []。拿不准就给它。\n")
     if previous:
         kept = {k: previous.get(k) for k in ("title", "summary", "contract", "acceptance")}
-        kept["projects"] = [{k: p.get(k) for k in ("key", "goal", "depends_on", "skip", "reason")} for p in previous.get("projects") or [] if isinstance(p, dict)]
+        kept["projects"] = [{k: p.get(k) for k in ("key", "goal", "depends_on", "skip", "reason", *(("files",) if files else ()))} for p in previous.get("projects") or [] if isinstance(p, dict)]
         text += "\n上一版计划：\n" + json.dumps(kept, ensure_ascii=False)[:8000] + "\n"
     if feedback.strip():
         text += "\n用户对计划的修改意见（照着改，没提到的保持不变）：\n" + feedback.strip()[:2000] + "\n"
@@ -128,21 +132,22 @@ def _messages(goal: str, repos: list[dict], feedback: str, previous: Optional[di
 
 
 def propose(goal: str, paths: Any, *, feedback: str = "", previous: Optional[dict] = None, lead_model: str = "",
-            timeout: int = 120) -> dict:
+            timeout: int = 120, files: Any = None) -> dict:
     """``{ok, plan}`` or ``{ok: False, error}``. Read-only: repositories are described, nothing is created."""
     repos, errors = described(paths)
     if errors:
         return {"ok": False, "error": "；".join(errors)}
     if not 2 <= len(repos) <= MAX_PROJECTS:
         return {"ok": False, "error": f"请选 2 到 {MAX_PROJECTS} 个仓库"}
-    messages = _messages(goal, repos, feedback, previous if isinstance(previous, dict) else None)
+    files = [redact(f, 120) for f in files if str(f or "").strip()][:20] if isinstance(files, list) else []
+    messages = _messages(goal, repos, feedback, previous if isinstance(previous, dict) else None, files)
     problems: list[str] = []
     for _attempt in range(2):
         text, reason, used = plan_mod.call_model(messages, timeout=timeout, max_tokens=6000, preferred=lead_model or None)
         if text is None:
             return {"ok": False, "error": reason, "lead_model": used}
         parsed = plan_mod.extract_json(text)
-        plan, problems = validate(parsed, repos) if parsed is not None else (None, ["负责人返回的不是 JSON"])
+        plan, problems = validate(parsed, repos, files) if parsed is not None else (None, ["负责人返回的不是 JSON"])
         if plan is not None:
             return {"ok": True, "plan": {**plan, "lead_model": used}}
         messages = [*messages, {"role": "assistant", "content": text[:6000]},

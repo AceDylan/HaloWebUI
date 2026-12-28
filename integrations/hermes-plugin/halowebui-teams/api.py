@@ -197,7 +197,7 @@ async def _group_plan(request):
     result = await asyncio.to_thread(
         groups.propose, goal, data.get("projects"), feedback=str(data.get("feedback") or ""),
         previous=data.get("previous") if isinstance(data.get("previous"), dict) else None,
-        lead_model=str(data.get("lead_model") or "").strip()[:120])
+        lead_model=str(data.get("lead_model") or "").strip()[:120], files=data.get("files"))
     return _json_response(result, status=200 if result.get("ok") else 502)
 
 

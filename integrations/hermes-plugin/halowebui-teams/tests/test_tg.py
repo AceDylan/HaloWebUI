@@ -363,6 +363,104 @@ def test_a_group_that_waits_for_its_owner_is_told_in_their_chat(linked, monkeypa
     assert linked.notify.group_notice(OWNER, group)["sent"] is False
 
 
+def test_a_group_is_decided_on_its_message(linked, monkeypatch):
+    """Every choice of the group page is a button; what cannot be taken back is asked once more."""
+    monkeypatch.setattr(linked.link, "public_url", lambda path="": "https://halo.test" + path)
+    gid = "11111111-2222-3333-4444-555555555555"
+    group = {"id": gid, "title": "统一登录", "status": "plan_ready", "revision": 7, "settings": {}, "projects": [
+        {"key": "hub", "name": "Hub", "state": "waiting", "depends_on": [], "goal": "出登录接口"}]}
+    calls, answers, shown, reply = [], [], {}, {}
+
+    def call(method, path, owner, body=None, *, timeout=30, prefix=""):
+        calls.append((path, owner, body, prefix))
+        if isinstance(reply.get("error"), Exception):
+            raise reply["error"]
+        return reply.get("group") or {**group, "status": "running"}
+
+    monkeypatch.setattr(linked.link, "call", call)
+
+    def tell(status, **over):
+        shown.clear()
+        told = linked.notify.group_notice(OWNER, {**group, "status": status, **over})
+        assert told["sent"] is True
+        shown["id"], shown["rows"] = told["message_id"], [
+            [SimpleNamespace(text=t, callback_data="ht:" + s[3:] if s.startswith("cb:") else None, url=s[4:] if s.startswith("url:") else None) for t, s in row]
+            for row in linked.sent[-1]["buttons"]]
+        return [[b.text for b in row] for row in shown["rows"]]
+
+    class Query:
+        def __init__(self, data, user=TG_USER):
+            self.data, self.from_user = data, SimpleNamespace(id=int(user), first_name="Ace")
+            self.message = SimpleNamespace(chat_id=int(TG_USER), message_id=shown["id"], text_html="卡片",
+                                           reply_markup=SimpleNamespace(inline_keyboard=shown["rows"]))
+
+        async def answer(self, text="", show_alert=False):
+            answers.append(text)
+
+        async def edit_message_reply_markup(self, reply_markup):
+            shown["rows"] = reply_markup.inline_keyboard
+
+        async def edit_message_text(self, **kw):
+            shown.update(text=kw["text"], rows=kw["reply_markup"].inline_keyboard if kw["reply_markup"] else [])
+
+    def press(label, user=TG_USER):
+        data = next(b.callback_data for row in shown["rows"] for b in row if label in b.text)
+        assert len(data.encode()) <= 64
+        asyncio.run(linked.telegram._handle_callback(Query(data, user)))
+        return [[b.text for b in row] for row in shown["rows"]]
+
+    assert tell("plan_ready") == [["✅ 批准并开始", "✖ 取消"], ["🌐 打开看看"]]
+    assert "<b>Hub</b> · 先做：出登录接口" in linked.sent[-1]["text"]
+    assert press("批准") == [["🌐 打开看看"]]
+    assert calls[-1] == (f"/{gid}/decide", OWNER, {"action": "approve", "revision": 7}, "/api/v1/team-groups/hermes")
+    assert "已批准" in shown["text"]
+    asyncio.run(linked.telegram._handle_callback(Query(f"ht:gy:{gid}")))  # once
+    assert len(calls) == 1 and "处理过" in answers[-1]
+
+    # what cannot be undone by the next press is asked first; the choices come back with 返回
+    check = {"attempt": 2, "issues": {"hub": ["字段不对"]}}
+    assert tell("rejected", acceptance=check) == [["🔁 交回去返工"], ["🔎 重新验收", "☑️ 当作通过"], ["🌐 打开看看"]]
+    assert press("当作通过") == [["✅ 确定", "← 返回"], ["🌐 打开看看"]] and len(calls) == 1
+    assert press("返回")[0] == ["🔁 交回去返工"]
+    press("当作通过")
+    # taken as passed: the same message goes on with the release, asked first since it did not really pass
+    reply["group"] = {**group, "status": "accepted", "acceptance": {**check, "overridden": True}}
+    assert press("确定") == [["🚀 按顺序发布"], ["🌐 打开看看"]]
+    assert calls[-1][2] == {"action": "override", "revision": 7, "attempt": 2}
+    reply["group"] = {**group, "status": "releasing"}
+    assert press("按顺序发布")[0] == ["✅ 确定", "← 返回"]
+    assert press("确定") == [["🌐 打开看看"]] and calls[-1][2]["action"] == "release"
+
+    assert tell("accepted", acceptance={"attempt": 1})[0] == ["🚀 按顺序发布"]
+    press("按顺序发布")
+    assert calls[-1][2]["action"] == "release"  # a real pass: one press
+    assert tell("release_failed")[0] == ["🚀 重试发布", "☑️ 到此为止"]
+    assert tell("plan_failed", error="超时")[0] == ["🔄 重新做计划", "✖ 取消"]
+    assert tell("done") == [["🌐 打开看看"]]
+
+    # an older HaloWebUI has no such route; somebody else's press does nothing
+    tell("plan_ready")
+    reply["error"] = linked.link.HaloError(404, "Not Found")
+    before = len(calls)
+    press("批准")
+    assert "旧版本" in answers[-1] and len(calls) == before + 1
+    press("批准", user="999")
+    assert answers[-1].startswith("只有") and len(calls) == before + 1
+
+
+def test_a_written_reply_to_a_groups_plan_is_what_to_change(linked, monkeypatch):
+    calls = []
+    monkeypatch.setattr(linked.link, "call", lambda m, path, owner, body=None, **kw: calls.append((path, body)) or {})
+    entry = {"kind": "group", "owner": OWNER, "group": "g-1", "status": "plan_ready", "revision": 3}
+    linked.telegram.remember_message(TG_USER, 701, entry)
+    assert _run(lambda: linked.telegram.on_pre_gateway_dispatch(event=_event("网页等接口做完", reply_to="701")))
+    assert calls == [("/g-1/decide", {"action": "replan", "feedback": "网页等接口做完", "revision": 3})]
+    assert "已把你的意见交给负责人" in linked.sent[-1]["text"]
+    linked.telegram.remember_message(TG_USER, 702, {**entry, "status": "rejected"})
+    assert _run(lambda: linked.telegram.on_pre_gateway_dispatch(event=_event("重做", reply_to="702")))
+    assert len(calls) == 1 and "打开页面" in linked.sent[-1]["text"]
+
+
 def test_markdown_to_plain_text(linked):
     md = "# 结论\n\n**要点**：`a` 和 [链接](http://x)\n\n| 列 | 值 |\n|---|---|\n| a | 1 |\n- 一\n- 二"
     out = linked.notify.plain(md)

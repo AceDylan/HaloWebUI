@@ -205,6 +205,20 @@ describe('the plan', () => {
 		expect(!!q('[data-group-plan-edit]')).toBe(false);
 	});
 
+	it('says which repository gets which file, and lets the user move them', async () => {
+		const plan = { ...PLAN, projects: PLAN.projects.map((p) => ({ ...p, files: p.key === 'hub' ? ['接口.pdf'] : [] })) };
+		await open(ready({ plan, files: ['接口.pdf', '图.png'] }));
+		expect(text(q('[data-plan-files="hub"]'))).toBe('附件：接口.pdf');
+		expect(!!q('[data-plan-files="web"]')).toBe(false);
+		await press('[data-group-edit]');
+		await press('[data-plan-file="web:图.png"]');
+		await press('[data-plan-file="hub:接口.pdf"]');
+		api.saveGroupPlan.mockResolvedValue(ready({ revision: 4 }));
+		await press('[data-plan-save]');
+		const form = api.saveGroupPlan.mock.calls[0][2];
+		expect(form.projects.map((p: { files: string[] }) => p.files)).toEqual([[], ['图.png'], []]);
+	});
+
 	it('goes back to the lead with what to change', async () => {
 		await open(ready());
 		await press('[data-group-ask]');

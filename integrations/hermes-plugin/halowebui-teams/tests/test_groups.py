@@ -86,6 +86,27 @@ def test_the_joint_acceptance_reads_every_branch_and_changes_nothing(pkg, repos)
     assert not groups.acceptance_plan({"projects": []})["ok"]
 
 
+def test_the_lead_divides_the_files_that_came_with_the_goal(pkg, repos, monkeypatch):
+    from halowebui_teams import groups, plan
+
+    seen = []
+
+    def model(messages, **kw):
+        seen.append(messages[-1]["content"])
+        raw = _raw()
+        raw["projects"][0]["files"] = ["接口.pdf", "没有的.txt"]
+        return json.dumps(raw, ensure_ascii=False), "", {"model": "m"}
+
+    monkeypatch.setattr(plan, "call_model", model)
+    paths = [str(repos[0]), str(repos[1])]
+    out = groups.propose("做登录", paths, files=["接口.pdf", "图.png"])
+    assert out["ok"], out
+    assert [p["files"] for p in out["plan"]["projects"]] == [["接口.pdf"], []]
+    assert "- 接口.pdf\n- 图.png" in seen[0] and '"files"' in seen[0]
+    out = groups.propose("做登录", paths)
+    assert "files" not in out["plan"]["projects"][0] and "附件" not in seen[-1]
+
+
 def test_the_joint_acceptance_loses_nothing_of_a_large_group(pkg):
     """Cut in the middle, the acceptor checked two of five repositories and never read how to answer."""
     from halowebui_teams import groups, plan

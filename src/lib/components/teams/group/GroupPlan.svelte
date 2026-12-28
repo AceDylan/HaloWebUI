@@ -28,7 +28,7 @@
 			revision: number;
 			contract: string;
 			acceptance: string[];
-			projects: Pick<GroupPlanProject, 'key' | 'path' | 'goal' | 'depends_on' | 'skip' | 'reason'>[];
+			projects: Pick<GroupPlanProject, 'key' | 'path' | 'goal' | 'depends_on' | 'skip' | 'reason' | 'files'>[];
 			max_parallel: number;
 			auto_release: boolean;
 		};
@@ -68,12 +68,20 @@
 				: { ...p, depends_on: p.depends_on.includes(dep) ? p.depends_on.filter((d) => d !== dep) : [...p.depends_on, dep] }
 		);
 	};
+	$: files = group.files ?? [];
+	const give = (key: string, file: string) => {
+		draft.projects = draft.projects.map((p) =>
+			p.key !== key ? p : { ...p, files: p.files.includes(file) ? p.files.filter((f) => f !== file) : [...p.files, file] }
+		);
+	};
 	const save = () =>
 		dispatch('save', {
 			revision: from,
 			contract: draft.contract.trim(),
 			acceptance: acceptanceLines(draft.acceptance),
-			projects: draft.projects.map(({ key, path, goal, depends_on, skip, reason }) => ({ key, path, goal: goal.trim(), depends_on, skip, reason })),
+			projects: draft.projects.map(({ key, path, goal, depends_on, skip, reason, files: given }) => ({
+				key, path, goal: goal.trim(), depends_on, skip, reason, ...(files.length ? { files: given } : {})
+			})),
 			max_parallel: draft.max_parallel,
 			auto_release: draft.auto_release
 		});
@@ -120,6 +128,20 @@
 									>
 								{/each}
 							</div>
+							{#if files.length}
+								<div class="pl-deps" role="group" aria-label="{p.name} 用哪些附件">
+									<span class="pl-dim">用哪些附件</span>
+									{#each files as file (file)}
+										<button
+											type="button"
+											class="pl-chip"
+											aria-pressed={p.files.includes(file)}
+											on:click={() => give(p.key, file)}
+											data-plan-file="{p.key}:{file}">{file}</button
+										>
+									{/each}
+								</div>
+							{/if}
 						{/if}
 					</fieldset>
 				{/each}
@@ -162,6 +184,7 @@
 										</div>
 										<p class="pl-goal">{p.skip ? p.reason || '不用改' : p.goal}</p>
 										{#if !p.skip}
+											{#if p.files?.length}<p class="pl-dim" data-plan-files={p.key}>附件：{p.files.join('、')}</p>{/if}
 											<p class="pl-dim">发布：{releaseText(p.deploy_profile) || '合并并推送'}</p>
 											{#if p.dirty}<p class="pl-warn">这个仓库的主工作区现在有没提交的改动，发布前要先处理好。</p>{/if}
 										{/if}

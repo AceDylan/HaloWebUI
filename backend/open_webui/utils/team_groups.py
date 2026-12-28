@@ -31,6 +31,7 @@ from open_webui.utils.agent_teams import (
     AssistantAccess,
     TeamsError,
     default_title,
+    input_label,
     hermes_call,
     hermes_target,
     reconcile,
@@ -91,6 +92,38 @@ def items_of(group: AgentTeamGroupModel) -> dict[str, dict]:
 
 def projects_of(group: AgentTeamGroupModel) -> list[dict]:
     return [p for p in (group.plan or {}).get("projects") or [] if isinstance(p, dict) and p.get("key")]
+
+
+def files_of(group: AgentTeamGroupModel) -> dict[str, dict]:
+    """The files that came with the goal (``{name, path}``, as in a team's inputs) under a name of their
+    own each: a second one of the same name gets a number."""
+    out: dict[str, dict] = {}
+    for row in (group.settings or {}).get("inputs") or []:
+        if not isinstance(row, dict) or not row.get("path"):
+            continue
+        label, n = input_label(row), 2
+        stem, dot, end = label.rpartition(".")
+        while label in out:
+            label, n = f"{stem} ({n}).{end}" if dot and stem else f"{input_label(row)} ({n})", n + 1
+        out[label] = row
+    return out
+
+
+def with_files(plan: dict, names: list[str], chosen: Optional[dict[str, list[str]]] = None) -> dict:
+    """The plan with the files each repository gets. As the lead divided them, and one it gave to nobody
+    goes to every repository that has work; ``chosen`` (the user's own division) is taken as it is."""
+    if not names:
+        return plan
+    projects = []
+    for project in plan.get("projects") or []:
+        asked = (chosen or {}).get(project.get("key")) if chosen is not None else project.get("files")
+        projects.append({**project, "files": [] if project.get("skip") else [n for n in names if n in (asked or [])]})
+    if chosen is None:
+        left = {n for n in names if not any(n in p["files"] for p in projects)}
+        for project in projects:
+            if left and not project.get("skip"):
+                project["files"] = [n for n in names if n in project["files"] or n in left]
+    return {**plan, "projects": projects}
 
 
 def release_order(projects: list[dict]) -> list[str]:
@@ -401,6 +434,10 @@ async def _start(request, user, target, group: AgentTeamGroupModel, key: str, vi
     for name in ("workflow", "work_preset", "lead_model", "runner_prefs", "vault_mode"):
         if settings.get(name):
             meta[name] = settings[name]
+    files = files_of(group)
+    inputs = [files[name] for name in project.get("files") or [] if name in files]
+    if inputs:
+        meta["inputs"] = inputs
     team, made = AgentTeams.claim_group_part(team_id, group.user_id, part_goal(group, project, upstream),
                                              f"{project['name']} · {group.title}"[:60], meta)
     if made:
@@ -527,13 +564,14 @@ async def advance(request, user, target, group: AgentTeamGroupModel) -> AgentTea
 # --- planning -----------------------------------------------------------------------------------------------
 
 async def plan_job(group: AgentTeamGroupModel, target, feedback: str = "", previous: Optional[dict] = None) -> None:
-    settings = group.settings or {}
+    settings, files = group.settings or {}, list(files_of(group))
     try:
         body = await hermes_call(target, "POST", "/groups/plan", timeout=PLAN_TIMEOUT_SECONDS + 30, json_body={
             "goal": group.goal, "projects": settings.get("projects") or [], "feedback": feedback, "previous": previous,
-            "lead_model": settings.get("lead_model") or ""})
+            "lead_model": settings.get("lead_model") or "", **({"files": files} if files else {})})
         plan = (body or {}).get("plan") if isinstance(body, dict) and body.get("ok") else None
         if isinstance(plan, dict):
+            plan = with_files(plan, files)
             fields = {"status": "plan_ready", "plan": plan, "error": None, "title": (plan.get("title") or group.title)[:60]}
         else:
             fields = {"status": "plan_failed", "error": str((body or {}).get("error") or "负责人没有给出可用的计划")[:1000]}
@@ -675,7 +713,7 @@ def public_group(group: AgentTeamGroupModel, views: Optional[dict[str, dict]] = 
         "label": _label(group),
         "error": group.error, "plan": group.plan, "revision": group.revision,
         "settings": {**{k: settings.get(k) for k in ("projects", "auto_release", "workflow", "work_preset")}, "max_parallel": _room(settings)},
-        "projects": rows, "order": release_order(projects_of(group)),
+        "projects": rows, "order": release_order(projects_of(group)), "files": list(files_of(group)),
         "acceptance": {"attempt": check.get("attempt") or 0, "team_id": check.get("team_id"), "verdict": check.get("verdict"),
                        "issues": check.get("issues") or {}, "held": check.get("held") or [], "at": check.get("at"), "overridden": bool(check.get("overridden")), "runner": check.get("runner") or "",
                        "state": seen.get("state") or ("ready" if check.get("verdict") else None), "note": seen.get("note") or "",

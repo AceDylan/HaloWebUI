@@ -543,7 +543,6 @@
 
 	const createMany = async (text: string) => {
 		if (repos.length < 2) return void toast.error('跨项目协作至少选两个仓库');
-		if (attached.length) return void toast.error('跨项目协作还不能带附件：先去掉附件，或把内容写进目标');
 		creating = true;
 		try {
 			const group = await createGroup(localStorage.token, {
@@ -555,7 +554,8 @@
 				work_preset: workflow === 'work' ? workPreset : '',
 				lead_model: leadModel || null,
 				runner_prefs: runnerPrefs,
-				vault_mode: vaultMode
+				vault_mode: vaultMode,
+				files: attached.filter((f) => f.id).map((f) => f.id as string)
 			});
 			await goto(`/teams/group/${group.id}`);
 		} catch (e) {

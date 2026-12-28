@@ -332,6 +332,36 @@ describe('ModeDispatchCard', () => {
 		expect(text('[data-mode-dispatch-gone]')).toContain('这个讨论已经删除了');
 	});
 
+	it('挑毛病: says what it does, not a discussion format', async () => {
+		discussions.getDiscussion.mockResolvedValue({
+			id: 'room-2',
+			asks: [
+				{
+					id: 'm-1',
+					question: '该用哪个库？',
+					mode: 'critique',
+					critique: { text: '用 SQLite', model: 'gpt', messageId: 'r1' },
+					rounds: 1,
+					round: 1,
+					status: 'running',
+					seats: [
+						{ id: 's1', model: 'a', name: 'a', label: 'a', role: '' },
+						{ id: 's2', model: 'b', name: 'b', label: 'b', role: '' }
+					],
+					moderator: { model: 'c', name: 'c' },
+					turns: [{ id: 'r1-s1', round: 1, seat: 's1', status: 'streaming', content: 'x' }],
+					conclusion: { status: 'waiting', content: '', model: 'c', name: 'c' },
+					origin: { chatId: 'chat-1', messageId: 'r1' }
+				}
+			]
+		});
+		await mount({ kind: 'discuss', chatId: 'room-2', history: { messages: {} } });
+		await until(() => state() === 'running', 'the check');
+		expect(text('[data-mode-dispatch-facts]')).toBe('挑毛病 · 2 个模型 · 只找错误和遗漏');
+		expect(text('[data-mode-dispatch-line]')).toBe('a 在找错误和遗漏');
+		expect(text('[data-step="talk"] [data-step-label]')).toBe('挑毛病');
+	});
+
 	it('讨论 that stopped: resumes or concludes from the card, unless the room moved on', async () => {
 		const seats = [{ id: 's1', model: 'a', name: 'a', label: 'a', role: '' }];
 		const stopped = {

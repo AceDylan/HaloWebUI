@@ -677,7 +677,7 @@ describe('TeamWorkbench (mission track + log)', () => {
 		expect(decision.textContent).toContain('导出成 PDF');
 		expect(target.querySelector('[data-release-fill]')).toBeTruthy();
 		expect(target.querySelector('[data-release-ship]')).toBeTruthy();
-		expect([...target.querySelectorAll('[data-status="waiting_user"]')].some((e) => e.textContent.includes('发布被扣下，等你决定'))).toBe(true);
+		expect([...target.querySelectorAll('[data-status="waiting_user"]')].some((e) => e.textContent?.includes('发布被扣下，等你决定'))).toBe(true);
 		// what did not pass is said once; the whole list is one click away
 		expect(target.querySelector('[data-acceptance-report]')).toBeFalsy();
 		target.querySelector('[data-acceptance-toggle]').click();

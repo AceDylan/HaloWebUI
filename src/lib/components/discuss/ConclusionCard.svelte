@@ -57,6 +57,8 @@
 	$: state = conclusion.status;
 	$: sections = state === 'done' ? parseSections(conclusion.content) : [];
 	$: answer = sections.length ? sections[0] : null;
+	// 挑毛病: its first part is one of three findings (哪里错了), read under its own title
+	$: titled = Boolean(ask.critique && answer?.title);
 	$: rest = sections.slice(1).map((s, i) => ({ ...s, kind: sectionKind(s.title, i + 1) }));
 	$: pair = rest.filter((s) => s.kind === 'agree' || s.kind === 'disagree');
 	$: others = rest.filter((s) => s.kind !== 'agree' && s.kind !== 'disagree');
@@ -117,7 +119,7 @@
 				size={24}
 			/>
 			<div class="min-w-0 flex-1">
-				<div class="tm-eyebrow">主持人结论</div>
+				<div class="tm-eyebrow">{ask.critique ? '挑出来的问题' : '主持人结论'}</div>
 				<div class="truncate text-xs text-gray-500 dark:text-gray-400">
 					{writer.name}{conclusion.standIn ? ' 代写' : ''}
 					{#if retrying}
@@ -196,7 +198,7 @@
 				{/if}
 			{:else}
 				{#if answer.title}
-					<h3 class="sr-only">{answer.title}</h3>
+					<h3 class={titled ? 'mb-1 mt-1 text-[12.5px] font-semibold text-gray-800 dark:text-gray-100' : 'sr-only'}>{answer.title}</h3>
 				{/if}
 				<ConclusionPicture illustration={ask.illustration} alt={ask.question.slice(0, 40)} />
 				<div data-discuss-answer>

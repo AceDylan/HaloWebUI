@@ -76,8 +76,19 @@ export const MODES: ModeSpec[] = [
 	}
 ];
 
+/** 「挑毛病」 on a chat's reply. Started from that reply, so it is not one of the formats offered. */
+export const CRITIQUE_SPEC: ModeSpec = {
+	value: 'critique',
+	label: '挑毛病',
+	hint: '只找会影响结果的错误和遗漏，不重写回答',
+	rounds: 1,
+	fixedRounds: true,
+	roles: [],
+	roundName: (r) => (r === 1 ? '找错误和遗漏' : '互相回应')
+};
+
 export const modeSpec = (mode: string | null | undefined): ModeSpec =>
-	MODES.find((m) => m.value === mode) ?? MODES[0];
+	mode === CRITIQUE_SPEC.value ? CRITIQUE_SPEC : (MODES.find((m) => m.value === mode) ?? MODES[0]);
 
 /** A seat of a discussion not started yet. */
 /** A seat of a discussion not started yet. `assist`: matched to each question (auto, the default
@@ -406,7 +417,7 @@ export const runStepsOf = (ask: DiscussAsk, nowSeconds: number = Date.now() / 10
 	const round = Math.min(ask.round || 0, total);
 	steps.push({
 		key: 'talk',
-		label: '讨论',
+		label: ask.critique ? '挑毛病' : '讨论',
 		state: talked ? 'done' : ask.status === 'running' && !before ? 'active' : 'pending',
 		...(total
 			? { meter: { done: spoken, total, ...(round && !talked && ask.status === 'running' && !before ? { current: round } : {}) } }
@@ -482,9 +493,10 @@ export const askActivity = (ask: DiscussAsk | null | undefined): string => {
 		if (ask.localInspect?.status === 'running') return '在本机只读取证';
 		if (ask.research?.status === 'running') return '在网上查资料，查完放上讨论桌';
 		const speaking = speakersOf(ask);
-		if (speaking.length) return `${speaking.join('、')} 在发言`;
+		if (speaking.length) return `${speaking.join('、')} ${ask.critique ? '在找错误和遗漏' : '在发言'}`;
 		return ask.round ? `第 ${ask.round}/${ask.rounds} 轮` : '准备开始';
 	}
+	if (ask.status === 'done' && ask.critique) return `${ask.seats.length} 个模型看过了，${ask.conclusion?.name ?? '主持人'} 合并好了`;
 	if (ask.status === 'done')
 		return `${ask.seats.length} 个模型讨论了 ${ask.rounds} 轮，${ask.conclusion?.name ?? '主持人'} 写好了结论`;
 	return '';

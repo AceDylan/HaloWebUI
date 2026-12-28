@@ -91,7 +91,7 @@
 	let clock = Date.now();
 
 	// the kind's name in the header and status (精答 / 讨论), and the page it opens (精答 / 讨论台)
-	$: kindLabel = kind === 'answer' ? '精答' : '讨论';
+	$: kindLabel = kind === 'answer' ? '精答' : ask?.critique ? '挑毛病' : '讨论';
 	$: label = kind === 'answer' ? '精答' : '讨论台';
 	$: href = `/${kind}/${chatId}`;
 	$: status = (kind === 'answer' ? run?.status : ask?.status) ?? '';
@@ -189,9 +189,9 @@
 				]
 			: [
 					kindLabel,
-					ask ? modeSpec(ask.mode).label : '',
+					ask && !ask.critique ? modeSpec(ask.mode).label : '',
 					seats.length ? `${seats.length} 个模型` : '',
-					ask?.rounds ? `${ask.rounds} 轮` : '',
+					ask?.critique ? '只找错误和遗漏' : ask?.rounds ? `${ask.rounds} 轮` : '',
 					ask?.files?.length ? `${ask.files.length} 个文件` : ''
 				]
 	).filter(Boolean);

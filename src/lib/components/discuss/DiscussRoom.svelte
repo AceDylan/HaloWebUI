@@ -109,7 +109,7 @@
 	$: hasSpoken = !!last?.turns?.some((t) => t.status === 'done');
 	$: settled = !!last && !liveNow;
 	$: canConclude = settled && hasSpoken && last?.conclusion?.status !== 'done';
-	$: canContinue = settled && hasSpoken && last?.mode !== 'review';
+	$: canContinue = settled && hasSpoken && last?.mode !== 'review' && !last?.critique;
 	// a question that failed, was stopped or cut off picks up where it was
 	$: canResume = settled && ['error', 'stopped', 'interrupted'].includes(last?.status ?? '');
 	$: resumeLabel = resumeText(last?.status);
@@ -702,7 +702,7 @@
 								{/if}
 							</svelte:fragment>
 							<svelte:fragment slot="facts">
-								{#if !folded && (ask.files?.length || ask.context?.text || ask.origin?.chatId)}
+								{#if !folded && (ask.files?.length || ask.critique?.text || ask.context?.text || ask.origin?.chatId)}
 									<div class="mt-2 flex flex-col gap-2">
 										{#if ask.files?.length}
 											<div class="flex flex-wrap items-center gap-2" data-discuss-files>
@@ -725,6 +725,14 @@
 													{/if}
 												{/each}
 											</div>
+										{/if}
+										{#if ask.critique?.text}
+											<details class="dc-context text-xs text-gray-500 dark:text-gray-400" data-discuss-critique>
+												<summary class="inline-flex cursor-pointer items-center gap-1 rounded-full hover:text-gray-800 dark:hover:text-gray-200"
+													>被挑的回答{ask.critique.model ? `（${ask.critique.model}）` : ''}</summary
+												>
+												<div class="sc-well mt-1.5 max-h-64 overflow-y-auto whitespace-pre-wrap leading-relaxed">{ask.critique.text}</div>
+											</details>
 										{/if}
 										{#if ask.context?.text}
 											<details class="dc-context text-xs text-gray-500 dark:text-gray-400" data-discuss-context>

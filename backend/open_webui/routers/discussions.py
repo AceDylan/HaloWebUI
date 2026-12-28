@@ -1242,6 +1242,7 @@ def _open(
     files: list[dict],
     context: Optional[dict] = None,
     origin: Optional[dict] = None,
+    critique: Optional[dict] = None,
     on_created=None,
 ):
     """The discussion's chat (the question and the reply the room writes into), written and started."""
@@ -1255,6 +1256,7 @@ def _open(
         context=context,
         origin=origin,
         notes=notes,
+        critique=critique,
     )
     messages = {
         user_message_id: _user_message(user_message_id, question, None, assistant_message_id, ask["moderator"]["model"], files),
@@ -1434,6 +1436,112 @@ async def create_discussion(request: Request, form: CreateForm, user=Depends(get
     return _detail(chat.id, user)
 
 
+class CritiqueForm(BaseModel):
+    """「挑毛病」 of one finished reply of the user's chat."""
+
+    chat_id: str = Field(max_length=120)
+    message_id: str = Field(max_length=120)
+    # the tab that asked: its away push follows it, as for a dispatched message
+    session_id: Optional[str] = Field(default=None, max_length=120)
+
+
+def critique_setup(user, models_map: dict, ambiguous: set, written_by: str, writer_id: str = "") -> dict:
+    """Two reviewers of other families than the model that wrote it, and the usual moderator."""
+    from open_webui.utils import assistant_library as lib
+    from open_webui.utils import critique as rules
+
+    _, bases = lib.library(models_map, user)
+    usable = []
+    for base in bases:
+        try:
+            seat = room.resolve_seat_model(base["id"], models_map, ambiguous, user)
+        except DiscussError:
+            continue
+        model = resolve_model_from_lookup(models_map, ambiguous, base["id"]) or {}
+        usable.append({"id": seat["model"], "name": seat["name"], "profile": planning_profile(model)})
+    if len(usable) < room.MIN_SEATS:
+        raise HTTPException(status_code=400, detail=f"能挑毛病的文本模型不到 {room.MIN_SEATS} 个")
+    lead = default_lead(usable, lambda b: resolve_model_from_lookup(models_map, ambiguous, b["id"]))
+    # the moderator weighs the findings, so it is not one of the reviewers (unless there are too few)
+    others = [b for b in usable if b["id"] != lead["id"]]
+    picked = rules.reviewers(others if len(others) >= room.MIN_SEATS else usable, written_by=written_by, writer_id=writer_id, count=room.MIN_SEATS)
+    try:
+        return room.normalize_setup(
+            {"mode": "compare", "rounds": 1, "seats": [{"model": b["id"]} for b in picked], "moderator": lead["id"]},
+            models_map, ambiguous, user,
+        )
+    except DiscussError as exc:
+        _raise(exc)
+
+
+@router.post("/critique")
+async def critique(request: Request, form: CritiqueForm, user=Depends(get_verified_user)):
+    """「挑毛病」: two models of other families look for errors and omissions in a chat's reply (they
+    do not answer again), the moderator merges them, and it comes back into that chat."""
+    from open_webui.utils import mode_dispatch
+    from open_webui.utils.agent_team_dispatch import split_conversation
+    from open_webui.utils.assistant_library import selection_id
+    from open_webui.utils.critique import plain_target
+    from open_webui.utils.dispatch_files import conversation_file_ids
+    from open_webui.utils.misc import get_message_list
+
+    def reply_of():
+        chat = Chats.get_chat_by_id_and_user_id(form.chat_id, user.id)
+        messages = ((chat.chat or {}).get("history") or {}).get("messages") if chat is not None else None
+        found = (messages or {}).get(form.message_id)
+        if not isinstance(found, dict) or found.get("role") != "assistant":
+            raise HTTPException(status_code=404, detail="找不到这条回答")
+        return chat, messages, found
+
+    chat, messages, reply = reply_of()
+    running = (reply.get("critique") or {}).get("chat_id")
+    if running in LIVE:
+        return {"chat_id": running, "deduplicated": True}
+    text = plain_target(reply.get("content"))
+    if reply.get("done") is False or not text:
+        raise HTTPException(status_code=409, detail="这条回答还没写完，或没有文字内容，挑不了毛病")
+    branch = (get_message_list(messages, form.message_id) or [])[:-1]
+    question, before = split_conversation(
+        branch, turns=mode_dispatch.CONTEXT_TURNS, each=mode_dispatch.CONTEXT_TURN_CHARS, total=mode_dispatch.CONTEXT_CHARS
+    )
+    asked = next((m for m in reversed(branch) if m.get("role") == "user"), {})
+    _check_capacity(user)
+    models_map, ambiguous = await _models(request, user)
+    model = resolve_model_from_lookup(models_map, ambiguous, str(reply.get("model") or "")) or {}
+    # an assistant's reply was written by the model under it
+    base = str((model.get("info") or {}).get("base_model_id") or "")
+    written_by = " ".join(x for x in (base, str(model.get("name") or reply.get("modelName") or ""), str(reply.get("model") or "")) if x)
+    setup = critique_setup(user, models_map, ambiguous, written_by, base or (selection_id(model) if model else ""))
+    loaded = []
+    for file_id in conversation_file_ids({"files": asked.get("files") or []}, [])[: room.MAX_FILES]:
+        try:
+            loaded += await asyncio.to_thread(_load_files, [file_id], user)
+        except HTTPException:
+            continue
+    # no await from here to the insert: two clicks that arrived together start one check
+    _, _, reply = reply_of()
+    running = (reply.get("critique") or {}).get("chat_id")
+    if running in LIVE:
+        return {"chat_id": running, "deduplicated": True}
+    _check_capacity(user)
+    title = "" if (chat.title or "").strip() in mode_dispatch.DEFAULT_TITLES else chat.title
+    room_chat = _open(
+        request,
+        user,
+        question=room._clean_text(question, room.QUESTION_MAX_CHARS) or "这条回答有没有问题？",
+        notes=[],
+        setup=setup,
+        files=loaded,
+        context=room.clean_context({"text": "\n\n".join(before), "title": title, "chat_id": form.chat_id}),
+        origin={"chatId": form.chat_id, "messageId": form.message_id},
+        critique={"text": text, "model": str(model.get("name") or reply.get("modelName") or reply.get("model") or ""), "messageId": form.message_id},
+    )
+    if form.session_id:
+        mode_dispatch._sessions[room_chat.id] = form.session_id
+    Chats.upsert_message_to_chat_by_id_and_message_id(form.chat_id, form.message_id, {"critique": {"chat_id": room_chat.id}})
+    return {"chat_id": room_chat.id}
+
+
 @router.get("/{chat_id}")
 async def get_discussion(chat_id: str, user=Depends(get_verified_user)):
     return _detail(chat_id, user)
@@ -1466,6 +1574,8 @@ async def ask_again(request: Request, chat_id: str, form: AskForm, user=Depends(
         data.update({"seats": setup["seats"], "moderator": setup["moderator"]})
     previous_id = (data.get("asks") or [None])[-1]
     user_message_id, assistant_message_id = room.new_id(), room.new_id()
+    # a follow-up under a 挑毛病: an ordinary question about it, with the answer it checked at hand
+    checked = last.get("critique") or (last.get("context") or {}).get("critique") or {}
     ask = room.new_ask(
         question=question,
         setup=setup,
@@ -1474,6 +1584,8 @@ async def ask_again(request: Request, chat_id: str, form: AskForm, user=Depends(
         rounds=form.rounds,
         files=files,
         notes=notes,
+        context={"text": f"The answer that was checked:\n{checked['text']}"[: room.CONTEXT_MAX_CHARS], "title": "被挑毛病的回答",
+                 "chatId": None, "critique": checked} if checked.get("text") else None,
     )
     if swaps:
         ask["swaps"] = swaps
@@ -1576,8 +1688,8 @@ async def continue_discussion(request: Request, chat_id: str, form: StopForm, us
     form.require(ask)
     if not ask.get("seats"):
         raise HTTPException(status_code=400, detail="主持人还没安排好席位；点「从停下的地方继续」")
-    if ask.get("mode") == "review":
-        raise HTTPException(status_code=400, detail="独立评审固定两轮；可以追问")
+    if ask.get("mode") in room.ONE_SHOT_MODES:
+        raise HTTPException(status_code=400, detail="挑毛病只看一遍；可以追问" if ask.get("critique") else "独立评审固定两轮；可以追问")
     done_rounds = max([turn.get("round") or 0 for turn in ask.get("turns") or []] or [0])
     if done_rounds >= room.MAX_ROUNDS + 2:
         raise HTTPException(status_code=400, detail="这一问已经讨论很多轮了；可以追问")

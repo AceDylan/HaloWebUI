@@ -7,7 +7,7 @@ import { pageQuery, type PageQuery } from '$lib/apis/paging';
 
 /** 讨论台 (multi-model discussion room) API — see backend/open_webui/routers/discussions.py. */
 
-export type DiscussMode = 'roundtable' | 'compare' | 'debate' | 'review' | 'brainstorm';
+export type DiscussMode = 'roundtable' | 'compare' | 'debate' | 'review' | 'brainstorm' | 'critique';
 
 export type DiscussSeat = {
 	id: string;
@@ -239,6 +239,8 @@ export type DiscussAsk = {
 	context?: DiscussContext | null;
 	/** Sent from a chat (派发方式「讨论」): the conclusion goes back to that chat. */
 	origin?: DispatchOrigin | null;
+	/** 挑毛病: the chat's reply this question checks. */
+	critique?: { text: string; model: string; messageId: string } | null;
 	startedAt: number;
 	endedAt?: number | null;
 	usage: DiscussUsage;
@@ -383,6 +385,15 @@ export const retryDiscussionTurn = (token: string, chatId: string, turn: string)
 /** Undo the upgrade the last question made to a seat's assistant. */
 export const undoSeatAssistant = (token: string, chatId: string, seat: string) =>
 	request<Discussion>(token, 'POST', `/${id(chatId)}/undo-assistant`, { seat });
+
+/** 「挑毛病」: two models of other families look for errors and omissions in a chat's reply; the merged
+ * findings come back into that chat. `deduplicated`: one is already running on that reply. */
+export const critiqueReply = (token: string, chatId: string, messageId: string, sessionId?: string | null) =>
+	request<{ chat_id: string; deduplicated?: boolean }>(token, 'POST', '/critique', {
+		chat_id: chatId,
+		message_id: messageId,
+		...(sessionId ? { session_id: sessionId } : {})
+	});
 
 /** 「把结论放进这个对话」: the conclusion of a discussion sent from a chat, into that chat now. */
 export const reportBackDiscussion = (token: string, chatId: string) =>

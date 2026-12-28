@@ -289,6 +289,34 @@ describe('DiscussRoom', () => {
 		expect(api.retryDiscussionTurn.mock.calls[0].slice(1)).toEqual(['chat1', 'r1-s2']);
 	}, 90000);
 
+	it('挑毛病: the checked reply can be opened, the findings keep their own titles, no further round', async () => {
+		const ask = runningAsk();
+		Object.assign(ask, {
+			mode: 'critique',
+			critique: { text: '用 SQLite，它支持多写。', model: 'gpt-5', messageId: 'r1' },
+			rounds: 1,
+			status: 'done',
+			turns: ask.turns.map((t) => ({ ...t, status: 'done', content: '「支持多写」是错的' })),
+			conclusion: {
+				status: 'done',
+				model: 'm-b',
+				name: 'claude-chat',
+				content: '## 哪里错了\n- 「支持多写」是错的\n## 漏了什么\n没有漏掉要紧的内容。'
+			}
+		});
+		api.getDiscussion.mockResolvedValue(discussion(ask));
+		const target = await mount();
+		await until(() => (target.querySelector('[data-discuss-answer]')?.textContent ?? '').includes('支持多写'));
+		expect(target.querySelector('[data-discuss-critique]')!.textContent).toContain('被挑的回答（gpt-5）');
+		const conclusion = target.querySelector('[data-discuss-conclusion="done"]')!;
+		expect(conclusion.querySelector('.tm-eyebrow')!.textContent).toBe('挑出来的问题');
+		const heading = conclusion.querySelector('h3')!;
+		expect(heading.textContent).toBe('哪里错了');
+		expect(heading.className).not.toContain('sr-only');
+		expect(conclusion.textContent).toContain('漏了什么');
+		expect(target.querySelector('[data-discuss-continue]')).toBeFalsy();
+	});
+
 	it('renders a finished conclusion as an answer plus agreement / disagreement panels', async () => {
 		const ask = runningAsk();
 		Object.assign(ask, {

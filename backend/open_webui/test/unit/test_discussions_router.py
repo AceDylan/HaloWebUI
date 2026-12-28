@@ -1599,3 +1599,79 @@ def test_slow_vault_lookup_rechecks_parent_before_followup(env, monkeypatch):
         assert [a["question"] for a in (await api.get_discussion(chat_id, USER))["asks"]][1:] == ["另一台的追问"]
 
     asyncio.run(scenario())
+
+
+def _answered_chat(**reply):
+    chat_id = _origin_chat("选数据库")
+    chats_mod.ChatTable().upsert_message_to_chat_by_id_and_message_id(
+        chat_id, "r1", {"content": "用 SQLite，它支持多写。", "model": "a", "modelName": "a", "done": True, **reply}
+    )
+    return chat_id
+
+
+def test_critique_checks_a_reply_with_two_other_models_and_reports_back(env, monkeypatch):
+    chat_id = _answered_chat()
+
+    async def scenario():
+        out = await api.critique(env.request, api.CritiqueForm(chat_id=chat_id, message_id="r1"), USER)
+        again = await api.critique(env.request, api.CritiqueForm(chat_id=chat_id, message_id="r1"), USER)
+        assert again == {"chat_id": out["chat_id"], "deduplicated": True}
+        await _settle(out["chat_id"])
+        return out["chat_id"]
+
+    run_id = asyncio.run(scenario())
+    ask = asyncio.run(api.get_discussion(run_id, USER))["asks"][0]
+    assert ask["status"] == "done" and ask["mode"] == "critique" and ask["rounds"] == 1
+    assert ask["critique"] == {"text": "用 SQLite，它支持多写。", "model": "a", "messageId": "r1"}
+    # the question as asked, the conversation before it as background, the way back
+    assert ask["question"] == "该用 Postgres 还是 SQLite？" and "记账 App" in ask["context"]["text"]
+    assert ask["origin"] == {"chatId": chat_id, "messageId": "r1"}
+    # three calls: two reviewers and the moderator that merges; no 参与者复核
+    assert len(env.calls) == 3 and ask.get("signoff") is None
+    assert "用 SQLite，它支持多写。" in str(env.calls[0][1])
+    table = chats_mod.ChatTable()
+    reply = table.get_chat_by_id(chat_id).chat["history"]["messages"]["r1"]
+    assert reply["critique"] == {"chat_id": run_id} and reply["content"] == "用 SQLite，它支持多写。"
+    assert table.get_chat_by_id(run_id).meta["dispatched_from"] == chat_id
+    assert table.get_chat_by_id(run_id).meta["discussion_room"]["mode"] == "critique"
+    # one look only
+    with pytest.raises(HTTPException) as more:
+        asyncio.run(api.continue_discussion(env.request, run_id, _target(ask), USER))
+    assert more.value.status_code == 400 and "只看一遍" in more.value.detail
+
+    from open_webui.utils import mode_dispatch
+
+    notice, content, _ = mode_dispatch.report_of("discuss", run_id, ask)
+    assert "挑毛病" in notice and "a 那条回答的错误和遗漏" in notice and content
+
+
+def test_critique_only_reads_the_users_own_finished_replies(env):
+    chat_id = _answered_chat()
+    writing = _answered_chat(done=False)
+
+    def ask(chat, message, user=USER):
+        with pytest.raises(HTTPException) as refused:
+            asyncio.run(api.critique(env.request, api.CritiqueForm(chat_id=chat, message_id=message), user))
+        return refused.value.status_code
+
+    assert ask(chat_id, "r1", OTHER) == 404  # somebody else's chat
+    assert ask(chat_id, "q1") == 404  # not a reply
+    assert ask(chat_id, "nope") == 404
+    assert ask(writing, "r1") == 409
+    assert env.calls == []
+
+
+def test_a_follow_up_under_a_critique_has_the_checked_reply_at_hand(env):
+    chat_id = _answered_chat()
+
+    async def scenario():
+        run_id = (await api.critique(env.request, api.CritiqueForm(chat_id=chat_id, message_id="r1"), USER))["chat_id"]
+        await _settle(run_id)
+        env.calls.clear()
+        await api.ask_again(env.request, run_id, api.AskForm(question="那该怎么改？"), USER)
+        await _settle(run_id)
+        return run_id
+
+    ask = asyncio.run(api.get_discussion(asyncio.run(scenario()), USER))["asks"][-1]
+    assert ask["mode"] == "compare" and not ask.get("critique")
+    assert "用 SQLite，它支持多写。" in str(env.calls[0][1])

@@ -901,7 +901,8 @@ def result_settled(live: Optional[dict]) -> bool:
 
 
 def snapshot_progress(snap: Any) -> Optional[dict]:
-    """How far a running team is, for the list: tasks done / running / needing you / total."""
+    """How far a team is, for the list: tasks done / running / needing you / total, what is paused for
+    quota, and a finished team's release that waits for the user (``release``)."""
     tasks = snap.get("tasks") if isinstance(snap, dict) else None
     if not isinstance(tasks, list):
         return None
@@ -925,7 +926,27 @@ def snapshot_progress(snap: Any) -> Optional[dict]:
             quota["ask"] += 1
         elif sub == "quota_wait":
             quota["waiting"] += 1
-    return {**out, "quota": quota} if any(quota.values()) else out
+    if any(quota.values()):
+        out["quota"] = quota
+    release = open_release(live)
+    if release:
+        out["release"] = release
+    return out
+
+
+# Hermes' states of a release that did not go out and waits for the user (the plugin's
+# progress.release_open); ``recovering`` goes on by itself.
+RELEASE_WAITS = ("held", "skipped", "failed", "interrupted")
+
+
+def open_release(live: Any) -> Optional[dict]:
+    """The release of a finished team that waits for the user: {state, label, reason}, or None."""
+    stage = live.get("stage") if isinstance(live, dict) and isinstance(live.get("stage"), dict) else {}
+    release = stage.get("release") if isinstance(stage.get("release"), dict) else {}
+    if release.get("state") not in RELEASE_WAITS:
+        return None
+    return {"state": release["state"], "label": str(release.get("label") or "发布等你决定")[:40],
+            "reason": str(release.get("reason") or "")[:200]}
 
 
 # --- stage (阶段 + 现在在做什么 + 预计时间) ----------------------------------------------------------
@@ -996,7 +1017,8 @@ def stage_brief(stage: Optional[dict]) -> Optional[dict]:
     out = {"key": stage["key"], "label": stage.get("label"), "now": str(stage.get("now") or "")[:160],
            "at": stage.get("at"), "started_at": stage.get("started_at"),
            "eta": eta.get("seconds"), "eta_high": eta.get("high"), "overtime": bool(eta.get("overtime")),
-           "after_approval": after.get("seconds"), "after_approval_high": after.get("high")}
+           "after_approval": after.get("seconds"), "after_approval_high": after.get("high"),
+           "release": (stage.get("release") or {}).get("state") if isinstance(stage.get("release"), dict) else None}
     return {k: v for k, v in out.items() if v not in (None, "", False)}
 
 

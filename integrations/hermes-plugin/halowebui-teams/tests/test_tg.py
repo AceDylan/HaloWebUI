@@ -469,6 +469,47 @@ def test_buttons_approve_and_retry(linked, monkeypatch):
     assert answers[-1].startswith("只有") and edits[0].endswith("<b>✅ 已批准，成员开始干活了</b>")
 
 
+def test_shipping_a_held_release_from_telegram_is_asked_once_more(pkg, linked, monkeypatch):
+    import halowebui_teams.deploy as deploy
+    import halowebui_teams.teams as teams
+
+    started, answers, shown = [], [], {}
+    monkeypatch.setattr(teams, "_require_team", lambda t, o: (f"halo-{t}", {}))
+    monkeypatch.setattr(deploy, "start", lambda slug, by: started.append((slug, by)))
+    button = lambda text, data=None, url=None: SimpleNamespace(text=text, callback_data=data, url=url)  # noqa: E731
+    keyboard = [[button("🛠 让团队补上", "ht:fx:team-1"), button("🚀 仍然发布", "ht:da:team-1")],
+                [button("🌐 打开协作台", url="https://halo.example/teams/team-1")]]
+
+    class Query:
+        def __init__(self, data, rows):
+            self.data = data
+            self.from_user = SimpleNamespace(id=int(TG_USER), first_name="Ace")
+            self.message = SimpleNamespace(chat_id=int(TG_USER), message_id=9, text_html="卡片",
+                                           reply_markup=SimpleNamespace(inline_keyboard=rows))
+
+        async def answer(self, text="", show_alert=False):
+            answers.append(text)
+
+        async def edit_message_reply_markup(self, reply_markup):
+            shown["rows"] = reply_markup.inline_keyboard
+
+        async def edit_message_text(self, **kw):
+            shown["rows"] = kw["reply_markup"].inline_keyboard
+
+    def press(data, rows):
+        asyncio.run(linked.telegram._handle_callback(Query(data, rows)))
+        return [[b.text for b in row] for row in shown["rows"]]
+
+    asked = press("ht:da:team-1", keyboard)
+    assert asked == [["✅ 确认发布", "← 先不发"], ["🛠 让团队补上"], ["🌐 打开协作台"]] and not started
+    assert "没通过验收" in answers[-1]
+    confirm = shown["rows"]
+    assert press("ht:db:team-1", confirm)[0] == ["🚀 仍然发布"] and not started
+    # confirmed: it starts, and 「先不发」 goes with the question it answered
+    assert press("ht:dp:team-1", confirm) == [["🛠 让团队补上"], ["🌐 打开协作台"]]
+    assert started == [("halo-team-1", "telegram")]
+
+
 def test_knowledge_button_saves_and_keeps_the_notices_other_buttons(linked, monkeypatch):
     saved, answers, edits = [], [], []
     monkeypatch.setattr(linked.link, "save_knowledge", lambda o, t: saved.append((o, t)) or {"knowledge_id": "kb1"})

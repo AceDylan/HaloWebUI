@@ -399,6 +399,21 @@ async def _collect_local(
     return attention, running, ended, active_run_ids
 
 
+def _team_release_waits(team) -> Optional[tuple[str, str]]:
+    """(label, what to do) of a finished team whose release waits for the user, from its last read of
+    Hermes (``meta.progress``): paused for quota, or held back / failed / interrupted."""
+    progress = (team.meta or {}).get("progress") or {}
+    if progress.get("quota"):
+        return "发布因额度受限暂停", "选择等待恢复、重试、换 Runner 或终止"
+    release = progress.get("release")
+    if not isinstance(release, dict):
+        return None
+    todo = {"held": "让团队补上，或者仍然发布", "failed": "重试发布，或让负责人处理",
+            "interrupted": "核对并恢复发布"}.get(release.get("state"), "看过后决定要不要发布")
+    reason = _clip(release.get("reason") or "", 90)
+    return release.get("label") or "发布等你决定", f"{reason}。{todo}" if reason else todo
+
+
 def _collect_history(user_id, since, now, history, claim, attention, ended):
     """Only database-backed records run off the event loop; live run registries stay on it."""
     from open_webui.utils.hermes_unread import list_unread_chat_ids
@@ -455,12 +470,13 @@ def _collect_history(user_id, since, now, history, claim, attention, ended):
             if b == "done":
                 status, label, recovery = "done", "已完成", None
                 summary = "完整结果已整理好"
-                if ((team.meta or {}).get("progress") or {}).get("quota"):  # done, but its release waits for a decision
+                waits = _team_release_waits(team)
+                if waits:  # done, but its release waits for a decision
                     attention.append({
                         "id": f"team:{team.id}", "bucket": "attention", "kind": "team",
                         "source": _remote_source((team.meta or {}).get("origin")),
                         "title": team.title or _clip(team.goal, 48) or "协作任务", "status": "waiting",
-                        "status_label": "发布因额度受限暂停", "summary": "选择等待恢复、重试、换 Runner 或终止",
+                        "status_label": waits[0], "summary": waits[1],
                         "href": f"/teams/{team.id}", "chat_id": team.chat_id, "timestamp": ts,
                     })
                     continue

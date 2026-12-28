@@ -41,6 +41,7 @@
 	import NarrativeFeed from './NarrativeFeed.svelte';
 	import PlanReview from './PlanReview.svelte';
 	import QuotaDecision from './QuotaDecision.svelte';
+	import ReleaseDecision from './ReleaseDecision.svelte';
 	import { waitingOn } from './quota';
 	import ReplayBar from './ReplayBar.svelte';
 	import StageRail from './StageRail.svelte';
@@ -248,7 +249,11 @@
 	$: acceptance = conclusionBrief?.acceptance;
 	$: archive = conclusionBrief?.vault_archive;
 	$: deployBrief = live?.team.deploy ?? null;
-	$: acceptShown = acceptOpen ?? !!deployBrief?.hold;
+	// finished, but its release is held back, failed or cut off: said on the head, never a plain 「已完成」
+	$: release = !replay && phase === 'completed' ? (stage?.release ?? null) : null;
+	$: releaseWaits = !!release && release.state !== 'recovering';
+	$: heldRelease = release && ['held', 'skipped'].includes(release.state) ? release : null;
+	$: acceptShown = acceptOpen ?? (!!deployBrief?.hold && !heldRelease?.gaps?.length);
 	$: leadChange = live?.team.change ?? null;
 	$: leadModel =
 		live?.team.lead_model?.model ?? team?.plan?.lead_model?.model ?? team?.plan?.lead?.model ?? '';
@@ -265,6 +270,8 @@
 	$: running = team?.status === 'running';
 	$: headerStatus = !team
 		? null
+		: releaseWaits
+			? 'waiting_user'
 		: team.status === 'running'
 			? ({ completed: 'done', attention: 'waiting_user', paused: 'paused', stopped: 'stopped' }[
 					phase
@@ -278,7 +285,9 @@
 						: team.status.endsWith('failed')
 							? 'failed'
 							: 'queued';
-	$: headerLabel = team
+	$: headerLabel = release
+		? release.label
+		: team
 		? (PHASE_LABEL[team.status === 'running' ? phase : team.status] ?? team.status)
 		: '';
 	$: pageTitle = team
@@ -1203,7 +1212,9 @@
 													? '额度受限'
 													: deployBrief.status === 'interrupted'
 														? '已中断'
-														: '未开始'}</span
+														: heldRelease
+															? '被扣下'
+															: '未开始'}</span
 								>
 							{/if}
 							{#if archive}
@@ -1227,6 +1238,11 @@
 								>
 							{/if}
 						</div>
+						{#if heldRelease}
+							<div class="accept" data-workbench-release>
+								<ReleaseDecision {teamId} release={heldRelease} canFill={!busy && leadChange?.status !== 'thinking'} on:changed={restart} />
+							</div>
+						{/if}
 						{#if conclusionBrief?.status === 'ready' && acceptance}
 							<div
 								class="accept"
@@ -1270,22 +1286,14 @@
 													{/each}
 												</ul>
 											{/if}
-											{#if deployBrief?.hold}
-												<p class="accept-full" data-release-hold>自动发布已暂停：让团队补上，或者看过后仍然发布，由你决定。</p>
-											{/if}
 											<div class="accept-actions">
-												{#if acceptance.gaps?.length}
+												{#if acceptance.gaps?.length && !heldRelease?.gaps?.length}
 													<button
 														type="button"
 														class="tm-btn-ghost accept-fill"
 														disabled={busy || leadChange?.status === 'thinking'}
 														on:click={fillGaps}
 														data-fill-gaps>让团队补上这些缺口</button
-													>
-												{/if}
-												{#if deployBrief?.hold}
-													<button type="button" class="tm-btn-ghost accept-fill" on:click={() => (view = 'changes')} data-hold-changes
-														>去「变更」决定发布</button
 													>
 												{/if}
 											</div>

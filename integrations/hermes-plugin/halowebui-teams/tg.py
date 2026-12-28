@@ -761,6 +761,10 @@ def list_message(teams: list) -> tuple[str, list]:
             progress = team.get("progress") or {}
             if progress.get("total") and team.get("phase") not in ("completed",):
                 word += f" {progress.get('done', 0)}/{progress['total']}"
+            release = progress.get("release") if team.get("phase") == "completed" else None
+            if isinstance(release, dict) and release.get("label"):  # done, but its release waits for the user
+                icon = card_text.TROUBLE if release.get("state") == "failed" else card_text.YOURS
+                word = esc(clip(release["label"], 30))
         else:
             icon, word = STATUS_LINE.get(team.get("status"), ("○", team.get("status") or ""))
         url = link.team_url(team["id"])
@@ -950,6 +954,35 @@ CALLBACK_DONE = {"ap": "✅ 已批准，成员开始干活了", "cx": "✖ 已�
                  "dp": "🚀 已启动合并、推送、部署与清理，完成后会通知你"}
 
 
+def _rows(message: Any) -> list[list[tuple[str, str]]]:
+    """A message's buttons as ``markup`` takes them."""
+    return [[(b.text, "url:" + b.url if getattr(b, "url", None) else "cb:" + b.callback_data[3:]) for b in row]
+            for row in (message.reply_markup.inline_keyboard if message is not None and message.reply_markup else ())]
+
+
+async def _confirm_release(query: Any, team_id: str, *, asked: bool) -> None:
+    """「仍然发布」 becomes 「确认发布」 / 「先不发」 in place; 「先不发」 puts it back."""
+    yes, no = ("✅ 确认发布", f"cb:dp:{team_id}"), ("← 先不发", f"cb:db:{team_id}")
+    held = ("🚀 仍然发布", f"cb:da:{team_id}")
+    rows = []
+    for row in _rows(query.message):
+        if asked and held in row:
+            rows += [[yes, no], [b for b in row if b != held]]
+        elif not asked and yes in row:
+            rows.append([held])
+        else:
+            rows.append(row)
+    rows = [row for row in rows if row]
+    if asked:
+        await query.answer("没通过验收的条目不会因为发布而解决。确定要发布吗？")
+    else:
+        await query.answer("先不发布，分支都留着")
+    try:
+        await query.edit_message_reply_markup(reply_markup=markup(rows))
+    except Exception as exc:  # noqa: BLE001 — an old or unchanged message
+        logger.debug("halowebui-teams: could not edit the Telegram buttons: %s", exc)
+
+
 async def _handle_callback(query: Any) -> None:
     from .teams import TeamError, retry
 
@@ -976,6 +1009,9 @@ async def _handle_callback(query: Any) -> None:
                     or entry.get("task") != task_id or entry.get("kind") not in (("ask", "fail") if action == "dx" else ("fail",))
                     or expected.get("kind") != entry.get("kind")):
                 raise TeamError(409, "旧卡片缺少任务轮次，未处理。请打开当前任务。")
+        if action in ("da", "db"):  # 「仍然发布」 of a held release: asked once more, on the same message
+            await _confirm_release(query, team_id, asked=action == "da")
+            return
         if action in ("pg", "pr"):
             await _progress_callback(query, owner, team_id, refresh=action == "pr")
             return
@@ -1047,7 +1083,8 @@ async def _handle_callback(query: Any) -> None:
         # Links stay; so do the other buttons of a notice that 存入知识库 does not settle.
         urls = [(b.text, "url:" + b.url if getattr(b, "url", None) else "cb:" + b.callback_data[3:]) for b in row
                 if getattr(b, "url", None) or (action in ("kb", "dp") and str(b.callback_data or "").startswith("ht:")
-                                               and b.callback_data != query.data)]
+                                               and b.callback_data != query.data
+                                               and not str(b.callback_data).startswith("ht:db:"))]
         if urls:
             keep.append(urls)
     try:

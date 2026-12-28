@@ -17,7 +17,7 @@
 	import NotificationToast from '$lib/components/NotificationToast.svelte';
 	import { notify } from '$lib/utils/notify';
 	import { setModeLive } from '$lib/components/scifi/mode-relay';
-	import { chatStatesOf, teamChatStates } from './live';
+	import { chatStatesOf, teamChatStates, teamRelease } from './live';
 	import { asksUser } from './group/group';
 
 	/**
@@ -41,7 +41,7 @@
 	// a task or a release that stopped on a spent quota and waits for your choice
 	const QUOTA = ':quota';
 	const stateOf = (t: Team) =>
-		(t.status === 'running' ? `running:${t.phase ?? 'running'}` : t.status) +
+		(teamRelease(t) ? 'release' : t.status === 'running' ? `running:${t.phase ?? 'running'}` : t.status) +
 		(t.status === 'running' && t.progress?.quota?.ask ? QUOTA : '');
 	const isActive = (t: Team) =>
 		['planning', 'starting'].includes(t.status) ||
@@ -61,7 +61,9 @@
 		const quota = state.endsWith(QUOTA) && !before.endsWith(QUOTA);
 		// deciding the quota changes nothing else: what was already said is not said again
 		if (!quota && state.replace(QUOTA, '') === before.replace(QUOTA, '')) return;
-		const text = quota ? '额度受限，已暂停，等你决定下一步' : NEWS[state.replace(QUOTA, '')];
+		const text = quota ? '额度受限，已暂停，等你决定下一步'
+			: state === 'release' ? `做完了，${teamRelease(team)?.label ?? '发布等你决定'}`
+			: NEWS[state.replace(QUOTA, '')];
 		if (!text) return;
 		// one repository of several is done: the 跨项目协作 goes on by itself and says what matters
 		if (team.group && state === 'running:completed') return;
@@ -119,7 +121,7 @@
 			// teams at work, waiting, or changed lately: never the whole history
 			const { teams } = await listTeams(localStorage.token, { scope: 'current' });
 			active = teams.filter(isActive).length;
-			reviewTeams = teams.filter((t) => t.status === 'plan_ready').length;
+			reviewTeams = teams.filter((t) => t.status === 'plan_ready' || teamRelease(t)).length;
 			// each team's chat in the history shows what the team is doing
 			teamChatStates.set(chatStatesOf(teams));
 			for (const t of teams) {

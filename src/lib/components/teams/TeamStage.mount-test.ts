@@ -9,6 +9,7 @@ installDominoDom('http://localhost/');
 const api = vi.hoisted(() => ({
 	getTeam: vi.fn(),
 	deployTeamChanges: vi.fn(),
+	fillTeamGaps: vi.fn(),
 	followUpTeamConclusion: vi.fn(),
 	adjustTeam: vi.fn(),
 	decideTeamChange: vi.fn(),
@@ -404,6 +405,40 @@ describe('TeamChatCard (派发方式「协作台」 in a chat)', () => {
 			expect(get(stores.pendingMessageReveal)).toBeNull();
 			expect(nav.goto).toHaveBeenCalledWith('/teams/team-d/conclusion');
 		}
+	});
+
+	it('done, but the release is held back: says so, lists what did not pass, and ships only after asking again', async () => {
+		const gaps = [
+			{ title: '导出按钮', result: 'fail', detail: '只有图片导出' },
+			{ title: '手机排版', result: 'unverified' }
+		];
+		api.getTeam.mockResolvedValue({
+			team: { ...doneTeam.team, auto_deploy: true },
+			live: { team: { phase: 'completed', state: 'completed', deploy: { status: 'skipped', hold: 'acceptance', error: '验收未通过' } } },
+			stage: { key: 'done', label: '发布被扣下，等你决定', at: nowTs(), steps: steps(5),
+				release: { state: 'held', label: '发布被扣下，等你决定', reason: '验收未通过', gaps, gaps_total: 2 } }
+		});
+		await card({ teamId: 'team-d' });
+		const el = target.querySelector('[data-team-chat-card]');
+		expect(target.querySelector('[data-status]').textContent.trim()).toBe('发布被扣下，等你决定');
+		expect(el.textContent).not.toContain('已完成');
+		const rows = [...target.querySelectorAll('[data-release-decision] li')].map((li: Element) => li.textContent?.replace(/\s+/g, ' ').trim());
+		expect(rows).toEqual(['✕ 导出按钮没做到只有图片导出', '– 手机排版没验证']);
+		expect(target.querySelector('[data-team-chat-redeploy]')).toBeFalsy(); // no second, unasked way to ship
+		api.deployTeamChanges.mockClear();
+		api.deployTeamChanges.mockResolvedValue({});
+		target.querySelector('[data-release-ship]').click();
+		await sleep(20);
+		expect(api.deployTeamChanges).not.toHaveBeenCalled();
+		const dialog = [...document.querySelectorAll('[role="dialog"]')].at(-1) as HTMLElement;
+		expect(dialog.textContent).toContain('「导出按钮」、「手机排版」');
+		([...document.querySelectorAll('[role="dialog"] button')] as HTMLElement[]).find((b) => b.textContent?.trim() === '仍然发布')?.click();
+		await sleep(20);
+		expect(api.deployTeamChanges).toHaveBeenCalledWith('tok', 'team-d', true);
+		api.fillTeamGaps.mockResolvedValue({ id: 'ch3', status: 'thinking' });
+		target.querySelector('[data-release-fill]').click();
+		await sleep(20);
+		expect(api.fillTeamGaps).toHaveBeenCalledWith('tok', 'team-d');
 	});
 
 	it('done says so once: the chip, then only what it does not say (tasks, time, the check), the release folded', async () => {

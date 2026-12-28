@@ -24,6 +24,7 @@
 	import TeamChatActions from './TeamChatActions.svelte';
 	import TeamAvatar from './TeamAvatar.svelte';
 	import QuotaDecision from './QuotaDecision.svelte';
+	import ReleaseDecision from './ReleaseDecision.svelte';
 	import TeamResultBar from './TeamResultBar.svelte';
 	import { liveStates, PHASE_LABEL, workflowBadgeClass, workflowLabel } from './model';
 	import { tookText } from './deck/listing';
@@ -138,6 +139,10 @@
 		acceptance?.status === 'ready' &&
 		acceptance?.verdict !== 'unmet' &&
 		Date.now() / 1000 - Number(acceptance?.at ?? 0) < 45;
+	// done, but its release is held back, failed or cut off: never a plain 「已完成」
+	$: release = key === 'done' ? (stage?.release ?? null) : null;
+	$: releaseWaits = !!release && release.state !== 'recovering';
+	$: finished = key === 'done' && !release;
 	// 额度受限: tasks (or the release) that stopped on a spent quota and wait for your choice
 	$: quotaHolds = live?.team?.quota_holds ?? [];
 	$: settled =
@@ -145,6 +150,7 @@
 		(!deployRunning &&
 			!autoDeployPending &&
 			!quotaHolds.length &&
+			release?.state !== 'recovering' &&
 			(SETTLED.has(key) || (team?.status === 'running' && team.phase === 'stopped')));
 	$: shellMoving = (!settled || deployRunning) && key !== 'approval' && key !== 'paused';
 	$: hasActions =
@@ -157,9 +163,9 @@
 				!['completed', 'stopped'].includes(live?.team?.phase ?? team.phase ?? '') &&
 				live?.team?.state !== 'stopped'));
 	$: chip =
-		key === 'done'
+		finished
 			? 'done'
-			: key === 'approval' || key === 'attention'
+			: releaseWaits || key === 'approval' || key === 'attention'
 				? 'waiting_user'
 				: ['plan_failed', 'start_failed'].includes(key)
 					? 'failed'
@@ -167,7 +173,7 @@
 						? 'stopped'
 						: 'running';
 	$: chipLabel =
-		key === 'done' ? '已完成' : (stage?.label ?? PHASE_LABEL[team?.status ?? ''] ?? '协作');
+		finished ? '已完成' : (stage?.label ?? PHASE_LABEL[team?.status ?? ''] ?? '协作');
 	// the decisions are made in the card; the 协作台 link is for the details
 	$: action = key === 'approval' ? '细看计划' : '在协作台看';
 	$: roster = team?.roster ?? [];
@@ -313,7 +319,9 @@
 			? 'attention'
 			: key === 'paused'
 				? 'paused'
-				: key === 'done'
+				: releaseWaits
+					? 'attention'
+				: finished
 					? 'done'
 					: ENDED.has(key)
 						? 'ended'
@@ -322,7 +330,7 @@
 							: 'moving'
 	) as RunTone;
 	$: sigil = (
-		key === 'done' ? 'done' : ['plan_failed', 'start_failed'].includes(key) ? 'failed' : shellMoving ? 'live' : 'idle'
+		finished ? 'done' : releaseWaits ? 'idle' : ['plan_failed', 'start_failed'].includes(key) ? 'failed' : shellMoving ? 'live' : 'idle'
 	) as 'idle' | 'live' | 'done' | 'failed';
 
 	// 交付与部署: the pipeline's own steps as the server reports them, a second, smaller rail; a
@@ -378,6 +386,7 @@
 				stage?.steps,
 				stage?.done,
 				stage?.task,
+				stage?.release?.state,
 				leadChange?.status,
 				data.live?.team?.deploy?.status,
 				data.live?.team?.deploy?.step,
@@ -541,7 +550,7 @@
 									>{deploy.ended_by_user ? '你终止了这次发布' : '发布已中断'}</span
 								>
 							{:else if deploy.status === 'skipped'}
-								<span class="text-amber-700 dark:text-amber-300">已暂停自动部署</span>
+								<span class="text-amber-700 dark:text-amber-300">还没有发布</span>
 							{:else}
 								<span class="text-red-700 dark:text-red-300">推送部署失败</span>
 							{/if}
@@ -558,7 +567,7 @@
 								data-team-chat-ci>CI ↗</a
 							>
 						{/if}
-						{#if !deploy.quota_hold && ['interrupted', 'failed', 'skipped'].includes(deploy.status)}
+						{#if !deploy.quota_hold && (['interrupted', 'failed'].includes(deploy.status) || (deploy.status === 'skipped' && !releaseWaits))}
 							<button
 								type="button"
 								class="tm-btn-ghost {deploy.ci_url ? '' : 'ml-auto'} !px-2 !py-0.5 !text-2xs"
@@ -583,7 +592,7 @@
 							{/if}
 						</div>
 					{/if}
-					{#if deploy.error && !deploy.quota_hold}
+					{#if deploy.error && !deploy.quota_hold && !(deploy.status === 'skipped' && releaseWaits)}
 						<p class="text-2xs leading-relaxed text-red-700 dark:text-red-300">{deploy.error}</p>
 					{/if}
 				</div>
@@ -601,6 +610,11 @@
 							compact
 							on:changed={leadChanged}
 						/>
+					</div>
+				{/if}
+				{#if release && ['held', 'skipped'].includes(release.state)}
+					<div class="wb-shell-section" data-team-chat-release>
+						<ReleaseDecision {teamId} {release} canFill={leadChange?.status !== 'thinking'} on:changed={leadChanged} />
 					</div>
 				{/if}
 				{#if key === 'done'}

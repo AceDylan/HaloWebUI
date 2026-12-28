@@ -315,7 +315,8 @@ def test_early_result_only_in_combined_completion(deploy_board, outcome):
     b.tick()
     b.callback()
     assert len(b.sends) == (2 if outcome == "rejected" else 1)
-    assert all("· 完成" in msg and "🚀 推送部署失败" in msg for msg in b.sends)
+    # one message: the result, whose header already says the release did not go out
+    assert all("· 做完了，发布没成功" in msg and "🚀 推送部署失败" in msg for msg in b.sends)
     assert b.receipt(key) is None  # no standalone transport attempt
     assert set(b.board()["notified"]) == (set() if outcome == "unknown" else {"done:2", key})
 
@@ -349,7 +350,7 @@ def test_bridge_recovers_late_result_without_archive_callback(deploy_board):
     b.clock[0] += notify.DEPLOY_NOTICE_WAIT
     b.tick()
     b.callback()
-    assert len(b.sends) == 2 and "跳过自动推送部署" in b.sends[-1]
+    assert len(b.sends) == 2 and "没有自动发布" in b.sends[-1]
     assert b.board()["notified"] == [key]
 
 

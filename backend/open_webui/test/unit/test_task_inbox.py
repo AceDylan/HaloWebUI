@@ -1171,3 +1171,33 @@ def test_cross_channel_running_runner_carries_model_and_effort_and_seeds_progres
     assert seeded_by_run["20261219-181000-tgcodex1"]["model"] == "gpt-6.3-astra"
     assert seeded_by_run["20261219-181000-tgcodex1"]["reasoning_effort"] == "high"
     assert seeded_by_run["20261219-181100-qqagy111"]["model_source"] == "config"
+
+
+def _team_row(**kw):
+    return SimpleNamespace(**{"id": "t1", "title": "导出功能", "goal": "做导出", "status": "running", "phase": "completed",
+                              "error": None, "chat_id": "c1", "created_at": 1, "updated_at": time.time(),
+                              "finished_at": time.time(), "meta": {}, **kw})
+
+
+def _team_history(monkeypatch, *teams):
+    """What the history part of the inbox makes of these finished teams: (attention, ended)."""
+    monkeypatch.setattr(hermes_unread, "list_unread_chat_ids", lambda uid, limit=30: [])
+    monkeypatch.setattr(agent_teams.AgentTeams, "list_for_user", lambda uid, limit=25: list(teams))
+    monkeypatch.setattr(video_tasks, "task_page", lambda *a, **kw: {"items": [], "next": None})
+    monkeypatch.setattr(auto_routes.AutoRoutes, "page", lambda *a, **k: [])
+    monkeypatch.setattr(Chats, "page_chats_with_meta_key", lambda *a, **k: ([], False))
+    attention, ended = [], []
+    history = SimpleNamespace(page=1, limit=25, more=False, sample=lambda rows, limit: rows[:limit])
+    task_inbox._collect_history("u1", time.time() - 86400, time.time(), history, lambda *_: True, attention, ended)
+    return attention, ended
+
+
+@pytest.mark.parametrize(("state", "label", "todo"), [
+    ("held", "发布被扣下，等你决定", "让团队补上"), ("failed", "发布没成功，等你处理", "重试发布"),
+    ("interrupted", "发布中断了，等你处理", "恢复发布")])
+def test_a_finished_team_whose_release_waits_is_the_users_to_decide(monkeypatch, state, label, todo):
+    held = _team_row(meta={"progress": {"done": 2, "total": 2, "release": {"state": state, "label": label, "reason": "导出按钮没做到"}}})
+    attention, ended = _team_history(monkeypatch, held, _team_row(id="t2", meta={"progress": {"done": 2, "total": 2}}))
+    assert [(i["id"], i["bucket"], i["status_label"]) for i in attention] == [("team:t1", "attention", label)]
+    assert "导出按钮没做到" in attention[0]["summary"] and todo in attention[0]["summary"]
+    assert [(i["id"], i["status_label"]) for i in ended] == [("team:t2", "已完成")]

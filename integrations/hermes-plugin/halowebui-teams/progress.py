@@ -384,6 +384,43 @@ def _latest_activity(slug: str, task_ids: list[str]) -> dict[str, dict]:
     return out
 
 
+RELEASE_LABELS = {"held": "发布被扣下，等你决定", "skipped": "没有自动发布，等你决定", "failed": "发布没成功，等你处理",
+                  "interrupted": "发布中断了，等你处理", "recovering": "发布没成功，正在自动处理"}
+RELEASE_GAPS_MAX = 6
+
+
+def release_open(team: dict) -> Optional[dict]:
+    """The release of a finished team that has not gone out although it was meant to: held back by the
+    acceptance, not started, failed or interrupted ({state, label, reason, gaps?}). None when nothing
+    is open: it shipped, it is on its way, the user ended it, or there is nothing left to ship.
+    ``recovering`` retries or repairs itself (release_repair.py); every other state waits for the user."""
+    project = team.get("project") if isinstance(team.get("project"), dict) else {}
+    dep = project.get("deploy") if isinstance(project.get("deploy"), dict) else {}
+    status = dep.get("status")
+    if status not in ("skipped", "failed", "interrupted") or dep.get("ended_by_user"):
+        return None
+    if int(dep.get("started_at") or 0) < int(team.get("completed_at") or 0):
+        return None  # an earlier round's release: this round decides again
+    if project.get("discarded_at") and not project.get("merged_at"):
+        return None  # the branch was thrown away
+    if status == "skipped" and (not team.get("auto_deploy")
+                                or int(project.get("merged_at") or 0) >= int(dep.get("started_at") or 0) > 0):
+        return None  # left to the user on purpose, or merged by hand since
+    state = {"skipped": "held" if dep.get("hold") else "skipped"}.get(status, status)
+    if status == "failed" and (dep.get("auto_recover") or {}).get("status") in ("pending", "started"):
+        state = "recovering"
+    reason = str(dep.get("error") or "")
+    if state == "held":  # what it says to do about it is on the buttons
+        reason = reason.split("。已暂停自动推送部署", 1)[0].split("，已暂停自动推送部署", 1)[0]
+    items = ((team.get("conclusion") or {}).get("acceptance") or {}).get("items")
+    gaps = [{"title": redact(i.get("title") or "", 80), "result": i.get("result"),
+             **({"detail": redact(i["detail"], 160)} if i.get("detail") else {})}
+            for i in items if isinstance(i, dict) and i.get("grade") in ("missing", "unverified")] \
+        if state == "held" and isinstance(items, list) else []
+    return {"state": state, "label": RELEASE_LABELS[state], "reason": redact(reason, 300),
+            **({"gaps": gaps[:RELEASE_GAPS_MAX], "gaps_total": len(gaps)} if gaps else {})}
+
+
 def _step_states(key: str) -> list[dict]:
     order = ["plan", "approve", "run", "conclude", "check"]
     position = {"planning": 0, "approval": 1, "starting": 2, "running": 2, "attention": 2, "paused": 2,
@@ -452,6 +489,9 @@ def stage(slug: str, team: dict, tasks: list[dict], phase: str, stats: Optional[
         elif vault_archive.is_active(entry.get("vault_archive")):
             out.update(key="archiving", started_at=entry["vault_archive"]["started_at"],
                        now="主控模型正在判断是否更新 Obsidian 知识库")
+        elif release := release_open(team):  # done, but what it made is not out: never a plain 「已完成」
+            out.update(key="done", label=release["label"], started_at=team.get("completed_at"),
+                       now=release["reason"] or release["label"], release=release)
         else:
             failed = entry.get("status") == "failed"
             out.update(key="done", started_at=team.get("completed_at"),

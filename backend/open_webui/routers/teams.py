@@ -278,6 +278,7 @@ async def list_schedules(user=Depends(get_verified_user)):
 LIST_REFRESH_LIMIT = 6
 LIST_REFRESH_SECONDS = 4
 RECENT_FINISH_SECONDS = 600
+RELEASE_WAIT_SECONDS = 14 * 86400
 
 
 PAGE_SIZE = 30
@@ -329,9 +330,14 @@ def _with_stages(teams: list, snaps: dict) -> list[dict]:
 
 
 def _recently_finished(team, now: int) -> bool:
-    """A team that finished in the last minutes: its conclusion / acceptance may still be underway."""
-    return (team.status == "running" and team.phase == "completed" and not (team.meta or {}).get("settled")
-            and now - int(team.finished_at or 0) < RECENT_FINISH_SECONDS)
+    """A team that finished in the last minutes: its conclusion / acceptance may still be underway. One
+    whose release waits for the user is read on: it may be decided from Telegram."""
+    if team.status != "running" or team.phase != "completed":
+        return False
+    meta, age = team.meta or {}, now - int(team.finished_at or 0)
+    if (meta.get("progress") or {}).get("release"):
+        return age < RELEASE_WAIT_SECONDS
+    return not meta.get("settled") and age < RECENT_FINISH_SECONDS
 
 
 async def _fresh_list(request: Request, user, chat_id: Optional[str] = None, target=None, *,
@@ -1052,9 +1058,11 @@ async def push_changes(request: Request, team_id: str, form: PushForm, user=Depe
 async def discard_changes(request: Request, team_id: str, user=Depends(get_verified_user)):
     team, target = await _running_target(request, team_id, user)
     try:
-        return await hermes_call(target, "POST", f"/{team.id}/changes/discard", json_body={}, timeout=120)
+        discarded = await hermes_call(target, "POST", f"/{team.id}/changes/discard", json_body={}, timeout=120)
     except TeamsError as exc:
         _raise(exc)
+    _release_decided(team)
+    return discarded
 
 
 @router.post("/{team_id}/changes/deploy", dependencies=[Depends(_enabled)])
@@ -1066,10 +1074,18 @@ async def deploy_changes(request: Request, team_id: str, form: DeployForm, user=
     if form.codex_review is not None:
         payload["codex_review"] = form.codex_review
     try:
-        return await hermes_call(target, "POST", f"/{team.id}/changes/deploy",
-                                 json_body=payload, timeout=60)
+        started = await hermes_call(target, "POST", f"/{team.id}/changes/deploy",
+                                    json_body=payload, timeout=60)
     except TeamsError as exc:
         _raise(exc)
+    _release_decided(team)
+    return started
+
+
+def _release_decided(team) -> None:
+    """The user just decided what a held release waited for: no longer 「等你处理」, and read again."""
+    progress = {k: v for k, v in ((team.meta or {}).get("progress") or {}).items() if k != "release"}
+    AgentTeams.update(team.id, team.user_id, meta_patch={"settled": False, **({"progress": progress} if progress else {})})
 
 
 @router.post("/{team_id}/changes/rollback", dependencies=[Depends(_enabled)])

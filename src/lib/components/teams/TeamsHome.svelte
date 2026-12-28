@@ -43,6 +43,7 @@
 	import LoadMore from '$lib/components/common/LoadMore.svelte';
 	import { appendPage, cursorAfter, mergeHead } from '$lib/utils/paged';
 	import { now } from './clock';
+	import { teamRelease } from './live';
 	import { etaSentence, formatEta, listTitle, PHASE_LABEL, runnerLabel } from './model';
 	import StarcoreEmpty from '$lib/components/scifi/StarcoreEmpty.svelte';
 	import { getHermesWorkConfig } from '$lib/apis/hermes';
@@ -259,6 +260,8 @@
 			stopped: 'stopped',
 			completed: 'done'
 		})[s] ?? 'queued';
+	/** Finished, but its release waits for you: the row says that, not 「已完成」. */
+	const releaseChip = (t: Team) => teamRelease(t)?.label ?? '';
 	/** A team stopped on a spent quota says that instead of its phase (等你决定 before 等待恢复). */
 	const quotaChip = (t: Team): 'quota_ask' | 'quota_wait' | null => {
 		const q = t.status === 'running' && t.phase !== 'stopped' ? t.progress?.quota : null;
@@ -1462,7 +1465,8 @@
 										{@const attention = bucket === 'active' ? (p?.attention ?? 0) : 0}
 										{@const live = bucket === 'active' && s !== 'paused'}
 										{@const fullTitle = listTitle(team.title, team.goal)}
-										{@const tone = toneOfRow(s)}
+										{@const held = releaseChip(team)}
+										{@const tone = held ? 'user' : toneOfRow(s)}
 										{@const f = rowFacts(team, $now)}
 										<li
 											class="mx-row mission group {live ? 'sc-row-live' : ''}"
@@ -1470,7 +1474,7 @@
 											data-team-row={team.id}
 											data-bucket={bucket}
 											data-tone={tone}
-											data-done={s === 'completed' || undefined}
+											data-done={(s === 'completed' && !held) || undefined}
 										>
 											{#if live}<span class="sc-edge" aria-hidden="true"><i /></span>{/if}
 											<!-- the mission's ring: how far it got, in the colour of its state -->
@@ -1507,7 +1511,7 @@
 												</span>
 											</span>
 											<a href="/teams/{team.id}" class="mx-title" title={fullTitle !== team.title ? fullTitle : undefined}
-												><span data-team-title>{fullTitle}</span>{#if s === 'completed'}<span class="sr-only">（已完成）</span>{/if}</a
+												><span data-team-title>{fullTitle}</span>{#if s === 'completed' && !held}<span class="sr-only">（已完成）</span>{/if}</a
 											>
 												{#if team.stage && LIST_STAGES.has(team.stage.key)}
 													{@const st = team.stage}
@@ -1536,6 +1540,8 @@
 											{/if}
 											{#if quotaChip(team)}
 												<span class="mx-status" data-team-quota={quotaChip(team)}><StatusChip status={quotaChip(team)} /></span>
+											{:else if held}
+												<span class="mx-status" data-team-release><StatusChip status="waiting_user" label={held} /></span>
 											{:else if s !== 'completed'}
 												<span class="mx-status"><StatusChip status={chipOf(s)} label={PHASE_LABEL[s] ?? s} /></span>
 											{/if}

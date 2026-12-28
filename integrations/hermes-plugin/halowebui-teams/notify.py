@@ -328,7 +328,7 @@ def acceptance_lines(acceptance: dict) -> list[str]:
 
 
 def done_message(team: dict, snap: dict, markdown: str, *, separate_deploy: bool = False) -> tuple[str, list]:
-    from . import vault_archive
+    from . import progress, vault_archive
 
     tasks = snap.get("tasks") or []
     done = sum(1 for t in tasks if t.get("status") in ("done", "archived"))
@@ -338,7 +338,11 @@ def done_message(team: dict, snap: dict, markdown: str, *, separate_deploy: bool
     finished = max(team.get("completed_at") or 0, conclusion.get("generated_at") or 0,
                    (conclusion.get("acceptance") or {}).get("at") or 0) or now()
     took = duration(finished - started) if started else ""
-    lines = _head(team, "完成", card_text.DONE)
+    # a result whose release is held back or failed is not 「完成」: the header says what is left to decide
+    held = None if separate_deploy else progress.release_open(team)
+    lines = _head(team, f"做完了，{held['label']}" if held else "完成",
+                  card_text.DONE if not held else card_text.TROUBLE if held["state"] == "failed" else
+                  card_text.RUNNING if held["state"] == "recovering" else card_text.YOURS)
     cells = card_text.bar(done, len(tasks))
     lines.append((f"<code>{cells}</code> " if cells else "") + f"{done}/{len(tasks)} 个任务"
                  + (f" · 用时 {took}" if took else ""))
@@ -441,9 +445,10 @@ def _deploy_section(team: dict) -> tuple[str, str, list[str], list]:
             lines.append(f"💡 {esc(dep['note'])}")
         return card_text.DONE, "推送部署完成", lines, []
     if status == "skipped":
-        return (card_text.YOURS, "自动发布已暂停，等你决定" if dep.get("hold") else "已跳过自动推送部署",
+        # what did not pass stays unsolved when it ships anyway: asked once more (tg.py 「da」)
+        return (card_text.YOURS, "发布被扣下，等你决定" if dep.get("hold") else "没有自动发布，等你决定",
                 [f"📁 {proj}", "└ " + esc(clip(dep.get("error") or "未满足自动部署条件", 500))],
-                [("🚀 仍要推送部署", f"cb:dp:{team['team_id']}")])
+                [("🚀 仍然发布", f"cb:da:{team['team_id']}")])
     if dep.get("ended_by_user"):
         return (card_text.STOPPED, "你终止了推送部署",
                 [f"📁 {proj}", "💡 " + esc(clip(dep.get("note") or "团队分支和已有提交都保留", 300))],

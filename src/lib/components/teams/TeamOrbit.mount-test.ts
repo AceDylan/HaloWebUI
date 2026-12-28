@@ -648,8 +648,10 @@ describe('TeamWorkbench (mission track + log)', () => {
 		expect(target.querySelector('[data-lead-desk-open]')).toBeFalsy();
 	});
 
-	it('a release held by the acceptance opens the list and points at what to decide', async () => {
-		const fixture = teamFixture() as unknown as { live: { team: Record<string, unknown>; tasks: unknown[] } };
+	it('a release held by the acceptance says so on the head and asks what to do about it', async () => {
+		const fixture = teamFixture() as unknown as { stage: unknown; live: { team: Record<string, unknown>; tasks: unknown[] } };
+		fixture.stage = { key: 'done', label: '发布被扣下，等你决定', release: { state: 'held', label: '发布被扣下，等你决定', reason: '验收未通过',
+			gaps: [{ title: '导出成 PDF', result: 'fail', detail: '只有图片导出' }], gaps_total: 1 } };
 		fixture.live.team.phase = 'completed';
 		fixture.live.team.deploy = { status: 'skipped', by: 'auto', hold: 'acceptance', steps: [], error: '验收未通过' };
 		fixture.live.tasks = SAMPLE_TASKS.map((task) => ({ ...task, status: 'done', sub_status: 'done', completed_at: 1790900600 }));
@@ -671,11 +673,16 @@ describe('TeamWorkbench (mission track + log)', () => {
 		await mount(TeamWorkbench, { teamId: 'team-1' });
 		await sleep(40);
 		expect(inside(target, '[data-hud="acceptance"]').textContent).toContain('1/2 项通过');
-		expect(target.querySelectorAll('[data-acceptance-report] [data-result]').length).toBe(2);
-		expect(target.querySelector('[data-release-hold]').textContent).toContain('由你决定');
-		expect(target.querySelector('[data-fill-gaps]')).toBeTruthy();
+		const decision = inside(target, '[data-workbench-release] [data-release-decision="held"]');
+		expect(decision.textContent).toContain('导出成 PDF');
+		expect(target.querySelector('[data-release-fill]')).toBeTruthy();
+		expect(target.querySelector('[data-release-ship]')).toBeTruthy();
+		expect([...target.querySelectorAll('[data-status="waiting_user"]')].some((e) => e.textContent.includes('发布被扣下，等你决定'))).toBe(true);
+		// what did not pass is said once; the whole list is one click away
+		expect(target.querySelector('[data-acceptance-report]')).toBeFalsy();
 		target.querySelector('[data-acceptance-toggle]').click();
 		await sleep(10);
-		expect(target.querySelector('[data-acceptance-report]')).toBeFalsy();
+		expect(target.querySelectorAll('[data-acceptance-report] [data-result]').length).toBe(2);
+		expect(target.querySelector('[data-fill-gaps]')).toBeFalsy();
 	});
 });

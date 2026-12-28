@@ -1042,6 +1042,36 @@ def test_every_stage_says_where_the_team_is_and_how_long_it_may_take(hermes):
     assert "stage" not in listed() and mine() == calls  # settled: not asked again
 
 
+def test_a_held_release_is_on_the_list_until_it_is_decided(hermes):
+    owner = "u-held"
+    client = _client(owner)
+    team_id = client.post("/api/v1/teams/", json={"goal": "做导出"}).json()["id"]
+    AgentTeams.update(team_id, owner, status="running", phase="completed", plan=PLAN, finished_at=int(time.time()))
+    release = {"state": "held", "label": "发布被扣下，等你决定", "reason": "导出按钮没做到"}
+    live = {"phase": "completed", "conclusion": {"status": "ready", "acceptance": {"status": "ready", "verdict": "partial"}},
+            "deploy": {"status": "skipped", "hold": "acceptance"},
+            "stage": {"key": "done", "label": release["label"], "now": release["reason"], "release": {**release, "gaps": []}}}
+    hermes.responses[("GET", team_id)] = {"team": live, "tasks": [], "generated_at": 1790000200}
+
+    def listed():
+        return next(t for t in client.get("/api/v1/teams/").json()["teams"] if t["id"] == team_id)
+
+    row = listed()
+    assert row["progress"]["release"] == release and row["stage"]["release"] == "held"
+    # settled, but read on: it may be decided from Telegram
+    assert listed()["progress"]["release"]["state"] == "held"
+    # 「仍然发布」 here: no longer waiting for the user, and read again until it is over
+    hermes.responses[("POST", f"{team_id}/changes/deploy")] = {"deploy": {"status": "running"}}
+    assert client.post(f"/api/v1/teams/{team_id}/changes/deploy", json={"cleanup": True}).status_code == 200
+    team = AgentTeams.get(team_id, owner)
+    assert "release" not in team.meta["progress"] and team.meta["settled"] is False
+    live.update(deploy={"status": "succeeded"}, stage={"key": "done", "label": "已完成", "now": "完整结果已经整理好"})
+    assert "release" not in listed()["progress"]
+    # one that repairs itself waits for nobody
+    recovering = {"team": {"stage": {"release": {"state": "recovering", "label": "正在自动处理"}}}, "tasks": []}
+    assert "release" not in teams_utils.snapshot_progress(recovering)
+
+
 def test_a_plan_that_draws_takes_the_users_own_image_templates_along(hermes):
     from open_webui.models.image_studio import ImageStudioItemForm, ImageStudioItems
 

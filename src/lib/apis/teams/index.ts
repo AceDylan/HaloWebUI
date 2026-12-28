@@ -219,6 +219,17 @@ export type StageRunningLine = {
 	typical_high?: number;
 };
 
+/** A finished team's release that did not go out and waits for you (`recovering`: goes on by itself). */
+export type ReleaseState = 'held' | 'skipped' | 'failed' | 'interrupted' | 'recovering';
+export type TeamRelease = {
+	state: ReleaseState;
+	label: string;
+	reason?: string;
+	/** what the acceptance held it back for */
+	gaps?: { title: string; result?: 'fail' | 'unverified'; detail?: string }[];
+	gaps_total?: number;
+};
+
 export type TeamStage = {
 	key: StageKey;
 	label?: string;
@@ -240,6 +251,8 @@ export type TeamStage = {
 	model?: string | null;
 	attempt?: number | null;
 	task?: string;
+	/** `done`, but what it made is not out yet */
+	release?: TeamRelease;
 };
 
 /** What the team list carries of a stage. */
@@ -254,6 +267,7 @@ export type StageBrief = {
 	overtime?: boolean;
 	after_approval?: number;
 	after_approval_high?: number;
+	release?: ReleaseState;
 };
 
 export type DeployProfile = {
@@ -338,6 +352,8 @@ export type Team = {
 		total: number;
 		/** tasks paused on a spent quota: waiting for your choice / for the reset */
 		quota?: { ask: number; waiting: number };
+		/** finished, but its release did not go out and waits for you */
+		release?: { state: ReleaseState; label: string; reason?: string };
 	} | null;
 	/** Nothing runs in it (never approved, cancelled, failed or finished): it can be removed. */
 	deletable?: boolean;

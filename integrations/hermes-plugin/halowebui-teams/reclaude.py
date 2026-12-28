@@ -905,11 +905,11 @@ def follow(rn: Runner, slug: str, conn: Any, team: dict, task: Any) -> None:
         kb().heartbeat_claim(conn, task.id, ttl_seconds=CLAIM_TTL, claimer=CLAIMER)
         if rmeta.get("runner_phase") != "question":
             question = _question_text(_final_answer(rn, runner_run))
-            _set_run_meta(conn, run_row, {"runner_phase": "question", "question": redact(question, 1500, one_line=False),
+            _set_run_meta(conn, run_row, {"runner_phase": "question", "question": redact(question, 4000, one_line=False),
                                           "question_at": now()})
             append_event(conn, task.id, "halo_runner", {"phase": "question", "runner": rn.name,
                                                          "runner_run_id": runner_run,
-                                                         "text": redact(question, 1500, one_line=False)}, run_id=run_row)
+                                                         "text": redact(question, 4000, one_line=False)}, run_id=run_row)
             return
         notes = _undelivered_notes(conn, task.id, _int(rmeta.get("question_at")), delivered)
         if notes:

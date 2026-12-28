@@ -870,3 +870,94 @@ def test_command_descriptions_fit_the_telegram_menu():
     halowebui_teams.register(Ctx())
     assert {"team", "work", "answer", "discuss", "auto"} <= set(seen)
     assert {n: d for n, d in seen.items() if len(d) > 40} == {}
+
+
+# --- a member's question as buttons ------------------------------------------------------------
+
+ONE_QUESTION = ("QUESTION:\n1. 旧配置怎么处理？\n   - A. 保留（推荐）：随时能退回\n   - B. 清理：省 200 MB，不能恢复")
+TWO_QUESTIONS = ONE_QUESTION + "\n2. 应用到哪些项目？（可多选）\n   - A. Hub\n   - B. HaloWebUI"
+
+
+def _ask_task(question, **extra):
+    return {"id": "t_abc", "key": "T1", "title": "整理配置", "member": "writer", "attempts": 2, "sub_status": "waiting_user",
+            "current_run": {"id": 9, "question": question}, **extra}
+
+
+def test_a_members_question_gets_its_options_as_buttons(linked):
+    pytest.importorskip("gateway.runner_questions")
+    team = {"team_id": "11111111-2222-3333-4444-555555555555", "title": "整理配置"}
+    text, buttons = linked.notify.ask_message(team, _ask_task(ONE_QUESTION))
+    assert_telegram_html(text)
+    assert [row[0][0] for row in buttons[:2]] == ["A. 保留（推荐）", "B. 清理"]
+    assert "点一个选项就是回答" in text and "随时能退回" in text
+    _text, buttons = linked.notify.ask_message(team, _ask_task(TWO_QUESTIONS))
+    # several questions: the recommended one is ticked, 「就这样回答」 sends them together
+    assert [row[0][0] for row in buttons[:5]] == ["● 1A. 保留（推荐）", "○ 1B. 清理", "☐ 2A. Hub", "☐ 2B. HaloWebUI", "✅ 就这样回答"]
+    assert all(len(("ht:" + spec[3:]).encode()) <= 64 for row in buttons for _label, spec in row if spec.startswith("cb:"))
+    # nothing to choose from: typed, as before
+    for question in ("QUESTION: 请把登录邮箱告诉我", "", "卡住了，需要账号"):
+        text, buttons = linked.notify.ask_message(team, _ask_task(question))
+        assert "直接回复这条消息就是回答它" in text and not any("cb:an:" in spec for row in buttons for _l, spec in row)
+
+
+def test_tapping_an_option_answers_the_member(linked, monkeypatch):
+    pytest.importorskip("gateway.runner_questions")
+    import halowebui_teams.teams as teams
+
+    posted, answers, shown = [], [], {}
+    monkeypatch.setattr(teams, "post_message", lambda *a, **k: posted.append((a, k)) or {})
+    expected = {"task": "t_abc", "attempt": 2, "run_id": 9, "kind": "ask"}
+    team = {"team_id": "team-1", "title": "整理配置"}
+
+    class Query:
+        def __init__(self, message_id, data, rows, user=TG_USER):
+            self.data = data
+            self.from_user = SimpleNamespace(id=int(user), first_name="Ace")
+            self.message = SimpleNamespace(chat_id=int(TG_USER), message_id=message_id, text_html="卡片",
+                                           reply_markup=SimpleNamespace(inline_keyboard=rows))
+
+        async def answer(self, text="", show_alert=False):
+            answers.append((text, show_alert))
+
+        async def edit_message_reply_markup(self, reply_markup):
+            shown["rows"] = reply_markup.inline_keyboard
+
+        async def edit_message_text(self, **kw):
+            shown["text"], shown["markup"] = kw["text"], kw["reply_markup"]
+
+    def ask(message_id, question):
+        task = _ask_task(question)
+        linked.telegram.remember_message(TG_USER, message_id, {
+            "team": "team-1", "kind": "ask", "task": "t_abc", "owner": OWNER, "member": "writer", "expected": expected,
+            "question": linked.notify.asked_text(task)})
+        shown["rows"] = linked.telegram.markup(linked.notify.ask_message(team, task)[1]).inline_keyboard
+
+    def tap(message_id, where, **kw):
+        asyncio.run(linked.telegram._handle_callback(Query(message_id, f"ht:an:team-1:{where}", shown["rows"], **kw)))
+
+    # one question, one answer: the tap sends it — the same words as from the web's card
+    ask(701, ONE_QUESTION)
+    tap(701, "0.1")
+    (args, kwargs), = posted
+    assert args[:2] == ("team-1", "t_abc") and "→ B. 清理：省 200 MB，不能恢复" in args[2]
+    assert kwargs == {"owner": OWNER, "author_name": "Ace", "expected": expected}
+    assert shown["text"].endswith("<b>✅ 已回答：清理</b>")
+    tap(701, "0.0")  # already answered
+    assert len(posted) == 1 and answers[-1][1] is True
+
+    # several: ticked in place, sent together; a question left open is named
+    posted.clear()
+    ask(702, TWO_QUESTIONS)
+    tap(702, "go")
+    assert not posted and "第 2 题还没选" in answers[-1][0]
+    tap(702, "0.1")
+    tap(702, "1.0")
+    tap(702, "1.1")
+    assert [b.text for row in shown["rows"] for b in row][:5] == ["○ 1A. 保留（推荐）", "● 1B. 清理", "☑ 2A. Hub", "☑ 2B. HaloWebUI", "✅ 就这样回答"]
+    assert not posted
+    tap(702, "go")
+    assert "→ B. 清理" in posted[0][0][2] and "→ A. Hub；B. HaloWebUI" in posted[0][0][2]
+    # somebody else's tap changes nothing
+    ask(703, ONE_QUESTION)
+    tap(703, "0.0", user="999")
+    assert len(posted) == 1

@@ -1392,7 +1392,9 @@ def timeline(team_id: str, owner: Optional[str] = None, after: int = 0, limit: i
                   "data": {k: payload.get(k) for k in ("phase", "id", "session", "role", "status", "tools", "ms")}}
         elif kind == "halo_runner":
             phase = payload.get("phase")
-            ev = {**base, "type": "runner", "text": redact(payload.get("text"), 600, one_line=False),
+            # a question whole: its options are at its end
+            ev = {**base, "type": "runner",
+                  "text": redact(payload.get("text"), 4000 if payload.get("phase") == "question" else 600, one_line=False),
                   "data": {k: payload.get(k) for k in ("phase", "runner", "runner_run_id", "resume_at", "status", "to",
                                                        "reason", "fail_kind", "hold", "decision", "by", "via")}}
             if phase in ("quota_hold", "quota_decided"):

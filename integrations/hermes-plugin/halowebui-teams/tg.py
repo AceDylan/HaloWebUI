@@ -948,7 +948,7 @@ async def _on_callback(update: Any, context: Any) -> None:
     raise ApplicationHandlerStop
 
 
-CALLBACK_DONE = {"ap": "✅ 已批准，成员开始干活了", "cx": "✖ 已取消", "rp": "🔄 负责人在重新规划", "rt": "🔁 已重试",
+CALLBACK_DONE = {"an": "✅ 已回答", "ap": "✅ 已批准，成员开始干活了", "cx": "✖ 已取消", "rp": "🔄 负责人在重新规划", "rt": "🔁 已重试",
                  "dx": "✅ 已按负责人的建议处理", "fx": "🛠 已交给负责人：补缺口的计划好了发到这里",
                  "ca": "✅ 变更已应用", "cd": "✖ 已放弃这个变更", "kb": "📚 已存入「协作结论」知识库",
                  "dp": "🚀 已启动合并、推送、部署与清理，完成后会通知你"}
@@ -983,6 +983,43 @@ async def _confirm_release(query: Any, team_id: str, *, asked: bool) -> None:
         logger.debug("halowebui-teams: could not edit the Telegram buttons: %s", exc)
 
 
+async def _answer_choice(query: Any, owner: str, team_id: str, where: str) -> Optional[str]:
+    """A tap on a member's question (asks.py): ticks an option in place, or sends the answer — then
+    what was chosen, for the message."""
+    from . import asks
+    from .teams import TeamError, post_message
+
+    message = query.message
+    entry = lookup(message.chat_id, message.message_id) or {}
+    asked = asks.questions(entry.get("question"))
+    if (entry.get("kind") != "ask" or entry.get("owner") != owner or entry.get("team") != team_id
+            or not entry.get("expected") or entry.get("acted") or not asked):
+        raise TeamError(409, "这张提问卡已过期。请打开当前任务回答。")
+    current = _rows(message)
+    picks = asks.picked(current, asked)
+    if where != "go":
+        try:
+            q, o = (int(x) for x in where.split("."))
+            asked[q]["options"][o]
+        except (ValueError, IndexError):
+            raise TeamError(400, "按钮已失效") from None
+        picks = asks.toggled(picks, asked, q, o)
+        if not asks.one_tap(asked):
+            others = [row for row in current if not row[0][1].startswith("cb:an:")]
+            await query.answer("选好后按「就这样回答」")
+            try:
+                await query.edit_message_reply_markup(reply_markup=markup(asks.rows(team_id, asked, picks) + others))
+            except Exception as exc:  # noqa: BLE001 — an old or unchanged message
+                logger.debug("halowebui-teams: could not edit the Telegram buttons: %s", exc)
+            return None
+    missing = [str(asked[q]["n"]) for q, chosen in enumerate(picks) if not chosen]
+    if missing:
+        raise TeamError(400, f"第 {'、'.join(missing)} 题还没选")
+    await asyncio.to_thread(post_message, team_id, entry["task"], asks.answer(asked, picks), owner=owner,
+                            author_name=str(getattr(query.from_user, "first_name", "") or "你")[:40], expected=entry["expected"])
+    return asks.said(asked, picks)
+
+
 async def _handle_callback(query: Any) -> None:
     from .teams import TeamError, retry
 
@@ -1000,7 +1037,12 @@ async def _handle_callback(query: Any) -> None:
         return
     task_id = parts[3] if len(parts) > 3 else ""
     saved: Any = None
+    chosen = ""
     try:
+        if action == "an":
+            chosen = await _answer_choice(query, owner, team_id, task_id)
+            if chosen is None:  # only ticked
+                return
         expected = None
         if action in ("rt", "dx"):
             entry = lookup(query.message.chat_id, query.message.message_id) or {}
@@ -1021,7 +1063,9 @@ async def _handle_callback(query: Any) -> None:
             if entry and (entry.get("owner") != owner or entry.get("team") != team_id or entry.get("acted")):
                 raise TeamError(409, "计划卡片已过期")
             plan_guard = _plan_guard(entry)
-        if action == "ap":
+        if action == "an":  # answered above
+            pass
+        elif action == "ap":
             await asyncio.to_thread(link.approve, owner, team_id, **plan_guard)
         elif action == "cx":
             await asyncio.to_thread(link.cancel, owner, team_id, **plan_guard)
@@ -1070,7 +1114,7 @@ async def _handle_callback(query: Any) -> None:
     except (link.HaloError, TeamError) as exc:
         await query.answer(clip(exc.message, 190), show_alert=True)
         return
-    note = CALLBACK_DONE[action]
+    note = CALLBACK_DONE[action] + (f"：{clip(chosen, 160)}" if chosen else "")
     if action == "kb" and isinstance(saved, dict) and saved.get("vault_path"):  # an admin's: Obsidian
         note = f"📚 已存进笔记库：{saved['vault_path']}"
     await query.answer(clip(note, 190))

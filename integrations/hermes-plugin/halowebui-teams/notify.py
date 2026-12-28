@@ -35,6 +35,7 @@ NOTIFIED_KEEP = 200
 # What a notice carries of a question, a failure, the lead's reply or the result: all of it (tg.asend
 # sends a long notice in several messages); only beyond this is the rest left to the page.
 TEXT_MAX = 30000
+QUESTION_KEEP = 4000  # a member's question, kept with its message for the buttons under it
 DIAGNOSIS_WAIT = 120        # a failure notice waits this long for the lead's diagnosis
 DONE_FOLD_OVER = 600        # a result longer than this (characters, as shown) folds in the done notice
 ACCEPTANCE_WAIT = 180       # the done notice waits this long for the lead's acceptance check
@@ -255,16 +256,27 @@ def _task_label(task: dict) -> str:
     return esc(clip(" ".join(filter(None, (str(task.get("key") or ""), str(task.get("title") or "")))), 48))
 
 
+def asked_text(task: dict) -> str:
+    """What a member that waits for the user wants to know, in its own words ("" when it wrote none)."""
+    return str((task.get("current_run") or {}).get("question") or task.get("block_reason") or "")
+
+
 def ask_message(team: dict, task: dict) -> tuple[str, list]:
-    run = task.get("current_run") or {}
-    question = run.get("question") or task.get("block_reason") or "（没有写问题内容，去网页看日志）"
+    from . import asks
+
+    question = asked_text(task) or "（没有写问题内容，去网页看日志）"
+    asked = asks.questions(asked_text(task))
     role = _member_role(team, task.get("member"))
     who = f"{esc(task.get('member'))}{f'（{esc(role)}）' if role else ''}"
     lines = [*_head(team, "等你回复", card_text.YOURS), f"❓ {who} 在任务「{_task_label(task)}」里问你：",
              card_text.blockquote([esc(clip(plain(question), TEXT_MAX))])]  # what to answer: never folded
     lead_line, lead_buttons = _diagnosis_lines(team, task)
-    text = "\n".join(line for line in lines if line) + lead_line + "\n\n<i>直接回复这条消息就是回答它。</i>"
-    buttons = [lead_buttons] if lead_buttons else []
+    how = ("点一个选项就是回答；都不合适就直接回复这条消息。" if asks.one_tap(asked) else
+           "点选项勾好后按「就这样回答」；也可以直接回复这条消息。") if asked else "直接回复这条消息就是回答它。"
+    text = "\n".join(line for line in lines if line) + lead_line + f"\n\n<i>{how}</i>"
+    buttons = asks.rows(team["team_id"], asked) if asked else []
+    if lead_buttons:
+        buttons.append(lead_buttons)
     row = _open_row(team["team_id"])
     if row:
         buttons.append(row)
@@ -966,6 +978,7 @@ def tick_board(slug: str, team: dict) -> None:
 
         telegram.remember_message(target["chat_id"], message_id, {
             **({"expected": notice_ref(task, kind)} if task is not None else {}),
+            **({"question": asked_text(task)[:QUESTION_KEEP]} if kind == "ask" else {}),
             "team": team["team_id"], "kind": kind, "task": (task or {}).get("id"), "owner": team.get("owner"),
             "member": (task or {}).get("member")})
         sent.append(key)

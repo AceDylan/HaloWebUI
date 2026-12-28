@@ -3,6 +3,8 @@
 	import { toast } from 'svelte-sonner';
 
 	import { retryTeamTask, sendTeamMessage } from '$lib/apis/teams';
+	import RunQuestionCard from '$lib/components/chat/MessageInput/RunQuestionCard.svelte';
+	import { parseMemberQuestions } from '$lib/utils/run-questions';
 	import StatusChip from './StatusChip.svelte';
 	import { formatClock, formatDuration, type TaskState } from './model';
 	import {
@@ -279,9 +281,13 @@
 			cancelAnimationFrame(rafHover);
 	});
 
-	const sendInlineReply = async (item: NarrativeItem) => {
+	/** The question as the member wrote it (the record shows it without its formatting). */
+	const askedText = (item: NarrativeItem) =>
+		item.sourceEvent?.text ?? item.body ?? '';
+
+	const sendInlineReply = async (item: NarrativeItem, words?: string) => {
 		if (!item.taskId || replay || teamStopped) return;
-		const text = (replyDrafts[item.id] ?? '').trim();
+		const text = (words ?? replyDrafts[item.id] ?? '').trim();
 		if (!text || busyTasks.has(item.taskId)) return;
 		busyTasks.add(item.taskId);
 		busyTasks = busyTasks;
@@ -635,7 +641,19 @@
 									{/if}
 
 									<!-- Answer right here, while the task still waits for it -->
-									{#if actionable}
+									{@const asked = actionable ? parseMemberQuestions(askedText(item)) : []}
+									{#if actionable && asked.length}
+										<div class="mt-2" on:click|stopPropagation data-inline-questions={item.id}>
+											<RunQuestionCard
+												embedded
+												questions={asked}
+												runner={item.member ?? '成员'}
+												runId="team:{teamId}:{item.taskId}:{item.id}"
+												sending={taskBusy}
+												onSend={(text) => void sendInlineReply(item, text)}
+											/>
+										</div>
+									{:else if actionable}
 										<form
 											class="lg-reply"
 											on:click|stopPropagation

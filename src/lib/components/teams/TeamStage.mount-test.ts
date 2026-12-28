@@ -709,6 +709,40 @@ describe('TeamChatCard (派发方式「协作台」 in a chat)', () => {
 		expect(api.controlTeam).toHaveBeenCalledWith('tok', 'team-a', 'stop');
 	});
 
+	it("a member's question with options is answered by picking them, with the recommended one marked", async () => {
+		api.getTeam.mockResolvedValue({
+			team: { id: 'team-q', title: '整理配置', status: 'running', phase: 'attention', member_count: 1, task_count: 1 },
+			live: {
+				team: { phase: 'attention', state: 'running', change: null },
+				tasks: [
+					{
+						id: 't1', key: 'T1', seq: 1, title: '整理配置', member: 'coder', executor: 'codex',
+						status: 'running', sub_status: 'waiting_user', parents: [], children: [], created_at: 1,
+						started_at: 1, completed_at: null, attempts: 1, result: '', block_reason: '', consecutive_failures: 0,
+						current_run: { id: 1, question: 'QUESTION:\n1. 旧配置怎么处理？\n   - A. 保留（推荐）：随时能退回\n   - B. 清理' }
+					}
+				]
+			},
+			stage: { key: 'attention', label: '需要你处理', now: 'coder 在等你回答', at: nowTs(), steps: steps(2) }
+		});
+		api.sendTeamMessage.mockResolvedValue({ comment_id: 1, delivery: 'live', expect: '' });
+		await card({ teamId: 'team-q' });
+		const need = target.querySelector('[data-team-chat-questions="t1"]') as HTMLElement;
+		expect(need.textContent).toContain('推荐');
+		expect(need.textContent).toContain('随时能退回');
+		expect(target.querySelector('[data-team-chat-reply-text="t1"]')).toBeFalsy();
+		const buttons = Array.from(need.querySelectorAll('button')).map((b) => (b.textContent ?? '').trim());
+		expect(buttons).toEqual(['就这样回答']); // a member has nothing to release
+		const radios = Array.from(need.querySelectorAll('input')) as HTMLInputElement[];
+		radios[1].dispatchEvent(new Event('change'));
+		await sleep(5);
+		(need.querySelector('button') as HTMLButtonElement).click();
+		await sleep(20);
+		const sent = api.sendTeamMessage.mock.calls.at(-1)!;
+		expect(sent.slice(0, 3)).toEqual(['tok', 'team-q', 't1']);
+		expect(sent[3]).toContain('→ B. 清理');
+	});
+
 	// a /work team the plugin built and ran (work_strategy.build → create_team → dispatch → snapshot):
 	// offiagy was down so the planner moved to agy; cchclaude was down and the frontend step, set to
 	// pause, stopped for you to pick another runner

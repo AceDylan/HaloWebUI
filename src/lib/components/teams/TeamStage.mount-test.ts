@@ -20,11 +20,12 @@ const api = vi.hoisted(() => ({
 	retryTeamTask: vi.fn(),
 	sendTeamMessage: vi.fn(),
 	taskDiagnosis: vi.fn(),
+	fillGapsSaid: (r: { added?: string[] } | null) => (r?.added?.length ? 'started' : 'thinking'),
 	editTeamPlan: vi.fn(),
 	getTeamsMeta: vi.fn(),
-	getTeamEvents: vi.fn(async () => ({ events: [], next_after: 7, has_more: false, latest_seq: 7, reconcile: [] }))
 	PLAN_DOC: '.halo/plan.md',
 	teamFileText: vi.fn(),
+	getTeamEvents: vi.fn(async () => ({ events: [], next_after: 7, has_more: false, latest_seq: 7, reconcile: [] }))
 }));
 vi.mock('$lib/apis/teams', () => api);
 const nav = vi.hoisted(() => ({ goto: vi.fn() }));
@@ -437,7 +438,8 @@ describe('TeamChatCard (派发方式「协作台」 in a chat)', () => {
 		([...document.querySelectorAll('[role="dialog"] button')] as HTMLElement[]).find((b) => b.textContent?.trim() === '仍然发布')?.click();
 		await sleep(20);
 		expect(api.deployTeamChanges).toHaveBeenCalledWith('tok', 'team-d', true);
-		api.fillTeamGaps.mockResolvedValue({ id: 'ch3', status: 'thinking' });
+		expect(text('[data-release-fill-hint]')).toContain('只补上面这 2 条');
+		api.fillTeamGaps.mockResolvedValue({ applied: true, reopened: true, added: ['T8', 'T9'] });
 		target.querySelector('[data-release-fill]').click();
 		await sleep(20);
 		expect(api.fillTeamGaps).toHaveBeenCalledWith('tok', 'team-d');
@@ -711,8 +713,6 @@ describe('TeamChatCard (派发方式「协作台」 in a chat)', () => {
 		expect(api.controlTeam).toHaveBeenCalledWith('tok', 'team-a', 'stop');
 	});
 
-	it("a member's question with options is answered by picking them, with the recommended one marked", async () => {
-		api.getTeam.mockResolvedValue({
 	it('the plan the team works by can be read once it is final', async () => {
 		const task = (key: string, status: string) => ({
 			id: `t_${key}`, key, seq: 1, title: key, member: 'planner', executor: 'codex', status, sub_status: status,
@@ -742,6 +742,8 @@ describe('TeamChatCard (派发方式「协作台」 in a chat)', () => {
 		expect(document.querySelector('[data-team-plan-doc-view]')).toBeTruthy();
 	});
 
+	it("a member's question with options is answered by picking them, with the recommended one marked", async () => {
+		api.getTeam.mockResolvedValue({
 			team: { id: 'team-q', title: '整理配置', status: 'running', phase: 'attention', member_count: 1, task_count: 1 },
 			live: {
 				team: { phase: 'attention', state: 'running', change: null },

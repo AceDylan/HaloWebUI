@@ -2,7 +2,7 @@
 	import { createEventDispatcher } from 'svelte';
 	import { toast } from 'svelte-sonner';
 
-	import { deployTeamChanges, fillTeamGaps, type TeamRelease } from '$lib/apis/teams';
+	import { deployTeamChanges, fillGapsSaid, fillTeamGaps, type TeamRelease } from '$lib/apis/teams';
 	import ConfirmDialog from '$lib/components/common/ConfirmDialog.svelte';
 
 	/**
@@ -21,12 +21,11 @@
 	let busy: '' | 'fill' | 'ship' = '';
 	let asking = false;
 
-	const run = async (what: 'fill' | 'ship', work: () => Promise<unknown>, said: string) => {
+	const run = async (what: 'fill' | 'ship', work: () => Promise<string>) => {
 		if (busy) return;
 		busy = what;
 		try {
-			await work();
-			toast.success(said);
+			toast.success(await work());
 			dispatch('changed');
 		} catch (e) {
 			toast.error(`${(e as Error)?.message ?? e}`);
@@ -34,9 +33,12 @@
 			busy = '';
 		}
 	};
-	const fill = () => run('fill', () => fillTeamGaps(localStorage.token, teamId), '已交给负责人');
+	const fill = () => run('fill', async () => fillGapsSaid(await fillTeamGaps(localStorage.token, teamId)));
 	const ship = () =>
-		run('ship', () => deployTeamChanges(localStorage.token, teamId, true), '已开始合并、推送和部署');
+		run('ship', async () => {
+			await deployTeamChanges(localStorage.token, teamId, true);
+			return '已开始合并、推送和部署';
+		});
 </script>
 
 <section class="rd" aria-label="发布等你决定" data-release-decision={release.state}>
@@ -61,7 +63,7 @@
 				class="tm-btn-primary !py-1.5 !text-xs"
 				disabled={!!busy || !canFill}
 				on:click={fill}
-				data-release-fill>{busy === 'fill' ? '正在交给负责人…' : '让团队补上'}</button
+				data-release-fill>{busy === 'fill' ? '正在加任务…' : '让团队补上'}</button
 			>
 		{/if}
 		<button
@@ -72,6 +74,11 @@
 			data-release-ship>{busy === 'ship' ? '启动中…' : '仍然发布'}</button
 		>
 	</div>
+	{#if gaps.length}
+		<p class="rd-hint" data-release-fill-hint>
+			补上：点一下就加任务开做，只补上面{(release.gaps_total ?? gaps.length) > 1 ? `这 ${release.gaps_total ?? gaps.length} 条` : '这一条'}，做完重新验收。
+		</p>
+	{/if}
 </section>
 
 <ConfirmDialog
@@ -103,6 +110,10 @@
 	.rd b {
 		font-weight: 600;
 		color: hsl(var(--tm-ink));
+	}
+	.rd-hint {
+		font-size: 11.5px;
+		color: hsl(var(--tm-muted));
 	}
 	.rd-list {
 		display: flex;

@@ -1301,8 +1301,14 @@ export const retryTeamTask = (
 export const adjustTeam = (token: string, teamId: string, text: string) =>
 	request<TeamChangeRequest>(token, 'POST', `/${id(teamId)}/adjust`, { text });
 
+/** 「让团队补上」: the tasks went on the board (`added`), or the lead is writing them (`status: 'thinking'`). */
 export const fillTeamGaps = (token: string, teamId: string) =>
-	request<TeamChangeRequest>(token, 'POST', `/${id(teamId)}/adjust/gaps`);
+	request<{ status?: string; added?: string[]; titles?: string[] }>(token, 'POST', `/${id(teamId)}/adjust/gaps`);
+
+export const fillGapsSaid = (result: { added?: string[] } | null | undefined): string =>
+	result?.added?.length
+		? `已加任务开做（${result.added.join('、')}），做完重新验收`
+		: '已交给负责人，任务写好就开做';
 
 export const decideTeamChange = (
 	token: string,

@@ -15,6 +15,7 @@
 		checkRunners,
 		controlTeam,
 		editTeamPlan,
+		fillGapsSaid,
 		fillTeamGaps,
 		getTeam,
 		getTeamEvents,
@@ -58,8 +59,8 @@
 		strategySummary,
 		switchReasonOf
 	} from './deck/deck';
-	import StrategyDetail from './deck/StrategyDetail.svelte';
 	import PlanDoc from './PlanDoc.svelte';
+	import StrategyDetail from './deck/StrategyDetail.svelte';
 	import { shortId } from '$lib/components/starcore/run-model';
 	import { elapsed, now } from './clock';
 	import { buildStages, groupNarrative, LEAD_LANE_ID } from './narrative';
@@ -67,6 +68,7 @@
 		countStates,
 		etaSentence,
 		foldStates,
+		gapsToFill,
 		latestActivity,
 		leadStatus,
 		liveStates,
@@ -75,9 +77,9 @@
 		openParents,
 		PHASE_LABEL,
 		phaseAt,
+		planDocState,
 		runnerLabel,
 		statusLabel,
-		planDocState,
 		taskRunner,
 		vaultArchivePending,
 		vaultArchiveText,
@@ -328,10 +330,10 @@
 	$: runnerTask = replay || askingTask ? null : (tasks.find((t) => needsRunner(t, states.get(t.id))) ?? null);
 	// 额度受限: what stopped on a spent quota (tasks, or the release) and waits for your choice
 	$: quotaHolds = replay ? [] : (live?.team.quota_holds ?? []);
-	$: quotaAsks = quotaHolds.filter((h) => h.state === 'ask').length;
-	$: quotaWaiting = waitingOn(tasks, quotaHolds.map((h) => h.task_id)).length;
 	// the plan written after the go-ahead (.halo/plan.md), once it is final or its author asks
 	$: planDoc = running ? planDocState(team?.plan, live?.tasks) : null;
+	$: quotaAsks = quotaHolds.filter((h) => h.state === 'ask').length;
+	$: quotaWaiting = waitingOn(tasks, quotaHolds.map((h) => h.task_id)).length;
 	let quotaEl: HTMLElement | null = null;
 	const showQuota = () => {
 		quotaEl?.scrollIntoView?.({ behavior: liteMotion ? 'auto' : 'smooth', block: 'center' });
@@ -640,7 +642,9 @@
 	const resumeDispatch = () =>
 		act(() => controlTeam(localStorage.token, teamId, 'resume'), '已恢复派发');
 	const fillGaps = () =>
-		act(() => fillTeamGaps(localStorage.token, teamId), '已交给负责人：它会按验收缺口提出补充计划');
+		act(async () => {
+			toast.success(fillGapsSaid(await fillTeamGaps(localStorage.token, teamId)));
+		});
 	const stopAll = () =>
 		act(async () => {
 			const receipt = await controlTeam(localStorage.token, teamId, 'stop');
@@ -744,13 +748,13 @@
 						><span>结论</span></a
 					>
 				{/if}
+				{#if planDoc && !replay}
+					<PlanDoc {teamId} draft={planDoc === 'asking'} />
+				{/if}
 				{#if team?.plan?.members?.length && team.status !== 'planning' && !replay}
 					{#key team.id}<TeamRepeat {team} />{/key}
 				{/if}
 				{#if team?.chat_id}
-				{#if planDoc && !replay}
-					<PlanDoc {teamId} draft={planDoc === 'asking'} />
-				{/if}
 					<a
 						href="/c/{team.chat_id}"
 						class="tm-btn-ghost"
@@ -1300,7 +1304,10 @@
 														class="tm-btn-ghost accept-fill"
 														disabled={busy || leadChange?.status === 'thinking'}
 														on:click={fillGaps}
-														data-fill-gaps>让团队补上这些缺口</button
+														data-fill-gaps>让团队补上</button
+													>
+													<span class="accept-fill-hint" data-fill-gaps-hint
+														>只补{gapsToFill(acceptance.gaps).map((g) => `「${g.title}」`).join('、')}，点一下就加任务开做</span
 													>
 												{/if}
 											</div>
@@ -1848,7 +1855,13 @@
 	.accept-actions {
 		display: flex;
 		flex-wrap: wrap;
-		gap: 0.4rem;
+		align-items: center;
+		gap: 0.4rem 0.6rem;
+	}
+	.accept-fill-hint {
+		min-width: 0;
+		flex: 1 1 14rem;
+		color: hsl(var(--tm-muted));
 	}
 	.accept-actions:empty {
 		display: none;

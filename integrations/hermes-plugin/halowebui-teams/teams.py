@@ -1599,8 +1599,10 @@ def _team_text(payload: dict) -> str:
         "diagnosed": f"负责人诊断：{payload.get('cause') or ''}（建议{_suggestion_label(payload.get('suggestion'))}）",
         "diagnosis_applied": f"按负责人的建议处理：{_suggestion_label(payload.get('suggestion'))}",
         "accepted": _accepted_text(payload),
-        "gap_refill": f"验收发现还差：{'、'.join(payload.get('titles') or [])}，自动交回团队补做"
-                      f"（{'、'.join(payload.get('added') or [])}，第 {payload.get('attempt') or 1}/{payload.get('max') or 2} 次），做完重新验收",
+        "gap_refill": f"验收发现还差：{'、'.join(payload.get('titles') or [])}，"
+                      + (f"按你的要求补做（{'、'.join(payload.get('added') or [])}）" if payload.get("by") == "user" else
+                         f"自动交回团队补做（{'、'.join(payload.get('added') or [])}，"
+                         f"第 {payload.get('attempt') or 1}/{payload.get('max') or 2} 次）") + "，做完重新验收",
         "online_checked": "上线后核验：" + ("都通过" if not payload.get("failed") and not payload.get("open")
                                        else f"{payload.get('failed') or 0} 项失败，{payload.get('open') or 0} 项没能核验"),
         "deploy_started": f"开始{'自动' if payload.get('by') == 'auto' else ''}推送并部署"

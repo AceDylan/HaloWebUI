@@ -335,7 +335,7 @@ def acceptance_lines(acceptance: dict) -> list[str]:
     if len(ordered) > ACCEPTANCE_LINES:
         lines.append(f"  … 其余 {len(ordered) - ACCEPTANCE_LINES} 项见工作台")
     if refills := acceptance.get("refills"):
-        lines.append(f"  🔧 已自动补做 {len(refills)} 次")
+        lines.append(f"  🔧 已补做 {len(refills)} 次")
     return lines
 
 

@@ -164,7 +164,7 @@ def test_a_question_is_just_answered_and_a_proposal_can_be_discarded(pkg, team_i
         lead.mod.request_change(team_id, "x", owner="someone-else")
 
 
-def test_finished_team_reopens_with_new_work_and_rewrites_its_conclusion(pkg, team_id, plan_dict, lead, linked):
+def test_finished_team_reopens_with_new_work_and_rewrites_its_conclusion(pkg, team_id, plan_dict, lead, linked, monkeypatch):
     first = _create(pkg, team_id, plan_dict)
     slug = pkg.common.board_slug(team_id)
     linked.notify.tick_board(slug, pkg.common.read_team(slug))  # baseline
@@ -185,11 +185,14 @@ def test_finished_team_reopens_with_new_work_and_rewrites_its_conclusion(pkg, te
 
     lead.fake.change.append({"reply": "补一个部署说明", "add_tasks": [
         {"key": "N1", "title": "部署说明", "description": "写 DEPLOY.md", "member": "reviewer", "depends_on": ["T3"]}]})
+    import halowebui_teams.link as link
+
+    synced = []
+    monkeypatch.setattr(link, "sync", lambda owner, team: synced.append((owner, team)) or {})
     entry = lead.mod.fill_gaps(team_id, owner=OWNER, actor="Ace")
     assert entry["source"] == "acceptance" and "部署说明" in entry["text"]
-    result = lead.mod.apply_change(team_id, entry["id"], owner=OWNER)
-    assert result["reopened"] is True
-    team = pkg.common.read_team(slug)
+    team = pkg.common.read_team(slug)  # one press: what the lead wrote for the gaps is on the board
+    assert team["change"] is None and team["changes_log"][-1]["status"] == "applied" and synced == [(OWNER, team_id)]
     assert team["state"] == "running" and team["round"] == 1 and team["completed_at"] is None
     assert team["archived"] is False  # back in the dispatcher for the new round
     assert team["conclusion"]["status"] == "outdated" and team["conclusion"].get("acceptance") is None
@@ -213,6 +216,20 @@ def test_finished_team_reopens_with_new_work_and_rewrites_its_conclusion(pkg, te
     linked.notify.tick_board(slug, pkg.common.read_team(slug))
     assert "完成" in linked.sent[-1]["text"] and "目标已达成" in linked.sent[-1]["text"]  # a second done notice
     assert "done:1" in pkg.common.read_team(slug)["notified"]
+
+
+def test_filling_the_gaps_waits_when_the_lead_would_change_more_than_that(pkg, team_id, plan_dict, lead):
+    first = _create(pkg, team_id, plan_dict)
+    slug = pkg.common.board_slug(team_id)
+    lead.fake.change.append({"reply": "顺便改掉 T3", "add_tasks": [
+        {"key": "N1", "title": "补说明", "description": "写", "member": "reviewer", "depends_on": []}],
+        "cancel_tasks": [{"key": "T3", "reason": "不用了"}]})
+    pkg.common.update_team(slug, lambda rec: rec.update(conclusion={"status": "ready", "acceptance": {
+        "status": "ready", "gaps": [{"title": "部署说明", "detail": ""}]}}))
+    lead.mod.fill_gaps(team_id, owner=OWNER)
+    change = pkg.common.read_team(slug)["change"]
+    assert change["status"] == "ready" and change["proposal"]["cancel_tasks"]
+    assert set(pkg.common.read_team(slug)["keys"]) == set(first["tasks"])
 
 
 def test_failed_task_is_diagnosed_and_the_suggestion_applies_in_one_click(pkg, team_id, plan_dict, lead):

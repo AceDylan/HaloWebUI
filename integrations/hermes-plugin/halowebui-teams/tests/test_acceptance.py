@@ -10,6 +10,7 @@ import halowebui_teams.conclusion as conclusion
 import halowebui_teams.deploy as deploy
 import halowebui_teams.lead as lead
 import halowebui_teams.notify as notify
+import halowebui_teams.projects as projects
 from test_review_loop import _complete, _make, _status
 from test_work_dispatch import board  # noqa: F401 — the board fixture
 
@@ -85,7 +86,7 @@ def test_what_holds_the_automatic_release():
     assert _hold([PASS, MINOR, LIVE]) == ""
     text = _hold([PASS, FAIL, KEY_OPEN], refills=2)
     assert "1 项要求没有做到（导出成 PDF）" in text and "1 项关键要求没有验证（没有权限的人不能导出）" in text
-    assert "已自动补做 2 次" in text and "等你决定" in text
+    assert "已补做 2 次" in text and "等你决定" in text
     assert "没做成（模型超时）" in _hold(status="failed", error="模型超时")
     assert "没有做逐项验收" in report.release_hold({"conclusion": {}})
     # judged before there were items: only 「没有达成」 holds, as it did
@@ -152,7 +153,7 @@ def test_a_missing_requirement_goes_back_to_the_team_and_holds_after_the_last_tr
     team = _read(pkg, b)
     entry = team["conclusion"]["acceptance"]
     assert team["state"] == "completed" and entry["status"] == "ready" and len(entry["refills"]) == 2
-    assert "已自动补做 2 次" in deploy.acceptance_block(b.slug, team)
+    assert "已补做 2 次" in deploy.acceptance_block(b.slug, team)
 
 
 def test_a_passing_review_after_a_refill_settles_nothing_of_it(pkg, board, tmp_path, monkeypatch):
@@ -196,6 +197,32 @@ def test_who_does_not_go_back_to_work_by_itself(pkg, board, tmp_path, monkeypatc
     assert team["conclusion"]["acceptance"]["gaps"][0]["title"] == "导出成 PDF"
 
 
+def test_the_small_gaps_are_filled_when_nothing_else_is_open():
+    gaps = [{"title": "a", "grade": "missing"}, {"title": "b", "grade": "minor"}]
+    assert report.to_fill({"gaps": gaps}) == gaps[:1] and report.to_fill({"gaps": gaps[1:]}) == gaps[1:]
+
+
+def test_the_user_has_the_gaps_filled_with_one_press(pkg, board, tmp_path, monkeypatch):
+    """「让团队补上」 after the last automatic try: the listed gaps become tasks at once, without the lead."""
+    b = _accepting(pkg, board, tmp_path, monkeypatch, [[PASS, FAIL, MINOR, LIVE]])
+    pkg.common.update_team(b.slug, lambda rec: rec.update(gap_refills=[{"at": 1}, {"at": 2}]))
+    lead.check_acceptance(b.slug)
+    team_id = _read(pkg, b)["team_id"]
+    asked = len(b.prompts)
+    monkeypatch.setattr(projects, "prepare_followup_locked", lambda slug, team: None)
+    out = lead.fill_gaps(team_id, actor="Ace")
+    assert out["reopened"] is True and out["added"] == ["T6", "T7"] and len(b.prompts) == asked
+    assert out["titles"] == ["导出成 PDF"]
+    team = _read(pkg, b)
+    assert team["state"] == "running" and team["round"] == 1 and team["strategy"]["final_review"] == "T7"
+    assert team["gap_refills"][-1]["by"] == "user"
+    with b.conn() as conn:
+        body = pkg.common.kb().get_task(conn, team["keys"]["T6"]).body
+    assert "用户看过后要求补上" in body and "只有图片导出" in body and "真机观感" not in body and "线上能打开" not in body
+    with pytest.raises(pkg.teams.TeamError):  # a second press finds nothing to do
+        lead.fill_gaps(team_id, actor="Ace")
+
+
 def test_evidence_is_asked_for_once(pkg, board, tmp_path, monkeypatch):
     bare = {"title": "导出按钮", "result": "pass", "key": True}
     b = _accepting(pkg, board, tmp_path, monkeypatch, [[bare], [PASS]])
@@ -216,5 +243,5 @@ def test_the_message_names_what_is_open_first():
     items, _ = report.parse({"project": {"branch": "b"}}, {"items": [PASS, MINOR, LIVE, FAIL]})
     lines = notify.acceptance_lines({"status": "ready", **report.summarize(items), "refills": [{"at": 1}]})
     text = "\n".join(lines)
-    assert "4 项要求：1 通过 · 1 失败 · 2 未验证" in text and "已自动补做 1 次" in text
+    assert "4 项要求：1 通过 · 1 失败 · 2 未验证" in text and "已补做 1 次" in text
     assert text.index("导出成 PDF") < text.index("导出按钮") and "上线后自动核验" in text

@@ -592,6 +592,11 @@ def test_lead_routes_are_proxied_and_new_work_reopens_a_finished_team(hermes):
     assert client.post(f"/api/v1/teams/{team_id}/adjust", json={"text": ""}).status_code == 422
     client.post(f"/api/v1/teams/{team_id}/adjust/gaps")
     assert hermes.calls[-1][2].endswith("/adjust/gaps")
+    assert AgentTeams.get(team_id, "u1").phase == "completed"  # the lead is writing the tasks
+    hermes.responses[("POST", "/adjust/gaps")] = {"applied": True, "reopened": True, "added": ["T4"]}
+    client.post(f"/api/v1/teams/{team_id}/adjust/gaps")
+    assert AgentTeams.get(team_id, "u1").phase == "running"
+    AgentTeams.update(team_id, "u1", phase="completed", finished_at=int(time.time()))
     assert client.post(f"/api/v1/teams/{team_id}/change/../apply").status_code == 404
     assert client.post(f"/api/v1/teams/{team_id}/change/abcd1234/explode").status_code == 422
     hermes.responses[("POST", "/change/abcd1234/apply")] = {"applied": True, "reopened": True, "added": ["T4"]}

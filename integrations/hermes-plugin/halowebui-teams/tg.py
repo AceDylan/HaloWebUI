@@ -949,7 +949,7 @@ async def _on_callback(update: Any, context: Any) -> None:
 
 
 CALLBACK_DONE = {"an": "✅ 已回答", "ap": "✅ 已批准，成员开始干活了", "cx": "✖ 已取消", "rp": "🔄 负责人在重新规划", "rt": "🔁 已重试",
-                 "dx": "✅ 已按负责人的建议处理", "fx": "🛠 已交给负责人：补缺口的计划好了发到这里",
+                 "dx": "✅ 已按负责人的建议处理", "fx": "🛠 已交给负责人：加好任务就开做",
                  "ca": "✅ 变更已应用", "cd": "✖ 已放弃这个变更", "kb": "📚 已存入「协作结论」知识库",
                  "dp": "🚀 已启动合并、推送、部署与清理，完成后会通知你"}
 
@@ -1037,6 +1037,7 @@ async def _handle_callback(query: Any) -> None:
         return
     task_id = parts[3] if len(parts) > 3 else ""
     saved: Any = None
+    filled: dict = {}
     chosen = ""
     try:
         if action == "an":
@@ -1082,8 +1083,13 @@ async def _handle_callback(query: Any) -> None:
 
             chat = getattr(query.message, "chat_id", None) or getattr(getattr(query.message, "chat", None), "id", None)
             thread = getattr(query.message, "message_thread_id", None)
-            await asyncio.to_thread(fill_gaps, team_id, owner=owner, actor=str(query.from_user.first_name or ""),
-                                    via="telegram", reply_to={"chat_id": chat, "thread_id": thread})
+            filled = await asyncio.to_thread(fill_gaps, team_id, owner=owner, actor=str(query.from_user.first_name or ""),
+                                             via="telegram", reply_to={"chat_id": chat, "thread_id": thread})
+            if filled.get("reopened"):
+                try:  # HaloWebUI's list shows the team at work again
+                    await asyncio.to_thread(link.sync, owner, team_id)
+                except link.HaloError as exc:
+                    logger.info("halowebui-teams: HaloWebUI sync after reopening %s: %s", team_id, exc.message)
         elif action == "kb":
             saved = await asyncio.to_thread(link.save_knowledge, owner, team_id)
         elif action == "dp":
@@ -1115,6 +1121,8 @@ async def _handle_callback(query: Any) -> None:
         await query.answer(clip(exc.message, 190), show_alert=True)
         return
     note = CALLBACK_DONE[action] + (f"：{clip(chosen, 160)}" if chosen else "")
+    if action == "fx" and filled.get("added"):
+        note = f"🛠 已加任务开做（{'、'.join(filled['added'])}）：补 {len(filled.get('titles') or [])} 条，做完重新验收"
     if action == "kb" and isinstance(saved, dict) and saved.get("vault_path"):  # an admin's: Obsidian
         note = f"📚 已存进笔记库：{saved['vault_path']}"
     await query.answer(clip(note, 190))

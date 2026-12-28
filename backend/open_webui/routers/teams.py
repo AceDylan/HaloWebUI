@@ -958,12 +958,16 @@ async def adjust(request: Request, team_id: str, form: AdjustForm, user=Depends(
 
 @router.post("/{team_id}/adjust/gaps", dependencies=[Depends(_enabled)])
 async def fill_gaps(request: Request, team_id: str, user=Depends(get_verified_user)):
-    """「让团队补上」: the lead's acceptance gaps as a change request."""
+    """「让团队补上」: the acceptance's gaps go back to work, at once (``added``) or once the lead has
+    written the tasks (its change entry, ``thinking``)."""
     team, target = await _running_target(request, team_id, user)
     try:
-        return await hermes_call(target, "POST", f"/{team.id}/adjust/gaps", json_body={"actor": user.name or ""})
+        result = await hermes_call(target, "POST", f"/{team.id}/adjust/gaps", json_body={"actor": user.name or ""},
+                                   timeout=60)
     except TeamsError as exc:
         _raise(exc)
+    _reopened(team, result)
+    return result
 
 
 @router.post("/{team_id}/change/{change_id}/{action}", dependencies=[Depends(_enabled)])

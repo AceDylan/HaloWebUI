@@ -28,6 +28,7 @@ from open_webui.internal.db import engine  # noqa: E402
 from open_webui.models.agent_team_groups import AgentTeamGroups  # noqa: E402
 from open_webui.models.agent_teams import AgentTeams  # noqa: E402
 from open_webui.routers import team_groups as router  # noqa: E402
+from open_webui.routers import teams as teams_router  # noqa: E402
 from open_webui.utils import agent_teams as teams_utils  # noqa: E402
 from open_webui.utils import team_groups as groups  # noqa: E402
 from open_webui.utils.auth import get_verified_user  # noqa: E402
@@ -101,7 +102,7 @@ class Hermes:
         if action == "control":
             if live["phase"] == "completed":
                 raise teams_utils.TeamsError(409, "协作已经完成")
-            live["phase"] = {"pause": "paused", "resume": "running", "stop": "stopped"}[json_body["action"]]
+            live["phase"] = {"pause": "paused", "resume": "running", "stop": "stopped", "continue": "running"}[json_body["action"]]
             return {"state": live["phase"], "stop_confirmed": True}
         if action == "adjust":
             live["change"] = {"id": "abcd1234", "status": "ready", "text": json_body["text"]}
@@ -125,6 +126,7 @@ def world(monkeypatch):
     monkeypatch.setattr(teams_utils, "hermes_call", hermes.call)
     monkeypatch.setattr(groups, "hermes_call", hermes.call)
     monkeypatch.setattr(router, "hermes_call", hermes.call)
+    monkeypatch.setattr(teams_router, "hermes_call", hermes.call)  # 「接着做」 of one team
 
     async def target(request, who):
         return teams_utils.HermesTarget("http://hermes", {}, str(who.id))
@@ -367,6 +369,66 @@ def test_pause_and_stop_reach_every_team_and_nothing_new_starts(world):
     assert states(world, gid)[0] == "stopped"
     ok(client.delete(f"/g/{gid}"))
     assert client.get(f"/g/{gid}").status_code == 404 and len(AgentTeams.page_for_user("u1", limit=30)[0]) == 3
+
+
+def test_a_stopped_group_goes_on_from_where_it_stood(world):
+    hermes, client = world.hermes, world.client
+    gid = approved(world)
+    hermes.finish("hub")
+    tick()
+    assert ok(client.get(f"/g/{gid}"))["can_continue"] is False
+    assert client.post(f"/g/{gid}/control", json={"action": "continue"}).status_code == 409  # it is at work
+    ok(client.post(f"/g/{gid}/control", json={"action": "stop"}))
+    assert ok(client.get(f"/g/{gid}"))["can_continue"] is True
+    # one repository does not go on alone inside a stopped group
+    web = AgentTeams.get(ok(client.get(f"/g/{gid}"))["projects"][1]["team_id"], "u1")
+    assert "整个跨项目协作已经停下" in groups.why_not_continue(web)
+    got = ok(client.post(f"/g/{gid}/control", json={"action": "continue"}))
+    assert got["status"] == "running" and got["finished_at"] is None
+    tick()
+    assert states(world, gid) == ("running", {"hub": "ready", "web": "running", "monitor": "running"})
+    assert len(hermes.teams) == 3  # the same teams: nothing is done twice
+    row = AgentTeams.get(web.id, "u1")
+    assert row.phase == "running" and row.finished_at is None
+
+    # stopped during the joint acceptance: it is checked again, the repositories are not touched
+    hermes.finish("web")
+    hermes.finish("monitor")
+    tick(2)
+    assert states(world, gid)[0] == "accepting"
+    ok(client.post(f"/g/{gid}/control", json={"action": "stop"}))
+    ok(client.post(f"/g/{gid}/control", json={"action": "continue"}))
+    tick(2)
+    now = ok(client.get(f"/g/{gid}"))
+    assert now["status"] == "accepting" and now["acceptance"]["attempt"] == 2
+    hermes.finish(groups.ACCEPTANCE)
+    tick(2)
+    assert states(world, gid)[0] == "accepted"
+
+    # stopped while it waited for the release: it waits for it again
+    ok(client.post(f"/g/{gid}/control", json={"action": "stop"}))
+    assert ok(client.post(f"/g/{gid}/control", json={"action": "continue"}))["status"] == "accepted"
+    assert hermes.released() == []
+
+
+def test_the_old_try_of_a_repository_that_was_done_again_does_not_go_on(world):
+    hermes, client = world.hermes, world.client
+    gid = approved(world)
+    hermes.of("hub")["phase"] = "stopped"
+    first = AgentTeams.get(ok(client.get(f"/g/{gid}"))["projects"][0]["team_id"], "u1")
+    assert groups.why_not_continue(first) == ""
+    ok(client.post(f"/g/{gid}/projects/hub", json={"action": "retry"}))
+    tick()
+    assert "已经重做或跳过" in groups.why_not_continue(first)
+    assert groups.why_not_continue(first.model_copy(update={"meta": {}})) == ""
+
+
+def test_a_group_stopped_before_its_plan_was_approved_has_nothing_to_go_on_with(world):
+    gid = ok(world.client.post("/g/", json={"goal": "一起做", "projects": ["/p/hub", "/p/web"]}))["id"]
+    group = AgentTeamGroups.get(gid, "u1")
+    AgentTeamGroups.update(group, status="stopped")  # while the lead was still planning
+    assert ok(world.client.get(f"/g/{gid}"))["can_continue"] is False
+    assert world.client.post(f"/g/{gid}/control", json={"action": "continue"}).status_code == 409
 
 
 def test_a_stopped_repository_is_done_again_or_left_out(world):

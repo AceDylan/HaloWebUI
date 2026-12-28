@@ -285,6 +285,14 @@ describe('at work', () => {
 		expect(api.controlGroup).toHaveBeenLastCalledWith('tok', 'g1', 'resume');
 	});
 
+	it('a stopped group goes on from here, when there is something to go on with', async () => {
+		await open(group({ status: 'stopped', label: '已停止', can_continue: true, finished_at: 2 }));
+		api.controlGroup.mockResolvedValue(group());
+		await press('[data-group-continue]');
+		expect(api.controlGroup).toHaveBeenLastCalledWith('tok', 'g1', 'continue');
+		expect(q('[data-group-continue]')).toBeFalsy();
+	});
+
 	it('leaving a repository out takes a second press; doing it again does not', async () => {
 		await open(group({ projects: [part('hub', 'failed', { note: '计划没做出来' }), part('web', 'waiting', { depends_on: ['hub'] })] }));
 		api.groupPartAction.mockResolvedValue(group());

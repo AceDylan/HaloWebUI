@@ -229,10 +229,11 @@ def test_task_inbox_aggregates_buckets_recovery_and_cross_channel(monkeypatch):
     # Unread item is sorted first in ended
     assert result["ended"][0]["id"] == "unread:c-unread"
     assert result["ended"][0]["unread"] is True
-    # a stopped team is started again with its goal, never 「继续原任务」
-    assert ended_by_id["team:t-stopped"]["recovery"] == "restart"
-    assert ended_by_id["team:t-stopped"]["restart_href"] == "/teams?again=t-stopped"
+    # a stopped team goes on from what is not done, on its page; one without a plan is started again with its goal
+    assert ended_by_id["team:t-stopped"]["recovery"] == "continue"
+    assert ended_by_id["team:t-stopped"]["restart_href"] is None and ended_by_id["team:t-stopped"]["href"] == "/teams/t-stopped"
     assert ended_by_id["team:t-plan-fail"]["recovery"] == "restart"
+    assert ended_by_id["team:t-plan-fail"]["restart_href"] == "/teams?again=t-plan-fail"
     assert ended_by_id["video:c-vid-takeover"]["recovery"] == "continue"
     assert ended_by_id["video:c-vid-prep"]["recovery"] == "restart"
     # Cross-channel Telegram session & runner run both appear

@@ -244,7 +244,7 @@
 	};
 
 	const recoveryHint = (item: TaskInboxItem) => {
-		if (item.recovery === 'continue') return '可继续原任务';
+		if (item.recovery === 'continue') return item.kind === 'team' ? '可以接着做' : '可继续原任务';
 		if (item.recovery === 'restart') return item.restart_href ? '' : '需重新发起';
 		return '';
 	};

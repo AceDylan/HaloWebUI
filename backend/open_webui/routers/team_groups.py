@@ -24,6 +24,8 @@ from open_webui.utils.team_groups import (
     MAX_PARALLEL,
     _save,
     brief_group,
+    can_continue,
+    continued,
     files_of,
     items_of,
     keep,
@@ -36,11 +38,12 @@ from open_webui.utils.team_groups import (
     projects_of,
     public_group,
     release_order,
+    why_not_continue,
     with_files,
 )
 from open_webui.utils.vault_notes import TeamVaultMode
 from open_webui.routers.answers import cursor_of, parse_cursor
-from open_webui.routers.teams import _enabled, _hermes_caller, _raise, clean_runner_prefs
+from open_webui.routers.teams import _enabled, _hermes_caller, _raise, clean_runner_prefs, continue_team
 from pydantic import BaseModel, Field
 
 log = logging.getLogger(__name__)
@@ -91,7 +94,7 @@ class ReplanGroupForm(BaseModel):
 
 
 class GroupControlForm(BaseModel):
-    action: Literal["pause", "resume", "stop"]
+    action: Literal["pause", "resume", "stop", "continue"]
 
 
 class PartForm(BaseModel):
@@ -312,11 +315,17 @@ async def delete_group(group_id: str, user=Depends(get_verified_user)):
 
 @router.post("/{group_id}/control")
 async def control(request: Request, group_id: str, form: GroupControlForm, user=Depends(get_verified_user)):
-    """暂停 / 继续 / 停止整个协作: no new repository, acceptance or release starts, and the teams at work get the same."""
+    """暂停 / 继续 / 停止整个协作: no new repository, acceptance or release starts, and the teams at work get the same.
+    接着做 (``continue``): a stopped one goes on from where it stood, what is done stays done."""
     async def run(group, target):
         if form.action == "stop":
             _expect(group, *WORKING, "rejected", "release_failed")
-            group = _save(group, status="stopped", state={"paused": False}, finished_at=int(time.time()))
+            group = _save(group, status="stopped", state={"paused": False, "stopped_from": group.status}, finished_at=int(time.time()))
+        elif form.action == "continue":
+            _expect(group, "stopped")
+            if not can_continue(group):
+                raise TeamsError(409, "计划还没批准就停下了，没有可以接着做的，重新发起就行")
+            group = continued(group)
         else:
             _expect(group, *WORKING, "rejected", "release_failed")
             group = _save(group, state={"paused": form.action == "pause"})
@@ -332,7 +341,10 @@ async def control(request: Request, group_id: str, form: GroupControlForm, user=
 async def _control_team(team, action: str, target, user) -> None:
     """One part, best effort: one that cannot take it (finished, not reachable) keeps none of the others."""
     try:
-        if team.status == "running" and team.phase not in ("completed", "stopped"):
+        if action == "continue":
+            if team.status == "running" and team.phase == "stopped" and not why_not_continue(team):
+                await continue_team(team, target, user.name or "")
+        elif team.status == "running" and team.phase not in ("completed", "stopped"):
             result = await hermes_call(target, "POST", f"/{team.id}/control", json_body={"action": action, "actor": user.name or ""})
             if action == "stop":
                 sure = isinstance(result, dict) and result.get("state") == "stopped" and result.get("stop_confirmed") is True

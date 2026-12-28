@@ -20,7 +20,7 @@ import re
 import time
 from typing import Any, Optional
 
-from open_webui.models.agent_team_groups import WORKING, AgentTeamGroupModel, AgentTeamGroups, asks_user
+from open_webui.models.agent_team_groups import OVER, WORKING, AgentTeamGroupModel, AgentTeamGroups, asks_user
 from open_webui.models.agent_teams import AgentTeamModel, AgentTeams
 from open_webui.models.users import Users
 from open_webui.utils.agent_teams import (
@@ -405,6 +405,47 @@ def _save(group: AgentTeamGroupModel, *, item: Optional[tuple[str, dict]] = None
     return updated
 
 
+def can_continue(group: AgentTeamGroupModel) -> bool:
+    """A group the user stopped after its plan was approved can go on from where it stood."""
+    return group.status == "stopped" and bool(group.approved_at) and bool(projects_of(group))
+
+
+def why_not_continue(team: AgentTeamModel) -> str:
+    """Why a stopped team that is one repository's part may not go on by itself ("" = it may): never two teams
+    on one repository's part, and nothing goes on inside a group that was stopped."""
+    part = (team.meta or {}).get("group")
+    group = AgentTeamGroups.get(str(part.get("id") or ""), team.user_id) if isinstance(part, dict) else None
+    if group is None:
+        return ""
+    check = part.get("key") == ACCEPTANCE
+    current = ((group.state or {}).get("acceptance") if check else items_of(group).get(part.get("key"))) or {}
+    if current.get("team_id") != team.id or current.get("skipped"):
+        return "这一部分在跨项目协作里已经重做或跳过了，旧的这次不能再接着做"
+    if group.status == "stopped":
+        return "整个跨项目协作已经停下了：到跨项目协作的页面里点「接着做」"
+    if group.status in OVER or (check and group.status != "accepting"):
+        return "跨项目协作已经走到后面了，这一部分不能再接着做"
+    return ""
+
+
+def continued(group: AgentTeamGroupModel) -> AgentTeamGroupModel:
+    """The stopped group as it was before the stop, written down before its teams are told. A repository whose
+    team never got going is planned again; a joint acceptance that was cut short is done again."""
+    state, items = group.state or {}, items_of(group)
+    before = state.get("stopped_from")
+    if before not in ("accepted", "rejected", "releasing", "release_failed", "rolling_back"):
+        before = "releasing" if any(i.get("release") for i in items.values()) and not before else "running"
+    after: dict = {"paused": False, "stopped_from": None}
+    if before == "running":
+        for key, item in items.items():
+            team = AgentTeams.get(item["team_id"], group.user_id) if item.get("team_id") else None
+            if item.get("team_id") and (team is None or team.status == "cancelled"):
+                items = {**items, key: {**item, "team_id": None, "attempt": int(item.get("attempt") or 1) + 1, "seen": None}}
+        check = state.get("acceptance") or {}
+        after.update(items=items, acceptance={k: check[k] for k in ("attempt", "runner") if check.get(k)})
+    return _save(group, status=before, state=after, finished_at=None)
+
+
 async def _facts(group: AgentTeamGroupModel, key: str, view: dict, target) -> dict:
     """What the next repository and the joint acceptance need from a finished one."""
     team, live = view.get("team"), ((view.get("snap") or {}).get("team") or {})
@@ -710,7 +751,7 @@ def public_group(group: AgentTeamGroupModel, views: Optional[dict[str, dict]] = 
     paused = bool(state.get("paused"))
     return {
         "id": group.id, "title": group.title, "goal": group.goal, "status": group.status, "paused": paused,
-        "label": _label(group),
+        "label": _label(group), "can_continue": can_continue(group),
         "error": group.error, "plan": group.plan, "revision": group.revision,
         "settings": {**{k: settings.get(k) for k in ("projects", "auto_release", "workflow", "work_preset")}, "max_parallel": _room(settings)},
         "projects": rows, "order": release_order(projects_of(group)), "files": list(files_of(group)),

@@ -27,6 +27,7 @@
 	import QuotaDecision from './QuotaDecision.svelte';
 	import ReleaseDecision from './ReleaseDecision.svelte';
 	import TeamResultBar from './TeamResultBar.svelte';
+	import ContinueStopped from './ContinueStopped.svelte';
 	import { liveStates, PHASE_LABEL, planDocState, workflowBadgeClass, workflowLabel } from './model';
 	import { tookText } from './deck/listing';
 	import { waitingOn } from './quota';
@@ -624,6 +625,11 @@
 				{#if release && ['held', 'skipped'].includes(release.state)}
 					<div class="wb-shell-section" data-team-chat-release>
 						<ReleaseDecision {teamId} {release} canFill={leadChange?.status !== 'thinking'} on:changed={leadChanged} />
+					</div>
+				{/if}
+				{#if key === 'stopped' && live?.team?.stop_confirmed === true}
+					<div class="wb-shell-section">
+						<ContinueStopped {teamId} tasks={live.tasks ?? []} on:changed={leadChanged} />
 					</div>
 				{/if}
 				{#if key === 'done'}

@@ -309,6 +309,28 @@ describe('TeamChatCard (派发方式「协作台」 in a chat)', () => {
 		await card({ teamId: 'team-t' });
 		expect(target.querySelectorAll('[data-team-chat-talk]').length).toBe(0);
 		expect(target.querySelectorAll('[data-lead-desk]').length).toBe(0);
+		expect(target.querySelector('[data-team-continue]')).toBeFalsy(); // not confirmed that everyone stopped
+		app.$destroy();
+		target.remove();
+		const stopped = {
+			team: { id: 'team-t', title: '周报', status: 'running', phase: 'stopped', member_count: 1, task_count: 2 },
+			live: {
+				team: { phase: 'stopped', state: 'stopped', stop_confirmed: true, change: null },
+				members: [],
+				tasks: [
+					{ id: 'a', key: 'T1', status: 'done', sub_status: 'done', parents: [], children: ['b'] },
+					{ id: 'b', key: 'T2', status: 'blocked', sub_status: 'stopped', parents: ['a'], children: [] }
+				]
+			},
+			stage: { key: 'stopped', label: '已停止', at: nowTs(), steps: steps(2) }
+		};
+		api.getTeam.mockResolvedValue(stopped);
+		await card({ teamId: 'team-t' });
+		expect(target.querySelector('[data-team-stopped]').textContent).toContain('做完的 1 个任务保留，还有 1 个没做完');
+		api.controlTeam.mockResolvedValue({ state: 'running', changed: true, continued: ['T2'], waiting: [] });
+		target.querySelector('[data-team-continue]').click();
+		await vi.waitFor(() => expect(api.controlTeam).toHaveBeenLastCalledWith('tok', 'team-t', 'continue'));
+		api.controlTeam.mockClear();
 	});
 
 	const doneTeam = {

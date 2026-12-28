@@ -340,6 +340,19 @@ def test_proxy_routes_pass_owner_and_validate_task_ids(hermes):
     row = AgentTeams.get(team_id, "u1")
     assert row.phase == "stopped" and row.finished_at
     assert client.post(f"/api/v1/teams/{team_id}/control", json={"action": "explode"}).status_code == 422
+    # 「接着做」: an older plugin says so in words; then the row is at work again
+    hermes.fail[("POST", "/control")] = teams_utils.TeamsError(400, "unknown action", remote_status=400)
+    old = client.post(f"/api/v1/teams/{team_id}/control", json={"action": "continue"})
+    assert old.status_code == 409 and "插件还是旧版" in old.json()["detail"]
+    assert AgentTeams.get(team_id, "u1").phase == "stopped"
+    hermes.fail.clear()
+    hermes.responses[("POST", "/control")] = {"state": "running", "changed": True, "continued": ["T2"], "waiting": []}
+    hermes.responses[("GET", f"/{team_id}")] = {"team": {"state": "running", "phase": "running"}, "tasks": []}
+    out = client.post(f"/api/v1/teams/{team_id}/control", json={"action": "continue"}).json()
+    assert out["continued"] == ["T2"]
+    row = AgentTeams.get(team_id, "u1")
+    assert row.phase == "running" and row.finished_at is None and not (row.meta or {}).get("settled")
+    assert _client("u2").post(f"/api/v1/teams/{team_id}/control", json={"action": "continue"}).status_code == 404
 
 
 def test_feature_flag_off_hides_every_route(hermes, monkeypatch):

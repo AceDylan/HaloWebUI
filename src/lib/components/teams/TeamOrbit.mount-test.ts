@@ -386,6 +386,15 @@ describe('TeamWorkbench (mission track + log)', () => {
 		q('[data-stop-unconfirmed] button').click();
 		await vi.waitFor(() => expect(target.querySelector('[data-stop-unconfirmed]')).toBeFalsy());
 		expect(api.controlTeam).toHaveBeenCalledWith('tok', 'team-1', 'stop');
+		// every member confirmed: what is kept, and one press to go on
+		await vi.waitFor(() => expect(q('[data-team-stopped]')).toBeTruthy());
+		expect(q('[data-team-stopped]').textContent).toMatch(/做完的 \d+ 个任务保留，还有 \d+ 个没做完/);
+		expect(target.querySelector('[data-team-stopped] a')?.getAttribute('href')).toBe('/teams?again=team-1');
+		api.controlTeam.mockResolvedValue({ state: 'running', changed: true, continued: ['T2'], waiting: ['T3'] });
+		api.getTeam.mockResolvedValue(data);
+		q('[data-team-continue]').click();
+		await vi.waitFor(() => expect(target.querySelector('[data-team-stopped]')).toBeFalsy());
+		expect(api.controlTeam).toHaveBeenLastCalledWith('tok', 'team-1', 'continue');
 	});
 
 	it('opens on the track beside the log: a pod picked filters the log, its details open in a drawer', async () => {

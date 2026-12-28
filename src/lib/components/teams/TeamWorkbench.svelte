@@ -50,6 +50,7 @@
 	import TeamAvatar from './TeamAvatar.svelte';
 	import TeamRepeat from './TeamRepeat.svelte';
 	import MissionHeader from './deck/MissionHeader.svelte';
+	import ContinueStopped from './ContinueStopped.svelte';
 	import MissionTrack from './deck/MissionTrack.svelte';
 	import {
 		effortOf,
@@ -269,6 +270,8 @@
 		? lastStop.stop_confirmed !== true || lastStop.state !== 'stopped'
 		: live?.team.state === 'stopped' && live.team.stop_confirmed === false);
 	$: pendingMembers = lastStop?.unconfirmed_tasks ?? live?.team.unconfirmed_tasks ?? [];
+	// every member confirmed: it can go on from what is not done (「接着做」)
+	$: canContinue = !replay && !stopPending && live?.team.state === 'stopped' && live.team.stop_confirmed === true;
 	$: stopped = phase === 'stopped' || live?.team.state === 'stopped' || stopPending;
 	// The rail while something is underway or waits for you; a finished team has its banner instead.
 	$: showStage = !!stage && !replay && !['done', 'stopped'].includes(stage.key);
@@ -806,7 +809,7 @@
 						class="tm-btn-ghost tm-btn-danger"
 						disabled={busy}
 						on:click={() => (showStop = true)}
-						title="结束所有正在执行的成员，整个协作任务停止，不会被自动恢复"
+						title="结束所有正在执行的成员，整个协作任务停止；之后可以接着做"
 						><svg class="size-3" viewBox="0 0 12 12" aria-hidden="true"
 							><rect x="2.5" y="2.5" width="7" height="7" rx="1.5" fill="currentColor" /></svg
 						><span class="max-sm:sr-only">停止执行</span></button
@@ -969,6 +972,10 @@
 				<button type="button" class="tm-btn-ghost shrink-0" disabled={busy} on:click={stopAll}
 					>重新确认停止</button
 				>
+			</div>
+		{:else if canContinue && team}
+			<div class="tm-card-quiet mx-auto mt-3 max-w-4xl px-3 py-2">
+				<ContinueStopped {teamId} tasks={live?.tasks ?? []} on:changed={restart} />
 			</div>
 		{/if}
 		<div class="mx-auto max-w-4xl"><AutoRouteNotice mode="team" targetId={teamId} /></div>
@@ -1518,7 +1525,7 @@
 <ConfirmDialog
 	bind:show={showStop}
 	title="停止整个协作任务？"
-	message="将停止新任务派发，并请求结束正在执行的成员；无法确认的运行会单独列出。已完成的产出保留。停止后不会被自动恢复，也不能再继续这个协作任务。"
+	message="将停止新任务派发，并请求结束正在执行的成员；无法确认的运行会单独列出。已完成的产出保留。停下后不会自己恢复，想继续时点「接着做」，从没做完的任务接着跑。"
 	confirmLabel="停止执行"
 	on:confirm={stopAll}
 />

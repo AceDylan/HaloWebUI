@@ -61,6 +61,7 @@ from open_webui.utils import team_chats
 from open_webui.models.agent_team_schedules import AgentTeamSchedules
 from open_webui.utils import team_repeat
 from open_webui.utils.auth import get_verified_user
+from open_webui.utils.team_groups import why_not_continue
 from open_webui.utils.hermes_image_gallery import HermesImageForm, store_image
 from open_webui.utils.video_library import CHAT_META_KEY as VIDEO_CHAT_META_KEY
 
@@ -149,7 +150,7 @@ class MessageForm(BaseModel):
 
 
 class ControlForm(BaseModel):
-    action: Literal["pause", "resume", "stop"]
+    action: Literal["pause", "resume", "stop", "continue"]
 
 
 class QuotaHoldRef(BaseModel):
@@ -835,6 +836,8 @@ async def retry_task(request: Request, team_id: str, task_id: str, form: Optiona
 @router.post("/{team_id}/control", dependencies=[Depends(_enabled)])
 async def control(request: Request, team_id: str, form: ControlForm, user=Depends(get_verified_user)):
     team, target = await _running_target(request, team_id, user)
+    if form.action == "continue":
+        return await _continue(team, target, user)
     try:
         result = await hermes_call(target, "POST", f"/{team.id}/control",
                                    json_body={"action": form.action, "actor": user.name or ""})
@@ -848,6 +851,33 @@ async def control(request: Request, team_id: str, form: ControlForm, user=Depend
     elif form.action in ("pause", "resume"):
         AgentTeams.update(team.id, user.id, phase="paused" if form.action == "pause" else "running")
     return result
+
+
+async def continue_team(team, target, actor: str) -> dict:
+    """「接着做」 a stopped team: Hermes puts what the stop interrupted back to work, what is done stays done."""
+    try:
+        result = await hermes_call(target, "POST", f"/{team.id}/control", timeout=60,
+                                   json_body={"action": "continue", "actor": actor})
+    except TeamsError as exc:
+        if exc.remote_status == 400:  # (a plugin from before this could be done)
+            raise TeamsError(409, "Hermes 上的协作插件还是旧版，更新后才能接着做") from exc
+        raise
+    AgentTeams.update(team.id, team.user_id, phase="running", finished_at=None,
+                      meta_patch={"stop_verification_pending": False, "settled": False})
+    try:
+        await reconcile(AgentTeams.get(team.id, team.user_id) or team, target)
+    except Exception:  # noqa: BLE001 — it is at work; the list catches up on its next read
+        log.debug("continue: refresh of %s failed", team.id, exc_info=True)
+    return result
+
+
+async def _continue(team, target, user) -> dict:
+    if why := why_not_continue(team):
+        raise HTTPException(status_code=409, detail=why)
+    try:
+        return await continue_team(team, target, user.name or "")
+    except TeamsError as exc:
+        _raise(exc)
 
 
 @router.post("/{team_id}/quota/decide", dependencies=[Depends(_enabled)])
@@ -1409,6 +1439,16 @@ async def hermes_approve(request: Request, team_id: str, form: Optional[PlanNoti
 async def hermes_cancel(request: Request, team_id: str, form: Optional[PlanNoticeForm] = None, caller=Depends(_hermes_caller)):
     user, _target = caller
     return public_team(_cancel(_notice_team(team_id, user, form), user))
+
+
+@router.post("/hermes/teams/{team_id}/continue")
+async def hermes_continue(team_id: str, caller=Depends(_hermes_caller)):
+    """「接着做」 on a stopped team's Telegram card."""
+    user, target = caller
+    team = _own(team_id, user)
+    if team.status != "running":
+        raise HTTPException(status_code=409, detail="这个协作任务还没有开始执行")
+    return await _continue(team, target, user)
 
 
 @router.post("/hermes/teams/{team_id}/replan")

@@ -481,8 +481,8 @@ def _collect_history(user_id, since, now, history, claim, attention, ended):
                     })
                     continue
             elif state == "stopped":
-                status, label, recovery = "stopped", "已停止", "restart"
-                summary = _clip(team.error or "做完的部分还在；可以按原来的目标重新发起")
+                status, label, recovery = "stopped", "已停止", "continue"
+                summary = _clip(team.error or "做完的部分还在；打开后可以接着做，或重新发起")
             elif state in ("plan_failed", "start_failed"):
                 status, label, recovery = "failed", "启动失败" if state == "start_failed" else "计划失败", "restart"
                 summary = _clip(team.error or "可重新发起计划")

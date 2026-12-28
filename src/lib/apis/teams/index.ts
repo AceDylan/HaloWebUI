@@ -1368,9 +1368,16 @@ export type TeamControlResult = {
 	stop_confirmed?: boolean;
 	unconfirmed_tasks?: PendingTeamStop[];
 	terminal_tasks?: string[];
+	/** 接着做: the keys of the tasks that go on, and of those that still wait for the user. */
+	continued?: string[];
+	waiting?: string[];
 };
 
-export const controlTeam = (token: string, teamId: string, action: 'pause' | 'resume' | 'stop') =>
+export const controlTeam = (
+	token: string,
+	teamId: string,
+	action: 'pause' | 'resume' | 'stop' | 'continue'
+) =>
 	request<TeamControlResult>(token, 'POST', `/${id(teamId)}/control`, { action });
 
 /** Carry out one decision for paused tasks. A 409 says they were decided elsewhere already. */

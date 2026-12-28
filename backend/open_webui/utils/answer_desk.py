@@ -66,7 +66,8 @@ RESEARCH_EXCERPT_CHARS = 2800
 DELTA_FLUSH_SECONDS = 0.12
 RETRY_DELAYS = (8, 20, 45)
 
-RUNNING_STATUSES = {"routing", "inspecting", "researching", "answering"}
+# "planning" and, between runs, "confirming" (waiting for the user) are a 深度研究's (utils/deep_research.py)
+RUNNING_STATUSES = {"routing", "inspecting", "planning", "researching", "answering"}
 TERMINAL_STATUSES = {"done", "stopped", "error", "interrupted"}
 
 
@@ -382,6 +383,10 @@ def public_run(run: dict) -> dict:
     if isinstance(assistant, dict):
         # what was written into the assistant, for 「看看它的设定」; the old prompt stays private
         assistant.pop("before", None)
+    if isinstance(out.get("deep"), dict):
+        from open_webui.utils.deep_research import public_deep
+
+        public_deep(out)
     return out
 
 
@@ -393,6 +398,8 @@ def _plain(markdown: str) -> str:
 
 
 def summary_meta(run: dict) -> dict:
+    from open_webui.utils import deep_research
+
     assistant = run.get("assistant") or {}
     return {
         "v": 1,
@@ -404,6 +411,7 @@ def summary_meta(run: dict) -> dict:
         "localInspect": bool((run.get("localInspect") or {}).get("summary")),
         "picture": picture_summary(run.get("illustration")),
         "updatedAt": now_ms(),
+        **({"deep": deep_research.summary(run)} if deep_research.is_deep(run) else {}),
     }
 
 
@@ -476,12 +484,14 @@ def answer_messages(run: dict, browse: bool = False) -> list[dict]:
 def stored_content(run: dict) -> str:
     """The answer as the chat keeps it: with its picture (结论配图) and its sources listed, since
     the chat view has no panel, then its card (结论卡片)."""
+    from open_webui.utils import deep_research
     from open_webui.utils.mode_card import with_card
     from open_webui.utils.mode_dispatch import sources_tail
     from open_webui.utils.mode_illustrate import with_picture
 
     content = with_picture(((run.get("answer") or {}).get("content") or "").strip(), run.get("illustration"))
-    sources = (run.get("research") or {}).get("sources") or []
+    # a 深度研究 reads many more pages than its report cites
+    sources = deep_research.cited(run) if deep_research.is_deep(run) else (run.get("research") or {}).get("sources") or []
     if content:
         content += sources_tail(sources) + notes_tail(run.get("notes") or []) + inspect_tail(run.get("localInspect"))
     return with_card(content, run.get("card"))

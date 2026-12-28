@@ -305,7 +305,20 @@ def test_task_inbox_excludes_superseded_question_chains_stale_running_and_format
                                 "assistant": {"id": "a1", "name": "AI模型专家", "emoji": "🔍", "action": "use"},
                             }
                         },
-                    }
+                    },
+                    # a 深度研究 whose questions nobody confirmed yet, and one a restart cut off
+                    {
+                        "id": "deep-1",
+                        "title": "家用储能",
+                        "updated_at": int(now - 90),
+                        "meta": {"answer_desk": {"status": "confirming", "question": "家用储能值不值得装", "deep": {"questions": 5}}},
+                    },
+                    {
+                        "id": "deep-2",
+                        "title": "城市露营",
+                        "updated_at": int(now - 95),
+                        "meta": {"answer_desk": {"status": "planning", "question": "城市露营", "deep": {"questions": 0}}},
+                    },
                 ],
                 False,
             )
@@ -371,8 +384,10 @@ def test_task_inbox_excludes_superseded_question_chains_stale_running_and_format
 
     result = asyncio.run(task_inbox.get_task_inbox(SimpleNamespace(), SimpleNamespace(id="u1", role="admin"), days=7))
 
-    # Superseded question is gone from attention; only the leaf unanswered question remains
-    assert [i["id"] for i in result["attention"]] == ["runner-stat:20261121-190000-deadbeef"]
+    # Superseded question is gone from attention; only the leaf unanswered question remains,
+    # and the 深度研究 that waits for its questions to be confirmed
+    assert {i["id"] for i in result["attention"]} == {"answer:deep-1", "runner-stat:20261121-190000-deadbeef"}
+    assert {i["id"]: i["status_label"] for i in result["attention"]}["answer:deep-1"] == "等你确认小问题"
     # Stale running is gone from running
     assert result["running"] == []
 
@@ -385,6 +400,7 @@ def test_task_inbox_excludes_superseded_question_chains_stale_running_and_format
     assert ended_by_id["runner-stat:20261120-010000-11112222"]["status_label"] == "已中断"
     # Answer assistant dict formatted cleanly
     assert ended_by_id["answer:ans-1"]["summary"] == "🔍 AI模型专家"
+    assert "answer:deep-1" not in ended_by_id and ended_by_id["answer:deep-2"]["status_label"] == "已中断"
 
 
 def test_web_question_follows_its_chat_not_the_stale_runner_status(monkeypatch):

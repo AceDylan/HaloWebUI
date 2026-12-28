@@ -44,7 +44,8 @@
 		quick: '极速',
 		standard: '标准',
 		deep: '深度',
-		research: '研究'
+		research: '研究',
+		report: '深度研究'
 	};
 	const WEAK_NAMES: Record<string, string> = {
 		'mostly failing': '多数失败',

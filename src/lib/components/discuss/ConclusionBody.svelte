@@ -1,6 +1,7 @@
 <script lang="ts">
 	import type { ModeCard } from '$lib/apis/discussions';
 	import ReportMarkdown from '$lib/components/teams/ReportMarkdown.svelte';
+	import type { HeadingItem } from '$lib/utils/headings';
 	import { cardHtml, withCard } from './model';
 
 	/**
@@ -13,6 +14,8 @@
 	export let content: string;
 	export let card: ModeCard | null | undefined = null;
 	export let withText = true;
+	/** The headings of the text, for a contents list (none while the card stands in for it). */
+	export let headings: HeadingItem[] = [];
 
 	const history = { messages: {}, currentId: null };
 	let ContentRenderer: any = null;
@@ -20,6 +23,7 @@
 
 	$: html = cardHtml(card);
 	$: if (html && !ContentRenderer && !loading) load();
+	$: if (html && ContentRenderer) headings = [];
 
 	async function load() {
 		loading = true;
@@ -45,5 +49,5 @@
 		/>
 	</div>
 {:else if withText}
-	<ReportMarkdown {id} {content} />
+	<ReportMarkdown {id} {content} bind:headings />
 {/if}

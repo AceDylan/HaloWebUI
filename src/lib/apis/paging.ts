@@ -8,6 +8,8 @@ export type PageQuery = {
 	q?: string;
 	/** `live`: the runs being answered (what the sidebar badge reads); `ended`: the others. */
 	status?: 'live' | 'ended';
+	/** 精答: only 深度研究 runs. */
+	deep?: boolean;
 	/** false: no `total` (a refresh of the first page: the count was read with it already). */
 	count?: boolean;
 };
@@ -19,6 +21,7 @@ export const pageQuery = (opts: PageQuery = {}): string => {
 	if (opts.before) params.set('before', opts.before);
 	if (opts.q?.trim()) params.set('q', opts.q.trim());
 	if (opts.status) params.set('status', opts.status);
+	if (opts.deep) params.set('deep', 'true');
 	if (opts.count === false) params.set('count', 'false');
 	const query = params.toString();
 	return query ? `/?${query}` : '/';

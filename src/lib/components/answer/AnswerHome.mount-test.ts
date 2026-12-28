@@ -181,7 +181,7 @@ describe('AnswerHome', () => {
 		const target = await mount();
 		await until(() => !!target.querySelector('[data-answer-row="over"]'));
 		const tabs = [...target.querySelectorAll('[data-answer-filter]')] as any[];
-		expect(tabs.map((t) => t.getAttribute('role'))).toEqual(['tab', 'tab', 'tab']);
+		expect(tabs.map((t) => t.getAttribute('role'))).toEqual(['tab', 'tab', 'tab', 'tab']);
 		expect(tabs[0].getAttribute('aria-selected')).toBe('true');
 		const going = target.querySelector('[data-answer-row="going"]')!;
 		expect(going.classList.contains('sc-row-live')).toBe(true);
@@ -272,6 +272,85 @@ describe('AnswerHome', () => {
 		expect(form).toMatchObject({ question: '劳动合同的竞业限制合理吗？', planner: 'm-claude', research: true, context: null, assistant: null });
 		expect(form.client_key).toBeTruthy();
 		expect(JSON.parse(localStorage.getItem('halo.answer.last')!)).toEqual({ planner: 'm-claude', research: true });
+	});
+
+	it('offers three ways to look things up; 深度研究 is chosen for one subject and then gone again', async () => {
+		stores.user.set({ id: 'u1', role: 'admin' });
+		api.createAnswer.mockResolvedValue({ id: 'deep1', run: null });
+		const target = await mount();
+		await until(() => !!target.querySelector('[data-answer-reach]'));
+		const options = [...target.querySelectorAll<HTMLButtonElement>('[data-ad-reach]')];
+		expect(options.map((o) => o.textContent)).toEqual(['不联网', '按需联网', '深度研究']);
+		expect(options.map((o) => o.getAttribute('aria-checked'))).toEqual(['false', 'true', 'false']);
+		expect(target.querySelector('[data-answer-local-inspect-toggle]')).toBeTruthy();
+		expect(target.querySelector('[data-answer-deep-hint]')).toBeFalsy();
+
+		options[2].click();
+		await tick();
+		expect(target.querySelector('[data-answer-start]')!.textContent).toContain('深度研究');
+		expect(target.querySelector('[data-answer-deep-hint]')!.textContent).toContain('你确认后才开始搜');
+		expect(target.querySelector('[data-answer-input]')!.getAttribute('placeholder')).toContain('给一个主题');
+		// nothing on this machine is looked into for a subject
+		expect(target.querySelector('[data-answer-local-inspect-toggle]')).toBeFalsy();
+		const input = target.querySelector<HTMLTextAreaElement>('[data-answer-input]')!;
+		input.value = '家用储能值不值得装';
+		input.dispatchEvent(new Event('input'));
+		await tick();
+		submit(target);
+		await until(() => nav.goto.mock.calls.length === 1);
+		expect(api.createAnswer.mock.calls[0][1]).toMatchObject({ question: '家用储能值不值得装', deep: true, research: true });
+		// not remembered: the next question is an ordinary one
+		expect(JSON.parse(localStorage.getItem('halo.answer.last.u1')!)).toEqual({ planner: 'm-claude', research: true });
+		app.$destroy();
+		document.body.innerHTML = '';
+		const again = await mount();
+		await until(() => !!again.querySelector('[data-answer-reach]'));
+		expect(again.querySelector('[data-answer-reach]')!.getAttribute('data-answer-reach')).toBe('auto');
+		stores.user.set(undefined);
+		localStorage.removeItem('halo.answer.last.u1');
+	});
+
+	it('不联网 is remembered, and sends an ordinary question without the web', async () => {
+		api.createAnswer.mockResolvedValue({ id: 'off1', run: null });
+		const target = await mount();
+		await until(() => !!target.querySelector('[data-answer-reach]'));
+		target.querySelector<HTMLButtonElement>('[data-ad-reach="off"]')!.click();
+		const input = target.querySelector<HTMLTextAreaElement>('[data-answer-input]')!;
+		input.value = '写一首关于秋天的诗';
+		input.dispatchEvent(new Event('input'));
+		await tick();
+		submit(target);
+		await until(() => nav.goto.mock.calls.length === 1);
+		const form = api.createAnswer.mock.calls[0][1];
+		expect(form.research).toBe(false);
+		expect(form).not.toHaveProperty('deep');
+		expect(JSON.parse(localStorage.getItem('halo.answer.last')!)).toEqual({ planner: 'm-claude', research: false });
+	});
+
+	it('lists 深度研究 with what it read, marks one that waits, and can show only those', async () => {
+		const run = (id: string, over: Record<string, unknown> = {}) => ({
+			id, title: `问题 ${id}`, updated_at: 100, created_at: 1, folder_id: null, archived: false, running: false,
+			status: 'done', question: `问题 ${id}`, preview: '', assistant: { id: 'm-claude', name: 'claude-chat', action: 'direct' }, research: true, ...over
+		});
+		const report = run('report', { deep: { questions: 5, sources: 31, searches: 14 } });
+		const waits = run('waits', { status: 'confirming', assistant: null, deep: { questions: 4, sources: 0, searches: 0 } });
+		api.listAnswers.mockImplementation(async (_token: string, opts?: { deep?: boolean }) => ({
+			items: opts?.deep ? [report, waits] : [report, waits, run('plain')], next: null, total: 3, live: 0
+		}));
+		const target = await mount();
+		await until(() => !!target.querySelector('[data-answer-row="plain"]'));
+		const rowText = (id: string) => target.querySelector(`[data-answer-row="${id}"]`)!.textContent!.replace(/\s+/g, ' ');
+		expect(rowText('report')).toContain('深度研究 5 个小问题 · 31 篇资料');
+		expect(rowText('report')).toContain('已写完');
+		expect(rowText('waits')).toContain('等你确认');
+		expect(target.querySelector('[data-answer-row="waits"]')!.classList.contains('sc-row-live')).toBe(false);
+		expect(rowText('plain')).toContain('直接回答 · claude-chat · 联网');
+		expect(target.querySelectorAll('[data-answer-row-deep]').length).toBe(2);
+
+		target.querySelector<HTMLButtonElement>('[data-answer-filter="deep"]')!.click();
+		await until(() => !target.querySelector('[data-answer-row="plain"]'));
+		expect(api.listAnswers.mock.calls.at(-1)[1]).toMatchObject({ deep: true });
+		expect(api.listAnswers.mock.calls.at(-1)[1].status).toBeUndefined();
 	});
 
 	it('a draft handed over from a chat brings its conversation, which can be dropped', async () => {

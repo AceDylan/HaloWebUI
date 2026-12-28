@@ -60,6 +60,10 @@ Tavily and Firecrawl do not have direct general-search subcommands in these CLI 
 
 **Concurrent Requests** (`WEB_SEARCH_CONCURRENT_REQUESTS`, `rag.web.search.concurrent_requests`, source default 10) never reaches the CLI. HaloWebUI uses it only when it downloads returned URLs that carry no page text (the fallback path above): with the default `safe_web` loader it is the size of an `asyncio.Semaphore` bounding simultaneous page downloads per query (langchain's `WebBaseLoader` names the parameter `requests_per_second` but uses it as a semaphore), and with the Tavily, Firecrawl and Playwright loaders it is a true requests-per-second interval. Keep it at 1 or more: the `safe_web` loader waits forever on a semaphore of 0. The CLI's own parallelism is fixed in its code and has no config key: `research` runs its discovery providers and candidate fetches one after another. The remaining parallelism is HaloWebUI's chat handler, which keeps at most three generated queries per turn and runs up to three of them at once, so one turn can have up to three CLI processes and, on the fallback path, 3 × Concurrent Requests page downloads in flight.
 
+## Limits of one long research
+
+精答's 深度研究 (docs/deep-research.md) makes up to 18 searches in one run, so it carries a `SearchMeter` (`retrieval/web/search_plan.py`) that counts the calls each provider really received (`provider_attempts`) and limits Baidu, Exa and Zhipu. A provider that has none left is given a blank key in the environment of that one call; the CLI reads a setting from the environment before its config file and treats the blank one as not configured, so the host's configuration stays as it is. `research` needs a `docs_search` provider, so Exa is left out only after a response listed another one. Searches without a meter, which is every other search, are not affected.
+
 ## Operations
 
 When the loader engine is Firecrawl but the `firecrawl` package is not installed in the image, URLs without page text are downloaded with the built-in loader instead of being skipped, and the admin page reports Firecrawl as unavailable.

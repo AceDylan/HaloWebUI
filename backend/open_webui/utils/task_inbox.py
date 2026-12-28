@@ -578,7 +578,23 @@ def _collect_history(user_id, since, now, history, claim, attention, ended):
                     continue
                 meta_val = (row.get("meta") or {}).get(meta_key) or {}
                 raw_status = str(meta_val.get("status") or "done").lower()
-                if raw_status in ("routing", "researching", "answering", "running", "concluding"):
+                if raw_status == "confirming":
+                    # 深度研究: nothing runs until its questions are confirmed
+                    attention.append({
+                        "id": f"{kind}:{cid}",
+                        "bucket": "attention",
+                        "kind": kind,
+                        "source": "web",
+                        "title": _clip(meta_val.get("question"), 48) or default_title,
+                        "status": "waiting",
+                        "status_label": "等你确认小问题",
+                        "summary": "深度研究：确认要查的小问题后开始",
+                        "href": f"{path_prefix}{cid}",
+                        "chat_id": cid,
+                        "timestamp": ts,
+                    })
+                    continue
+                if raw_status in ("routing", "planning", "researching", "answering", "running", "concluding"):
                     # Not in live map → interrupted by restart
                     status, label, recovery = "failed", "已中断", "continue"
                 elif raw_status == "done":

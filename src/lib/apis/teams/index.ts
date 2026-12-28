@@ -1192,6 +1192,21 @@ export const teamFilePath = (teamId: string, path: string) =>
 export const teamFileUrl = (teamId: string, path: string) =>
 	`${WEBUI_BASE_URL}${teamFilePath(teamId, path)}`;
 
+/** The plan a /work team works by, written by its planner (work_strategy.py). */
+export const PLAN_DOC = '.halo/plan.md';
+
+/** A text file of the workspace. The error carries the response's `status`. */
+export const teamFileText = async (token: string, teamId: string, path: string): Promise<string> => {
+	const res = await fetch(teamFileUrl(teamId, path), {
+		headers: { Accept: 'text/plain', Authorization: `Bearer ${token}` }
+	});
+	if (!res.ok) {
+		const detail = await res.json().then((body) => body?.detail, () => '');
+		throw Object.assign(new Error(typeof detail === 'string' && detail ? detail : `HTTP ${res.status}`), { status: res.status });
+	}
+	return res.text();
+};
+
 /** After 「撤销升级」 (undoAssistantRun with `team:<id>`): record on the team that it was undone. */
 export const markTeamAssistantReverted = (token: string, teamId: string, assistantId: string) =>
 	request<Team>(token, 'POST', `/${id(teamId)}/assistants/reverted`, { id: assistantId });

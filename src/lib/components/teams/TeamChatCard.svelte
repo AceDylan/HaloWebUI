@@ -23,10 +23,11 @@
 	import StatusChip from './StatusChip.svelte';
 	import TeamChatActions from './TeamChatActions.svelte';
 	import TeamAvatar from './TeamAvatar.svelte';
+	import PlanDoc from './PlanDoc.svelte';
 	import QuotaDecision from './QuotaDecision.svelte';
 	import ReleaseDecision from './ReleaseDecision.svelte';
 	import TeamResultBar from './TeamResultBar.svelte';
-	import { liveStates, PHASE_LABEL, workflowBadgeClass, workflowLabel } from './model';
+	import { liveStates, PHASE_LABEL, planDocState, workflowBadgeClass, workflowLabel } from './model';
 	import { tookText } from './deck/listing';
 	import { waitingOn } from './quota';
 	import { acceptanceCount } from './acceptance';
@@ -177,6 +178,8 @@
 	// the decisions are made in the card; the 协作台 link is for the details
 	$: action = key === 'approval' ? '细看计划' : '在协作台看';
 	$: roster = team?.roster ?? [];
+	// the plan written after the go-ahead (.halo/plan.md), once it is final or its author asks
+	$: planDoc = planDocState(team?.plan, live?.tasks);
 	// 乘组: who is on it, each in the ring of its state once the team runs
 	$: crew = live?.members?.length
 		? live.members.map((m) => ({ name: m.name, role: m.role, status: m.status, runner: m.runner ?? m.executor }))
@@ -599,6 +602,12 @@
 			{/if}
 
 			<svelte:fragment slot="foot">
+				{#if planDoc}
+					<div class="wb-shell-section flex flex-wrap items-center gap-2 text-xs text-gray-600 dark:text-gray-300" data-team-chat-plan-doc={planDoc}>
+						<span class="min-w-0 flex-1">{planDoc === 'asking' ? '规划写好了，看过再回答' : key === 'done' ? '这次按这份规划做的' : '规划已定稿，成员按它来做'}</span>
+						<PlanDoc {teamId} draft={planDoc === 'asking'} className="tm-btn-ghost !px-2.5 !py-1 !text-xs" />
+					</div>
+				{/if}
 				{#if quotaHolds.length}
 					<div class="wb-shell-section" data-team-chat-quota>
 						<QuotaDecision

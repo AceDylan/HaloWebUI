@@ -21,7 +21,9 @@ import {
 	replayDensity,
 	replayMarks,
 	runnerFamily,
-	taskDepths
+	taskDepths,
+	planDocState,
+	gapsToFill
 } from './model';
 
 const ev = (seq: number, partial: Partial<TeamEvent>): TeamEvent => ({
@@ -341,5 +343,26 @@ describe('listTitle', () => {
 		expect(listTitle('别的标题…', '完全不同的目标文字很长很长很长')).toBe('别的标题…');
 		expect(listTitle('标题…', null)).toBe('标题…');
 		expect(listTitle(null, 'goal')).toBe('');
+	});
+});
+
+describe('gapsToFill', () => {
+	it('leaves the small ones out while something else is open', () => {
+		const gaps = [{ title: 'a', grade: 'missing' }, { title: 'b', grade: 'minor' }];
+		expect(gapsToFill(gaps).map((g) => g.title)).toEqual(['a']);
+		expect(gapsToFill(gaps.slice(1)).map((g) => g.title)).toEqual(['b']);
+		expect(gapsToFill(null)).toEqual([]);
+	});
+});
+
+describe('planDocState', () => {
+	const plan = { tasks: [{ key: 'T1', step: 'plan' }, { key: 'T2', step: 'plan_review' }, { key: 'T3', step: 'dev' }] };
+	it('the plan can be read once its last planning step is done, or while that step asks', () => {
+		expect(planDocState(plan, [{ key: 'T1', status: 'done' }, { key: 'T2', status: 'running', sub_status: 'running' }])).toBeNull();
+		expect(planDocState(plan, [{ key: 'T1', status: 'done' }, { key: 'T2', status: 'running', sub_status: 'waiting_user' }])).toBe('asking');
+		expect(planDocState(plan, [{ key: 'T1', status: 'done' }, { key: 'T2', status: 'done' }])).toBe('done');
+		// a free-form team has no such file
+		expect(planDocState({ tasks: [{ key: 'T1' }] }, [{ key: 'T1', status: 'done' }])).toBeNull();
+		expect(planDocState(null, null)).toBeNull();
 	});
 });

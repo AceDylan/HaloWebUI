@@ -59,6 +59,7 @@
 		switchReasonOf
 	} from './deck/deck';
 	import StrategyDetail from './deck/StrategyDetail.svelte';
+	import PlanDoc from './PlanDoc.svelte';
 	import { shortId } from '$lib/components/starcore/run-model';
 	import { elapsed, now } from './clock';
 	import { buildStages, groupNarrative, LEAD_LANE_ID } from './narrative';
@@ -76,6 +77,7 @@
 		phaseAt,
 		runnerLabel,
 		statusLabel,
+		planDocState,
 		taskRunner,
 		vaultArchivePending,
 		vaultArchiveText,
@@ -328,6 +330,8 @@
 	$: quotaHolds = replay ? [] : (live?.team.quota_holds ?? []);
 	$: quotaAsks = quotaHolds.filter((h) => h.state === 'ask').length;
 	$: quotaWaiting = waitingOn(tasks, quotaHolds.map((h) => h.task_id)).length;
+	// the plan written after the go-ahead (.halo/plan.md), once it is final or its author asks
+	$: planDoc = running ? planDocState(team?.plan, live?.tasks) : null;
 	let quotaEl: HTMLElement | null = null;
 	const showQuota = () => {
 		quotaEl?.scrollIntoView?.({ behavior: liteMotion ? 'auto' : 'smooth', block: 'center' });
@@ -744,6 +748,9 @@
 					{#key team.id}<TeamRepeat {team} />{/key}
 				{/if}
 				{#if team?.chat_id}
+				{#if planDoc && !replay}
+					<PlanDoc {teamId} draft={planDoc === 'asking'} />
+				{/if}
 					<a
 						href="/c/{team.chat_id}"
 						class="tm-btn-ghost"

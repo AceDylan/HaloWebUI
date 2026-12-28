@@ -23,6 +23,8 @@ const api = vi.hoisted(() => ({
 	editTeamPlan: vi.fn(),
 	getTeamsMeta: vi.fn(),
 	getTeamEvents: vi.fn(async () => ({ events: [], next_after: 7, has_more: false, latest_seq: 7, reconcile: [] }))
+	PLAN_DOC: '.halo/plan.md',
+	teamFileText: vi.fn(),
 }));
 vi.mock('$lib/apis/teams', () => api);
 const nav = vi.hoisted(() => ({ goto: vi.fn() }));
@@ -711,6 +713,35 @@ describe('TeamChatCard (派发方式「协作台」 in a chat)', () => {
 
 	it("a member's question with options is answered by picking them, with the recommended one marked", async () => {
 		api.getTeam.mockResolvedValue({
+	it('the plan the team works by can be read once it is final', async () => {
+		const task = (key: string, status: string) => ({
+			id: `t_${key}`, key, seq: 1, title: key, member: 'planner', executor: 'codex', status, sub_status: status,
+			parents: [], children: [], created_at: 1, started_at: 1, completed_at: null, attempts: 1, current_run: null,
+			result: '', block_reason: '', consecutive_failures: 0
+		});
+		const answer = (review: string) => ({
+			team: {
+				id: 'team-p', title: '迁移', status: 'running', phase: 'running', member_count: 1, task_count: 2,
+				plan: { members: [], tasks: [{ key: 'T1', step: 'plan' }, { key: 'T2', step: 'plan_review' }] }
+			},
+			live: { team: { phase: 'running', state: 'running', change: null }, tasks: [task('T1', 'done'), task('T2', review)] },
+			stage: { key: 'running', label: '成员执行中', now: 'planner', at: nowTs(), steps: steps(2) }
+		});
+		api.getTeam.mockResolvedValue(answer('running'));
+		await card({ teamId: 'team-p' });
+		expect(target.querySelector('[data-team-plan-doc]')).toBeFalsy();
+		app.$destroy();
+		target.remove();
+		api.getTeam.mockResolvedValue(answer('done'));
+		api.teamFileText.mockResolvedValue('# 规划\n改三个文件');
+		await card({ teamId: 'team-p' });
+		expect(text('[data-team-chat-plan-doc="done"]')).toContain('规划已定稿');
+		(target.querySelector('[data-team-plan-doc]') as HTMLElement).click();
+		await sleep(30);
+		expect(api.teamFileText).toHaveBeenCalledWith('tok', 'team-p', '.halo/plan.md');
+		expect(document.querySelector('[data-team-plan-doc-view]')).toBeTruthy();
+	});
+
 			team: { id: 'team-q', title: '整理配置', status: 'running', phase: 'attention', member_count: 1, task_count: 1 },
 			live: {
 				team: { phase: 'attention', state: 'running', change: null },

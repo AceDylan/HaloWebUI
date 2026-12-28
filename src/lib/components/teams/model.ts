@@ -832,6 +832,31 @@ export const etaSentence = (
 };
 
 /** The badge a team's workflow shows (none for free-form 自由协作). */
+/** What 「让团队补上」 works on: the small unverified gaps only when nothing else is open (acceptance.py to_fill). */
+export const gapsToFill = <T extends { grade?: string }>(gaps: T[] | null | undefined): T[] => {
+	const all = gaps ?? [];
+	const open = all.filter((g) => g.grade !== 'minor');
+	return open.length ? open : all;
+};
+
+// the steps of /work that write .halo/plan.md, in order (work_strategy.py)
+const PLAN_STEPS = ['plan', 'plan_merge', 'plan_review'];
+
+/**
+ * Whether the plan a /work team works by can be read: 'done' once its last planning step finished,
+ * 'asking' while that step waits for the user's say (they need it to answer), null before.
+ */
+export const planDocState = (
+	plan: { tasks?: { key: string; step?: string }[] } | null | undefined,
+	tasks: { key?: string; status?: string; sub_status?: string }[] | null | undefined
+): 'done' | 'asking' | null => {
+	const last = (plan?.tasks ?? []).filter((t) => PLAN_STEPS.includes(t.step ?? '')).at(-1);
+	const now = last ? (tasks ?? []).find((t) => t.key === last.key) : null;
+	if (!now) return null;
+	if (['done', 'archived'].includes(now.status ?? '')) return 'done';
+	return now.sub_status === 'waiting_user' ? 'asking' : null;
+};
+
 export const workflowLabel = (
 	workflow: string | null | undefined,
 	promotedFrom?: string | null,

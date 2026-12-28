@@ -10,6 +10,7 @@ const api = vi.hoisted(() => ({
 	getDiscussion: vi.fn(),
 	askDiscussion: vi.fn(),
 	interjectDiscussion: vi.fn(),
+	answerDiscussion: vi.fn(),
 	stopDiscussion: vi.fn(),
 	concludeDiscussion: vi.fn(),
 	continueDiscussion: vi.fn(),
@@ -274,6 +275,43 @@ describe('DiscussRoom', () => {
 		await until(() => !!target.querySelector('[data-discuss-adapt="agreed"]'));
 		expect(target.querySelector('[data-discuss-adapt]')!.textContent).toContain('没有开第二轮：都选 Postgres');
 		expect(target.querySelector('[data-discuss-continue]')).toBeTruthy(); // 「再讨论一轮」 is still there
+	});
+
+	it('what the moderator asks first is answered with one tap; untapped, it says what was assumed', async () => {
+		const clarify = {
+			status: 'done',
+			questions: [
+				{ id: 'q1', text: '预算大概多少？', options: ['1000 以内', '1000-3000'], usual: 1, answer: null },
+				{ id: 'q2', text: '给谁用？', options: ['自己', '老人'], usual: 0, answer: null }
+			]
+		};
+		api.getDiscussion.mockResolvedValue(discussion({ ...runningAsk(), clarify } as unknown as ReturnType<typeof runningAsk>));
+		api.answerDiscussion.mockResolvedValue({ ok: true });
+		let target = await mount();
+		await until(() => !!target.querySelector('[data-discuss-clarify="open"]'));
+		expect(target.querySelector('[data-clarify-option="q1.1"]')!.textContent).toContain('常见');
+		(target.querySelector('[data-clarify-option="q1.0"]') as HTMLElement).click();
+		await until(() => target.querySelector('[data-clarify-option="q1.0"]')?.getAttribute('aria-checked') === 'true');
+		expect(api.answerDiscussion.mock.calls[0]).toEqual(['t', 'chat1', 'ask1', 'worker1', 'q1', 0]);
+		app.$destroy();
+		document.body.innerHTML = '';
+
+		const settled = { ...clarify, questions: [{ ...clarify.questions[0], answer: 0 }, clarify.questions[1]] };
+		api.getDiscussion.mockResolvedValue(
+			discussion({
+				...runningAsk(),
+				status: 'done',
+				turns: runningAsk().turns.map((t) => ({ ...t, status: 'done', content: 'x' })),
+				conclusion: { status: 'done', model: 'm-b', name: 'claude-chat', content: '## 结论\n买 A' },
+				clarify: settled
+			} as unknown as ReturnType<typeof runningAsk>)
+		);
+		target = await mount();
+		await until(() => !!target.querySelector('[data-discuss-clarify="closed"]'));
+		const said = target.querySelector('[data-discuss-clarify]')!.textContent!.replace(/\s+/g, ' ');
+		expect(said).toContain('预算大概多少？ 1000 以内');
+		expect(said).toContain('你没选，按「自己」谈的');
+		expect(target.querySelector('[data-clarify-option]')).toBeFalsy();
 	});
 
 	it('a discussion that finishes on screen keeps what was said where it is', async () => {

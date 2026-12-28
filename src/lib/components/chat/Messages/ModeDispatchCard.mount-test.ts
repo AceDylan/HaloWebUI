@@ -19,6 +19,8 @@ const discussions = vi.hoisted(() => ({
 	reportBackDiscussion: vi.fn(),
 	resumeDiscussion: vi.fn(),
 	stopDiscussion: vi.fn(),
+	answerDiscussion: vi.fn(),
+	interjectDiscussion: vi.fn(),
 	concludeDiscussion: vi.fn()
 }));
 vi.mock('$lib/apis/discussions', () => discussions);
@@ -257,6 +259,32 @@ describe('ModeDispatchCard', () => {
 		target.querySelector('[data-mode-dispatch-stop]').click();
 		await until(() => answers.stopAnswer.mock.calls.length === 1, 'stop');
 		expect(answers.stopAnswer.mock.calls[0].slice(1)).toEqual(['run-4', 'worker-1']);
+	});
+
+	it('讨论: what the moderator asks is tapped, and a line added, without leaving the chat', async () => {
+		const ask = {
+			id: 'd-ask', executionId: 'w-1', userMessageId: 'u', question: '买哪台扫地机？', lang: 'zh', mode: 'roundtable', rounds: 2,
+			seats: [{ id: 's1', model: 'a', name: 'a', label: 'a' }, { id: 's2', model: 'b', name: 'b', label: 'b' }],
+			moderator: { model: 'c', name: 'c' }, status: 'running', round: 0, turns: [], interjections: [],
+			conclusion: { status: 'waiting', content: '' }, previousConclusions: [], startedAt: Date.now(), usage: {},
+			origin: { chatId: 'chat-1', messageId: 'r1' },
+			clarify: { status: 'done', questions: [{ id: 'q1', text: '有宠物吗？', options: ['有', '没有'], usual: 1, answer: null }] }
+		};
+		discussions.getDiscussion.mockResolvedValue({ id: 'disc-1', asks: [ask] });
+		discussions.answerDiscussion.mockResolvedValue({ ok: true });
+		discussions.interjectDiscussion.mockResolvedValue({ ok: true });
+		await mount({ kind: 'discuss', chatId: 'disc-1', history: { messages: {} } });
+		await until(() => !!target.querySelector('[data-clarify-option="q1.0"]'), 'the question');
+		target.querySelector('[data-clarify-option="q1.0"]').click();
+		await until(() => discussions.answerDiscussion.mock.calls.length === 1, 'the tap');
+		expect(discussions.answerDiscussion).toHaveBeenCalledWith('tok', 'disc-1', 'd-ask', 'w-1', 'q1', 0);
+		const box = target.querySelector('[data-clarify-note]');
+		box.value = '两只猫';
+		box.dispatchEvent(new Event('input', { bubbles: true }));
+		await sleep(30);
+		target.querySelector('.cl-note').dispatchEvent(new Event('submit', { cancelable: true, bubbles: true }));
+		await until(() => discussions.interjectDiscussion.mock.calls.length === 1, 'the note');
+		expect(discussions.interjectDiscussion).toHaveBeenCalledWith('tok', 'disc-1', '两只猫', 'd-ask', 'w-1');
 	});
 
 	it('讨论: the table, the round and who speaks; deleted on its page, a quiet line', async () => {

@@ -57,6 +57,7 @@ def env(monkeypatch):
     monkeypatch.setattr(mode_card, "design", _no_card)
     # 参与者复核 has its own tests (test_discussion_room.py); here the calls are the rounds'
     monkeypatch.setenv("HALO_DISCUSS_SIGNOFF", "0")
+    monkeypatch.setenv("HALO_DISCUSS_CLARIFY", "0")
     engine = create_engine("sqlite:///:memory:")
     chats_mod.Chat.__table__.create(engine)
     session = sessionmaker(bind=engine)
@@ -1487,6 +1488,39 @@ def test_redoing_a_turn_puts_the_moderators_model_in_a_gone_seat(env):
     assert [s["model"] for s in ask["seats"]] == ["a", "c"] and ask["swaps"] == ["b 已不可用，由主持人的模型 c 代席"]
     assert "b" not in {model for model, _ in env.calls}
     assert all(turn["status"] == "done" for turn in ask["turns"])
+
+
+def test_a_question_before_the_start_is_answered_with_one_tap(env):
+    env.state["delay"] = 0.03
+
+    async def scenario():
+        detail = await _create(env, rounds=2)
+        chat_id = detail["id"]
+        live = room.LIVE[chat_id]
+        live.ask["clarify"] = {"status": "done", "questions": [
+            {"id": "q1", "text": "预算？", "options": ["低", "高"], "usual": 0, "answer": None}]}
+        target = _target(detail["asks"][-1]).model_dump()
+
+        def tap(question="q1", option=1, user=USER, **over):
+            return api.answer_question(chat_id, api.ClarifyForm(question=question, option=option, **{**target, **over}), user)
+
+        out = await tap()
+        assert out["clarify"]["questions"][0]["answer"] == 1
+        for bad, code in ((tap(option=5), 400), (tap(question="q9"), 400), (tap(execution_id="old"), 409)):
+            with pytest.raises(HTTPException) as refused:
+                await bad
+            assert refused.value.status_code == code
+        with pytest.raises(HTTPException) as other:  # nobody else's discussion
+            await tap(user=SimpleNamespace(id="someone", role="user", name="x"))
+        assert other.value.status_code == 404
+        await _settle(chat_id)
+        with pytest.raises(HTTPException) as late:
+            await tap()
+        assert late.value.status_code == 409
+        stored = (await api.get_discussion(chat_id, USER))["asks"][0]
+        assert stored["clarify"]["questions"][0]["answer"] == 1
+
+    asyncio.run(scenario())
 
 
 def test_stale_execution_cannot_interject_conclude_or_add_a_round(env):

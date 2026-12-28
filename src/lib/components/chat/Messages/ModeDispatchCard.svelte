@@ -25,6 +25,7 @@
 	} from '$lib/apis/discussions';
 	import StatusChip from '$lib/components/teams/StatusChip.svelte';
 	import { elapsed, now } from '$lib/components/teams/clock';
+	import ClarifyCard from '$lib/components/discuss/ClarifyCard.svelte';
 	import SeatAvatar from '$lib/components/discuss/SeatAvatar.svelte';
 	import RunConsole from '$lib/components/starcore/RunConsole.svelte';
 	import RunSigil from '$lib/components/starcore/RunSigil.svelte';
@@ -497,6 +498,10 @@
 						</li>
 					{/if}
 				</ul>
+			{/if}
+
+			{#if kind === 'discuss' && ask && !ask.critique && (live || ask.clarify?.questions?.length)}
+				<ClarifyCard {chatId} {ask} withNote on:change={load} />
 			{/if}
 
 			<svelte:fragment slot="actions">

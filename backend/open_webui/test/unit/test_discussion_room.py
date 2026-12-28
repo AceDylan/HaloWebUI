@@ -422,7 +422,7 @@ def test_strip_think():
 # --- runner -----------------------------------------------------------------------------------
 
 
-def _live(setup, replies, *, delay=0.0, persist=None, after_done=None, signoff=False, glance=False):
+def _live(setup, replies, *, delay=0.0, persist=None, after_done=None, signoff=False, glance=False, clarify=False):
     """replies: model -> list of streams/exceptions, consumed in call order."""
     events, calls, saved = [], [], []
     queues = {model: list(items) for model, items in replies.items()}
@@ -451,6 +451,7 @@ def _live(setup, replies, *, delay=0.0, persist=None, after_done=None, signoff=F
         stand_in_delays=(0,),
         signoff=signoff,
         glance=glance,
+        clarify=clarify,
     )
     return live, events, calls, saved
 
@@ -1432,3 +1433,66 @@ def test_every_seat_and_the_moderator_read_the_related_notes():
     conclusion = room.build_conclusion_messages(setup=setup, ask=ask, history=[])[1]["content"]
     assert "我们用 Postgres 16。" in conclusion
     assert "knowledge base" not in room.build_turn_messages(setup=setup, ask=_ask(setup), seat=setup["seats"][0], round_index=1, history=[])[1]["content"]
+
+
+# --- 开聊前先问一句 (LiveDiscussion._run_clarify) ----------------------------------------------------
+
+BUDGET = {"q": "预算大概多少？", "options": ["1000 以内", "1000-3000", "3000 以上"], "usual": 1}
+
+
+def test_the_questions_before_the_start_are_few_and_have_options():
+    asked = room.clarify_from({"ask": [BUDGET, {"q": "没有选项"}, {"q": "只有一个", "options": ["是", "是"]},
+                                       {"q": "给谁用？", "options": ["自己", "老人"], "usual": 9}, BUDGET]})
+    assert [(q["id"], q["text"], q["usual"]) for q in asked] == [("q1", "预算大概多少？", 1), ("q2", "给谁用？", 0)]
+    for nothing in ({"ask": []}, {}, [], None, {"ask": "x"}):
+        assert room.clarify_from(nothing) == []
+
+
+def test_an_answer_reaches_the_turns_after_it_and_an_open_question_is_assumed():
+    setup = _setup(rounds=2, moderator="c")
+    asked = json.dumps({"ask": [BUDGET, {"q": "给谁用？", "options": ["自己", "老人"], "usual": 0}]}, ensure_ascii=False)
+    live, events, calls, _ = _live(
+        setup, {"a": [["A1"], ["A2"]], "b": [["B1"], ["B2"]], "c": [[asked], ["## 结论\n买 X"]]}, clarify=True
+    )
+
+    async def after_round(index):
+        assert room.answer_clarify(live.ask, "q1", 2) and not room.answer_clarify(live.ask, "q1", 7)
+
+    live._after_round = after_round
+    asyncio.run(live.run())
+    assert live.ask["status"] == "done" and live.ask["clarify"]["questions"][0]["answer"] == 2
+    turns = [m[-1]["content"] for model, m in calls if model == "a"]
+    assert "预算大概多少？ → 3000 以上" not in turns[0] and "预算大概多少？ → 3000 以上" in turns[1]
+    assert "给谁用？ → assume: 自己 (could also be: 老人)" in turns[1]
+    system, user = (part["content"] for part in calls[-1][1])
+    assert "按这样的情况说的" in system and "3000 以上" in user and "assume: 自己" in user
+    assert any((e["data"].get("ask") or {}).get("clarify", {}).get("questions") for e in events if e["data"]["kind"] == "state")
+
+
+def test_nothing_waits_for_the_questions():
+    """No question, a broken answer, a slow moderator: the discussion goes on as it did."""
+    setup = _setup(rounds=1, moderator="c")
+    for reply in (['{"ask": []}'], ["看不懂"], RuntimeError("down")):
+        live, _, calls, _ = _live(setup, {"a": [["A1"]], "b": [["B1"]], "c": [reply, ["## 结论\n好"]]}, clarify=True)
+        asyncio.run(live.run())
+        assert live.ask["status"] == "done" and room.clarify_questions(live.ask) == []
+        assert "按这样的情况说的" not in calls[-1][1][0]["content"]
+
+    live, _, _, _ = _live(setup, {"a": [["A1"]], "b": [["B1"]], "c": [["## 结论\n好"]]}, clarify=True)
+    first, real = [], live.call_model
+
+    async def slow(model, messages):
+        if model == "c" and not first:
+            first.append(1)
+            await asyncio.sleep(30)
+        return await real(model, messages)
+
+    live.call_model = slow
+    asyncio.run(asyncio.wait_for(live.run(), 5))
+    assert live.ask["status"] == "done" and live.ask["clarify"]["status"] == "skipped"
+
+
+def test_a_critique_asks_nothing_first():
+    ask = room.new_ask(question="看看", setup=_setup(), user_message_id="u", message_id="m",
+                       critique={"text": "回答", "model": "x", "messageId": "r"})
+    assert "clarify" not in ask

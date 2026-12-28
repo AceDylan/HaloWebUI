@@ -92,6 +92,11 @@ class InterjectForm(StopForm):
     text: str
 
 
+class ClarifyForm(StopForm):
+    question: str
+    option: int
+
+
 class RetryForm(BaseModel):
     turn: str
 
@@ -1619,6 +1624,23 @@ async def interject(chat_id: str, form: InterjectForm, user=Depends(get_verified
     items.append({"text": text, "afterRound": int(live.ask.get("round") or 0), "at": room.now_ms()})
     await live.send_state()
     return {"ok": True, "interjections": items}
+
+
+@router.post("/{chat_id}/clarify")
+async def answer_question(chat_id: str, form: ClarifyForm, user=Depends(get_verified_user)):
+    """One tap on an option of 「开聊前先问一句」: the turns written from now on, and the conclusion, go by it."""
+    _own(chat_id, user)
+    live = LIVE.get(chat_id)
+    if not live:
+        raise HTTPException(status_code=409, detail="讨论已经结束；可以直接追问")
+    form.require(live.ask)
+    if live.ask.get("status") == "concluding":
+        raise HTTPException(status_code=409, detail="主持人正在总结；结束后可以追问")
+    if not room.answer_clarify(live.ask, form.question, form.option):
+        raise HTTPException(status_code=400, detail="没有这个选项")
+    live.save()
+    await live.send_state()
+    return {"ok": True, "clarify": live.ask.get("clarify")}
 
 
 @router.post("/{chat_id}/stop")

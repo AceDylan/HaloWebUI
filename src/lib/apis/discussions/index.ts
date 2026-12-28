@@ -253,6 +253,11 @@ export type DiscussAsk = {
 	/** 圆桌讨论: the moderator's look at round 1 — agreed, or the open points round 2 is about */
 	glance?: { status: 'running' | 'done' | 'error'; agree?: boolean; why?: string; points?: string[] } | null;
 	signoff?: DiscussSignoff | null;
+	/** 开聊前先问一句: at most two questions with options; `usual` holds until the user answers */
+	clarify?: {
+		status: 'waiting' | 'running' | 'done' | 'skipped';
+		questions?: { id: string; text: string; options: string[]; usual: number; answer?: number | null }[];
+	} | null;
 };
 
 export type Discussion = {
@@ -367,6 +372,22 @@ export const askDiscussion = (token: string, chatId: string, question: string, r
 
 export const interjectDiscussion = (token: string, chatId: string, text: string, askId: string, executionId: string) =>
 	request<{ ok: boolean }>(token, 'POST', `/${id(chatId)}/interject`, { text, ask_id: askId, execution_id: executionId });
+
+/** One tap on an option of 「开聊前先问一句」. */
+export const answerDiscussion = (
+	token: string,
+	chatId: string,
+	askId: string,
+	executionId: string,
+	question: string,
+	option: number
+) =>
+	request<{ ok: boolean }>(token, 'POST', `/${id(chatId)}/clarify`, {
+		ask_id: askId,
+		execution_id: executionId,
+		question,
+		option
+	});
 
 export const stopDiscussion = (token: string, chatId: string, askId: string, executionId: string) =>
 	request<Discussion & ModeStopReceipt>(token, 'POST', `/${id(chatId)}/stop`, { ask_id: askId, execution_id: executionId });

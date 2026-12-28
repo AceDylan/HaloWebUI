@@ -41,6 +41,7 @@
 	import ClampText from '$lib/components/starcore/ClampText.svelte';
 	import { trackHeight } from '$lib/components/starcore/track-height';
 	import { currentStep, reportStep, shortId, type RunStep, type RunTone, type TelemetryItem } from '$lib/components/starcore/run-model';
+	import ClarifyCard from './ClarifyCard.svelte';
 	import ConclusionCard from './ConclusionCard.svelte';
 	import ResearchPanel from './ResearchPanel.svelte';
 	import { citationEvidence, discussionDraft, discussionTeamDraft } from './citation-handoff';
@@ -873,6 +874,9 @@
 								{/if}
 							</svelte:fragment>
 						</RunConsole>
+						{#if !folded}
+							<ClarifyCard {chatId} {ask} />
+						{/if}
 						{#if concluded}
 							<ConclusionCard {...conclusionProps} />
 							{#if adaptText(ask.adapt)}

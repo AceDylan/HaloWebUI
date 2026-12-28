@@ -62,6 +62,11 @@ PLAN_TIMEOUT_SECONDS = 90
 # the moderator's look at a roundtable's first round (LiveDiscussion._run_glance)
 GLANCE_TIMEOUT_SECONDS = 60
 GLANCE_MAX_POINTS = 3
+# 开聊前先问一句 (LiveDiscussion._run_clarify): questions with options, only when they decide something
+CLARIFY_TIMEOUT_SECONDS = 45
+CLARIFY_MAX = 2
+CLARIFY_ENV = "HALO_DISCUSS_CLARIFY"  # 0: never asks
+CLARIFY_OPTIONS = 4
 PLAN_POOL_MAX = 40
 ASSIST_MODES = ("auto", "pick", "generic")
 INTERJECTION_MAX_CHARS = 1000
@@ -616,6 +621,88 @@ def build_glance_messages(*, ask: dict, seats: list[dict]) -> list[dict]:
     ]
 
 
+def build_clarify_messages(*, ask: dict, history: list[dict]) -> list[dict]:
+    """开聊前先问一句: is there something only the user knows that would change the conclusion?"""
+    lang = "Simplified Chinese" if ask.get("lang") == "zh" else "the language of the question"
+    system = (
+        "Several models are about to discuss the user's question and end with one recommendation. Decide whether something "
+        "only the user knows is missing that would lead to a DIFFERENT conclusion: a budget, who it is for, what they "
+        "already have, a hard limit, a preference that decides between the options. Reply with one JSON object only:\n"
+        '{"ask": [{"q": "<question>", "options": ["<option>", "..."], "usual": <index>}]}\n'
+        f"- At most {CLARIFY_MAX} questions, the most decisive first. Most questions need none: reply {{\"ask\": []}} when the "
+        "question already says enough, has a factual answer, asks for ideas or for text or code to be judged, or when every "
+        "likely answer would lead to much the same conclusion.\n"
+        "- Test for each: name two options under which you would recommend something different. If you cannot, leave it out. "
+        "Never ask what can be looked up, what the background, the notes or the files already say, or for confirmation.\n"
+        f"- q: one short question, no greeting. options: 2-{CLARIFY_OPTIONS} short, mutually exclusive answers (at most 14 "
+        "characters each) that cover the common cases; no \"other\" and no \"not sure\". usual: the index of the option that "
+        "holds for most people who ask this; the discussion assumes it until the user answers.\n"
+        f"Write q and options in {lang}."
+    )
+    parts = [
+        _history_block(history),
+        _context_block(ask),
+        notes_block(ask.get("notes") or []),
+        _files_block(ask, sees_images=False, gets_images=False),
+        f"User question:\n{ask.get('question') or ''}",
+    ]
+    return [
+        {"role": "system", "content": system},
+        {"role": "user", "content": "\n\n".join(part for part in parts if part)},
+    ]
+
+
+def clarify_from(raw: Any) -> list[dict]:
+    """The moderator's questions as asked: ``[{"id", "text", "options", "usual", "answer": None}]``."""
+    out: list[dict] = []
+    for item in (raw.get("ask") if isinstance(raw, dict) else None) or []:
+        if not isinstance(item, dict) or len(out) >= CLARIFY_MAX:
+            continue
+        text = _clean_text(item.get("q"), 120)
+        options = list(dict.fromkeys(o for o in (_clean_text(x, 40) for x in item.get("options") or [] if isinstance(x, str)) if o))
+        if not text or len(options) < 2:
+            continue
+        options = options[:CLARIFY_OPTIONS]
+        usual = item.get("usual")
+        out.append({
+            "id": f"q{len(out) + 1}", "text": text, "options": options,
+            "usual": usual if isinstance(usual, int) and not isinstance(usual, bool) and 0 <= usual < len(options) else 0,
+            "answer": None,
+        })
+    return out
+
+
+def clarify_questions(ask: dict) -> list[dict]:
+    clarify = ask.get("clarify") or {}
+    return clarify.get("questions") or [] if clarify.get("status") == "done" else []
+
+
+def answer_clarify(ask: dict, question_id: str, option: int) -> bool:
+    """The user picked an option (they may change their mind while the discussion goes on)."""
+    item = next((q for q in clarify_questions(ask) if q["id"] == question_id), None)
+    if item is None or not 0 <= option < len(item["options"]):
+        return False
+    item.update({"answer": option, "afterRound": int(ask.get("round") or 0), "at": now_ms()})
+    return True
+
+
+def _clarify_block(ask: dict) -> str:
+    """What the user picked, and what is assumed for the questions they left open."""
+    said, open_ = [], []
+    for item in clarify_questions(ask):
+        if item.get("answer") is not None:
+            said.append(f"- {item['text']} → {item['options'][item['answer']]}")
+        else:
+            others = " / ".join(o for i, o in enumerate(item["options"]) if i != item["usual"])
+            open_.append(f"- {item['text']} → assume: {item['options'][item['usual']]} (could also be: {others})")
+    parts = []
+    if said:
+        parts.append("The user was asked about their situation and answered. Your answer must fit this:\n" + "\n".join(said))
+    if open_:
+        parts.append("Asked but not answered. Go by the assumption, and say so where it decides something:\n" + "\n".join(open_))
+    return "\n\n".join(parts)
+
+
 def build_signoff_messages(*, ask: dict, seat: dict) -> list[dict]:
     """One seat checks the finished conclusion: is it stated right, is a fact in it wrong."""
     zh = ask.get("lang") == "zh"
@@ -912,6 +999,7 @@ def build_turn_messages(
         _history_block(history),
         _context_block(ask),
         f"User question:\n{question}",
+        _clarify_block(ask),
         _files_block(ask, sees_images=sees, gets_images=gets_images),
         notes_block(ask.get("notes") or []),
         inspect_block(ask.get("localInspect")),
@@ -978,6 +1066,13 @@ def build_conclusion_messages(
             if research_sources(ask)
             else ""
         )
+        + (
+            f" End the section «{headings[0]}» with one line starting with **"
+            + ("按这样的情况说的" if lang == "zh" else "Assumed")
+            + "**: each assumption the answer rests on because the user did not say, and what changes if it does not hold."
+            if any(q.get("answer") is None for q in clarify_questions(ask))
+            else ""
+        )
     )
     participants = ", ".join(_seat_title(seat, ask) for seat in seats)
     moderator_sees = (ask.get("moderator") or {}).get("vision", True) is not False
@@ -987,6 +1082,7 @@ def build_conclusion_messages(
         f"Discussion format: {MODES[mode]['label']}. Participants: {participants}.",
         _context_block(ask),
         f"User question:\n{ask.get('question') or ''}",
+        _clarify_block(ask),
         _files_block(ask, sees_images=moderator_sees, gets_images=gets_images),
         notes_block(ask.get("notes") or []),
         inspect_block(ask.get("localInspect")),
@@ -1507,12 +1603,15 @@ def new_ask(
     if critique:
         ask["critique"] = deepcopy(critique)
         ask["mode"], ask["rounds"] = CRITIQUE, 1
+    else:
+        # 开聊前先问一句: at most two questions with options, asked while the rest gets ready
+        ask["clarify"] = {"status": "waiting", "questions": []}
     return ask
 
 
 def ask_usage(ask: dict) -> dict:
     totals: dict[str, int] = {}
-    for item in [*(ask.get("turns") or []), ask.get("glance") or {}, ask.get("conclusion") or {}, *((ask.get("signoff") or {}).get("items") or [])]:
+    for item in [*(ask.get("turns") or []), ask.get("glance") or {}, ask.get("clarify") or {}, ask.get("conclusion") or {}, *((ask.get("signoff") or {}).get("items") or [])]:
         for key, value in (item.get("usage") or {}).items():
             if isinstance(value, int):
                 totals[key] = totals.get(key, 0) + value
@@ -1631,6 +1730,9 @@ class LiveDiscussion:
     adapt_rounds: bool = True
     # the moderator reads round 1 of a roundtable before a second one starts
     glance: bool = True
+    # 开聊前先问一句 (at most two questions with options), beside everything else
+    clarify: bool = field(default_factory=lambda: os.environ.get(CLARIFY_ENV, "1") != "0")
+    clarifier: Optional[asyncio.Task] = None
     # 参与者复核 after the conclusion
     signoff: bool = field(default_factory=signoff_enabled)
 
@@ -1816,6 +1918,37 @@ class LiveDiscussion:
             seen.add(seat["model"])
             out.append(seat)
         return out[:MAX_STAND_INS]
+
+    async def _run_clarify(self):
+        """开聊前先问一句: the moderator asks what would change the conclusion. Nothing waits for it, nor
+        for the answer: the prompts written after it carry what was picked or assumed."""
+        clarify = self.ask["clarify"]
+        clarify["status"] = "running"
+        try:
+            from open_webui.utils.assistant_library import parse_json_object
+
+            async def answer() -> str:
+                text = ""
+                messages = build_clarify_messages(ask=self.ask, history=self.history)
+                async for kind, part in iterate_completion(await self.call_model(self.ask["moderator"]["model"], messages)):
+                    if kind == "content":
+                        text += part
+                    elif kind == "usage":
+                        clarify["usage"] = part
+                return text
+
+            questions = clarify_from(parse_json_object(await asyncio.wait_for(answer(), CLARIFY_TIMEOUT_SECONDS)))
+            clarify.update({"status": "done", "questions": questions, "at": now_ms()})
+        except asyncio.CancelledError:
+            clarify["status"] = "skipped"
+            raise
+        except Exception as exc:
+            log.info("discussion %s: no question before the start: %s", self.chat_id, _user_error(exc, 120))
+            clarify["status"] = "skipped"
+            return
+        if questions:
+            self.save()
+            await self.send_state()
 
     async def _run_glance(self, round_index: int):
         """圆桌讨论 after round 1: the moderator looks once. Everyone says the same → no second round,
@@ -2243,6 +2376,13 @@ class LiveDiscussion:
             raise ValueError("第一轮所有参与者都失败了")
         await self._after_round(last)
 
+    async def _end_clarify(self):
+        """A question that is still being thought up comes too late for the conclusion."""
+        task, self.clarifier = self.clarifier, None
+        if task is not None:
+            task.cancel()
+            await asyncio.gather(task, return_exceptions=True)
+
     async def _find_browsers(self):
         if self.browsers is None or not self.ask.get("research"):
             return
@@ -2264,6 +2404,8 @@ class LiveDiscussion:
                 await self._run_turn(turn)
                 self.save()
             elif not self.conclude_only:
+                if self.clarify and (self.ask.get("clarify") or {}).get("status") in {"waiting", "running"} and not self.ask["turns"]:
+                    self.clarifier = asyncio.create_task(self._run_clarify())
                 research = self.ask.get("research")
                 local_ins = self.ask.get("localInspect")
                 fresh_research = bool(
@@ -2333,6 +2475,7 @@ class LiveDiscussion:
                         raise ValueError("第一轮所有参与者都失败了")
                     await self._after_round(round_index)
                     round_index += 1
+            await self._end_clarify()
             signoff = self.ask.get("signoff") or {}
             if not (self.resume and self.ask["conclusion"].get("status") == "done" and signoff.get("status") in {"running", "stopped"}):
                 await self._run_conclusion()
@@ -2357,6 +2500,7 @@ class LiveDiscussion:
         finally:
             if self.flusher:
                 self.flusher.cancel()
+            await self._end_clarify()
             self.ask["endedAt"] = now_ms()
             self.ask["usage"] = ask_usage(self.ask)
             await self.flush()

@@ -43,6 +43,7 @@
 	import { currentStep, reportStep, shortId, type RunStep, type RunTone, type TelemetryItem } from '$lib/components/starcore/run-model';
 	import ClarifyCard from './ClarifyCard.svelte';
 	import ConclusionCard from './ConclusionCard.svelte';
+	import MemoriesPanel from './MemoriesPanel.svelte';
 	import ResearchPanel from './ResearchPanel.svelte';
 	import { citationEvidence, discussionDraft, discussionTeamDraft } from './citation-handoff';
 	import VaultNotesPanel from './VaultNotesPanel.svelte';
@@ -887,6 +888,7 @@
 							<SeatAssistants {ask} undoable={isLast && !liveNow} {busy} on:undo={(e) => undoAssistant(e.detail)} />
 						{/if}
 
+						<MemoriesPanel memories={ask.memories ?? []} />
 						<VaultNotesPanel notes={ask.notes ?? []} />
 						<LocalInspectPanel inspect={ask.localInspect} />
 						{#if ask.research}

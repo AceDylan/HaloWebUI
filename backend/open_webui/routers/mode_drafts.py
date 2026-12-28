@@ -50,6 +50,7 @@ class DraftOptions(BaseModel):
     autoMatch: Optional[bool] = None
     smart: Optional[bool] = None
     research: Optional[bool] = None
+    memory: Optional[bool] = None
     localInspect: Optional[bool] = None
     planner: Optional[str] = None
     chosen: Optional[DraftAssistant] = None

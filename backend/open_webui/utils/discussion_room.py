@@ -64,6 +64,8 @@ GLANCE_TIMEOUT_SECONDS = 60
 GLANCE_MAX_POINTS = 3
 # 开聊前先问一句 (LiveDiscussion._run_clarify): questions with options, only when they decide something
 CLARIFY_TIMEOUT_SECONDS = 45
+# the user's saved memories, read beside the rest; a slow index holds the first round up no longer
+RECALL_TIMEOUT_SECONDS = 15
 CLARIFY_MAX = 2
 CLARIFY_ENV = "HALO_DISCUSS_CLARIFY"  # 0: never asks
 CLARIFY_OPTIONS = 4
@@ -348,6 +350,9 @@ def normalize_setup(
         "seats": seats,
         "moderator": moderator,
         "research": bool(raw.get("research")),
+        # 记忆: what the user saved about themselves goes to the table, while their own switch is on
+        # (memory_index.memory_on); False: not for this discussion
+        "memory": raw.get("memory") is not False,
         "localInspect": bool(raw.get("localInspect") or raw.get("local_inspect")) and may_inspect(user),
         "autoMatch": auto_match,
         "smart": smart,
@@ -633,7 +638,7 @@ def build_clarify_messages(*, ask: dict, history: list[dict]) -> list[dict]:
         "question already says enough, has a factual answer, asks for ideas or for text or code to be judged, or when every "
         "likely answer would lead to much the same conclusion.\n"
         "- Test for each: name two options under which you would recommend something different. If you cannot, leave it out. "
-        "Never ask what can be looked up, what the background, the notes or the files already say, or for confirmation.\n"
+        "Never ask what can be looked up, what the background, the saved notes or the files already say, or for confirmation.\n"
         f"- q: one short question, no greeting. options: 2-{CLARIFY_OPTIONS} short, mutually exclusive answers (at most 14 "
         "characters each) that cover the common cases; no \"other\" and no \"not sure\". usual: the index of the option that "
         "holds for most people who ask this; the discussion assumes it until the user answers.\n"
@@ -642,6 +647,7 @@ def build_clarify_messages(*, ask: dict, history: list[dict]) -> list[dict]:
     parts = [
         _history_block(history),
         _context_block(ask),
+        _memory_block(ask),
         notes_block(ask.get("notes") or []),
         _files_block(ask, sees_images=False, gets_images=False),
         f"User question:\n{ask.get('question') or ''}",
@@ -650,6 +656,18 @@ def build_clarify_messages(*, ask: dict, history: list[dict]) -> list[dict]:
         {"role": "system", "content": system},
         {"role": "user", "content": "\n\n".join(part for part in parts if part)},
     ]
+
+
+def _memory_block(ask: dict) -> str:
+    """The user's own saved memories (memory_index.memories_for_discussion)."""
+    memories = ask.get("memories") or []
+    if not memories:
+        return ""
+    return (
+        "What the user has saved about themselves (their own notes, possibly out of date). Let what bears on the question "
+        "shape your answer; ignore the rest and do not recite it:\n"
+        + "\n".join(f"- {_clean_text(m.get('text'), 400)}" for m in memories)
+    )
 
 
 def clarify_from(raw: Any) -> list[dict]:
@@ -1000,6 +1018,7 @@ def build_turn_messages(
         _context_block(ask),
         f"User question:\n{question}",
         _clarify_block(ask),
+        _memory_block(ask),
         _files_block(ask, sees_images=sees, gets_images=gets_images),
         notes_block(ask.get("notes") or []),
         inspect_block(ask.get("localInspect")),
@@ -1083,6 +1102,7 @@ def build_conclusion_messages(
         _context_block(ask),
         f"User question:\n{ask.get('question') or ''}",
         _clarify_block(ask),
+        _memory_block(ask),
         _files_block(ask, sees_images=moderator_sees, gets_images=gets_images),
         notes_block(ask.get("notes") or []),
         inspect_block(ask.get("localInspect")),
@@ -1733,6 +1753,9 @@ class LiveDiscussion:
     # 开聊前先问一句 (at most two questions with options), beside everything else
     clarify: bool = field(default_factory=lambda: os.environ.get(CLARIFY_ENV, "1") != "0")
     clarifier: Optional[asyncio.Task] = None
+    # (question) -> [{"id", "text", "pinned"}]: the user's saved memories for it ([] while they are off)
+    recall: Optional[Callable[[str], Awaitable[list[dict]]]] = None
+    recaller: Optional[asyncio.Task] = None
     # 参与者复核 after the conclusion
     signoff: bool = field(default_factory=signoff_enabled)
 
@@ -1925,6 +1948,8 @@ class LiveDiscussion:
         clarify = self.ask["clarify"]
         clarify["status"] = "running"
         try:
+            if self.recaller is not None:  # what is saved is not asked again
+                await asyncio.wait({self.recaller})
             from open_webui.utils.assistant_library import parse_json_object
 
             async def answer() -> str:
@@ -1947,6 +1972,19 @@ class LiveDiscussion:
             clarify["status"] = "skipped"
             return
         if questions:
+            self.save()
+            await self.send_state()
+
+    async def _run_recall(self):
+        """The user's saved memories for this question; without them the discussion is what it was."""
+        try:
+            self.ask["memories"] = await asyncio.wait_for(self.recall(self.ask["question"]), RECALL_TIMEOUT_SECONDS) or []
+        except asyncio.CancelledError:
+            raise
+        except Exception as exc:
+            log.info("discussion %s: memories not read: %s", self.chat_id, _user_error(exc, 120))
+            self.ask["memories"] = []
+        if self.ask["memories"]:
             self.save()
             await self.send_state()
 
@@ -2377,11 +2415,13 @@ class LiveDiscussion:
         await self._after_round(last)
 
     async def _end_clarify(self):
-        """A question that is still being thought up comes too late for the conclusion."""
-        task, self.clarifier = self.clarifier, None
-        if task is not None:
-            task.cancel()
-            await asyncio.gather(task, return_exceptions=True)
+        """A question that is still being thought up comes too late for the conclusion (and so does a
+        memory that is still being looked up when the run ends)."""
+        for task in (self.clarifier, self.recaller):
+            if task is not None and not task.done():
+                task.cancel()
+                await asyncio.gather(task, return_exceptions=True)
+        self.clarifier = self.recaller = None
 
     async def _find_browsers(self):
         if self.browsers is None or not self.ask.get("research"):
@@ -2404,6 +2444,8 @@ class LiveDiscussion:
                 await self._run_turn(turn)
                 self.save()
             elif not self.conclude_only:
+                if self.recall is not None and "memories" not in self.ask and not self.ask["turns"] and not self.ask.get("critique"):
+                    self.recaller = asyncio.create_task(self._run_recall())
                 if self.clarify and (self.ask.get("clarify") or {}).get("status") in {"waiting", "running"} and not self.ask["turns"]:
                     self.clarifier = asyncio.create_task(self._run_clarify())
                 research = self.ask.get("research")
@@ -2457,6 +2499,8 @@ class LiveDiscussion:
                 elif fresh_research:
                     await self._run_research()
                 await self._find_browsers()
+                if self.recaller is not None:
+                    await asyncio.wait({self.recaller})
                 if self.resume:
                     await self._resume_round()
                 round_index = self.from_round

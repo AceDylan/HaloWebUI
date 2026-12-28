@@ -1490,6 +1490,30 @@ def test_redoing_a_turn_puts_the_moderators_model_in_a_gone_seat(env):
     assert all(turn["status"] == "done" for turn in ask["turns"])
 
 
+def test_memories_go_to_the_table_only_while_the_users_switch_is_on(env, monkeypatch):
+    from open_webui.models.chats import without_memories
+    from open_webui.utils import memory_index
+
+    monkeypatch.setattr(memory_index, "memories_for_discussion",
+                        lambda request, user, question: [{"id": "m1", "text": "预算紧", "pinned": True}] if memory_index.memory_on(user) else [])
+    on = SimpleNamespace(**{**vars(USER), "settings": SimpleNamespace(ui={"memory": True})})
+
+    async def asked(user, **form):
+        detail = await api.create_discussion(env.request, api.CreateForm(
+            question=f"买哪个？{form}{user.settings.ui}", research=False, seats=[api.SeatForm(model="a"), api.SeatForm(model="b")], moderator="c", rounds=1, **form), user)
+        await _settle(detail["id"])
+        return (await api.get_discussion(detail["id"], user))["asks"][0], detail["id"]
+
+    ask, chat_id = asyncio.run(asked(on))
+    assert [m["text"] for m in ask["memories"]] == ["预算紧"]
+    # a shared link does not carry them
+    shared = without_memories(chats_mod.Chats.get_chat_by_id(chat_id).chat)
+    assert "预算紧" not in json.dumps([m.get("discussion_room", {}).get("memories") for m in shared["history"]["messages"].values()])
+    assert asyncio.run(asked(on, memory=False))[0]["memories"] == []
+    off = SimpleNamespace(**{**vars(USER), "settings": SimpleNamespace(ui={})})
+    assert asyncio.run(asked(off))[0]["memories"] == []
+
+
 def test_a_question_before_the_start_is_answered_with_one_tap(env):
     env.state["delay"] = 0.03
 

@@ -69,6 +69,8 @@ class CreateForm(BaseModel):
     auto_match: bool = False
     # 主持人安排: no seats, mode or rounds from the page; the moderator chooses them for the question
     smart: bool = False
+    # the user's saved memories go to the table while their 记忆 switch is on; False: not this time
+    memory: bool = True
 
 
 class AskForm(BaseModel):
@@ -142,6 +144,7 @@ def _setup_of(chat) -> dict:
     setup["localInspect"] = bool(data.get("localInspect"))
     setup["autoMatch"] = bool(data.get("autoMatch"))
     setup["smart"] = bool(data.get("smart"))
+    setup["memory"] = data.get("memory") is not False
     return setup
 
 
@@ -1098,6 +1101,13 @@ def _start(
     async def plan(current: dict) -> dict:
         return await _plan(request, user, current, call_model, history)
 
+    async def recall(question: str) -> list[dict]:
+        from open_webui.utils.memory_index import memories_for_discussion
+
+        if setup.get("memory") is False:
+            return []
+        return await asyncio.to_thread(memories_for_discussion, request, user, question)
+
     async def browsers(current: dict) -> set:
         from open_webui.utils.mode_chats import native_search_models
 
@@ -1123,6 +1133,7 @@ def _start(
         images=_ask_images(ask, user) if ask.get("files") else [],
         match=match,
         lookup=lookup,
+        recall=recall,
         browsers=browsers,
         plan=plan,
         persist_setup=lambda planned: _persist_setup(chat_id, planned),
@@ -1405,6 +1416,7 @@ async def create_discussion(request: Request, form: CreateForm, user=Depends(get
                 "localInspect": form.local_inspect,
                 "autoMatch": form.auto_match,
                 "smart": form.smart,
+                "memory": form.memory,
             },
             models_map,
             ambiguous,

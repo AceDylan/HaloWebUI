@@ -253,6 +253,8 @@ export type DiscussAsk = {
 	/** 圆桌讨论: the moderator's look at round 1 — agreed, or the open points round 2 is about */
 	glance?: { status: 'running' | 'done' | 'error'; agree?: boolean; why?: string; points?: string[] } | null;
 	signoff?: DiscussSignoff | null;
+	/** the user's own saved memories (设置 → 记忆) everyone at the table was given; absent on old records */
+	memories?: { id: string; text: string; pinned?: boolean }[];
 	/** 开聊前先问一句: at most two questions with options; `usual` holds until the user answers */
 	clarify?: {
 		status: 'waiting' | 'running' | 'done' | 'skipped';
@@ -353,6 +355,8 @@ export const createDiscussion = (
 		moderator: string;
 		research?: boolean;
 		local_inspect?: boolean;
+		/** false: leave the user's saved memories out this time (they are off altogether in 设置 → 记忆) */
+		memory?: boolean;
 		files?: string[];
 		context?: { text: string; title?: string; chat_id?: string | null } | null;
 		/** One per question: a retry with the same key gets the same discussion back. */

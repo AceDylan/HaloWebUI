@@ -233,6 +233,29 @@ describe('DiscussHome', () => {
 		expect(await pressed({ v: 2, smart: true, research: false })).toBe('false');
 	});
 
+	it('参考我的记忆 is there only while memory is on in the settings, and can be left out', async () => {
+		let target = await mount();
+		await until(() => !!target.querySelector('[data-discuss-research-toggle]'));
+		expect(target.querySelector('[data-discuss-memory-toggle]')).toBeFalsy();
+		app.$destroy();
+		document.body.innerHTML = '';
+		stores.settings.set({ memory: true });
+		target = await mount();
+		await until(() => !!target.querySelector('[data-discuss-memory-toggle]'));
+		const chip = target.querySelector('[data-discuss-memory-toggle]') as HTMLElement;
+		expect(chip.getAttribute('aria-pressed')).toBe('true');
+		chip.click();
+		const box = target.querySelector('textarea') as HTMLTextAreaElement;
+		box.value = '周末带孩子去哪玩';
+		box.dispatchEvent(new Event('input'));
+		await sleep(20);
+		api.createDiscussion.mockResolvedValue({ id: 'new2', asks: [] });
+		target.querySelector('[data-discuss-composer]')!.dispatchEvent(new Event('submit', { cancelable: true }));
+		await until(() => api.createDiscussion.mock.calls.length > 0);
+		expect(api.createDiscussion.mock.calls[0][1].memory).toBe(false);
+		stores.settings.set({});
+	});
+
 	it('uploads dropped files with a progress ring and sends their ids', async () => {
 		let release: (v: any) => void = () => {};
 		files.uploadFileReliably.mockImplementation((_t: string, file: File, opts: any) => {

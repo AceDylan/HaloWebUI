@@ -92,6 +92,51 @@ def find_memories(request, user, query: str, limit: int) -> dict:
     return _recent(user.id)
 
 
+def memory_on(user) -> bool:
+    """The user's own switch (设置 → 记忆): off until they turn it on."""
+    settings = getattr(user, "settings", None)
+    ui = settings.get("ui") if isinstance(settings, dict) else getattr(settings, "ui", None)
+    return bool((ui or {}).get("memory"))
+
+
+def _shares_a_word(question: str, text: str) -> bool:
+    from open_webui.utils.vault_notes import _STOP, _pairs, _segments
+
+    def terms(value: str) -> set[str]:
+        words, runs = _segments(value)
+        return (words | {pair for run in runs for pair in _pairs(run)}) - _STOP
+
+    return bool(terms(question) & terms(text))
+
+
+# 讨论台: the pinned memories and this many related ones
+DISCUSS_RELATED = 4
+DISCUSS_MEMORY_CHARS = 400
+
+
+def memories_for_discussion(request, user, question: str) -> list[dict]:
+    """``[{"id", "text", "pinned"}]`` for a discussion's participants, who are models of several
+    companies: only while the user's 记忆 switch is on, only what they saved in HaloWebUI (no Hermes
+    画像), every pinned one and the few closest to the question. Without an index the closest are
+    those that share a word with it."""
+    if not memory_on(user) or not Memories.user_has_memories(user.id):
+        return []
+    pinned = Memories.get_pinned_memories_by_user_id(user.id)
+    out = [{"id": m.id, "text": m.content.strip()[:DISCUSS_MEMORY_CHARS], "pinned": True} for m in pinned]
+    seen = {m.id for m in pinned}
+    found = find_memories(request, user, question, DISCUSS_RELATED + len(pinned))
+    ids, texts = ((found.get(key) or [[]])[0] or [] for key in ("ids", "documents"))
+    ranked = bool((found.get("distances") or [[]])[0])
+    for memory_id, text in zip(ids, texts):
+        text = str(text or "").strip()
+        if len(out) - len(pinned) >= DISCUSS_RELATED:
+            break
+        if memory_id in seen or not text or not (ranked or _shares_a_word(question, text)):
+            continue
+        out.append({"id": memory_id, "text": text[:DISCUSS_MEMORY_CHARS], "pinned": False})
+    return [m for m in out if m["text"]]
+
+
 def memories_for_chat(request, user, query: str, limit: int, profile=()) -> dict:
     """What a chat message carries while memory is on: the owner's Hermes 画像 (``profile``,
     utils/hermes_memory.py), every pinned memory (置顶), then the others find_memories picks

@@ -8,7 +8,7 @@
 
 	import '$lib/components/teams/teams.css';
 	import './discuss.css';
-	import { config, mobile, models, modelsStatus, showSidebar, user } from '$lib/stores';
+	import { config, mobile, models, modelsStatus, settings, showSidebar, user } from '$lib/stores';
 	import { CONNECTIONS_SETTINGS_HREF, noModelsMessage } from '$lib/utils/no-models';
 	import {
 		createDiscussion,
@@ -65,6 +65,8 @@
 	let moderator = '';
 	// 联网查资料: on unless the user turned it off
 	let research = true;
+	// the user's saved memories go to the table while 设置 → 记忆 is on; off here: not this time
+	let useMemory = true;
 	let localInspect = false;
 	// 主持人安排 (the default): the moderator reads the question and chooses the format, the rounds,
 	// the seats and their roles; off, the user sets the table
@@ -95,7 +97,7 @@
 		question, background, origin,
 		files: attachments.filter((a) => a.id).map((a) => ({id:a.id!, name:a.name, type:a.image ? 'image' : 'file'})),
 		...(attachments.some(a => a.error && a.id) ? { missingFiles: attachments.filter(a => a.error && a.id).map(a => a.id!) } : {}),
-		options: { mode, seats, rounds, moderator, research, localInspect, autoMatch, smart }
+		options: { mode, seats, rounds, moderator, research, localInspect, autoMatch, smart, memory: useMemory }
 	});
 	afterUpdate(() => {
 		const draft = snapshot();
@@ -111,7 +113,7 @@
 			error:missing.includes(f.id) ? '附件已失效，请移除或补传' : undefined,
 			preview:f.type === 'image' && !missing.includes(f.id) ? WEBUI_API_BASE_URL + '/files/' + encodeURIComponent(f.id) + '/content' : undefined}));
 		const o = d.options;
-		research = o.research !== false; localInspect = o.localInspect === true;
+		research = o.research !== false; localInspect = o.localInspect === true; useMemory = o.memory !== false;
 		if (o.mode && MODES.some((m) => m.value === o.mode)) mode = o.mode;
 		if (Array.isArray(o.seats)) seats = o.seats.filter((a) => a && modelById(choices,a.model)).slice(0,MAX_SEATS);
 		if (o.moderator && modelById(choices,o.moderator)) moderator = o.moderator;
@@ -275,6 +277,7 @@
 		if (saved?.mode && MODES.some((m) => m.value === saved.mode)) mode = saved.mode;
 		// (setups saved before v 2 hold the old default, off, not a choice)
 		research = !(saved?.v >= 2 && saved.research === false);
+		useMemory = saved?.memory !== false;
 		autoMatch = saved?.autoMatch !== false;
 		// models ticked in a chat or named in the link: the user has chosen the table
 		smart = saved?.smart !== false && !handed.length && fromUrl.length < MIN_SEATS;
@@ -390,6 +393,7 @@
 			rounds,
 			moderator,
 			research: research && webSearchEnabled,
+			...($settings?.memory && !useMemory ? { memory: false } : {}),
 			...(canLocalInspect && localInspect ? { local_inspect: true } : {}),
 			files: attachments.filter((a) => a.id).map((a) => a.id!),
 			context: background
@@ -426,7 +430,7 @@
 			attachments.forEach((a) => a.preview && URL.revokeObjectURL(a.preview));
 			attachments = [];
 			try {
-				localStorage.setItem(settingsKey(draftOwner), JSON.stringify({ v: 2, mode, seats, rounds, moderator, research, autoMatch, smart }));
+				localStorage.setItem(settingsKey(draftOwner), JSON.stringify({ v: 2, mode, seats, rounds, moderator, research, autoMatch, smart, memory: useMemory }));
 			} catch {
 				// storage unavailable: defaults next time
 			}
@@ -830,6 +834,26 @@
 									/></svg
 								>
 								联网查资料
+							</button>
+						{/if}
+						{#if $settings?.memory}
+							<button
+								type="button"
+								class="dc-chip"
+								aria-pressed={useMemory}
+								title="把你在「设置 → 记忆」里置顶的，和跟问题相关的几条，给主持人和每个参与的模型看（它们可能来自不同公司）；讨论里会列出用了哪几条"
+								on:click={() => (useMemory = !useMemory)}
+								data-discuss-memory-toggle
+							>
+								<svg class="size-3.5" viewBox="0 0 16 16" fill="none" aria-hidden="true"
+									><path
+										d="M4 2.5h8v11L8 10.8 4 13.5z"
+										stroke="currentColor"
+										stroke-width="1.3"
+										stroke-linejoin="round"
+									/></svg
+								>
+								参考我的记忆
 							</button>
 						{/if}
 						{#if canLocalInspect}

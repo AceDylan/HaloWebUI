@@ -557,6 +557,23 @@ def _one_writer_per_chat(method):
     return wrapper
 
 
+def without_memories(payload: dict) -> dict:
+    """A chat as a shared link shows it: which of the owner's saved memories a discussion read stays
+    with the owner (utils/discussion_room.py ``ask.memories``)."""
+    history = payload.get("history") if isinstance(payload, dict) else None
+    messages = (history or {}).get("messages") if isinstance(history, dict) else None
+    if not isinstance(messages, dict) or not any(
+        isinstance(m, dict) and (m.get("discussion_room") or {}).get("memories") for m in messages.values()
+    ):
+        return payload
+    clean = {
+        key: {**m, "discussion_room": {k: v for k, v in m["discussion_room"].items() if k != "memories"}}
+        if isinstance(m, dict) and isinstance(m.get("discussion_room"), dict) else m
+        for key, m in messages.items()
+    }
+    return {**payload, "history": {**history, "messages": clean}}
+
+
 class ChatTable:
     def _next_user_chat_timestamp(self, db, user_id: str) -> int:
         now = int(time.time())
@@ -1074,7 +1091,7 @@ class ChatTable:
             if chat.share_id:
                 return self.get_chat_by_id_and_user_id(chat.share_id, "shared")
             # Create a new chat with the same data, but with a new ID
-            normalized_chat = normalize_chat_payload(chat.chat)
+            normalized_chat = without_memories(normalize_chat_payload(chat.chat))
             shared_chat = ChatModel(
                 **{
                     "id": str(uuid.uuid4()),
@@ -1116,7 +1133,7 @@ class ChatTable:
                     return self.insert_shared_chat_by_chat_id(chat_id)
 
                 shared_chat.title = chat.title
-                shared_chat.chat = normalize_chat_payload(chat.chat)
+                shared_chat.chat = without_memories(normalize_chat_payload(chat.chat))
 
                 shared_chat.updated_at = self._next_user_chat_timestamp(
                     db, shared_chat.user_id

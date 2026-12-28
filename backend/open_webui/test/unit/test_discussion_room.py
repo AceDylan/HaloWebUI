@@ -1496,3 +1496,29 @@ def test_a_critique_asks_nothing_first():
     ask = room.new_ask(question="看看", setup=_setup(), user_message_id="u", message_id="m",
                        critique={"text": "回答", "model": "x", "messageId": "r"})
     assert "clarify" not in ask
+
+
+# --- the user's saved memories (LiveDiscussion._run_recall) ------------------------------------------
+
+
+def test_saved_memories_reach_everyone_at_the_table_and_nothing_waits_long_for_them(monkeypatch):
+    setup = _setup(rounds=1, moderator="c")
+    live, _, calls, saved = _live(setup, {"a": [["A1"]], "b": [["B1"]], "c": [['{"ask": []}'], ["## 结论\n好"]]}, clarify=True)
+
+    async def recall(question):
+        await asyncio.sleep(0.02)
+        assert question == live.ask["question"]
+        return [{"id": "m1", "text": "不吃辣", "pinned": True}]
+
+    live.recall = recall
+    asyncio.run(live.run())
+    assert live.ask["memories"][0]["text"] == "不吃辣" and saved[-1]["memories"]
+    # the participants, the moderator's question before the start and the conclusion
+    assert len(calls) == 4 and all("- 不吃辣" in messages[-1]["content"] for _, messages in calls)
+
+    monkeypatch.setattr(room, "RECALL_TIMEOUT_SECONDS", 0.01)
+    live, _, calls, _ = _live(setup, {"a": [["A1"]], "b": [["B1"]], "c": [["## 结论\n好"]]})
+    live.recall = lambda question: asyncio.sleep(5)
+    asyncio.run(asyncio.wait_for(live.run(), 3))
+    assert live.ask["status"] == "done" and live.ask["memories"] == []
+    assert not any("saved about themselves" in messages[-1]["content"] for _, messages in calls)

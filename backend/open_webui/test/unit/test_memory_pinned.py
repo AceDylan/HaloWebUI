@@ -189,3 +189,32 @@ def test_the_model_cannot_change_someone_elses_memory(monkeypatch):
     answer = asyncio.run(tools["update_memory"]["callable"](memory_id=memory.id, content="改掉"))
     assert answer["updated"] is False
     assert Memories.get_memory_by_id(memory.id).content == "我的规则"
+
+
+def test_a_discussion_gets_the_pinned_and_the_closest_ones_while_memory_is_on(monkeypatch):
+    user = _user("discuss")
+    rule = Memories.insert_new_memory(user.id, "总是用中文回答", pinned=True)
+    others = [Memories.insert_new_memory(user.id, f"喜欢的菜 {n}") for n in range(8)]
+    stranger = Memories.insert_new_memory(_user("stranger").id, "别人的秘密")
+    monkeypatch.setattr(memory_index, "VECTOR_DB_CLIENT",
+                        FakeVectorDB({f"user-memory-{user.id}": [rule.id, *(m.id for m in others)]}))
+
+    def read(question="晚饭吃什么"):
+        return memory_index.memories_for_discussion(_request(), user, question)
+
+    assert read() == []  # 记忆 is off until the user turns it on
+    user.settings = SimpleNamespace(ui={"memory": True})
+    rows = read()
+    assert [(m["id"], m["pinned"]) for m in rows] == [(rule.id, True), *((m.id, False) for m in others[:4])]
+    assert stranger.id not in {m["id"] for m in rows}
+
+    # no index: the ones that share a word with the question, not simply the latest
+    class Broken(FakeVectorDB):
+        def search(self, *a, **k):
+            raise RuntimeError("no embedding model")
+
+    monkeypatch.setattr(memory_index, "VECTOR_DB_CLIENT", Broken())
+    Memories.insert_new_memory(user.id, "厨房只有电磁炉")
+    assert [m["text"] for m in read("电磁炉能做什么")] == ["总是用中文回答", "厨房只有电磁炉"]
+    user.settings = {"ui": {"memory": False}}
+    assert read() == []

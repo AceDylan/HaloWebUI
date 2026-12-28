@@ -23,6 +23,7 @@ export type FormDraft = {
 	options: DiscussionOptions & {
 		seats?: SeatDraft[];
 		localInspect?: boolean;
+		memory?: boolean;
 		smart?: boolean;
 		planner?: string;
 		chosen?: { ref: string; name: string } | null;

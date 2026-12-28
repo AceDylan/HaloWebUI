@@ -427,7 +427,7 @@ const keysOf = (root: ParentNode, selector: string, attr: string) =>
 	Array.from(root.querySelectorAll(selector)).map((el) => (el as HTMLElement).getAttribute(attr));
 
 describe('Sidebar entries: 新对话 + 协作, the library (workbenches first), no /auto', () => {
-	it('lays out the open sidebar: 协作 beside 新对话, the library four a row: 精答 / 讨论 / 生图 / 视频, then 助手 / 提示词 / 定时', async () => {
+	it('lays out the open sidebar: 协作 beside 新对话, the library in two rows: 精答 / 讨论 / 生图 / 视频 / 日志, then 助手 / 提示词 / 定时', async () => {
 		const root = await mountSidebar({ width: 1440, height: 900 });
 		const sidebar = root.querySelector('#sidebar') as HTMLElement;
 
@@ -442,12 +442,13 @@ describe('Sidebar entries: 新对话 + 协作, the library (workbenches first), 
 			'discuss',
 			'studio',
 			'video',
+			'journal',
 			'assistants',
 			'prompts',
 			'schedules', 'files'
 		]);
-		// equal columns, four a row: the labels stay whole in a 260px sidebar
-		expect(row.getAttribute('style')).toContain('repeat(4, minmax(0, 1fr))');
+		// equal columns, two rows: the workbenches, then what is kept for reuse
+		expect(row.getAttribute('style')).toContain('repeat(5, minmax(0, 1fr))');
 		const href = (key: string) =>
 			row.querySelector(`[data-sidebar-library="${key}"]`)?.getAttribute('href');
 		expect(href('answer')).toBe('/answer');
@@ -458,7 +459,7 @@ describe('Sidebar entries: 新对话 + 协作, the library (workbenches first), 
 			Array.from(row.querySelectorAll('[data-sidebar-library-label]')).map((el) =>
 				el.textContent?.trim()
 			)
-		).toEqual(['精答', '讨论', '生图', '视频', '助手', '提示词', '定时', '文件']);
+		).toEqual(['精答', '讨论', '生图', '视频', '日志', '助手', '提示词', '定时', '文件']);
 		expect(href('files')).toBe('/workspace/files');
 		expect(sidebar.querySelector('[data-sidebar-global]')).toBeTruthy();
 
@@ -467,7 +468,7 @@ describe('Sidebar entries: 新对话 + 协作, the library (workbenches first), 
 		expect(sidebar.querySelector('[data-sidebar-modes]')).toBeFalsy();
 	});
 
-	it('lays out the rail: 新对话, 搜索, divider, 协作, 资料库 (a menu of eight), 历史, 运行中', async () => {
+	it('lays out the rail: 新对话, 搜索, divider, 协作, 资料库 (a menu of nine), 历史, 运行中', async () => {
 		const root = await mountSidebar({ width: 1440, height: 900 });
 		const sidebar = root.querySelector('#sidebar') as HTMLElement;
 		(sidebar.querySelector('#sidebar-collapse-button') as HTMLButtonElement).click();
@@ -506,6 +507,7 @@ describe('Sidebar entries: 新对话 + 协作, the library (workbenches first), 
 			'discuss',
 			'studio',
 			'video',
+			'journal',
 			'assistants',
 			'prompts',
 			'schedules', 'files'

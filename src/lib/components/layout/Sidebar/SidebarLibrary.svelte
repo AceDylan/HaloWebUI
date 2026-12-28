@@ -14,9 +14,9 @@
 	import { computeSidePopoverPosition } from '$lib/utils/sidebar-layout';
 
 	/**
-	 * 资料库: the workbenches — 精答, 讨论, 生图 (图库 is its tab), 视频 (视频库 is its tab) — and what
+	 * 资料库: the workbenches — 精答, 讨论, 生图 (图库 is its tab), 视频 (视频库 is its tab), 日志 — and what
 	 * is kept for reuse — 助手 (my assistants | built-in templates), 提示词, (admins) 定时, Hermes'
-	 * scheduled jobs. Equal tiles, at most four a row, in the open sidebar; one popover trigger in
+	 * scheduled jobs. Equal tiles, four or five a row, in the open sidebar; one popover trigger in
 	 * the rail.
 	 */
 	export let compact = false;
@@ -31,8 +31,9 @@
 		active: isAt(link, path)
 	}));
 	$: anyActive = links.some((link) => link.active);
-	// Four a row keep the labels whole in a 260px sidebar: the workbenches, then the rest below.
-	$: columns = Math.min(links.length, 4);
+	// Two rows: the workbenches, then the rest below. Five a row still keep three characters whole
+	// in a 260px sidebar.
+	$: columns = links.length > 8 ? 5 : Math.min(links.length, 4);
 
 	let popoverOpen = false;
 	let triggerEl: HTMLButtonElement | null = null;
@@ -257,7 +258,7 @@
 		{/if}
 	{/if}
 {:else if links.length}
-	<!-- Equal tiles, icon over label, four a row (fewer share one row). -->
+	<!-- Equal tiles, icon over label, in two rows (few share one row). -->
 	<div
 		class="{dense ? 'mb-1' : 'mb-1.5'} grid gap-1 px-2 text-gray-700 dark:text-gray-200"
 		style="grid-template-columns: repeat({columns}, minmax(0, 1fr))"
@@ -307,6 +308,9 @@
 	}
 	.halo-mode-tile[data-accent='video'] {
 		--tile-hue: 288;
+	}
+	.halo-mode-tile[data-accent='journal'] {
+		--tile-hue: 145;
 	}
 	.halo-mode-tile[data-accent='assistants'] {
 		--tile-hue: 168;

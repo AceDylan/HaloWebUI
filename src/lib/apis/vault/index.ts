@@ -95,6 +95,40 @@ export const saveVaultNote = async (token: string, payload: SaveVaultNotePayload
 	return result;
 };
 
+export type JournalDay = { date: string; path: string; entries: string[] };
+export type Journal = {
+	enabled: boolean;
+	today: { date: string; path: string; content: string } | null;
+	days: JournalDay[];
+};
+export type JournalEntryResult = {
+	ok: boolean;
+	action: 'created' | 'appended' | 'deduped';
+	path: string;
+	redacted?: number | null;
+};
+
+/** 日志: today's and the days before it (backend utils/vault_notes.journal_days). */
+export const getJournal = (token: string) => call<Journal>(token, '/journal');
+
+/** Adds an entry to today's 日志; the same key is written once. */
+export const addJournalEntry = async (
+	token: string,
+	entry: { title: string; content: string; key: string }
+) => {
+	const result = await call<JournalEntryResult>(token, '/journal', {
+		method: 'POST',
+		body: JSON.stringify(entry)
+	});
+	if (!result?.ok || !result.path) throw new Error('没有收到写入回执，再点一次不会重复写入');
+	return result;
+};
+
+/** What to tell the user after an entry was saved. */
+export const journalSavedText = (result: JournalEntryResult) =>
+	(result.action === 'deduped' ? `之前已经记过：${result.path}` : `已记到 ${result.path}`) +
+	(result.redacted ? `（有 ${result.redacted} 处像密钥的内容已遮住）` : '');
+
 /** The attachment a note becomes: an inline document (the chat's context) that names its path. */
 export const vaultNoteAttachment = (note: VaultNote) => ({
 	type: 'vault_note',

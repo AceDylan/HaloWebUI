@@ -414,7 +414,7 @@ export const updateTaskConfig = async (token: string, config: object) => {
 export const generateTitle = async (
 	token: string = '',
 	model: string,
-	messages: string[],
+	messages: (string | { role: string; content: string })[],
 	chat_id?: string
 ) => {
 	let error = null;

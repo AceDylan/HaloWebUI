@@ -5,6 +5,8 @@ Admin only: the vault is the owner's private notes.
 GET  /api/v1/vault/notes?q= — matching notes (newest without q); scope=video_ideas limits the search folder
 GET  /api/v1/vault/note?path= — one note's text, to attach to a message
 POST /api/v1/vault/save — save a finished 精答/讨论台 conclusion via Hermes vault-archive.py
+GET  /api/v1/vault/journal — today's 日志 and the days before it
+POST /api/v1/vault/journal — add an entry to today's 日志 (one note a day) via Hermes vault-archive.py
 """
 
 import asyncio
@@ -17,7 +19,7 @@ from open_webui.models.agent_teams import AgentTeams
 from open_webui.utils.agent_team_outputs import TEAM_NOTE_MAX_CHARS, TEAM_NOTE_TOO_LONG
 from open_webui.utils.agent_teams import TeamsError, hermes_call, hermes_target
 from open_webui.utils.auth import get_admin_user
-from open_webui.utils.vault_notes import VaultError, read_note, search_notes, team_vault_mode, vault_dir
+from open_webui.utils.vault_notes import VaultError, journal_days, read_note, search_notes, team_vault_mode, vault_dir
 
 router = APIRouter()
 
@@ -62,6 +64,29 @@ class SaveVaultNoteForm(BaseModel):
     archive_protocol: Optional[Literal[2, 3]] = None
     evidence: Optional[ArchiveEvidence] = None
     confirm_revision: Optional[str] = Field(default=None, pattern=r"^[a-f0-9]{64}$")
+
+
+class JournalEntryForm(BaseModel):
+    title: str = Field(default="", max_length=200)
+    content: str = Field(..., min_length=1, max_length=32000)
+    # one draft and text: saving it again after a lost answer writes nothing new
+    key: str = Field(..., pattern=r"^[A-Za-z0-9_.:-]{8,160}$")
+
+
+@router.get("/journal")
+async def get_journal(user=Depends(get_admin_user)):
+    if vault_dir() is None:
+        return {"enabled": False, "today": None, "days": []}
+    return {"enabled": True, **await asyncio.to_thread(journal_days)}
+
+
+@router.post("/journal")
+async def add_journal_entry(request: Request, form_data: JournalEntryForm, user=Depends(get_admin_user)):
+    try:
+        target = await hermes_target(request, user)
+        return await hermes_call(target, "POST", "/journal", json_body=form_data.model_dump(), timeout=30)
+    except TeamsError as exc:
+        raise HTTPException(status_code=exc.status_code, detail=exc.detail)
 
 
 @router.get("/notes")

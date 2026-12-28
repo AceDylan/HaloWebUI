@@ -7,6 +7,7 @@ HALO_VAULT_DIR is the container path of that mount (default /opt/vault); without
 feature is off and the composer lists no notes.
 """
 
+import datetime
 import logging
 import math
 import os
@@ -232,6 +233,38 @@ def read_note(rel: str) -> dict:
         # where hermes (on the host) finds it; None without the Hub's vault setting
         "host_path": f"{host_root}/{rel}" if host_root else None,
     }
+
+
+# --- 日志: the user's daily log, one note a day (日志/2026-12/2026-12-28.md), written by Hermes'
+# vault-archive.py journal ------------------------------------------------------------------
+
+JOURNAL_DIR = "日志"
+_JOURNAL_DAY_RE = re.compile(r"20\d\d-\d\d-\d\d")
+_BEIJING = datetime.timezone(datetime.timedelta(hours=8))
+
+
+def journal_days(limit: int = 14, today: Optional[str] = None) -> dict:
+    """Today's log (``content`` is "" before its first entry) and the latest earlier days, each
+    with the headings of its entries."""
+    today = today or datetime.datetime.now(_BEIJING).strftime("%Y-%m-%d")
+    path = f"{JOURNAL_DIR}/{today[:7]}/{today}.md"
+    root = vault_dir()
+    rows = {}
+    for file in (root / JOURNAL_DIR).glob("*/*.md") if root else ():
+        if _JOURNAL_DAY_RE.fullmatch(file.stem) and file.stem != today:
+            rows[file.stem] = f"{JOURNAL_DIR}/{file.parent.name}/{file.name}"
+    days = []
+    for day in sorted(rows, reverse=True)[:limit]:
+        try:
+            text = read_note(rows[day])["content"]
+        except VaultError:
+            continue
+        days.append({"date": day, "path": rows[day], "entries": re.findall(r"(?m)^## +(.+?)\s*$", text)[:20]})
+    try:
+        content = read_note(path)["content"]
+    except VaultError:
+        content = ""
+    return {"today": {"date": today, "path": path, "content": content}, "days": days}
 
 
 # --- 精答 / 讨论 / 协作: the notes that bear on a question -----------------------------------

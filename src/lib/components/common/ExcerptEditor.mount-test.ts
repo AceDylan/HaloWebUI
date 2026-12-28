@@ -110,3 +110,46 @@ describe('ExcerptEditor prompt retry behavior', () => {
 		}
 	});
 });
+
+describe('记到日志', () => {
+	it('sends the edited reply with its chat, once under one key, and offers only the log', async () => {
+		const { user } = await import('$lib/stores');
+		const ExcerptEditor = (await import('./ExcerptEditor.svelte')).default;
+		user.set({ id: 'u1', role: 'admin' } as Parameters<typeof user.set>[0]);
+		const sent: Record<string, string>[] = [];
+		vi.stubGlobal('fetch', vi.fn(async (url: string, init?: RequestInit) => {
+			expect(url).toContain('/vault/journal');
+			sent.push(JSON.parse(String(init?.body)));
+			return sent.length === 1
+				? new Response('{"detail":"Hermes 没有回应"}', { status: 502 })
+				: new Response('{"ok":true,"action":"appended","path":"日志/2026-12/2026-12-28.md"}');
+		}));
+		const app = new ExcerptEditor({
+			target: document.body,
+			props: {
+				excerpt: { title: '取景框', content: '改成稳态构图线', chatId: 'c1', messageId: 'm1' },
+				journal: true,
+				close: vi.fn()
+			}
+		});
+		try {
+			await vi.waitFor(() => expect(button(document.body, '存入今天的日志')).toBeTruthy());
+			expect(button(document.body, '存为工作区笔记')).toBeFalsy();
+			button(document.body, '存入今天的日志').click();
+			await vi.waitFor(() =>
+				expect(document.body.querySelector('[role="alert"]')?.textContent).toContain('Hermes 没有回应')
+			);
+			button(document.body, '存入今天的日志').click();
+			await vi.waitFor(() => expect(document.body.textContent).toContain('查看日志'));
+			expect(sent[1]).toEqual(sent[0]);
+			expect(sent[0]).toMatchObject({
+				title: '取景框',
+				content: '改成稳态构图线\n\n来自对话：[取景框](http://localhost/c/c1)'
+			});
+			expect(sent[0].key).toMatch(/^c1:m1:[0-9a-f]{24}$/);
+		} finally {
+			app.$destroy();
+			vi.unstubAllGlobals();
+		}
+	});
+});

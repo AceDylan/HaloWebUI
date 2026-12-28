@@ -304,6 +304,12 @@ async def _vault_save_v3(request):
     return await _vault_save(request, protocol3=True)
 
 
+async def _journal(request):
+    from . import journal
+
+    return _json_response(await asyncio.to_thread(journal.save_entry, await _body(request)))
+
+
 async def _snapshot(request):
     from .teams import snapshot
 
@@ -1045,6 +1051,7 @@ def install(app: Any, adapter: Any) -> None:
     router.add_post(base + "/inspect", _wrap(adapter, _inspect))
     router.add_post(base + "/vault-save", _wrap(adapter, _vault_save))
     router.add_post(base + "/vault-save/v3", _wrap(adapter, _vault_save_v3))
+    router.add_post(base + "/journal", _wrap(adapter, _journal))
     router.add_post(base + "/notify", _wrap(adapter, _notify))
     router.add_post(base + "/notify/plan-v2", _wrap(adapter, _notify))
     router.add_post(base + "/studio-ask", _wrap(adapter, _studio_ask_start))

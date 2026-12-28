@@ -820,6 +820,9 @@ async def _lookup(request: Request, user, queries: list[str]) -> dict:
     return {"queries": queries, "docs": docs}
 
 
+# 辅助决策模型 on the moderator's table: advice, so it does not hold the start up for long
+PLAN_ADVICE_SECONDS = 30
+
 # How each format staffs its seats (the shared library's rules apply on top).
 MODE_MATCH_RULES = {
     "roundtable": "Roundtable: give the seats complementary specialists (different angles on the question); avoid two seats with the same assistant unless the question needs it.",
@@ -856,16 +859,26 @@ def _picked(ref: str, assistants: list[dict]) -> Optional[dict]:
     return None
 
 
-async def _match(request: Request, user, chat_id: str, ask: dict, call_model) -> dict:
+def _default_base(moderator: str, bases: list[dict]) -> str:
+    return moderator if any(b["id"] == moderator for b in bases) else (bases[0]["id"] if bases else "")
+
+
+def _may_write(request: Request, user) -> bool:
+    return user.role == "admin" or has_permission(user.id, "workspace.models", request.app.state.config.USER_PERMISSIONS)
+
+
+async def _match(request: Request, user, chat_id: str, ask: dict, call_model, staff: Optional[dict] = None) -> dict:
     """Each seat's assistant for this question: picked ones as they are, the automatic ones from
-    one dispatcher call for all of them (writes to the library once, by the shared rules)."""
+    one dispatcher call for all of them (writes to the library once, by the shared rules). ``staff``
+    (seat id → pick): the moderator chose them in the reply that set the table (_plan), so there is
+    nothing left to ask; the picks pass the same checks."""
     from open_webui.utils import assistant_library as lib
     from open_webui.utils.models import get_all_models
 
     await get_all_models(request, user=user)
     models_map = getattr(request.state, "MODELS", None) or {}
     assistants, bases = lib.library(models_map, user)
-    may_write = user.role == "admin" or has_permission(user.id, "workspace.models", request.app.state.config.USER_PERMISSIONS)
+    may_write = _may_write(request, user)
     seats = ask.get("seats") or []
     mode = ask.get("mode") or "roundtable"
     decisions: dict[str, dict] = {}
@@ -884,6 +897,16 @@ async def _match(request: Request, user, chat_id: str, ask: dict, call_model) ->
     error = None
     trace = None
     duties: dict[str, str] = {}
+    if auto and staff:
+        picks = {"units": [{**staff[seat["id"]], "key": seat["id"]} for seat in auto if staff.get(seat["id"])]}
+        decided = lib.normalize_decisions(
+            picks, [_unit_of(seat, None) for seat in auto], assistants, [], bases, allow_generic=True, may_write=may_write,
+            default_base=_default_base((ask.get("moderator") or {}).get("model") or auto[0]["model"], bases),
+        )
+        if decided:  # (none usable: the dispatcher is asked after all)
+            decisions.update(decided)
+            notes.update({seat["id"]: "没匹配到合适的助手，用通用角色" for seat in auto if seat["id"] not in decided})
+            auto = []
     if auto:
         previous = _last_choices(chat_id, user, ask["id"])
         question = ask.get("question") or ""
@@ -891,8 +914,7 @@ async def _match(request: Request, user, chat_id: str, ask: dict, call_model) ->
         roles = " ".join(f"{s.get('role') or ''} {s.get('duty') or ''}" for s in auto)
         short_assistants, templates = lib.shortlist(f"{question}\n{roles}\n{context[:500]}", assistants, favorites=lib.favorites_of(user))
         moderator = (ask.get("moderator") or {}).get("model") or auto[0]["model"]
-        default_base = moderator if any(b["id"] == moderator for b in bases) else (bases[0]["id"] if bases else "")
-        options = {"default_base": default_base, "may_write": may_write}
+        options = {"default_base": _default_base(moderator, bases), "may_write": may_write}
         from open_webui.utils import decision_model as dm
 
         async def advise(decider):
@@ -957,12 +979,13 @@ async def _match(request: Request, user, chat_id: str, ask: dict, call_model) ->
 
 async def _plan(request: Request, user, ask: dict, call_model, history: list[dict]) -> dict:
     """主持人安排: the moderator reads the question and sets the table (format, rounds, seats with
-    role and duty) from the text models the user may use. A failed or unusable answer gives the
+    role and duty) from the text models the user may use, and gives each seat its assistant in the
+    same reply (``staff``: seat id → pick, for _match). A failed or unusable answer gives the
     default table (three models of different families, roundtable, two rounds) and says so."""
     from open_webui.utils import assistant_library as lib
 
     models_map, ambiguous = await _models(request, user)
-    _, bases = lib.library(models_map, user)
+    assistants, bases = lib.library(models_map, user)
     # the moderator picks by a short id (the model's name, numbered when two share it): long
     # selection ids get copied wrong
     pool = []
@@ -995,11 +1018,18 @@ async def _plan(request: Request, user, ask: dict, call_model, history: list[dic
         advice = room.plan_advice(answers, keys, reason)
         return advice, {"mode": advice["mode"], "rounds": advice["rounds"], "seats": advice["seats"], "advice": True}
 
-    advice, trace = await dm.decide(request, user, "discuss", advise, models_map=models_map, ambiguous=ambiguous, lead=moderator)
+    advice, trace = await dm.decide(request, user, "discuss", advise, models_map=models_map, ambiguous=ambiguous, lead=moderator,
+                                    timeout=PLAN_ADVICE_SECONDS)
+    context = (ask.get("context") or {}).get("text") or ""
+    shown, templates = lib.shortlist(f"{ask.get('question') or ''}\n{context[:500]}", assistants, favorites=lib.favorites_of(user))
+    staffing = lib.staffing_brief(
+        shown, templates, bases, default_base=_default_base(moderator, bases), may_write=_may_write(request, user),
+        rules=MODE_MATCH_RULES.values(),
+    )
     error = None
     try:
         messages = room.build_plan_messages(
-            ask=ask, pool=pool, history=history, advice=room.advice_block(advice, (trace or {}).get("name") or "")
+            ask=ask, pool=pool, history=history, advice=room.advice_block(advice, (trace or {}).get("name") or ""), staffing=staffing
         )
 
         async def answer() -> str:
@@ -1029,7 +1059,8 @@ async def _plan(request: Request, user, ask: dict, call_model, history: list[dic
         ambiguous,
         user,
     )
-    return {"setup": setup, "reason": draft["reason"], "error": error, "decider": trace}
+    staff = {seat["id"]: item["staff"] for seat, item in zip(setup["seats"], draft["seats"]) if item.get("staff")}
+    return {"setup": setup, "reason": draft["reason"], "error": error, "decider": trace, "staff": staff}
 
 
 def _last_choices(chat_id: str, user, current_ask_id: str) -> dict:
@@ -1092,14 +1123,18 @@ def _start(
                 parts.append(f"Earlier question: {q_prev[:300]}")
         return await inspect_host(request, user, question, context="\n\n".join(parts), mode="discuss")
 
+    staff: dict = {}  # the assistants the moderator picked with the table; only this run knows them
+
     async def match(current: dict) -> dict:
-        return await _match(request, user, chat_id, current, call_model)
+        return await _match(request, user, chat_id, current, call_model, staff)
 
     async def lookup(queries: list[str]) -> dict:
         return await _lookup(request, user, queries)
 
     async def plan(current: dict) -> dict:
-        return await _plan(request, user, current, call_model, history)
+        planned = await _plan(request, user, current, call_model, history)
+        staff.update(planned.pop("staff", None) or {})
+        return planned
 
     async def recall(question: str) -> list[dict]:
         from open_webui.utils.memory_index import memories_for_discussion

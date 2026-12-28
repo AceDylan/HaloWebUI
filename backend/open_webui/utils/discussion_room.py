@@ -58,7 +58,7 @@ ROLE_MAX_CHARS = 40
 DUTY_MAX_CHARS = 120
 MATCH_TIMEOUT_SECONDS = 165  # 辅助决策模型 (up to 60s) and then the dispatcher
 # 主持人安排: the moderator reads the question and staffs the discussion (format, rounds, seats)
-PLAN_TIMEOUT_SECONDS = 90
+PLAN_TIMEOUT_SECONDS = 120  # with the seats' assistants in the same reply
 # the moderator's look at a roundtable's first round (LiveDiscussion._run_glance)
 GLANCE_TIMEOUT_SECONDS = 60
 GLANCE_MAX_POINTS = 3
@@ -1136,10 +1136,13 @@ PLAN_MODE_GUIDE = {
 }
 
 
-def build_plan_messages(*, ask: dict, pool: list[dict], history: list[dict], advice: str = "") -> list[dict]:
+def build_plan_messages(
+    *, ask: dict, pool: list[dict], history: list[dict], advice: str = "", staffing: tuple[str, str] = ("", "")
+) -> list[dict]:
     """The moderator staffs the discussion: format, rounds, and 2–5 seats (model, role, duty)
     from ``pool`` (``[{"id", "name", "vision", "ref"?}]``; the model sees the short ``id`` only,
-    long selection ids got copied wrong)."""
+    long selection ids got copied wrong). ``staffing`` (assistant_library.staffing_brief): each seat's
+    assistant in the same reply, so nobody waits for a second call."""
     lang_rule = "Simplified Chinese" if (ask.get("lang") or "zh") == "zh" else "the language of the user's question"
     images = sum(1 for item in ask.get("files") or [] if item.get("type") == "image")
     documents = [item.get("name") for item in ask.get("files") or [] if item.get("type") != "image"]
@@ -1148,7 +1151,7 @@ def build_plan_messages(*, ask: dict, pool: list[dict], history: list[dict], adv
         "question: choose the format, the number of rounds and the participants (seats) from the available models, "
         "and give each seat a role and a duty. Reply with one JSON object only, no prose:\n"
         '{"mode": "<format key>", "rounds": <1-4>, "seats": [{"model": "<model id>", "role": "<short role>", '
-        '"duty": "<one sentence>"}], "reason": "<one sentence>"}\n\n'
+        '"duty": "<one sentence>"' + (', "assistant": {...}' if staffing[0] else "") + '}], "reason": "<one sentence>"}\n\n'
         "Formats:\n"
         + "\n".join(f"- {key} ({MODES[key]['label']}): {guide}" for key, guide in PLAN_MODE_GUIDE.items())
         + "\n\nRules:\n"
@@ -1170,6 +1173,7 @@ def build_plan_messages(*, ask: dict, pool: list[dict], history: list[dict], adv
         "- duty: one short sentence, what this seat must cover in this discussion.\n"
         f"- role, duty and reason in {lang_rule}. reason: why this format, this many rounds and these seats, in one sentence.\n"
         '- "model" is copied exactly from the "id" of the list.'
+        + (f"\n\n---\n\n{staffing[0]}" if staffing[0] else "")
     )
     context = ((ask.get("context") or {}).get("text") or "").strip()
     attached = ([f"{images} image(s)"] if images else []) + ([f"files {', '.join(documents)}"] if documents else [])
@@ -1178,6 +1182,7 @@ def build_plan_messages(*, ask: dict, pool: list[dict], history: list[dict], adv
         f"Background conversation (excerpt):\n{context[:1500]}" if context else "",
         f"User question:\n{ask.get('question') or ''}",
         "Attached: " + "; ".join(attached) if attached else "",
+        staffing[1],
         "Available models:\n" + json.dumps([
             {"id": e["id"], "vision": e["vision"], **({"profile": e["profile"]} if e.get("profile") else {})}
             for e in pool
@@ -1213,7 +1218,7 @@ def _pool_model(pool: list[dict], wanted: Any) -> Optional[dict]:
 
 def plan_from(raw: Any, pool: list[dict]) -> dict:
     """The moderator's JSON as a setup draft: ``{"mode", "rounds", "seats": [{"model", "role",
-    "duty"}], "reason"}`` with models from ``pool`` only. Raises ValueError when fewer than
+    "duty", "staff": its pick of an assistant, as answered, or None}], "reason"}`` with models from ``pool`` only. Raises ValueError when fewer than
     MIN_SEATS seats remain."""
     raw = raw if isinstance(raw, dict) else {}
     mode = str(raw.get("mode") or "").strip().lower()
@@ -1234,7 +1239,8 @@ def plan_from(raw: Any, pool: list[dict]) -> dict:
         # one model twice only with different roles
         if any(s["model"] == (entry.get("ref") or entry["id"]) and s["role"] == role for s in seats):
             continue
-        seats.append({"model": entry.get("ref") or entry["id"], "role": role, "duty": _clean_text(item.get("duty"), DUTY_MAX_CHARS)})
+        seats.append({"model": entry.get("ref") or entry["id"], "role": role, "duty": _clean_text(item.get("duty"), DUTY_MAX_CHARS),
+                      "staff": item.get("assistant") if isinstance(item.get("assistant"), dict) else None})
     if len(seats) < MIN_SEATS:
         raise ValueError(f"主持人的安排里能用的模型不到 {MIN_SEATS} 个")
     return {"mode": mode, "rounds": rounds, "seats": seats, "reason": _clean_text(raw.get("reason"), 300)}

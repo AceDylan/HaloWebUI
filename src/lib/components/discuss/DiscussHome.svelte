@@ -441,18 +441,21 @@
 		}
 	};
 
+	// What people bring to a discussion; how it is discussed is the moderator's to decide.
+	// The cursor lands where the first blank is.
 	const QUICK = [
-		{ mode: 'roundtable' as DiscussMode, title: '技术选型', text: '5 个人的团队做内部工具，后端数据库用 Postgres 还是 MongoDB？' },
-		{ mode: 'review' as DiscussMode, title: '方案评审', text: '帮我评审这个方案，指出最大的风险和缺口：\n\n（把方案贴在这里）' },
-		{ mode: 'debate' as DiscussMode, title: '正反辩论', text: 'AI 编程助手会让初级程序员成长得更慢吗？' },
-		{ mode: 'brainstorm' as DiscussMode, title: '头脑风暴', text: '一个面向大学生的记账 App，怎样让人坚持用下去？' }
+		{ title: '审一下这份方案', hint: '贴上内容或加附件，找出风险和漏洞', text: '帮我审一下这份方案，最大的风险和漏掉的地方是什么，该怎么改：\n\n' },
+		{ title: '买哪个', hint: '写上候选、预算和用途', text: '帮我决定买哪个：\n候选：\n预算：\n主要用来：\n最在意：', at: '候选：' },
+		{ title: '两个 AI 说法不一，听谁的', hint: '贴上两边的说法，判断谁对', text: '同一个问题，两个 AI 说法不一样，帮我判断该听谁的：\n问题：\nA 说：\nB 说：', at: '问题：' },
+		{ title: '这件事要不要做', hint: '说说情况和顾虑，给个明确建议', text: '这件事要不要做：\n我的情况：\n顾虑：', at: '这件事要不要做：' }
 	];
 	const useQuick = async (q: (typeof QUICK)[number]) => {
-		setMode(q.mode);
 		question = q.text;
 		await tick();
 		resize();
 		composer?.focus();
+		const at = q.at ? q.text.indexOf(q.at) + q.at.length : q.text.length;
+		composer?.setSelectionRange?.(at, at);
 	};
 
 	const keyOf = (d: DiscussionSummary): [number, string] => [d.updated_at, d.id];
@@ -913,10 +916,11 @@
 								type="button"
 								class="tm-card-quiet tm-hover flex h-full w-full flex-col items-start gap-1 px-3 py-2.5 text-left"
 								on:click={() => useQuick(q)}
-								title={q.text}
+								title={q.hint}
+								data-discuss-quick={q.title}
 							>
 								<span class="text-xsm font-medium text-gray-900 dark:text-gray-100">{q.title}</span>
-								<span class="text-[11.5px] text-gray-500 dark:text-gray-400">{modeSpec(q.mode).label} · {modeSpec(q.mode).hint}</span>
+								<span class="text-[11.5px] text-gray-500 dark:text-gray-400">{q.hint}</span>
 							</button>
 						</li>
 					{/each}

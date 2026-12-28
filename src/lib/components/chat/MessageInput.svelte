@@ -131,6 +131,8 @@
 	const i18n: Writable<any> = getContext('i18n');
 
 	export let transparentBackground = false;
+	// The new-chat page has no messages to line up with: no avatar gutter on the left.
+	export let centered = false;
 
 	export let onChange: Function = () => {};
 	export let createMessagePair: Function;
@@ -1476,7 +1478,9 @@
 			<div
 				class="{($settings?.widescreenMode ?? null)
 					? 'max-w-full'
-					: 'max-w-5xl'} px-2.5 md:pl-[calc(2rem+54px)] md:pr-9 mx-auto inset-x-0"
+					: 'max-w-5xl'} px-2.5 {centered
+					? 'md:px-9'
+					: 'md:pl-[calc(2rem+54px)] md:pr-9'} mx-auto inset-x-0"
 			>
 				{#if cloudDraft}
 					<div class="mb-2">

@@ -646,3 +646,15 @@ html.halo-scifi:not(.dark)
 	> div:first-child::after {
 	display: none;
 }
+
+/* the last violet: the 404 and sign-in titles, and links under the pointer in a reply */
+html.halo-scifi:not(.dark) :is(.halo-lost__title, .halo-auth__title) {
+	background-image: linear-gradient(100deg, var(--sc-text), rgb(var(--halo-cyan-deep-rgb)));
+}
+html.halo-scifi:not(.dark)
+	[data-halo-response-card]
+	.markdown-prose
+	a:where(:not([class~='not-prose'] *):not([download]):not([data-hub-note])):hover {
+	color: var(--sc-text) !important;
+	text-decoration-color: rgb(var(--halo-cyan-deep-rgb) / 0.6) !important;
+}

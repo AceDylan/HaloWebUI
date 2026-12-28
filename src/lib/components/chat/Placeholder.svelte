@@ -526,6 +526,7 @@
 					{onActivateAssistant}
 					{toolServers}
 					{transparentBackground}
+					centered
 					{stopResponse}
 					{createMessagePair}
 					placeholder={$i18n.t('How can I help you today?')}

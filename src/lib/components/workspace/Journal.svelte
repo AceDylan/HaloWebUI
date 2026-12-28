@@ -45,7 +45,7 @@
 		writeLocalDraft,
 		type JournalDraft
 	} from '$lib/utils/journal';
-	import Markdown from '$lib/components/chat/Messages/Markdown.svelte';
+	import ReportMarkdown from '$lib/components/teams/ReportMarkdown.svelte';
 	import VaultNoteLink from '$lib/components/chat/Messages/Markdown/VaultNoteLink.svelte';
 	import ModelSelect from '$lib/components/common/ModelSelect.svelte';
 	import Spinner from '$lib/components/common/Spinner.svelte';
@@ -498,8 +498,8 @@
 					}}
 					readonly={!ready || saving}
 				></textarea>
-				<div class="flex flex-wrap items-center gap-x-3 gap-y-2">
-					<p class="mr-auto text-xs opacity-75" role="status" data-journal-draft-state>
+				<div class="flex flex-wrap items-center justify-end gap-x-3 gap-y-2">
+					<p class="mr-auto text-xs opacity-75 max-sm:w-full" role="status" data-journal-draft-state>
 						{draft.content.length} 字 · {draftState}
 					</p>
 					{#if before}
@@ -577,7 +577,7 @@
 							</p>
 							{#if tidied.title}<p class="font-medium">{tidied.title}</p>{/if}
 							<div class="max-h-[40dvh] overflow-y-auto">
-								<Markdown id="journal-preview" content={tidied.content} />
+								<ReportMarkdown id="journal-preview" content={tidied.content} />
 							</div>
 							<div class="flex flex-wrap gap-2">
 								{#if answered}
@@ -612,7 +612,7 @@
 							{#if journal.today.content}<VaultNoteLink path={journal.today.path} compact />{/if}
 						</h2>
 						{#if journal.today.content}
-							<Markdown id="journal-today" content={journalBody(journal.today.content)} />
+							<ReportMarkdown id="journal-today" content={journalBody(journal.today.content)} />
 						{:else}
 							<p class="text-xs opacity-75">今天还没有记。</p>
 						{/if}
@@ -635,7 +635,7 @@
 									</button>
 									{#if day.path in opened}
 										<div class="px-2 pb-3">
-											<Markdown id={`journal-${day.date}`} content={opened[day.path]} />
+											<ReportMarkdown id={`journal-${day.date}`} content={opened[day.path]} />
 											<VaultNoteLink path={day.path} compact />
 										</div>
 									{/if}

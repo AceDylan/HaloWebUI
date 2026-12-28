@@ -49,6 +49,7 @@ beforeEach(() => {
 	api.createTeam.mockResolvedValue({ id: 't-new' });
 	hermes.getHermesWorkConfig.mockReset();
 	hermes.getHermesWorkConfig.mockRejectedValue(new Error('403'));
+	localStorage.clear();
 	localStorage.token = 't';
 });
 
@@ -335,6 +336,68 @@ describe('TeamsHome attachments', () => {
 		expect(
 			target.querySelector('[data-attachment-state="failed"] [title]')!.getAttribute('title')
 		).toBe('网络中断，上传未完成');
+	});
+});
+
+describe('TeamsHome: the box first', () => {
+	const line = (el: Element) => el.querySelector('[data-team-settings-line]')!.textContent!.trim();
+
+	it('the box comes before every setting; the settings are one line, opened on a tap', async () => {
+		const target = await mount();
+		await until(() => !!target.querySelector('[data-team-composer]'));
+		const html = target.innerHTML;
+		expect(html.indexOf('id="team-goal"')).toBeLessThan(html.indexOf('data-team-workflow'));
+		expect(line(target)).toBe('自由协作 · 自动识别项目 · 有改动自动发布 · 计划先等我批准');
+		const panel = target.querySelector('#team-settings')!;
+		expect(panel.className).toContain('hidden');
+		(target.querySelector('[data-team-settings-toggle]') as HTMLElement).click();
+		await sleep(5);
+		expect(panel.className).not.toContain('hidden');
+		(target.querySelector('[data-auto-start]') as HTMLElement).click();
+		await until(() => line(target).endsWith('直接开始'));
+		(target.querySelector('[data-auto-start]') as HTMLElement).click();
+	});
+
+	it('the flow and the way it is delivered are there again next time', async () => {
+		let target = await mount();
+		(target.querySelector('[data-wf-mode="work"]') as HTMLElement).click();
+		await until(() => !!target.querySelector('[data-work-preset="fast"]'));
+		(target.querySelector('[data-work-preset="fast"]') as HTMLElement).click();
+		const select = target.querySelector('select[aria-label="交付方式"]') as HTMLSelectElement;
+		Array.from(select.options).forEach((o) => (o.selected = o.value === 'manual'));
+		select.dispatchEvent(new Event('change'));
+		await until(() => line(target) === '工作流 · 快速精简 · 自动识别项目 · 改完等我发布 · 直接开始');
+		app.$destroy();
+		document.body.innerHTML = '';
+
+		target = await mount();
+		await until(() => line(target) === '工作流 · 快速精简 · 自动识别项目 · 改完等我发布 · 直接开始');
+		const box = target.querySelector('#team-goal') as HTMLTextAreaElement;
+		box.value = '改首页';
+		box.dispatchEvent(new Event('input'));
+		await sleep(10);
+		target.querySelector('form')!.dispatchEvent(new Event('submit', { cancelable: true }));
+		await until(() => api.createTeam.mock.calls.length > 0);
+		const call = api.createTeam.mock.calls[0];
+		expect([call[9], call[11], call[13]]).toEqual(['work', 'fast', 'manual']);
+	});
+
+	it('快速开始 offers the user\'s own work and repositories', async () => {
+		const done = (id: string, goal: string, project: unknown = null) => ({ id, title: `团队 ${id}`, goal, status: 'running', phase: 'completed', updated_at: 1, project });
+		api.listTeams.mockResolvedValue({ teams: [done('a', '写周报'), done('b', '改首页', { name: 'Hub', path: '/root/hub' }), done('c', '写周报')] });
+		api.getTeamsMeta.mockResolvedValue({ projects: [{ name: 'Web', path: '/root/web' }, { name: 'Hub', path: '/root/hub' }] });
+		const target = await mount();
+		await until(() => target.querySelectorAll('[data-quick-start="mine"]').length === 2 && !!target.querySelector('[data-quick-start="project"]'));
+		const tiles = Array.from(target.querySelectorAll('[data-quick-start]')) as HTMLElement[];
+		expect(tiles).toHaveLength(4);
+		expect(tiles[0].textContent).toContain('派过 2 次');
+		expect(tiles[2].textContent).toContain('检查 Hub 最近的改动'); // the one used most, not the first listed
+		tiles[2].click();
+		await until(() => (target.querySelector('#team-goal') as HTMLTextAreaElement).value.startsWith('检查 Hub'));
+		expect(line(target)).toContain('自由协作 · Hub');
+		expect((target.querySelector('#team-goal') as HTMLTextAreaElement).value).not.toContain('项目路径');
+		tiles[0].click();
+		await until(() => (target.querySelector('#team-goal') as HTMLTextAreaElement).value === '写周报');
 	});
 });
 

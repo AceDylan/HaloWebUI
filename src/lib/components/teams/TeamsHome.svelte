@@ -26,7 +26,6 @@
 	import SubmitShortcutHint from '$lib/components/common/SubmitShortcutHint.svelte';
 	import MenuLines from '$lib/components/icons/MenuLines.svelte';
 	import ModeDock from '$lib/components/scifi/ModeDock.svelte';
-	import ModeHero from '$lib/components/starcore/ModeHero.svelte';
 	import { clearModeDraft, setModeDraft } from '$lib/components/scifi/mode-relay';
 	import { warp } from '$lib/components/scifi/scifi';
 	import { createGroup } from '$lib/apis/team-groups';
@@ -65,6 +64,7 @@
 	} from './deck/deck';
 	import StrategyLine from './deck/StrategyLine.svelte';
 	import { dayGroups, rowFacts } from './deck/listing';
+	import { launchSummary, readLaunch, saveLaunch, startersFrom, type DeliveryPolicy, type Starter } from './launch';
 
 	// Stages a list row describes in words (what happens now, how long is left) instead of its facts.
 	const LIST_STAGES = new Set([
@@ -89,7 +89,7 @@
 	let loadingMore = false;
 	let serverCounts: TeamPage['counts'] = null;
 	let searched = '';
-	let filtered: typeof filter = 'all';
+	let filtered: Filter = 'all';
 	let searchTimer: ReturnType<typeof setTimeout> | null = null;
 	// the teams of the chat this page was opened from (a handful, read on their own)
 	let chatTeams: Team[] = [];
@@ -118,7 +118,7 @@
 	let groupList: GroupList | null = null;
 	let foundGroups: GroupList | null = null;
 	let groupsGoing = false;
-	let deliveryPolicy:'analysis'|'manual'|'auto'='auto';
+	let deliveryPolicy: DeliveryPolicy = 'auto';
 	// Collaboration workflow preset: free-form lead planning vs unified /work.
 	let workflow: TeamWorkflow = 'auto';
 	let workPreset: WorkPreset = '';
@@ -126,7 +126,6 @@
 	// Optional explicit runner overrides per engine family (empty = auto family order).
 	let claudePref = '';
 	let agyPref = '';
-	let showEnginePrefs = false;
 	$: runnerPrefs = {
 		...(claudePref ? { claude: claudePref } : {}),
 		...(agyPref ? { agy: agyPref } : {})
@@ -218,7 +217,8 @@
 		}
 	};
 	let showRunners = false;
-	let filter: 'all' | 'active' | 'review' | 'done' | 'ended' = 'all';
+	type Filter = 'all' | 'active' | 'review' | 'done' | 'ended';
+	let filter: Filter = 'all';
 	let query = '';
 	let composer: HTMLTextAreaElement;
 	let pendingDelete: Team | null = null;
@@ -277,7 +277,7 @@
 		if (t.progress?.quota?.ask) return true;
 		return s === 'completed' ? !!t.progress?.release : s === 'attention' || !!t.progress?.attention;
 	};
-	const bucketOf = (t: Team): typeof filter => {
+	const bucketOf = (t: Team): Filter => {
 		const s = statusOf(t);
 		if (waitsForYou(t)) return 'review';
 		if (s === 'completed') return 'done';
@@ -285,7 +285,7 @@
 		return 'active';
 	};
 
-	const FILTERS: { value: typeof filter; label: string }[] = [
+	const FILTERS: { value: Filter; label: string }[] = [
 		{ value: 'all', label: '全部' },
 		{ value: 'active', label: '进行中' },
 		{ value: 'review', label: '等你处理' },
@@ -305,38 +305,35 @@
 			['concluding', 'illustrating', 'checking', 'archiving', 'deploying'].includes(t.stage.key)
 	);
 
-	const QUICK_STARTS = [
-		{
-			icon: 'research',
-			desc: '多方调研 → 对比报告 → 评审核对',
-			title: '调研对比',
-			text: '调研 3 个主流的开源看板工具，对比功能、活跃度、部署难度和上手成本，写一份带推荐结论的报告；最后由评审成员核对事实和出处。'
-		},
-		{
-			icon: 'build',
-			desc: '后端与测试、前端页面、说明文档',
-			title: '功能开发',
-			text: '在工作目录实现一个命令行待办工具：后端成员写核心逻辑和单元测试并跑通，前端成员做一个单文件网页界面，最后写 README 说明用法和测试结果。'
-		},
-		{
-			icon: 'review',
-			desc: '正确性 / 性能 / 安全三路并查',
-			title: '代码审查',
-			text: '审查 /root/项目路径 最近的改动：分别从正确性、性能、安全三个角度找问题，按严重程度列出并给出修改建议，最后汇总成一份审查报告。'
-		},
-		{
-			icon: 'doc',
-			desc: '方案初稿与架构图，评审后修订',
-			title: '方案撰写',
-			text: '为「团队知识库」写一份技术方案：背景与目标、架构图（Mermaid）、数据模型、里程碑和风险；写完由评审成员挑错并修订。'
-		}
-	];
-
-	const useQuickStart = async (text: string) => {
-		goal = text;
+	// 快速开始: from the user's own history (the first page of it) and repositories
+	let recent: Team[] = [];
+	$: starters = startersFrom(recent, meta?.projects ?? []);
+	const useStarter = async (starter: Starter) => {
+		if (starter.team) return again(starter.team);
+		goal = starter.text;
+		if (starter.project) project = starter.project;
 		await tick();
 		resize();
 		composer?.focus();
+	};
+
+	// every setting in one line under the box; the panel is a tap away
+	let showSettings = false;
+	let restored = false;
+	$: settingsLine = launchSummary({
+		workflow, workPreset, deliveryPolicy, autoStart, autoRelease, leadModel, vaultMode,
+		project: project === '' || project === 'none' ? project : (meta?.projects?.find((p) => p.path === project)?.name ?? project),
+		repos: many ? repos.length : null,
+		engines: Object.values(runnerPrefs).map(runnerLabel)
+	});
+	$: if (restored)
+		saveLaunch(typeof localStorage === 'undefined' ? null : localStorage, { workflow, workPreset, deliveryPolicy, leadModel }, $user?.id);
+	// a remembered lead that Hermes no longer has, or that is its default by now: follow the default
+	$: if (leadModel && meta?.lead_model?.choices?.length && !modelChoices.includes(leadModel)) leadModel = '';
+	let listSection: HTMLElement;
+	const showWaiting = () => {
+		filter = 'review';
+		listSection?.scrollIntoView({ behavior: 'smooth', block: 'start' });
 	};
 
 	const resize = () => {
@@ -346,7 +343,7 @@
 	};
 
 	const keyOf = (t: Team): [number, string] => [t.updated_at, t.id];
-	const bucketParam = (f: typeof filter) => (f === 'all' ? null : f);
+	const bucketParam = (f: Filter) => (f === 'all' ? null : f);
 	const loadChatTeams = async () => {
 		if (!chatId) return;
 		try {
@@ -419,6 +416,7 @@
 			} else {
 				({ items: teams, more } = mergeHead(teams, page.teams, !!page.next, more, (t) => t.id, keyOf));
 			}
+			if (f === 'all' && !q) recent = page.teams;
 			if (page.counts) serverCounts = page.counts;
 			error = '';
 			void loadHolds();
@@ -647,6 +645,8 @@
 		} catch {
 			autoStart = false;
 		}
+		({ workflow, workPreset, deliveryPolicy, leadModel } = readLaunch(localStorage, $user?.id));
+		restored = true;
 		// "发起协作任务" from a chat links here with ?chat=<id> (and an optional ?goal=).
 		const params = new URLSearchParams(window.location.search);
 		chatId = params.get('chat');
@@ -711,36 +711,375 @@
 
 	<div class="tm-scroll flex-1 overflow-y-auto px-4 pb-16" data-deck-scroll>
 		<div class="mx-auto flex max-w-5xl flex-col pt-3 sm:pt-7">
-			<!-- hero -->
-			<ModeHero
-				mode="teams"
-				kind="team"
-				code="Halo Teams"
-				tagline="多代理协作"
-				title="把目标交给一支 AI 团队"
-				description="负责人拆解依赖、调度多代理并行执行；默认先出计划等你批准，交付完整报告、代码与文件。"
-				stats={[
-					{ key: 'missions', label: '协作任务', value: String(counts.all ?? teams.length), num: true },
-					{ key: 'active', label: '进行中', value: String(activeCount), num: true, ...(activeCount ? { lamp: 'moving' } : {}) },
-					...(counts.review
-						? [{ key: 'review', label: '等你处理', value: String(counts.review), num: true, lamp: 'attention' }]
-						: [])
-				]}
-			>
+			<!-- one line of who this is, then the box: the first thing to use is the first thing there -->
+			<header class="tm-rise mb-3 flex flex-wrap items-baseline gap-x-4 gap-y-1 px-1">
+				<h2 class="tm-display text-lg font-semibold text-gray-900 dark:text-gray-50">把目标交给一支 AI 团队</h2>
+				<p class="flex flex-wrap items-baseline gap-x-3 text-xs text-gray-500 dark:text-gray-400" data-teams-figures>
+					{#if counts.review}
+						<button type="button" class="font-medium text-violet-700 underline-offset-2 hover:underline dark:text-violet-300" on:click={showWaiting} data-teams-waiting
+							>等你处理 <b class="tm-num">{counts.review}</b></button
+						>
+					{/if}
+					{#if activeCount}<span>进行中 <b class="tm-num font-semibold">{activeCount}</b></span>{/if}
+					<span>共 <b class="tm-num font-semibold">{counts.all ?? teams.length}</b> 个</span>
+				</p>
 				<span
-					slot="eyebrow"
-					class="inline-flex items-center gap-1 rounded-full border border-cyan-500/20 bg-cyan-500/[0.06] px-2 py-0.5 text-2xs text-gray-500 dark:border-cyan-400/20 dark:text-gray-400"
+					class="ml-auto text-2xs text-gray-500 max-sm:hidden dark:text-gray-400"
 					title="不在电脑前也行：在 Telegram 给 Hermes 发 /team 目标 即可发起，计划、成员提问和结论都会推送到 Telegram"
 					data-teams-tg-hint
 				>
-					TG <code class="font-mono text-2xs text-cyan-700 dark:text-cyan-300">/team 目标</code>
+					Telegram 里发 <code class="font-mono text-2xs text-cyan-700 dark:text-cyan-300">/team 目标</code> 也行
 				</span>
-			</ModeHero>
+			</header>
 
+			{#if noHermes}
+				<p
+					class="tm-rise mb-3 rounded-xl border border-amber-500/25 bg-amber-500/[0.07] px-3.5 py-2.5 text-sm leading-6 text-amber-900 dark:text-amber-100"
+					style="--i:1"
+					role="status"
+					data-teams-no-hermes
+				>
+					{#if $user?.role === 'admin'}
+						还没有可用的 Hermes 连接，协作台暂时用不了。到<a
+							href="/settings/connections"
+							class="mx-0.5 font-medium underline underline-offset-2">设置 → 模型接口</a
+						>添加 Hermes 后再来。
+					{:else}
+						协作台需要管理员为你开通 Hermes，开通前不能提交。
+					{/if}
+				</p>
+			{/if}
+
+			<!-- composer -->
+			<form
+				class="tm-rise composer tm-card relative flex flex-col"
+				style="--i:1"
+				on:submit|preventDefault={create}
+				on:dragover|preventDefault
+				on:drop|preventDefault={(e) => attach(e.dataTransfer?.files ?? null)}
+				data-team-composer
+				data-scifi-conduit
+			>
+				<label for="team-goal" class="sr-only">要协作完成的目标</label>
+				<textarea
+					id="team-goal"
+					bind:this={composer}
+					bind:value={goal}
+					rows="3"
+					maxlength="8000"
+					class="tm-scroll w-full resize-none bg-transparent px-5 pt-4 pb-2 text-[15px] leading-relaxed text-gray-900 outline-none placeholder:text-gray-400 dark:text-gray-100 dark:placeholder:text-gray-500"
+					placeholder="想让团队做什么？目标里点名了项目，就直接在那个项目里做"
+					on:input={resize}
+					on:paste={(e) => {
+						const files = e.clipboardData?.files;
+						if (files?.length) {
+							e.preventDefault();
+							attach(files);
+						}
+					}}
+					on:keydown={(e) => {
+						if (e.key === 'Enter' && (e.ctrlKey || e.metaKey)) {
+							e.preventDefault();
+							create();
+						}
+					}}
+				/>
+				{#if chatId}
+					<div class="px-5 pb-1 text-xs text-sky-700 dark:text-sky-300">会关联到你刚才的对话</div>
+				{/if}
+				{#if background}
+					<div class="px-4 pb-1.5" data-team-context>
+						<span class="pill relative inline-flex max-w-full items-center gap-1.5 rounded-full py-0.5 pr-6 pl-2.5 text-xs" title={background.slice(0, 600)}>
+							<svg class="size-3.5 shrink-0" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"
+								><path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z" /></svg
+							>
+							<span class="truncate">带上{origin ? originLabel(origin) : '之前的对话'}作背景</span>
+							<span class="tm-num shrink-0 text-gray-400">{background.length} 字</span>
+							<button
+								type="button"
+								class="absolute right-1 top-1/2 grid size-4 -translate-y-1/2 place-items-center rounded-full text-gray-400 hover:bg-gray-500/15 hover:text-gray-700 dark:hover:text-gray-200"
+								aria-label="不带背景"
+								on:click={() => (background = '')}
+								data-team-context-remove>×</button
+							>
+						</span>
+					</div>
+				{/if}
+				{#if preferred}
+					<div class="px-4 pb-1.5" data-team-assistant={preferred.ref}>
+						<span
+							class="pill relative inline-flex max-w-full items-center gap-1.5 rounded-full py-0.5 pr-6 pl-2.5 text-xs"
+							title="负责人会安排至少一位成员用这个助手"
+						>
+							<span class="shrink-0" aria-hidden="true">{preferred.emoji || '✦'}</span>
+							<span class="truncate">指定成员助手：{preferred.name || '读取中…'}</span>
+							<button
+								type="button"
+								class="absolute right-1 top-1/2 grid size-4 -translate-y-1/2 place-items-center rounded-full text-gray-400 hover:bg-gray-500/15 hover:text-gray-700 dark:hover:text-gray-200"
+								aria-label="不指定助手"
+								on:click={() => (preferred = null)}
+								data-team-assistant-remove>×</button
+							>
+						</span>
+					</div>
+				{/if}
+				{#if attached.length}
+					<ul class="flex flex-wrap gap-1.5 px-4 pb-1.5" aria-label="附带的文件" data-team-attachments>
+						{#each attached as f, i (f.name + i)}
+							<li
+								class="pill flex max-w-[16rem] items-center gap-1.5 rounded-full py-0.5 pr-1 pl-2.5 text-xs {f.error
+									? '!border-red-400/50 text-red-700 dark:text-red-300'
+									: ''}"
+								data-attachment-state={f.error ? 'failed' : f.id ? 'ready' : 'uploading'}
+							>
+								{#if !f.id && !f.error}
+									<UploadProgress progress={f.progress} ringClassName="size-3.5" showPercent={false} />
+								{/if}
+								<span class="min-w-0 truncate" title={f.error ?? f.name}>{f.name}</span>
+								{#if !f.id && !f.error}
+									<span class="tm-num shrink-0 text-gray-400" data-attachment-progress
+										>{(f.progress ?? 0) < 100 ? `${f.progress ?? 0}%` : '处理中'}</span
+									>
+								{/if}
+								<button
+									type="button"
+									class="grid size-4 shrink-0 place-items-center rounded-full text-gray-400 hover:bg-gray-500/10 hover:text-gray-700 dark:hover:text-gray-200"
+									aria-label="去掉 {f.name}"
+									on:click={() => detach(i)}>×</button
+								>
+							</li>
+						{/each}
+					</ul>
+				{/if}
+				<button
+					type="button"
+					class="settings-line mx-3 mb-2 flex min-h-10 items-center gap-2 px-2.5 py-1.5 text-left text-xs text-gray-600 dark:text-gray-300"
+					aria-expanded={showSettings}
+					aria-controls="team-settings"
+					on:click={() => (showSettings = !showSettings)}
+					data-team-settings-toggle
+				>
+					<svg class="size-3.5 shrink-0 text-gray-400" viewBox="0 0 16 16" fill="none" aria-hidden="true"
+						><path d="M2 5h7M12.5 5H14M2 11h1.5M7 11h7" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" /><circle cx="10.75" cy="5" r="1.75" stroke="currentColor" stroke-width="1.3" /><circle cx="5.25" cy="11" r="1.75" stroke="currentColor" stroke-width="1.3" /></svg
+					>
+					<span class="min-w-0 flex-1 leading-relaxed" data-team-settings-line
+						>{settingsLine.join(' · ')}{#if meta && runners.length && !runnersUp}<span class="text-amber-700 dark:text-amber-300"> · 现在没有可用的执行来源</span>{/if}</span
+					>
+					<span class="shrink-0 text-2xs text-gray-500">{showSettings ? '收起' : '改'}</span>
+				</button>
+				<div class="flex flex-wrap items-center gap-2 border-t border-gray-100 px-4 py-3 dark:border-gray-800/70">
+					<input
+						bind:this={fileInput}
+						type="file"
+						multiple
+						class="hidden"
+						on:change={(e) => attach(e.currentTarget.files)}
+						data-team-file-input
+					/>
+					<button
+						type="button"
+						class="pill inline-flex shrink-0 items-center gap-1.5 rounded-full px-2.5 py-1 text-xs text-gray-600 dark:text-gray-300"
+						title="附带文件或图片：团队开工时会放进工作目录的 inputs/，成员都能读"
+						aria-label="附带文件"
+						on:click={() => fileInput?.click()}
+						data-team-attach
+						><svg class="size-3.5" viewBox="0 0 16 16" fill="none" aria-hidden="true"
+							><path
+								d="M10.5 4.5 5.4 9.6a1.6 1.6 0 0 0 2.3 2.3l5.2-5.2a3 3 0 0 0-4.3-4.3L3.4 7.6a4.4 4.4 0 0 0 6.2 6.2l4-4"
+								stroke="currentColor"
+								stroke-width="1.3"
+								stroke-linecap="round"
+								stroke-linejoin="round"
+							/></svg
+						>附件{attached.length ? ` ${attached.length}` : ''}</button
+					>
+					{#if goal.trim() && !creating}
+						<button
+							type="button"
+							class="pill inline-flex shrink-0 items-center rounded-full px-2.5 py-1 text-xs text-gray-500 hover:text-gray-800 dark:text-gray-400 dark:hover:text-gray-200"
+							on:click={() => {
+								goal = '';
+								tick().then(() => {
+									resize();
+									composer?.focus();
+								});
+							}}>清空</button
+						>
+					{/if}
+					<div class="ml-auto flex shrink-0 items-center gap-2">
+						<SubmitShortcutHint />
+						<button
+							type="submit"
+							class="tm-btn-primary max-sm:!px-3"
+							disabled={creating || uploading || !goal.trim() || noHermes || (many && repos.length < 2)}
+							title={noHermes ? ($user?.role === 'admin' ? '还没有可用的 Hermes 连接' : '需要管理员开通 Hermes') : undefined}
+							aria-label="让负责人做计划"
+							data-create-team
+						>
+							{#if creating}
+								<span
+									class="size-3.5 animate-spin rounded-full border-2 border-current border-r-transparent"
+									aria-hidden="true"
+								/>提交中…
+							{:else}
+								<span class="max-sm:hidden">让负责人做计划</span><span class="sm:hidden">做计划</span>
+								<svg class="size-3.5" viewBox="0 0 16 16" fill="none" aria-hidden="true"
+									><path
+										d="M3 8h9.5M8.5 4l4 4-4 4"
+										stroke="currentColor"
+										stroke-width="1.7"
+										stroke-linecap="round"
+										stroke-linejoin="round"
+									/></svg
+								>
+							{/if}
+						</button>
+					</div>
+				</div>
+			</form>
+			<!-- the settings: hidden, not unmounted, so what is picked stays as it is -->
+			<div id="team-settings" class="mt-2 flex-col gap-2 {showSettings ? 'flex' : 'hidden'}" data-team-settings-panel={showSettings}>
+				<div class="flex flex-wrap items-center gap-2 px-1">
+					<label
+						class="pill flex shrink-0 items-center gap-1.5 whitespace-nowrap rounded-full py-1 pr-1 pl-2.5 text-xs"
+						data-lead-model
+						title="负责人做计划、写结论用的模型；默认跟随 Hermes 当前的默认模型"
+					>
+						<TeamAvatar kind="lead" size={16} />
+						<span class="shrink-0 text-gray-500 dark:text-gray-400">负责人</span>
+						<select
+							bind:value={leadModel}
+							class="compact-select min-w-0 max-w-[9rem] truncate sm:max-w-[11rem]"
+						>
+							<option value=""
+								>{meta?.lead_model?.model
+									? `默认 · ${defaultModel}`
+									: 'Hermes 默认'}</option
+							>
+							{#each modelChoices as model}
+								<option value={model}>{model}</option>
+							{/each}
+						</select>
+					</label>
+					<label
+						class="pill flex shrink-0 items-center gap-1.5 whitespace-nowrap rounded-full py-1 pr-1 pl-2.5 text-xs"
+						data-team-project
+						title="团队在哪干活：自动 = 目标里点名了项目就在项目里，否则新目录；项目 = 在这个 git 仓库的独立分支上改（合并与推送按本次交付选择）；新目录 = 一个空的工作目录"
+					>
+						<svg
+							class="size-3.5 shrink-0 text-gray-400"
+							viewBox="0 0 16 16"
+							fill="none"
+							aria-hidden="true"
+							><path
+								d="M2 4.5A1.5 1.5 0 0 1 3.5 3h2.6l1.4 1.5h5A1.5 1.5 0 0 1 14 6v5.5a1.5 1.5 0 0 1-1.5 1.5h-9A1.5 1.5 0 0 1 2 11.5v-7Z"
+								stroke="currentColor"
+								stroke-width="1.3"
+								stroke-linejoin="round"
+							/></svg
+						>
+						<span class="shrink-0 text-gray-500 dark:text-gray-400">在哪做</span>
+						<select
+							bind:value={project}
+							class="compact-select min-w-0 max-w-[9rem] truncate sm:max-w-[11rem]"
+						>
+							<option value="" title="目标里点名了项目就在项目里，否则用新目录">自动</option>
+							<option value="none">新目录</option>
+							{#if (meta?.projects?.length ?? 0) > 1}<option value={MANY} title="一个目标改几个仓库：统一计划、各自开发、联合验收、按顺序发布">多个仓库…</option>{/if}
+							{#each meta?.projects ?? [] as p (p.path)}
+								<option value={p.path}>项目 · {p.name}</option>
+							{/each}
+						</select>
+					</label>
+					{#if $user?.role === 'admin'}
+						<label class="pill inline-flex items-center gap-1.5 rounded-full px-2.5 py-1 text-xs">
+							个人笔记库
+							<select aria-label="本次协作的个人笔记库权限" bind:value={vaultMode} class="compact-select">
+								<option value="legacy">按原设置</option>
+								<option value="reference">只引用，不写回</option>
+								<option value="off">不用笔记库</option>
+							</select>
+						</label>
+						{#if vaultMode === 'reference'}
+							<span class="text-xs text-gray-500">最多三篇匹配笔记的摘录会发给本次团队模型。</span>
+						{/if}
+					{/if}
+					<button
+						type="button"
+						class="pill inline-flex shrink-0 items-center gap-1.5 whitespace-nowrap rounded-full px-2.5 py-1 text-xs text-gray-600 dark:text-gray-300"
+						aria-expanded={showRunners}
+						on:click={() => (showRunners = !showRunners)}
+						data-runner-summary
+					>
+						<span class="flex items-center gap-[3px]" aria-hidden="true">
+							{#each runners as r}
+								<span
+									class="size-1.5 rounded-full {r.available
+										? 'bg-emerald-500'
+										: r.state === 'not_configured'
+											? 'bg-gray-300 dark:bg-gray-600'
+											: 'bg-red-500'}"
+								/>
+							{/each}
+						</span>
+						{#if !meta && !metaError}
+							检测执行来源…
+						{:else if noHermes}
+							未开通 Hermes
+						{:else if metaError}
+							执行来源检测失败
+						{:else}
+							执行来源 <b class="tm-num font-semibold">{runnersUp}/{runners.length}</b> 可用
+						{/if}
+						<svg
+							class="size-3 transition-transform {showRunners ? 'rotate-180' : ''}"
+							viewBox="0 0 12 12"
+							fill="none"
+							aria-hidden="true"
+							><path
+								d="m3 4.5 3 3 3-3"
+								stroke="currentColor"
+								stroke-width="1.4"
+								stroke-linecap="round"
+								stroke-linejoin="round"
+							/></svg
+						>
+					</button>
+					<button
+						type="button"
+						class="pill inline-flex shrink-0 items-center gap-1.5 whitespace-nowrap rounded-full px-2.5 py-1 text-xs {autoStart
+							? 'pill-on'
+							: 'text-gray-600 dark:text-gray-300'}"
+						aria-pressed={autoStart}
+						on:click={toggleAutoStart}
+						title="打开后，负责人做好计划就直接开始，不用你批准（有成员没有可用的执行来源时仍会等你）。计划照样能在工作台里看，运行中也能对负责人说要改什么。"
+						data-auto-start
+					>
+						<svg class="size-3.5 shrink-0" viewBox="0 0 16 16" fill="none" aria-hidden="true"
+							><path
+								d="M9 1.75 3.75 9h3.5L6.5 14.25 12.25 6.75h-3.5L9 1.75Z"
+								stroke="currentColor"
+								stroke-width="1.3"
+								stroke-linejoin="round"
+								fill={autoStart ? 'currentColor' : 'none'}
+							/></svg
+						>
+						直接开始
+					</button>
+				</div>
+				{#if showRunners}
+					<div transition:slide={{ duration: 220 }}>
+						<RunnerStatus
+							registry={meta?.registry ?? null}
+							{checking}
+							error={metaError}
+							on:check={recheck}
+						/>
+					</div>
+				{/if}
 			<!-- 发射台: the mode, its preset, and the chain of steps it will run -->
 			<section
-				class="launch dk-panel tm-rise mb-3"
-				style="--i:0.6"
+				class="launch dk-panel"
 				aria-label="协作流程模式"
 				data-team-workflow={workflow}
 			>
@@ -891,7 +1230,6 @@
 								<option value="auto">有改动时自动发布</option>
 							</select>
 						</label>
-						<span>{project==='none'?'新目录':project||'自动识别项目'} · {workflow==='work'||autoStart?'直接开始':'等我批准计划'} · {vaultMode==='off'?'不用笔记库':vaultMode==='reference'?'只引用笔记':'笔记按原设置'}</span>
 					</div>
 					<p class="mt-2.5 text-xs leading-relaxed text-gray-600 dark:text-gray-300" data-home-deploy-note>
 				{#if deliveryPolicy==='analysis'}
@@ -919,345 +1257,8 @@
 					{/if}
 				</div>
 			</section>
-
-			{#if noHermes}
-				<p
-					class="tm-rise mb-3 rounded-xl border border-amber-500/25 bg-amber-500/[0.07] px-3.5 py-2.5 text-sm leading-6 text-amber-900 dark:text-amber-100"
-					style="--i:1"
-					role="status"
-					data-teams-no-hermes
-				>
-					{#if $user?.role === 'admin'}
-						还没有可用的 Hermes 连接，协作台暂时用不了。到<a
-							href="/settings/connections"
-							class="mx-0.5 font-medium underline underline-offset-2">设置 → 模型接口</a
-						>添加 Hermes 后再来。
-					{:else}
-						协作台需要管理员为你开通 Hermes，开通前不能提交。
-					{/if}
-				</p>
-			{/if}
-
-			<!-- composer -->
-			<form
-				class="tm-rise composer tm-card relative flex flex-col"
-				style="--i:1"
-				on:submit|preventDefault={create}
-				on:dragover|preventDefault
-				on:drop|preventDefault={(e) => attach(e.dataTransfer?.files ?? null)}
-				data-team-composer
-				data-scifi-conduit
-			>
-				<label for="team-goal" class="sr-only">要协作完成的目标</label>
-				<textarea
-					id="team-goal"
-					bind:this={composer}
-					bind:value={goal}
-					rows="3"
-					maxlength="8000"
-					class="tm-scroll w-full resize-none bg-transparent px-5 pt-4 pb-2 text-[15px] leading-relaxed text-gray-900 outline-none placeholder:text-gray-400 dark:text-gray-100 dark:placeholder:text-gray-500"
-					placeholder="描述你想完成的事，比如：调研三个开源看板工具并写一份对比报告，最后由评审成员检查结论"
-					on:input={resize}
-					on:paste={(e) => {
-						const files = e.clipboardData?.files;
-						if (files?.length) {
-							e.preventDefault();
-							attach(files);
-						}
-					}}
-					on:keydown={(e) => {
-						if (e.key === 'Enter' && (e.ctrlKey || e.metaKey)) {
-							e.preventDefault();
-							create();
-						}
-					}}
-				/>
-				{#if chatId}
-					<div class="px-5 pb-1 text-xs text-sky-700 dark:text-sky-300">会关联到你刚才的对话</div>
-				{/if}
-				{#if background}
-					<div class="px-4 pb-1.5" data-team-context>
-						<span class="pill relative inline-flex max-w-full items-center gap-1.5 rounded-full py-0.5 pr-6 pl-2.5 text-xs" title={background.slice(0, 600)}>
-							<svg class="size-3.5 shrink-0" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"
-								><path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z" /></svg
-							>
-							<span class="truncate">带上{origin ? originLabel(origin) : '之前的对话'}作背景</span>
-							<span class="tm-num shrink-0 text-gray-400">{background.length} 字</span>
-							<button
-								type="button"
-								class="absolute right-1 top-1/2 grid size-4 -translate-y-1/2 place-items-center rounded-full text-gray-400 hover:bg-gray-500/15 hover:text-gray-700 dark:hover:text-gray-200"
-								aria-label="不带背景"
-								on:click={() => (background = '')}
-								data-team-context-remove>×</button
-							>
-						</span>
-					</div>
-				{/if}
-				{#if preferred}
-					<div class="px-4 pb-1.5" data-team-assistant={preferred.ref}>
-						<span
-							class="pill relative inline-flex max-w-full items-center gap-1.5 rounded-full py-0.5 pr-6 pl-2.5 text-xs"
-							title="负责人会安排至少一位成员用这个助手"
-						>
-							<span class="shrink-0" aria-hidden="true">{preferred.emoji || '✦'}</span>
-							<span class="truncate">指定成员助手：{preferred.name || '读取中…'}</span>
-							<button
-								type="button"
-								class="absolute right-1 top-1/2 grid size-4 -translate-y-1/2 place-items-center rounded-full text-gray-400 hover:bg-gray-500/15 hover:text-gray-700 dark:hover:text-gray-200"
-								aria-label="不指定助手"
-								on:click={() => (preferred = null)}
-								data-team-assistant-remove>×</button
-							>
-						</span>
-					</div>
-				{/if}
-				{#if attached.length}
-					<ul class="flex flex-wrap gap-1.5 px-4 pb-1.5" aria-label="附带的文件" data-team-attachments>
-						{#each attached as f, i (f.name + i)}
-							<li
-								class="pill flex max-w-[16rem] items-center gap-1.5 rounded-full py-0.5 pr-1 pl-2.5 text-xs {f.error
-									? '!border-red-400/50 text-red-700 dark:text-red-300'
-									: ''}"
-								data-attachment-state={f.error ? 'failed' : f.id ? 'ready' : 'uploading'}
-							>
-								{#if !f.id && !f.error}
-									<UploadProgress progress={f.progress} ringClassName="size-3.5" showPercent={false} />
-								{/if}
-								<span class="min-w-0 truncate" title={f.error ?? f.name}>{f.name}</span>
-								{#if !f.id && !f.error}
-									<span class="tm-num shrink-0 text-gray-400" data-attachment-progress
-										>{(f.progress ?? 0) < 100 ? `${f.progress ?? 0}%` : '处理中'}</span
-									>
-								{/if}
-								<button
-									type="button"
-									class="grid size-4 shrink-0 place-items-center rounded-full text-gray-400 hover:bg-gray-500/10 hover:text-gray-700 dark:hover:text-gray-200"
-									aria-label="去掉 {f.name}"
-									on:click={() => detach(i)}>×</button
-								>
-							</li>
-						{/each}
-					</ul>
-				{/if}
-				<div class="flex flex-wrap items-center gap-2 border-t border-gray-100 px-4 py-3 dark:border-gray-800/70">
-					<input
-						bind:this={fileInput}
-						type="file"
-						multiple
-						class="hidden"
-						on:change={(e) => attach(e.currentTarget.files)}
-						data-team-file-input
-					/>
-					<button
-						type="button"
-						class="pill inline-flex shrink-0 items-center gap-1.5 rounded-full px-2.5 py-1 text-xs text-gray-600 dark:text-gray-300"
-						title="附带文件或图片：团队开工时会放进工作目录的 inputs/，成员都能读"
-						aria-label="附带文件"
-						on:click={() => fileInput?.click()}
-						data-team-attach
-						><svg class="size-3.5" viewBox="0 0 16 16" fill="none" aria-hidden="true"
-							><path
-								d="M10.5 4.5 5.4 9.6a1.6 1.6 0 0 0 2.3 2.3l5.2-5.2a3 3 0 0 0-4.3-4.3L3.4 7.6a4.4 4.4 0 0 0 6.2 6.2l4-4"
-								stroke="currentColor"
-								stroke-width="1.3"
-								stroke-linecap="round"
-								stroke-linejoin="round"
-							/></svg
-						>附件{attached.length ? ` ${attached.length}` : ''}</button
-					>
-					<label
-						class="pill flex shrink-0 items-center gap-1.5 whitespace-nowrap rounded-full py-1 pr-1 pl-2.5 text-xs"
-						data-lead-model
-						title="负责人做计划、写结论用的模型；默认跟随 Hermes 当前的默认模型"
-					>
-						<TeamAvatar kind="lead" size={16} />
-						<span class="shrink-0 text-gray-500 dark:text-gray-400">负责人</span>
-						<select
-							bind:value={leadModel}
-							class="compact-select min-w-0 max-w-[9rem] truncate sm:max-w-[11rem]"
-						>
-							<option value=""
-								>{meta?.lead_model?.model
-									? `默认 · ${defaultModel}`
-									: 'Hermes 默认'}</option
-							>
-							{#each modelChoices as model}
-								<option value={model}>{model}</option>
-							{/each}
-						</select>
-					</label>
-					<label
-						class="pill flex shrink-0 items-center gap-1.5 whitespace-nowrap rounded-full py-1 pr-1 pl-2.5 text-xs"
-						data-team-project
-						title="团队在哪干活：自动 = 目标里点名了项目就在项目里，否则新目录；项目 = 在这个 git 仓库的独立分支上改（合并与推送按本次交付选择）；新目录 = 一个空的工作目录"
-					>
-						<svg
-							class="size-3.5 shrink-0 text-gray-400"
-							viewBox="0 0 16 16"
-							fill="none"
-							aria-hidden="true"
-							><path
-								d="M2 4.5A1.5 1.5 0 0 1 3.5 3h2.6l1.4 1.5h5A1.5 1.5 0 0 1 14 6v5.5a1.5 1.5 0 0 1-1.5 1.5h-9A1.5 1.5 0 0 1 2 11.5v-7Z"
-								stroke="currentColor"
-								stroke-width="1.3"
-								stroke-linejoin="round"
-							/></svg
-						>
-						<span class="shrink-0 text-gray-500 dark:text-gray-400">在哪做</span>
-						<select
-							bind:value={project}
-							class="compact-select min-w-0 max-w-[9rem] truncate sm:max-w-[11rem]"
-						>
-							<option value="" title="目标里点名了项目就在项目里，否则用新目录">自动</option>
-							<option value="none">新目录</option>
-							{#if (meta?.projects?.length ?? 0) > 1}<option value={MANY} title="一个目标改几个仓库：统一计划、各自开发、联合验收、按顺序发布">多个仓库…</option>{/if}
-							{#each meta?.projects ?? [] as p (p.path)}
-								<option value={p.path}>项目 · {p.name}</option>
-							{/each}
-						</select>
-					</label>
-					{#if $user?.role === 'admin'}
-						<label class="pill inline-flex items-center gap-1.5 rounded-full px-2.5 py-1 text-xs">
-							个人笔记库
-							<select aria-label="本次协作的个人笔记库权限" bind:value={vaultMode} class="compact-select">
-								<option value="legacy">按原设置</option>
-								<option value="reference">只引用，不写回</option>
-								<option value="off">不用笔记库</option>
-							</select>
-						</label>
-						{#if vaultMode === 'reference'}
-							<span class="text-xs text-gray-500">最多三篇匹配笔记的摘录会发给本次团队模型。</span>
-						{/if}
-					{/if}
-					<button
-						type="button"
-						class="pill inline-flex shrink-0 items-center gap-1.5 whitespace-nowrap rounded-full px-2.5 py-1 text-xs text-gray-600 dark:text-gray-300"
-						aria-expanded={showRunners}
-						on:click={() => (showRunners = !showRunners)}
-						data-runner-summary
-					>
-						<span class="flex items-center gap-[3px]" aria-hidden="true">
-							{#each runners as r}
-								<span
-									class="size-1.5 rounded-full {r.available
-										? 'bg-emerald-500'
-										: r.state === 'not_configured'
-											? 'bg-gray-300 dark:bg-gray-600'
-											: 'bg-red-500'}"
-								/>
-							{/each}
-						</span>
-						{#if !meta && !metaError}
-							检测执行来源…
-						{:else if noHermes}
-							未开通 Hermes
-						{:else if metaError}
-							执行来源检测失败
-						{:else}
-							执行来源 <b class="tm-num font-semibold">{runnersUp}/{runners.length}</b> 可用
-						{/if}
-						<svg
-							class="size-3 transition-transform {showRunners ? 'rotate-180' : ''}"
-							viewBox="0 0 12 12"
-							fill="none"
-							aria-hidden="true"
-							><path
-								d="m3 4.5 3 3 3-3"
-								stroke="currentColor"
-								stroke-width="1.4"
-								stroke-linecap="round"
-								stroke-linejoin="round"
-							/></svg
-						>
-					</button>
-					<button
-						type="button"
-						class="pill inline-flex shrink-0 items-center gap-1.5 whitespace-nowrap rounded-full px-2.5 py-1 text-xs {autoStart
-							? 'pill-on'
-							: 'text-gray-600 dark:text-gray-300'}"
-						aria-pressed={autoStart}
-						on:click={toggleAutoStart}
-						title="打开后，负责人做好计划就直接开始，不用你批准（有成员没有可用的执行来源时仍会等你）。计划照样能在工作台里看，运行中也能对负责人说要改什么。"
-						data-auto-start
-					>
-						<svg class="size-3.5 shrink-0" viewBox="0 0 16 16" fill="none" aria-hidden="true"
-							><path
-								d="M9 1.75 3.75 9h3.5L6.5 14.25 12.25 6.75h-3.5L9 1.75Z"
-								stroke="currentColor"
-								stroke-width="1.3"
-								stroke-linejoin="round"
-								fill={autoStart ? 'currentColor' : 'none'}
-							/></svg
-						>
-						直接开始
-					</button>
-					<button
-						type="button"
-						class="pill inline-flex shrink-0 items-center gap-1.5 whitespace-nowrap rounded-full px-2.5 py-1 text-xs {showEnginePrefs ||
-						claudePref ||
-						agyPref
-							? 'pill-on'
-							: 'text-gray-600 dark:text-gray-300'}"
-						aria-pressed={showEnginePrefs || !!claudePref || !!agyPref}
-						on:click={() => (showEnginePrefs = !showEnginePrefs)}
-						title="按引擎家族手动指定执行器（留空按默认顺序；手动指定后不可用不自动顺延，会停下让你选择）"
-						data-engine-prefs-toggle
-					>
-						指定引擎{claudePref || agyPref ? ' · 已选' : ''}
-					</button>
-					{#if goal.trim() && !creating}
-						<button
-							type="button"
-							class="pill inline-flex shrink-0 items-center rounded-full px-2.5 py-1 text-xs text-gray-500 hover:text-gray-800 dark:text-gray-400 dark:hover:text-gray-200"
-							on:click={() => {
-								goal = '';
-								tick().then(() => {
-									resize();
-									composer?.focus();
-								});
-							}}>清空</button
-						>
-					{/if}
-					<div class="ml-auto flex shrink-0 items-center gap-2">
-						<SubmitShortcutHint />
-						<button
-							type="submit"
-							class="tm-btn-primary max-sm:!px-3"
-							disabled={creating || uploading || !goal.trim() || noHermes || (many && repos.length < 2)}
-							title={noHermes ? ($user?.role === 'admin' ? '还没有可用的 Hermes 连接' : '需要管理员开通 Hermes') : undefined}
-							aria-label="让负责人做计划"
-							data-create-team
-						>
-							{#if creating}
-								<span
-									class="size-3.5 animate-spin rounded-full border-2 border-current border-r-transparent"
-									aria-hidden="true"
-								/>提交中…
-							{:else}
-								<span class="max-sm:hidden">让负责人做计划</span><span class="sm:hidden">做计划</span>
-								<svg class="size-3.5" viewBox="0 0 16 16" fill="none" aria-hidden="true"
-									><path
-										d="M3 8h9.5M8.5 4l4 4-4 4"
-										stroke="currentColor"
-										stroke-width="1.7"
-										stroke-linecap="round"
-										stroke-linejoin="round"
-									/></svg
-								>
-							{/if}
-						</button>
-					</div>
-				</div>
-			</form>
-			{#if many}
-				<div class="mt-2" transition:slide={{ duration: 160 }}>
-					<GroupPicker projects={meta?.projects ?? []} bind:picked={repos} bind:maxParallel bind:autoRelease />
-				</div>
-			{/if}
-			{#if workflow !== 'auto' || showEnginePrefs || claudePref || agyPref}
 				<div
-					class="tm-card-quiet mt-2 flex flex-wrap items-center gap-x-3 gap-y-2 px-3.5 py-2.5 text-xs"
-					transition:slide={{ duration: 160 }}
+					class="tm-card-quiet flex flex-wrap items-center gap-x-3 gap-y-2 px-3.5 py-2.5 text-xs"
 					data-team-runner-prefs
 				>
 					<span class="font-medium text-gray-700 dark:text-gray-200">引擎指定</span>
@@ -1291,33 +1292,27 @@
 					</label>
 					<span class="text-2xs text-gray-500">所有 runner 使用默认模型配置 · 手动指定不可用不自动顺延</span>
 				</div>
-			{/if}
+			</div>
 
-
-			{#if showRunners}
-				<div class="mt-3" transition:slide={{ duration: 220 }}>
-					<RunnerStatus
-						registry={meta?.registry ?? null}
-						{checking}
-						error={metaError}
-						on:check={recheck}
-					/>
+			{#if many}
+				<div class="mt-2" transition:slide={{ duration: 160 }}>
+					<GroupPicker projects={meta?.projects ?? []} bind:picked={repos} bind:maxParallel bind:autoRelease />
 				</div>
 			{/if}
-
 			<!-- quick starts -->
 			<section class="tm-rise mt-6" style="--i:2" aria-label="快速开始">
 				<div class="mb-2 flex items-center gap-2">
 					<span class="tm-eyebrow">快速开始</span>
 				</div>
 				<ul class="grid grid-cols-2 gap-2 sm:grid-cols-4">
-					{#each QUICK_STARTS as q}
+					{#each starters as q (q.title + q.desc)}
 						<li>
 							<button
 								type="button"
 								class="quick tm-card-quiet tm-hover flex h-full w-full flex-col items-start gap-2 px-3 py-2.5 text-left"
-								on:click={() => useQuickStart(q.text)}
-								title={q.text}
+								on:click={() => useStarter(q)}
+								title={q.text.slice(0, 400)}
+								data-quick-start={q.team ? 'mine' : q.project ? 'project' : 'general'}
 							>
 								<span class="quick-icon grid h-7 w-[3.25rem] shrink-0 place-items-center rounded-lg">
 									<!-- the team's shape, not a generic icon: chain / fan-out / three-way check / draft ⇄ review -->
@@ -1349,7 +1344,7 @@
 									</svg>
 								</span>
 								<span class="flex flex-col gap-0.5">
-									<span class="text-xsm font-medium text-gray-800 dark:text-gray-100"
+									<span class="line-clamp-2 break-words text-xsm font-medium text-gray-800 dark:text-gray-100"
 										>{q.title}</span
 									>
 									<span class="text-2xs leading-snug text-gray-500 dark:text-gray-400"
@@ -1398,7 +1393,7 @@
 			<GroupList bind:this={groupList} bind:going={groupsGoing} />
 
 			<!-- the list -->
-			<section class="mt-8" aria-label="我的协作任务">
+			<section class="mt-8 scroll-mt-4" aria-label="我的协作任务" bind:this={listSection}>
 				<div class="mb-3 flex flex-wrap items-center gap-x-3 gap-y-2">
 					<h3 class="tm-display text-base font-semibold text-gray-900 dark:text-gray-100">
 						我的协作
@@ -1466,8 +1461,8 @@
 							title="还没有协作任务"
 							message="写下目标，负责人会挑好成员、拆出带依赖的任务；你批准后成员并行执行，完成后交付完整结果。"
 						>
-							<button type="button" class="tm-btn-primary !py-1.5 !text-xs" on:click={() => useQuickStart(QUICK_STARTS[0].text)}
-								>试试「{QUICK_STARTS[0].title}」</button
+							<button type="button" class="tm-btn-primary !py-1.5 !text-xs" on:click={() => useStarter(starters[0])}
+								>试试「{starters[0].title}」</button
 							>
 							<button type="button" class="tm-btn-ghost !text-xs" on:click={() => composer?.focus()}>自己写目标</button>
 						</StarcoreEmpty>
@@ -1774,6 +1769,14 @@
 		box-shadow:
 			0 0 0 4px hsl(var(--tm-accent) / 0.1),
 			var(--tm-shadow-lift);
+	}
+	.settings-line {
+		border-radius: 0.8rem;
+		background-color: hsl(var(--tm-surface-2));
+		transition: background-color 0.15s ease;
+	}
+	.settings-line:hover {
+		background-color: hsl(var(--tm-line));
 	}
 	.pill {
 		border: 1px solid hsl(var(--tm-line));

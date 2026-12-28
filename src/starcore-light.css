@@ -315,7 +315,11 @@ html.halo-scifi:not(.dark) .halo-orbit__core-tag :is(.halo-orbit__name, .halo-or
 	max-width: 84%;
 }
 html.halo-scifi:not(.dark) .halo-orbit__core-tag .halo-orbit__meta {
-	max-width: 60%;
+	max-width: 78%;
+}
+html.halo-scifi:not(.dark) .halo-orbit__core-tag .halo-orbit__kind {
+	flex: none;
+	white-space: nowrap; /* a long connection name is cut, the kind never wraps */
 }
 html.halo-scifi:not(.dark) .halo-orbit.is-compact .halo-orbit__core-tag .halo-orbit__name {
 	max-width: 90%;

@@ -127,7 +127,7 @@ async def _models(request: Request, user) -> tuple[dict, set]:
 
 def web_search_on(request: Request) -> bool:
     """Whether the admin left web search on: a discussion asks for it by default."""
-    return bool(getattr(request.app.state.config, "ENABLE_WEB_SEARCH", True))
+    return bool(getattr(getattr(request.app.state, "config", None), "ENABLE_WEB_SEARCH", True))
 
 
 def _own(chat_id: str, user):

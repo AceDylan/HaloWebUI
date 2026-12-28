@@ -82,7 +82,7 @@ BASE = {
 CHANGES = {
     "answers": [{"question": "新问题"}, {"planner": "b"}, {"research": False}, {"local_inspect": True},
                 {"assistant": "builtin:1"}, {"context": {"text": "另一段背景"}}, {"files": ["a"]}],
-    "discussions": [{"question": "新问题"}, {"rounds": 3}, {"research": True}, {"moderator": "a"},
+    "discussions": [{"question": "新问题"}, {"rounds": 3}, {"research": False}, {"moderator": "a"},
                     {"mode": "review"}, {"local_inspect": True}, {"auto_match": True}, {"smart": True},
                     {"context": {"text": "另一段背景"}}, {"files": ["a"]},
                     {"seats": [{"model": "b"}, {"model": "a"}]},

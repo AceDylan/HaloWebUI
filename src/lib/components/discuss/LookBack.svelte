@@ -52,7 +52,7 @@
 				</p>
 				<button
 					type="button"
-					class="halo-tap-target grid size-6 shrink-0 place-items-center rounded-full text-gray-400 hover:bg-gray-500/15 hover:text-gray-700 dark:hover:text-gray-200"
+					class="halo-tap-target relative grid size-6 shrink-0 place-items-center rounded-full text-gray-400 hover:bg-gray-500/15 hover:text-gray-700 dark:hover:text-gray-200"
 					aria-label="不用问这条"
 					title="不用问这条"
 					disabled={busy}

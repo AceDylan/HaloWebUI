@@ -9,7 +9,9 @@
 		EMPTY_HERMES_RUN_OPTIONS,
 		isModeDispatch,
 		normalizeHermesRunOptions,
-		type HermesRunOptions
+		TEAM_DELIVERIES,
+		type HermesRunOptions,
+		type TeamDelivery
 	} from '$lib/utils/hermes';
 	import { composerPanelStyle, listenViewport, portal } from './composer-panel';
 
@@ -63,7 +65,7 @@
 			value: 'team',
 			label: '协作',
 			sub: '团队拆任务并行做',
-			hint: '负责人拆任务、成员并行（含生图），进度在对话里实时显示，完整结果发回这里',
+			hint: '负责人拆任务、成员并行（含生图），进度在对话里实时显示，完整结果发回这里；改代码的活做完默认自动发布，选中后旁边能改',
 			icon: 'teams',
 			tile: 'bg-blue-500/12 text-blue-700 dark:bg-blue-400/15 dark:text-blue-300',
 			chip: 'border-blue-500/40 bg-blue-500/12 text-blue-800 dark:border-blue-400/35 dark:bg-blue-400/15 dark:text-blue-200',
@@ -103,6 +105,31 @@
 		...(teamsEnabled ? [MODES.team] : []),
 		...(hermes ? [MODES.auto] : [])
 	] as Choice[];
+
+	// 协作: a team that changes code merges, pushes and deploys it when done unless told otherwise.
+	// Said next to the chip, and the last choice is kept.
+	const deliveryKey = () => `halo.team.delivery.${$user?.id ?? ''}`;
+	const rememberedDelivery = (): TeamDelivery => {
+		try {
+			const kept = localStorage.getItem(deliveryKey());
+			return TEAM_DELIVERIES.find((d) => d.value === kept)?.value ?? 'auto';
+		} catch {
+			return 'auto';
+		}
+	};
+	const fillDelivery = () => {
+		options = normalizeHermesRunOptions({ ...current, delivery: rememberedDelivery() });
+	};
+	$: if (selected === 'team' && !current.delivery) fillDelivery();
+	$: delivery = TEAM_DELIVERIES.find((d) => d.value === current.delivery) ?? TEAM_DELIVERIES[0];
+	const setDelivery = (value: string) => {
+		options = normalizeHermesRunOptions({ ...current, delivery: value });
+		try {
+			localStorage.setItem(deliveryKey(), value);
+		} catch {
+			// storage unavailable: asked again next time
+		}
+	};
 
 	let open = false;
 	let root: HTMLDivElement;
@@ -203,6 +230,33 @@
 				<SidebarModeIcon mode={active.icon} className="size-3.5 shrink-0" />
 				<span>{active.label}</span>
 			</button>
+			{#if selected === 'team'}
+				<label
+					class="relative flex h-full items-center border-l border-current/20 pl-1.5 pr-1 text-xs font-medium"
+					title={delivery.hint}
+					data-halo-team-delivery={delivery.value}
+				>
+					<span class="whitespace-nowrap">{delivery.short}</span>
+					<svg class="ml-0.5 size-3 shrink-0 opacity-60" viewBox="0 0 20 20" fill="currentColor" aria-hidden="true"
+						><path
+							fill-rule="evenodd"
+							d="M5.22 8.22a.75.75 0 0 1 1.06 0L10 11.94l3.72-3.72a.75.75 0 1 1 1.06 1.06l-4.25 4.25a.75.75 0 0 1-1.06 0L5.22 9.28a.75.75 0 0 1 0-1.06Z"
+							clip-rule="evenodd"
+						/></svg
+					>
+					<!-- the phone's own picker, over the words -->
+					<select
+						class="absolute inset-0 size-full cursor-pointer opacity-0"
+						aria-label="协作做完以后"
+						value={delivery.value}
+						on:change={(event) => setDelivery(event.currentTarget.value)}
+					>
+						{#each TEAM_DELIVERIES as item (item.value)}
+							<option value={item.value}>{item.label}</option>
+						{/each}
+					</select>
+				</label>
+			{/if}
 			<button
 				type="button"
 				class="flex h-full items-center rounded-r-full pl-0.5 pr-2 opacity-70 transition hover:opacity-100 focus-visible:outline-2 focus-visible:outline-primary-500"

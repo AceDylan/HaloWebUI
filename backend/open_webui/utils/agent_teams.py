@@ -431,6 +431,10 @@ def set_delivery_policy(meta: dict, goal: str, policy: str = "") -> None:
             meta["auto_deploy"] = False
 
 
+DELIVERY_POLICIES = ("auto", "manual", "analysis")
+DELIVERY_NOTES = {"manual": "做完不自动发布，改动留在分支上等你发布。", "analysis": "只分析，不改文件、不提交、不部署。"}
+
+
 def ships_itself(plan: dict) -> bool:
     """A project team pushes and deploys what it changed once it is done; one the lead judged an
     analysis only (``repo_change`` false) has nothing to ship."""

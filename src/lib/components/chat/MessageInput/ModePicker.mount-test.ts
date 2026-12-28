@@ -201,4 +201,31 @@ describe('ModePicker', () => {
 			Object.assign(win, saved);
 		}
 	});
+
+	it('协作 says that it releases when done, and keeps the last choice', async () => {
+		window.localStorage.removeItem('halo.team.delivery.u1');
+		await mount({}, { teams: true });
+		await open();
+		choice('team').click();
+		await sleep(10);
+		const delivery = () => target.querySelector('[data-halo-team-delivery]') as HTMLElement;
+		expect(delivery().textContent).toContain('自动发布');
+		const options = () => app.$$.ctx[app.$$.props.options];
+		expect(options()).toMatchObject({ dispatch: 'team', delivery: 'auto' });
+		const select = delivery().querySelector('select') as HTMLSelectElement;
+		expect(Array.from(select.querySelectorAll('option')).map((o) => o.textContent)).toEqual(['做完自动发布', '我来发布', '只分析']);
+		select.value = 'manual';
+		select.dispatchEvent(new Event('change'));
+		await sleep(10);
+		expect(options().delivery).toBe('manual');
+		expect(delivery().getAttribute('data-halo-team-delivery')).toBe('manual');
+		// another way carries none of it; 协作 again: as last time
+		(target.querySelector('[data-halo-mode-clear]') as HTMLButtonElement).click();
+		await sleep(10);
+		expect(options().delivery).toBeUndefined();
+		await open();
+		choice('team').click();
+		await sleep(10);
+		expect(options()).toMatchObject({ dispatch: 'team', delivery: 'manual' });
+	});
 });

@@ -145,6 +145,14 @@ export type HermesApprovalRequest = {
  * so picking one clears the other. With a model other than Hermes only 精答 / 讨论 / 协作 are
  * sent (modeOptionsForMessage).
  */
+/** 协作: 做完自动发布 / 我来发布 (the branch is kept) / 只分析 (nothing is changed). */
+export type TeamDelivery = 'auto' | 'manual' | 'analysis';
+export const TEAM_DELIVERIES: { value: TeamDelivery; label: string; short: string; hint: string }[] = [
+	{ value: 'auto', label: '做完自动发布', short: '自动发布', hint: '改代码的活做完会自动合并、推送、部署并清理分支' },
+	{ value: 'manual', label: '我来发布', short: '我来发布', hint: '改完留在分支上，等你点发布' },
+	{ value: 'analysis', label: '只分析', short: '只分析', hint: '只给结论，不改文件、不提交、不部署' }
+];
+
 export type HermesRunOptions = {
 	dispatch:
 		| ''
@@ -168,6 +176,8 @@ export type HermesRunOptions = {
 	 * it (utils/hermes_chat_effort.py).
 	 */
 	effort?: HermesEffort;
+	/** 协作 only: what becomes of the code it changed (absent: the team's default, released when done). */
+	delivery?: TeamDelivery;
 	/** The run a sent follow-up went back to (its session resumed, not a new task). */
 	continue_run?: string;
 };
@@ -232,6 +242,7 @@ export const normalizeHermesRunOptions = (value: unknown): HermesRunOptions => {
 	const model = text('model').slice(0, 200);
 	const continueRun = text('continue_run');
 	const effort = text('effort').toLowerCase();
+	const delivery = TEAM_DELIVERIES.find((d) => d.value === text('delivery'))?.value;
 	return {
 		dispatch: (HERMES_DISPATCHES.has(dispatch) ? dispatch : '') as HermesRunOptions['dispatch'],
 		model,
@@ -239,7 +250,8 @@ export const normalizeHermesRunOptions = (value: unknown): HermesRunOptions => {
 		...(HERMES_EFFORT_SET.has(effort) ? { effort: effort as HermesEffort } : {}),
 		...(HERMES_RUNNERS.has(dispatch) && RUNNER_RUN_ID_RE.test(continueRun)
 			? { continue_run: continueRun }
-			: {})
+			: {}),
+		...(dispatch === 'team' && delivery ? { delivery } : {})
 	};
 };
 
@@ -563,7 +575,7 @@ export const hermesOptionsForMessage = (
 	// A command typed into the message wins over 精答 / 讨论 / 协作台 too: it goes to Hermes as
 	// typed (as it wins over a runner, which the backend then does not put in front).
 	if (isModeDispatch(picked.dispatch) && SLASH_COMMAND_RE.test(String(prompt ?? ''))) {
-		return { ...picked, dispatch: '' };
+		return hermesOptionsToKeep(picked);
 	}
 	if (!picked.dispatch && continuation && !SLASH_COMMAND_RE.test(String(prompt ?? ''))) {
 		return { ...picked, dispatch: continuation.runner, continue_run: continuation.runId };
@@ -580,17 +592,18 @@ export const modeOptionsForMessage = (
 	options: HermesRunOptions | null | undefined,
 	prompt: unknown = ''
 ): HermesRunOptions | null => {
-	const { dispatch } = normalizeHermesRunOptions(options);
+	const { dispatch, delivery } = normalizeHermesRunOptions(options);
 	if (!isPortableModeDispatch(dispatch) || SLASH_COMMAND_RE.test(String(prompt ?? ''))) return null;
-	return { ...EMPTY_HERMES_RUN_OPTIONS, dispatch };
+	return { ...EMPTY_HERMES_RUN_OPTIONS, dispatch, ...(delivery ? { delivery } : {}) };
 };
 
-/** The request body's hermes_options for a model other than Hermes: `{dispatch}` or null. */
+/** The request body's hermes_options for a model other than Hermes: `{dispatch}` (协作 with what
+ * becomes of its changes) or null. */
 export const modeOptionsForRequest = (
 	options: unknown
-): { dispatch: 'answer' | 'discuss' | 'team' } | null => {
-	const { dispatch } = normalizeHermesRunOptions(options);
-	return isPortableModeDispatch(dispatch) ? { dispatch } : null;
+): { dispatch: 'answer' | 'discuss' | 'team'; delivery?: TeamDelivery } | null => {
+	const { dispatch, delivery } = normalizeHermesRunOptions(options);
+	return isPortableModeDispatch(dispatch) ? { dispatch, ...(delivery ? { delivery } : {}) } : null;
 };
 
 /**
@@ -604,7 +617,7 @@ export const dispatchForModel = (
 
 /** What the chat remembers between messages: the model, never a dispatch. */
 export const hermesOptionsToKeep = (value: unknown): HermesRunOptions => {
-	const { continue_run: _sent, ...kept } = normalizeHermesRunOptions(value);
+	const { continue_run: _sent, delivery: _delivery, ...kept } = normalizeHermesRunOptions(value);
 	return { ...kept, dispatch: '' };
 };
 

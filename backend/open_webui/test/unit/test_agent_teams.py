@@ -10,6 +10,7 @@ import os
 import sys
 import tempfile
 import time
+import types
 from pathlib import Path
 
 _TMP = Path(tempfile.mkdtemp(prefix="halo-agent-teams-test-"))
@@ -1187,13 +1188,14 @@ def test_a_chat_message_becomes_a_team_with_what_was_said_before(hermes, monkeyp
                         lambda chat_id, title: titles.__setitem__(chat_id, title))
     monkeypatch.setattr(dispatch, "attachments", lambda metadata, user: [{"name": "体检报告.pdf", "path": "/data/uploads/a.pdf"}])
     user = _User("u-chat")
-    out = asyncio.run(dispatch.run_team_dispatch(None, {"messages": messages}, user,
+    out = asyncio.run(dispatch.run_team_dispatch(None, {"messages": messages, "hermes_options": {"dispatch": "team", "delivery": "manual"}}, user,
                                                  {"chat_id": "chat-9", "message_id": "m-2"}, "hermes-agent"))
     assert out == {"status": True, "task_id": "task-1"}
     asyncio.run(jobs[0])
     team = planned[0]
     assert team.chat_id == "chat-9" and team.goal.startswith("帮我做一份完整的戒烟计划")
     assert team.meta["auto_start"] is True and team.meta["inputs"] == [{"name": "体检报告.pdf", "path": "/data/uploads/a.pdf"}]
+    assert team.meta["delivery_policy"] == "manual" and team.meta["auto_deploy"] is False
     chat_id, message_id, fields = saved[0]
     assert (chat_id, message_id) == ("chat-9", "m-2") and fields["done"] is True
     assert fields["team_dispatch"] == {"team_id": team.id} and "已交给协作台" in fields["content"]
@@ -1218,6 +1220,33 @@ def test_a_chat_message_becomes_a_team_with_what_was_said_before(hermes, monkeyp
     asyncio.run(jobs[0])
     fields = saved[0][2]
     assert "team_dispatch" not in fields and "没有可用的 Hermes 连接" in fields["content"] and fields["error"]
+
+
+def test_the_composer_says_what_becomes_of_the_changes():
+    from open_webui.utils import agent_team_dispatch as dispatch
+    from open_webui.utils import team_chats
+
+    def picked(value):
+        return dispatch.picked_delivery({"hermes_options": {"dispatch": "team", "delivery": value}})
+
+    assert [picked(v) for v in ("auto", "manual", "analysis", "push", None)] == ["auto", "manual", "analysis", "", ""]
+    assert dispatch.picked_delivery({}) == "" and dispatch.picked_delivery(None) == ""
+
+    def meta(goal, delivery):
+        out = {}
+        teams_utils.set_delivery_policy(out, goal)
+        if "delivery_policy" not in out:
+            teams_utils.set_delivery_policy(out, "", delivery)
+        return out
+
+    assert meta("修一下登录页", "auto") == {"delivery_policy": "auto"}  # released as before
+    assert meta("修一下登录页", "manual") == {"delivery_policy": "manual", "auto_deploy": False}
+    assert meta("【仅分析】登录页", "auto")["delivery_policy"] == "analysis"  # typed in front of it: that wins
+    # the card says so
+    team = types.SimpleNamespace(title="登录页", meta={"auto_start": True, "delivery_policy": "manual"})
+    assert "等你发布" in team_chats.card_text(team)
+    team.meta["delivery_policy"] = "auto"
+    assert "等你发布" not in team_chats.card_text(team)
 
 
 def test_files_given_with_the_goal_reach_the_lead_and_the_team(hermes, monkeypatch):

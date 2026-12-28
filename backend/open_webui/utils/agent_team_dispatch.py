@@ -150,6 +150,16 @@ def work_dispatch(form_data: Any) -> Optional[tuple[str, str, dict]]:
     return work_command(split_conversation(messages)[0])
 
 
+def picked_delivery(form_data: Any) -> str:
+    """What the composer's 协作 chip says becomes of the changes (``hermes_options.delivery``): "auto",
+    "manual" or "analysis"; "" when the message carries none."""
+    from open_webui.utils.agent_teams import DELIVERY_POLICIES
+
+    options = form_data.get("hermes_options") if isinstance(form_data, dict) else None
+    value = str(options.get("delivery") or "") if isinstance(options, dict) else ""
+    return value if value in DELIVERY_POLICIES else ""
+
+
 def attachments(metadata: dict, user) -> list[dict]:
     """The files attached to this message (images too), as the Hermes host sees them."""
     from open_webui.utils.hermes_agent import DATA_DIR, _attachment_host_paths, _host_data_dir
@@ -252,7 +262,9 @@ async def run_team_dispatch(
                     if inputs:
                         meta["inputs"] = inputs
                     from open_webui.utils.agent_teams import set_delivery_policy
-                    set_delivery_policy(meta, ask or goal or "")
+                    set_delivery_policy(meta, ask or goal or "")  # a 【…】 typed in front of it wins
+                    if "delivery_policy" not in meta and not work:
+                        set_delivery_policy(meta, "", picked_delivery(form_data))
                     full_goal = with_goal_notes(goal or "处理附带的文件", user, ask, GOAL_MAX_CHARS)
                     team, created = AgentTeams.claim_dispatch(user.id, chat_id, message_id, full_goal, title, meta)
                     if created:

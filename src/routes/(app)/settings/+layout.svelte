@@ -206,7 +206,7 @@
 				<!-- Fold inner screen and up (>= 768px): a narrow side list, grouped. -->
 				<div
 					id="settings-tabs-container"
-					class="hidden md:flex md:flex-col md:flex-none md:w-40 xl:w-44 gap-0.5 overflow-y-auto scrollbar-none dark:text-gray-200 text-sm font-medium text-left"
+					class="hidden md:flex md:flex-col md:flex-none md:w-40 xl:w-44 gap-0.5 pt-2 overflow-y-auto scrollbar-none dark:text-gray-200 text-sm font-medium text-left"
 				>
 					{#each navGroups as group (group.key)}
 						{#if navGroups.length > 1}

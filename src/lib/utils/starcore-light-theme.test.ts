@@ -136,7 +136,8 @@ describe('Starcore Light v2 theme contract', () => {
 
 	it('keeps the light drawing scoped to light, still, and out of text colours', () => {
 		postcss.parse(starcoreLightCss).walkRules((rule: Rule) => {
-			for (const sel of rule.selectors) expect(norm(sel)).toMatch(/^html\.halo-scifi:not\(\.dark\) /);
+			for (const sel of rule.selectors)
+				expect(norm(sel)).toMatch(/^html\.halo-scifi:not\(\.dark\) /);
 			rule.walkDecls((decl) => {
 				expect(decl.value, `${rule.selector} ${decl.prop}`).not.toMatch(/\binfinite\b/);
 				if (decl.prop === 'color') expect(decl.value).not.toContain('--sc-gold');
@@ -144,9 +145,32 @@ describe('Starcore Light v2 theme contract', () => {
 		});
 	});
 
+	it('gives every mode the one accent in light and leaves the dark hues alone', () => {
+		const modes = collectDecls(
+			starcoreLightCss,
+			'html.halo-scifi:not(.dark) :is([data-wb-kind], [data-sc-kind], [data-halo-mode])'
+		);
+		expect(modes['--sc-hue']).toBe('var(--tm-accent, 223 64% 34%)');
+		const body = collectDecls(starcoreLightCss, 'html.halo-scifi:not(.dark) body');
+		for (const scale of ['cyan', 'sky', 'indigo'])
+			for (const step of [50, 100, 200, 300, 400, 500, 600, 700, 800, 900])
+				expect(body[`--color-${scale}-${step}`]).toBe(`var(--color-primary-${step})`);
+		const teamsCss = readSrc('../components/teams/teams.css');
+		expect(teamsCss).toMatch(
+			/\.dark :is\(\[data-wb-kind='answer'\][^{]+\{\s*--sc-hue: 32 100% 64%/
+		);
+	});
+
 	it('leaves no Starcore Light v1 indigo behind', () => {
 		const v1 = /#(?:4338ca|3730a3|6366f1|818cf8|f5f7fc)\b|\b(?:67 56 202|99 102 241)\b/i;
-		for (const css of [haloCss, scifiCss, scifiCinemaCss, scifiInstrumentsCss, scifiModesCss, starcoreLightCss])
+		for (const css of [
+			haloCss,
+			scifiCss,
+			scifiCinemaCss,
+			scifiInstrumentsCss,
+			scifiModesCss,
+			starcoreLightCss
+		])
 			expect(css.match(v1)?.[0]).toBeUndefined();
 	});
 
@@ -181,7 +205,10 @@ describe('Starcore Light v2 theme contract', () => {
 		expect(primaryButtonDecls['background-color']).toBe('var(--halo-action)');
 		expect(primaryButtonDecls['color']).toBe('#ffffff');
 
-		const workspacePrimaryDecls = collectDecls(haloCss, 'html:not(.dark) .workspace-primary-button');
+		const workspacePrimaryDecls = collectDecls(
+			haloCss,
+			'html:not(.dark) .workspace-primary-button'
+		);
 		expect(workspacePrimaryDecls['background-color']).toBe('var(--halo-action)');
 		expect(workspacePrimaryDecls['color']).toBe('#ffffff');
 
@@ -256,7 +283,10 @@ describe('Starcore Light v2 theme contract', () => {
 		expect(chatItemStyle).toContain('padding-inline-end: 3.5rem');
 
 		// Light long-reply fade merges cleanly with --sc-surface
-		const showMoreLight = collectDecls(scifiInstrumentsCss, 'html.halo-scifi:not(.dark) [data-halo-show-more]');
+		const showMoreLight = collectDecls(
+			scifiInstrumentsCss,
+			'html.halo-scifi:not(.dark) [data-halo-show-more]'
+		);
 		expect(showMoreLight['background-image']).toContain('var(--sc-surface)');
 
 		// Dark sci-fi sidebar rules exclude .chat-item-link so neither flat rows nor card .shadow-sm change
@@ -275,7 +305,9 @@ describe('Starcore Light v2 theme contract', () => {
 		);
 		expect(darkActiveTile['background']).toContain('to top');
 		expect(darkActiveTile['box-shadow']).toContain('inset 0 -2px 0 var(--scifi-cyan)');
-		expect(scifiCss).not.toContain("html.halo-scifi.dark #sidebar a.chat-item-link[aria-current='page']");
+		expect(scifiCss).not.toContain(
+			"html.halo-scifi.dark #sidebar a.chat-item-link[aria-current='page']"
+		);
 
 		const darkSidebarCinema = collectDecls(
 			scifiCinemaCss,

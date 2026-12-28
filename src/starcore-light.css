@@ -361,3 +361,288 @@ html.halo-scifi:not(.dark) :is(.halo-composer, [data-scifi-conduit]):focus-withi
 		0 1px 2px rgb(19 29 51 / 0.05),
 		0 24px 48px -24px color-mix(in srgb, var(--halo-focus) 38%, transparent);
 }
+
+/* ------------------------------------------------------------------ v4: every page, one accent
+   The modes used to bring a hue each (bronze, violet, teal, rose, green) and the utility classes a
+   cyan and an indigo of their own. On porcelain that read as confetti: here every mode, tab, chip
+   and "ready" button speaks the one accent, the preset the user picked included. Status colours
+   (amber, red, green) and the folders' own colours keep their meaning. */
+html.halo-scifi:not(.dark) body {
+	--color-cyan-50: var(--color-primary-50);
+	--color-cyan-100: var(--color-primary-100);
+	--color-cyan-200: var(--color-primary-200);
+	--color-cyan-300: var(--color-primary-300);
+	--color-cyan-400: var(--color-primary-400);
+	--color-cyan-500: var(--color-primary-500);
+	--color-cyan-600: var(--color-primary-600);
+	--color-cyan-700: var(--color-primary-700);
+	--color-cyan-800: var(--color-primary-800);
+	--color-cyan-900: var(--color-primary-900);
+	--color-sky-50: var(--color-primary-50);
+	--color-sky-100: var(--color-primary-100);
+	--color-sky-200: var(--color-primary-200);
+	--color-sky-300: var(--color-primary-300);
+	--color-sky-400: var(--color-primary-400);
+	--color-sky-500: var(--color-primary-500);
+	--color-sky-600: var(--color-primary-600);
+	--color-sky-700: var(--color-primary-700);
+	--color-sky-800: var(--color-primary-800);
+	--color-sky-900: var(--color-primary-900);
+	--color-indigo-50: var(--color-primary-50);
+	--color-indigo-100: var(--color-primary-100);
+	--color-indigo-200: var(--color-primary-200);
+	--color-indigo-300: var(--color-primary-300);
+	--color-indigo-400: var(--color-primary-400);
+	--color-indigo-500: var(--color-primary-500);
+	--color-indigo-600: var(--color-primary-600);
+	--color-indigo-700: var(--color-primary-700);
+	--color-indigo-800: var(--color-primary-800);
+	--color-indigo-900: var(--color-primary-900);
+}
+html.halo-scifi:not(.dark) :is([data-wb-kind], [data-sc-kind], [data-halo-mode]) {
+	--sc-hue: var(--tm-accent, 223 64% 34%);
+	--sc-hue-2: var(--tm-accent-2, 221 56% 52%);
+	--sc-well: 220 26% 97%;
+}
+html.halo-scifi:not(.dark) .tm-wf-card[data-wf-tone] {
+	--wf-tone: var(--tm-accent);
+}
+html.halo-scifi:not(.dark) [data-teams-ui] {
+	--tm-workbench-canvas: var(--sc-bg);
+	--tm-workbench-card: var(--sc-surface);
+	--tm-workbench-pill: var(--sc-surface);
+	--tm-workbench-grid: rgb(var(--halo-cyan-deep-rgb) / 0.12);
+	--tm-workbench-glow: transparent;
+	--tm-workbench-glass: var(--sc-surface);
+}
+/* the sidebar's launcher: the open mode takes the sidebar's own active look */
+html.halo-scifi:not(.dark) #sidebar .halo-mode-tile.is-active {
+	color: rgb(var(--halo-cyan-deep-rgb));
+	background: var(--sidebar-active-bg);
+	border-color: transparent;
+}
+html.halo-scifi:not(.dark) #sidebar .halo-mode-tile:is(:hover, .is-active) svg {
+	color: rgb(var(--halo-cyan-deep-rgb));
+}
+
+/* the mode's emblem is the page's watch: the same sapphire face, what the mode does drawn on it in
+   white. Only its hand and its reel turn; the seats no longer flash in colours. */
+html.halo-scifi:not(.dark) .halo-emblem__svg {
+	--sf-fill: rgb(255 255 255 / 0.16);
+	--dial-hi: color-mix(in srgb, rgb(var(--halo-cyan-deep-rgb)) 84%, #ffffff);
+	--dial-mid: rgb(var(--halo-cyan-deep-rgb));
+	--dial-low: color-mix(in srgb, rgb(var(--halo-cyan-deep-rgb)) 42%, #050c22);
+	border-radius: 50%;
+	background: radial-gradient(
+			circle closest-side,
+			transparent 86%,
+			var(--sc-gold) 86.6%,
+			var(--sc-gold) 87.4%,
+			#ffffff 88.2%,
+			#edf0f6 100%
+		),
+		radial-gradient(90% 60% at 50% 6%, rgb(255 255 255 / 0.2), transparent 62%),
+		radial-gradient(
+			circle closest-side,
+			var(--dial-hi) 0%,
+			var(--dial-mid) 32%,
+			var(--dial-low) 86%
+		);
+	box-shadow:
+		0 0 0 1px rgb(19 29 51 / 0.1),
+		0 2px 4px rgb(19 29 51 / 0.08),
+		0 22px 40px -18px rgb(19 29 51 / 0.42);
+}
+html.halo-scifi:not(.dark) .halo-emblem__arcs,
+html.halo-scifi:not(.dark) .halo-emblem__scan {
+	display: none;
+}
+html.halo-scifi:not(.dark) .halo-emblem__ticks {
+	stroke: var(--sc-muted);
+	opacity: 0.6;
+	animation: none;
+}
+html.halo-scifi:not(.dark) .halo-emblem__ticks .major {
+	stroke: var(--sc-gold);
+}
+html.halo-scifi:not(.dark)
+	:is(.halo-emblem__ring, .halo-emblem__flow, .halo-emblem__iris, .halo-emblem__cross) {
+	stroke: #ffffff;
+	opacity: 0.34;
+	animation: none;
+}
+html.halo-scifi:not(.dark)
+	:is(
+		.halo-emblem__seat,
+		.halo-emblem__pick,
+		.halo-emblem__node,
+		.halo-emblem__sprocket,
+		.halo-emblem__lead,
+		.halo-emblem__goal,
+		.halo-emblem__core
+	) {
+	fill: rgb(255 255 255 / 0.16);
+	stroke: rgb(255 255 255 / 0.86);
+	stroke-dasharray: none;
+	filter: none;
+	animation: none;
+}
+html.halo-scifi:not(.dark) .halo-emblem__beam {
+	filter: none;
+}
+html.halo-scifi:not(.dark) .halo-emblem__beam line {
+	stroke: #ffffff;
+}
+html.halo-scifi:not(.dark) :is(.halo-emblem__dot, .halo-emblem__play) {
+	fill: #f3e3c3;
+	opacity: 1;
+	filter: none;
+	animation: none;
+}
+html.halo-scifi:not(.dark) .halo-emblem__hud {
+	margin-top: 0.7rem;
+	color: var(--sc-muted);
+	text-shadow: none;
+}
+html.halo-scifi:not(.dark) .halo-emblem__hud b {
+	color: var(--sc-text);
+}
+
+/* page heads (settings, workspace): the small icon is a chip cut from the same sapphire */
+html.halo-scifi:not(.dark)
+	:is(.halo-page-icon, .halo-settings-head .glass-icon-badge:not([class*='bg-red-'])) {
+	margin-left: 0;
+	border-radius: 0.75rem;
+	background: radial-gradient(90% 60% at 50% 0%, rgb(255 255 255 / 0.22), transparent 70%),
+		linear-gradient(
+			150deg,
+			color-mix(in srgb, rgb(var(--halo-cyan-deep-rgb)) 84%, #ffffff),
+			rgb(var(--halo-cyan-deep-rgb)) 46%,
+			color-mix(in srgb, rgb(var(--halo-cyan-deep-rgb)) 55%, #050c22)
+		);
+	box-shadow:
+		inset 0 0 0 1px rgb(255 255 255 / 0.14),
+		0 1px 2px rgb(19 29 51 / 0.12),
+		0 10px 20px -10px rgb(19 29 51 / 0.5);
+}
+html.halo-scifi:not(.dark)
+	:is(.halo-page-icon, .halo-settings-head .glass-icon-badge:not([class*='bg-red-']))
+	svg {
+	color: #ffffff;
+}
+html.halo-scifi:not(.dark)
+	:is(.halo-page-icon, .halo-settings-head .glass-icon-badge:not([class*='bg-red-']))::after {
+	display: none;
+}
+
+/* sections: white cards with a soft drop, the rows inside them cool wells instead of warm grey */
+html.halo-scifi:not(.dark)
+	:is(.glass-section:not(.halo-settings-head):not(.glass-section-dirty), .workspace-section) {
+	box-shadow:
+		0 1px 1px rgb(19 29 51 / 0.03),
+		0 4px 10px -4px rgb(19 29 51 / 0.05),
+		0 22px 44px -28px rgb(19 29 51 / 0.2);
+}
+html.halo-scifi:not(.dark) .glass-section .glass-item {
+	background-color: var(--sc-bg);
+}
+html.halo-scifi:not(.dark) .glass-section .glass-item:hover {
+	background-color: #eff2f8;
+}
+html.halo-scifi:not(.dark) .halo-settings-head ~ * .glass-icon-badge:not([class*='bg-red-']) {
+	box-shadow: inset 0 0 0 1px var(--surface-border);
+}
+
+/* figures and tables: the same type and the same head strip on every page */
+html.halo-scifi:not(.dark) .halo-stat__icon {
+	color: rgb(var(--halo-cyan-deep-rgb));
+	background: var(--sc-bg);
+	box-shadow: inset 0 0 0 1px var(--surface-border);
+}
+html.halo-scifi:not(.dark) [data-halo-table] thead {
+	background: var(--sc-bg);
+}
+html.halo-scifi:not(.dark) [data-halo-table] thead th {
+	font-family: inherit;
+	letter-spacing: 0.02em;
+	color: var(--sc-muted);
+}
+html.halo-scifi:not(.dark) [data-halo-table] thead :is(th, tr) {
+	border-color: var(--surface-border);
+}
+/* who does what (自动, the composer's mode list): the icon tells the modes apart, not a colour each */
+html.halo-scifi:not(.dark) :is([data-auto-guide], [data-auto-row], [data-halo-mode-picker-panel]) {
+	--color-amber-500: var(--color-primary-500);
+	--color-amber-700: var(--color-primary-700);
+	--color-violet-500: var(--color-primary-500);
+	--color-violet-700: var(--color-primary-700);
+	--color-emerald-500: var(--color-primary-500);
+	--color-emerald-700: var(--color-primary-700);
+}
+
+/* 定时任务: the countdown is the page's watch, its ring the hand that has already gone round */
+html.halo-scifi:not(.dark) .sch-hero {
+	background: radial-gradient(90% 150% at 0% 50%, #edf1f8, transparent 60%), var(--sc-surface);
+	box-shadow:
+		0 1px 1px rgb(19 29 51 / 0.03),
+		0 22px 44px -28px rgb(19 29 51 / 0.2);
+}
+html.halo-scifi:not(.dark) .sch-hero .sch-hero-orbit {
+	border-radius: 50%;
+	background: radial-gradient(90% 60% at 50% 6%, rgb(255 255 255 / 0.2), transparent 62%),
+		radial-gradient(
+			circle closest-side,
+			color-mix(in srgb, rgb(var(--halo-cyan-deep-rgb)) 84%, #ffffff) 0%,
+			rgb(var(--halo-cyan-deep-rgb)) 40%,
+			color-mix(in srgb, rgb(var(--halo-cyan-deep-rgb)) 42%, #050c22) 100%
+		);
+	box-shadow:
+		0 0 0 1px var(--sc-gold),
+		0 0 0 6px #ffffff,
+		0 0 0 7px rgb(19 29 51 / 0.1),
+		0 20px 34px -14px rgb(19 29 51 / 0.42);
+}
+html.halo-scifi:not(.dark) .sch-hero .sch-hero-orbit::after {
+	display: none;
+}
+html.halo-scifi:not(.dark) .sch-hero .sch-hero-orbit .sch-tick {
+	stroke: rgb(255 255 255 / 0.5);
+}
+html.halo-scifi:not(.dark) .sch-hero .sch-hero-orbit .sch-ring-track {
+	stroke: rgb(255 255 255 / 0.18);
+}
+html.halo-scifi:not(.dark) .sch-hero .sch-hero-orbit .sch-ring-fill {
+	stroke: #ffffff;
+}
+html.halo-scifi:not(.dark) .sch-hero .sch-hero-orbit .sch-hero-core {
+	inset: 44%;
+	background: #f3e3c3;
+	box-shadow: none;
+	animation: none;
+}
+html.halo-scifi:not(.dark) .sch-meta.sch-meta {
+	background: var(--sc-bg);
+}
+
+/* figures stand on white, and the studio's empty stage is lit by the same porcelain */
+html.halo-scifi:not(.dark) [data-halo-stat].glass-item.glass-item {
+	background-color: var(--sc-surface);
+}
+html.halo-scifi:not(.dark) [data-image-studio-results] .workspace-empty-state {
+	background: var(--sc-bg);
+}
+html.halo-scifi:not(.dark) [data-image-studio-results] .workspace-empty-state > div:first-child {
+	color: rgb(var(--halo-cyan-deep-rgb));
+	background: var(--sc-surface);
+	box-shadow:
+		0 0 0 1px var(--surface-border),
+		0 0 0 9px #ffffff,
+		0 0 0 10px var(--surface-border),
+		0 18px 34px -18px rgb(19 29 51 / 0.34);
+}
+html.halo-scifi:not(.dark)
+	[data-image-studio-results]
+	.workspace-empty-state
+	> div:first-child::after {
+	display: none;
+}

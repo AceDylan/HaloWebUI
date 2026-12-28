@@ -1312,50 +1312,32 @@ def _diverse(bases: list[dict], count: int) -> list[dict]:
     return picked[:count]
 
 
-def dispatch_setup(user, models_map: dict, ambiguous: set) -> dict:
-    """The table for a discussion started from a chat (派发方式「讨论」), where nobody picks
-    seats: the one the user's latest discussion had (as the page restores it), while its models
-    are still there; when that one was set by its moderator (主持人安排), or there is none, the
-    moderator sets this one too."""
+def dispatch_setup(user, models_map: dict, ambiguous: set, *, research: bool = True) -> dict:
+    """The table for a discussion started from a chat (派发方式「讨论」), where nobody picks seats:
+    the moderator sets it for this question (主持人安排) — the format, the rounds and who sits there
+    are never carried over from another question. Who presides is: the moderator of the user's
+    latest discussion while that model is still there, else the usual lead."""
     from open_webui.utils import assistant_library as lib
 
-    _, bases = lib.library(models_map, user)
-    strong = default_lead(bases, lambda b: resolve_model_from_lookup(models_map, ambiguous, b["id"]))
-    for row in Chats.get_chats_with_meta_key_by_user_id(user.id, META_KEY, limit=3):
+    def table(moderator: Optional[str]) -> dict:
+        return room.normalize_setup({"smart": True, "moderator": moderator, "research": research}, models_map, ambiguous, user)
+
+    for row in Chats.get_chats_with_meta_key_by_user_id(user.id, META_KEY, limit=5):
         chat = Chats.get_chat_by_id_and_user_id(row["id"], user.id)
-        data = ((chat.chat if chat else None) or {}).get(CHAT_KEY) if chat else None
-        if not isinstance(data, dict) or not data.get("seats"):
-            continue
-        if data.get("smart"):
-            try:
-                return room.normalize_setup(
-                    {"smart": True, "moderator": (data.get("moderator") or {}).get("model"), "research": data.get("research")},
-                    models_map,
-                    ambiguous,
-                    user,
-                )
-            except DiscussError:
-                break
-        raw = {
-            "mode": data.get("mode"),
-            "rounds": data.get("rounds"),
-            "seats": [
-                {k: seat.get(k) for k in ("model", "role", "assist", "assistant", "duty") if seat.get(k)}
-                for seat in data.get("seats") or []
-                if isinstance(seat, dict)
-            ],
-            "moderator": (data.get("moderator") or {}).get("model"),
-            "research": data.get("research"),
-            "autoMatch": data.get("autoMatch", True),
-        }
+        if chat is None or ((chat.meta or {}).get(META_KEY) or {}).get("mode") == room.CRITIQUE:
+            continue  # 挑毛病 has its own moderator, nobody chose it
+        moderator = (((chat.chat or {}).get(CHAT_KEY) or {}).get("moderator") or {}).get("model")
         try:
-            return room.normalize_setup(raw, models_map, ambiguous, user)
+            if moderator:
+                return table(moderator)
         except DiscussError:
-            break  # its models are gone: the moderator sets a new table
+            pass  # that model is gone
+        break
+    _, bases = lib.library(models_map, user)
     if len(bases) < room.MIN_SEATS:
         raise HTTPException(status_code=400, detail=f"能参加讨论的文本模型不到 {room.MIN_SEATS} 个")
     try:
-        return room.normalize_setup({"smart": True, "moderator": strong["id"]}, models_map, ambiguous, user)
+        return table(default_lead(bases, lambda b: resolve_model_from_lookup(models_map, ambiguous, b["id"]))["id"])
     except DiscussError as exc:
         _raise(exc)
 
@@ -1370,8 +1352,8 @@ async def open_for_chat(
     files: Optional[list[str]] = None,
     local_inspect: Optional[bool] = None,
 ) -> str:
-    """派发方式「讨论」 (utils/mode_dispatch.py): a chat's message as a new discussion at the
-    user's usual table (dispatch_setup), the conversation before it as background, the message's
+    """派发方式「讨论」 (utils/mode_dispatch.py): a chat's message as a new discussion whose
+    table its moderator sets (dispatch_setup), the conversation before it as background, the message's
     files on the table; the conclusion goes back to ``origin`` when it is written (``origin`` None: a
     discussion of its own, read back by routers/remote.py). Returns the discussion's chat id; raises
     HTTPException as the route does."""
@@ -1380,7 +1362,7 @@ async def open_for_chat(
         raise HTTPException(status_code=400, detail="先写下要讨论的问题")
     _check_capacity(user)
     models_map, ambiguous = await _models(request, user)
-    setup = dispatch_setup(user, models_map, ambiguous)
+    setup = dispatch_setup(user, models_map, ambiguous, research=web_search_on(request))
     if local_inspect is not None:
         setup = {**setup, "localInspect": bool(local_inspect) and may_inspect(user)}
     loaded = []

@@ -53,7 +53,7 @@
 			value: 'discuss',
 			label: '讨论',
 			sub: '几个模型讨论，主持人给结论',
-			hint: '几个模型按你上次的设置讨论（附件放上讨论桌），主持人写的结论发回这里',
+			hint: '主持人按问题安排几个模型讨论（附件放上讨论桌），结论发回这里',
 			icon: 'discuss',
 			tile: 'bg-indigo-500/12 text-indigo-700 dark:bg-indigo-400/15 dark:text-indigo-300',
 			chip: 'border-indigo-500/40 bg-indigo-500/12 text-indigo-800 dark:border-indigo-400/35 dark:bg-indigo-400/15 dark:text-indigo-200',

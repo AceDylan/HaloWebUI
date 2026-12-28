@@ -1006,12 +1006,12 @@ def _run_dispatch(env, monkeypatch, chat_id, metadata_extra=None):
     return reply, run_chat_id, emitted
 
 
-def test_a_chat_message_becomes_a_discussion_at_the_users_last_table(env, monkeypatch):
+def test_a_chat_message_becomes_a_discussion_its_moderator_sets(env, monkeypatch):
     from open_webui.routers import tasks
     async def title(*args):
         return {"choices": [{"message": {"content": '{"title":"数据库选择建议"}'}}]}
     monkeypatch.setattr(tasks, "generate_title", title)
-    # the user's last discussion: b and a, c presiding
+    # the user's last discussion: b and a in one round of 各自回答, c presiding
     _discuss_first(env, question="上次的问题", seats=["b", "a"], moderator="c")
     origin = _origin_chat()
     reply, run_chat_id, emitted = _run_dispatch(env, monkeypatch, origin)
@@ -1039,8 +1039,9 @@ def test_a_chat_message_becomes_a_discussion_at_the_users_last_table(env, monkey
     detail = asyncio.run(api.get_discussion(run_chat_id, USER))
     ask = detail["asks"][0]
     assert ask["question"] == "该用 Postgres 还是 SQLite？" and ask["status"] == "done"
-    assert [s["model"] for s in detail["setup"]["seats"]] == ["b", "a"]  # the same table as last time
-    assert detail["setup"]["moderator"]["model"] == "c"
+    # who presides carries over; the format and the seats are set for this question
+    assert detail["setup"]["smart"] is True and detail["setup"]["moderator"]["model"] == "c"
+    assert ask["planning"] and detail["setup"]["research"] is True
     assert ask["origin"] == {"chatId": origin, "messageId": "r1"}
     assert ask["context"]["chatId"] == origin
     assert "用户：我们要做一个记账 App" in ask["context"]["text"] and "Hermes：好的，先定数据存储。" in ask["context"]["text"]
@@ -1071,7 +1072,7 @@ def test_dispatch_reads_image_from_earlier_user_turn(env, monkeypatch):
 def test_the_conclusion_goes_back_into_the_chat_once(env, monkeypatch):
     from open_webui.utils import hermes_notify, mode_dispatch
 
-    _discuss_first(env, question="上次的问题")
+    plain = _discuss_first(env, question="自己开的讨论", seats=["a", "c"], moderator="c")
     origin = _origin_chat()
     _, run_chat_id, _ = _run_dispatch(env, monkeypatch, origin)
     ask = asyncio.run(api.get_discussion(run_chat_id, USER))["asks"][0]
@@ -1127,7 +1128,6 @@ def test_the_conclusion_goes_back_into_the_chat_once(env, monkeypatch):
     # someone else's discussion, or one not dispatched from a chat: refused
     with pytest.raises(HTTPException):
         asyncio.run(api.report_back(env.request, run_chat_id, OTHER))
-    plain = _discuss_first(env, question="自己开的讨论", seats=["a", "c"])
     with pytest.raises(HTTPException) as not_dispatched:
         asyncio.run(api.report_back(env.request, plain, USER))
     assert not_dispatched.value.status_code == 400
@@ -1173,9 +1173,25 @@ def test_a_dispatched_discussion_without_a_last_table_is_set_by_its_moderator():
     finally:
         chats_mod.Chats.get_chats_with_meta_key_by_user_id = original
     assert setup["smart"] is True and setup["seats"] == [] and setup["autoMatch"] is True
-    assert setup["moderator"]["model"] == "gpt-chat"
+    assert setup["moderator"]["model"] == "gpt-chat" and setup["research"] is True
     # the default table (when the moderator's plan is unusable): one model per family first
     assert [b["id"] for b in api._diverse(lib.library(models, USER)[1], 3)] == ["gpt-chat", "claude-chat", "deepseek-chat"]
+
+
+def test_a_dispatched_discussion_carries_over_only_who_presides(env):
+    _discuss_first(env, question="上次的问题", mode="debate", seats=["b", "a"], moderator="c", rounds=3)
+
+    def table(models=MODELS, **extra):
+        return api.dispatch_setup(USER, models, set(), **extra)
+
+    setup = table()
+    assert setup["smart"] is True and setup["seats"] == [] and setup["moderator"]["model"] == "c"
+    assert table(research=False)["research"] is False  # web search is off for everyone
+    # that moderator is gone: the usual lead
+    assert table({m: MODELS[m] for m in ("a", "b")})["moderator"]["model"] == "a"
+    # nobody chose who merges a 挑毛病
+    asyncio.run(api.critique(env.request, api.CritiqueForm(chat_id=_answered_chat(), message_id="r1"), USER))
+    assert table()["moderator"]["model"] == "c"
 
 
 def test_moderator_receives_new_models_profiles_and_selects_their_real_refs(env):

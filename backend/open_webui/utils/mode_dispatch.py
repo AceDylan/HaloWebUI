@@ -133,7 +133,7 @@ def card_text(kind: str, *, error: Optional[str] = None, files: int = 0) -> str:
         return (f"🎯 已交给精答：调度器在挑最合适的助手来回答{extra}。"
                 "进度在下面的卡片里，答完后回答会发回这个对话。")
     extra = f"，附带的 {files} 个文件会放上讨论桌" if files else ""
-    return (f"💬 已交给讨论台：几个模型按你上次的设置讨论这个问题{extra}，主持人最后写结论。"
+    return (f"💬 已交给讨论台：主持人先按问题安排怎么讨论、谁参加{extra}，最后写结论。"
             "进度在下面的卡片里，结论写好后会发回这个对话。")
 
 

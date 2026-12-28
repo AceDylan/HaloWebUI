@@ -31,6 +31,7 @@ from open_webui.utils.agent_teams import (
     hermes_call,
     hermes_file,
     INPUT_FILES_MAX,
+    RETIRED_WORKFLOWS,
     hermes_target,
     image_templates,
     input_files,
@@ -102,7 +103,7 @@ class CreateTeamForm(BaseModel):
     auto_deploy: bool = False
     delivery_policy: Literal["", "auto", "manual", "analysis"] = ""
     # Workflow template: "auto" (free-form; git repo changes auto-promote to work/fast) |
-    # "work" (``/work``: configurable modular pipeline) | legacy "dev_pipeline".
+    # "work" (``/work``: configurable modular pipeline) | the retired "dev_pipeline" (= /work 深度 now).
     workflow: Literal["auto", "dev_pipeline", "work"] = "auto"
     # Optional one-shot /work preset: "" (use settings) | "deep" (multi-model full) | "fast" (3-step).
     work_preset: Literal["", "deep", "fast"] = ""
@@ -432,7 +433,9 @@ async def _start(request: Request, user, goal: str, target, *, chat_id: Optional
     set_delivery_policy(meta, goal, delivery_policy)
     if meta.get("delivery_policy") == "analysis":
         workflow = "auto"
-    if workflow in ("dev_pipeline", "dev_lite", "work"):
+    if workflow in RETIRED_WORKFLOWS:  # an older page or plugin asks by the old name
+        workflow, work_preset = "work", work_preset or RETIRED_WORKFLOWS[workflow]
+    if workflow == "work":
         meta["workflow"] = workflow
     if workflow == "work" and work_preset in ("deep", "fast"):
         meta["work_preset"] = work_preset

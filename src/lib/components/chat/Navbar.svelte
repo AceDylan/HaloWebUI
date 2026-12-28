@@ -41,8 +41,6 @@
 	export let chat;
 	export let history;
 	export let selectedModels;
-	export let multiModelDiscussionEnabled = false;
-	export let maxDiscussionModels = 5;
 	export let showModelSelector = true;
 	/** Ticking several models in the menu: the chat hands its draft and conversation to 讨论台. */
 	export let onDiscuss: ((models: string[]) => void) | null = null;
@@ -86,8 +84,6 @@
 					{#if showModelSelector}
 						<ModelSelector
 							bind:selectedModels
-							bind:multiModelDiscussionEnabled
-							{maxDiscussionModels}
 							{onDiscuss}
 							showSetDefault={!shareEnabled}
 						/>

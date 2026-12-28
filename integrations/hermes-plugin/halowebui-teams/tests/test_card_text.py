@@ -231,7 +231,7 @@ def _all_telegram_messages(monkeypatch):
         "work started": tg.work_started({"id": TEAM_ID, "title": "<改> & 测"}, {}, "deep", {"name": "Halo&UI"}),
         "work started fresh": tg.work_started({"id": TEAM_ID, "title": "<改> & 测"}, {}, "deep", None, ["A<甲>", "c&d"]),
         "plan started fresh": notify.plan_message(FRESH_TEAM, started=True)[0],
-        "team receipt": "\n".join(tg.team_receipt({"id": TEAM_ID, "title": "<题>"}, "dev_pipeline")),
+        "team receipt": "\n".join(tg.team_receipt({"id": TEAM_ID, "title": "<题>"}, "work", "deep")),
         "archive": archive[0],
     }
 
@@ -255,11 +255,11 @@ def test_every_telegram_message_parses_and_wears_the_eyebrow(monkeypatch):
     assert messages["deploy skipped"].split("\n")[1].startswith("🟣 ") and "└ boom &lt;坏&gt;" in messages["deploy skipped"]
     assert "± T2 &lt;改&gt;：改写说明并重试" in messages["change"] and "✗ 取消 T3" in messages["change"]
     assert messages["archive"].split("\n")[1] == "📚 <b>加 &lt;开关&gt; &amp; 测试</b> · Obsidian：未写入知识库（&lt;已有&gt;）"
-    assert messages["team receipt"].startswith(f"<code>TEAM #{TEAM_ID[:6]} · 多模型研发</code>\n🔵 <b>&lt;题&gt;</b>")
-    assert "📁 项目 <b>Halo&amp;UI</b>\n<b>航线 " in messages["work started"]
+    assert messages["team receipt"].startswith(f"<code>TEAM #{TEAM_ID[:6]} · /work 深度</code>\n🔵 <b>&lt;题&gt;</b>")
+    assert "📁 项目 <b>Halo&amp;UI</b>\n<b>共 " in messages["work started"]
     fresh = messages["work started fresh"]
     assert fresh.startswith(f"<code>TEAM #{TEAM_ID[:6]} · 自由协作</code>\n🔵 <b>&lt;改&gt; &amp; 测</b> · 已交给负责人做计划")
-    assert "能认出的有：A&lt;甲&gt;、c&amp;d。" in fresh and "航线" not in fresh
+    assert "能认出的有：A&lt;甲&gt;、c&amp;d。" in fresh and "共 " not in fresh
     started = messages["plan started fresh"]
     assert started.startswith(f"<code>TEAM #{TEAM_ID[:6]} · 自由协作</code>")
     assert "📁 没认出项目，在新目录里做（不提交、不部署）；做完自动清理临时文件，产出留着" in started

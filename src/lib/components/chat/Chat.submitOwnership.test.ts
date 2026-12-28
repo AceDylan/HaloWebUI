@@ -51,7 +51,6 @@ function fixture() {
 		normalizeInputFileForMessage: (f: Record<string, unknown>) => ({ ...f }),
 		atSelectedModel: undefined,
 		hermesOptions: {},
-		multiModelDiscussionEnabled: false,
 		parseWorkCommand: () => null,
 		taskIds: [] as string[],
 		drainingQueue: false,
@@ -124,7 +123,7 @@ describe('composer submission owns the draft it observed', () => {
 		const {s} = fixture();
 		s.files=[]; s.taskIds=['busy'];
 		await s.submitPrompt('first');
-		expect(s.messageQueue[0]).toMatchObject({route:{ids:['model'],labels:['model'],discussion:false}});
+		expect(s.messageQueue[0]).toMatchObject({route:{ids:['model'],labels:['model'],mentioned:false}});
 		s.selectedModels=['other']; s.taskIds=[];
 		if(scenario === 'missing') s.$models=[{id:'other'}];
 		if(scenario === 'changed tools') s.queueFeatureIntent=()=> 'other-tools';

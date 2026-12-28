@@ -1,5 +1,5 @@
 /*
- * 任务航线 · 星核航道 (the mission track): a fixed two-row HUD voyage gauge (.mt-gauge), a
+ * 任务进度 (the mission track): a fixed two-row HUD voyage gauge (.mt-gauge), a
  * vertical 6px energy conduit (.mt-seg) with recessed tick marks (.mt-spine::before), hexagonal
  * wave gates (.mt-hex) with reactor orbits, crosshair station beacons (.mt-beacon), instrument-glass
  * task pods (.mt-pod) with chamfered nameplates and segmented meters, and a closing reactor ring.

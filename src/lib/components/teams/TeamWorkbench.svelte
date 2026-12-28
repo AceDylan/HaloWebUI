@@ -110,7 +110,7 @@
 	let selectedTask: string | null = null;
 	let selectedMember: string | null = null;
 	/**
-	 * The deck's view: 航线 (the mission track and, wide enough, the log beside it), 日志 (the log on
+	 * The deck's view: 进度 (the mission track and, wide enough, the log beside it), 记录 (the log on
 	 * its own — narrow decks only), 结论, 变更 (project teams).
 	 */
 	let view: 'track' | 'log' | 'conclusion' | 'changes' = 'track';
@@ -138,8 +138,8 @@
 	// a finished team's 对负责人说 is one line until asked for
 	let deskOpen = false;
 	const VIEWS: { id: 'track' | 'log' | 'conclusion' | 'changes'; label: string; icon: string }[] = [
-		{ id: 'track', label: '航线', icon: 'M5 2v12M5 4.5h6.5M5 8h6.5M5 11.5h4M3.5 2h3' },
-		{ id: 'log', label: '日志', icon: 'M3 3.5h10M3 6.5h10M3 9.5h7M3 12.5h5' },
+		{ id: 'track', label: '进度', icon: 'M5 2v12M5 4.5h6.5M5 8h6.5M5 11.5h4M3.5 2h3' },
+		{ id: 'log', label: '记录', icon: 'M3 3.5h10M3 6.5h10M3 9.5h7M3 12.5h5' },
 		{ id: 'conclusion', label: '结论', icon: 'M4 2h6l2 2v10H4Zm2 7 1.3 1.3L10 7.6' },
 		{
 			id: 'changes',
@@ -1363,7 +1363,7 @@
 				</div>
 
 				{#if view === 'track' || view === 'log'}
-					<!-- 航线: the mission track and the log — side by side on a wide deck, a segment each otherwise -->
+					<!-- 进度: the mission track and the log — side by side on a wide deck, a segment each otherwise -->
 					<div
 						class="orbit"
 						data-split={split || undefined}
@@ -1582,7 +1582,7 @@
 		}
 	}
 
-	/* 航线: the track and the log. Wide: side by side, each scrolling in its own panel and together as
+	/* 进度: the track and the log. Wide: side by side, each scrolling in its own panel and together as
 	   tall as the window; narrow: one at a time (the segment), the track as long as it is */
 	.orbit {
 		display: flex;

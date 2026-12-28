@@ -491,7 +491,7 @@ USAGE = ("<b>协作台</b>\n"
          "默认自由协作，要改仓库时自动转 /work 快速（仍先发计划等你批准）。\n"
          "/team 【仅分析】目标 或 /team 【手动发布】目标 —— 限定交付范围。未指定时，项目代码变更默认自动发布。\n"
          "/team 直接 目标 —— 计划好就直接开始，不用批准。\n"
-         "/team 多模型 目标 —— 多模型研发：Claude 和 AGY 各出方案，合成后问你拍板（回复那条问题消息），再设计、写后端和前端。\n"
+         "/team 多模型 目标 —— 用「/work 深度」来做：不同公司的模型各出方案、互相审，计划先发给你批准。\n"
          "/team —— 最近的协作任务。\n"
          "/team 进度 [编号或 ID] —— 查看任务、验收与发布进度。\n"
          "/work 需求 —— 工作流：需求里写了项目名就在项目里规划 → 开发 → 审阅修复 → 自动发布，执行器按 HaloWebUI 设置"
@@ -510,24 +510,24 @@ async def _team_command(source: Any, owner: str, args: str, event: Any) -> None:
     if args in ("help", "帮助", "?", "？"):
         await _say(source, USAGE, None, event)
         return
-    goal, auto_start, workflow = split_team_args(args)
+    goal, auto_start, workflow, preset = split_team_args(args)
     if not goal:
         await _say(source, USAGE, None, event)
         return
     try:
-        team = await asyncio.to_thread(link.create, owner, goal, _origin(source), auto_start, workflow)
+        team = await asyncio.to_thread(link.create, owner, goal, _origin(source), auto_start, workflow, work_preset=preset)
     except link.HaloError as exc:
         await _say(source, f"⚠️ 没能发起协作：{esc(exc.message)}", None, event)
         return
     after = ("计划好就直接开始（不用批准），计划发到这里给你过目。" if auto_start
              else "计划好了发到这里（一般 1 分钟内），你批准后才会开始。")
-    await _say(source, "\n".join([*team_receipt(team, workflow), after]), _started_buttons(team["id"]), event)
+    await _say(source, "\n".join([*team_receipt(team, workflow, preset), after]), _started_buttons(team["id"]), event)
 
 
-def team_receipt(team: dict, workflow: str, *, telegram: bool = True) -> list[str]:
+def team_receipt(team: dict, workflow: str, preset: str = "", *, telegram: bool = True) -> list[str]:
     """The header of the reply to /team: the eyebrow (with the workflow only when it was asked for —
     a free one may still turn into /work once planned) and 「已交给负责人做计划」."""
-    mode = card_text.mode_word({"workflow": workflow}) if workflow and workflow != "auto" else ""
+    mode = card_text.mode_word({"workflow": workflow, "work_preset": preset}) if workflow and workflow != "auto" else ""
     lines = card_text.head(team.get("id"), mode, clip(team.get("title"), 60), "已交给负责人做计划",
                           lamp=card_text.RUNNING, telegram=telegram)
     policy = team.get("delivery_policy")
@@ -642,7 +642,7 @@ def work_started(team: dict, prefs: dict, preset: str = "", project: Optional[di
         *card_text.head(team.get("id"), card_text.work_mode(p), clip(team.get("title"), 60), f"已交给工作流{tag}",
                         lamp=card_text.RUNNING),
         f"📁 项目 <b>{esc(project.get('name'))}</b>",
-        f"<b>航线 {len(steps)} 步</b>",
+        f"<b>共 {len(steps)} 步</b>",
         card_text.blockquote([f"{i}. {esc(step)}" for i, step in enumerate(steps, 1)]),
         f"<i>{note}</i>",
     ])
@@ -704,8 +704,8 @@ def _started_buttons(team_id: str) -> list:
 
 AUTO_START_WORDS = ("直接开始", "直接", "自动开始", "自动")
 # 「快速」/「快速研发」 are not /team workflow selectors: code-change goals on git projects auto-promote to /work 快速.
-WORKFLOW_WORDS = (("多模型研发", "dev_pipeline"), ("多模型", "dev_pipeline"),
-                  ("自由协作", "auto"))
+# 「多模型」 was a template of its own once: it is /work's 深度 profile now.
+WORKFLOW_WORDS = (("多模型研发", ("work", "deep")), ("多模型", ("work", "deep")), ("自由协作", ("auto", "")))
 AUTO_START_SEPARATORS = COMMAND_SEPARATORS
 
 
@@ -717,12 +717,12 @@ def _leading_word(text: str, words) -> Optional[tuple[str, str]]:
     return None
 
 
-def split_team_args(args: str) -> tuple[str, bool, str]:
-    """``/team [直接] [多模型|自由协作] <目标>`` in either order → (goal, auto_start, workflow).
+def split_team_args(args: str) -> tuple[str, bool, str, str]:
+    """``/team [直接] [多模型|自由协作] <目标>`` in either order → (goal, auto_start, workflow, /work profile).
     「直接」 (also ``自动 …`` or ``! …``): start as soon as the plan is ready. A word counts only with a
     separator after it, so a goal that merely begins with 「直接」 is a goal."""
     text = (args or "").strip()
-    auto_start, workflow, picked = False, "auto", False
+    auto_start, (workflow, preset), picked = False, ("auto", ""), False
     modes = dict(WORKFLOW_WORDS)
     for _ in range(2):
         if not auto_start and text[:1] in ("!", "！"):
@@ -734,10 +734,10 @@ def split_team_args(args: str) -> tuple[str, bool, str]:
             continue
         found = None if picked else _leading_word(text, modes)
         if found:
-            text, workflow, picked = found[1], modes[found[0]], True
+            text, (workflow, preset), picked = found[1], modes[found[0]], True
             continue
         break
-    return text, auto_start, workflow
+    return text, auto_start, workflow, preset
 
 
 STATUS_LINE = {

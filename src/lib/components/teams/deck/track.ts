@@ -1,5 +1,5 @@
 /**
- * 任务航线 (the mission track): the pure functions behind it — the team's tasks in waves (what can
+ * 任务进度 (the mission track): the pure functions behind it — the team's tasks in waves (what can
  * run together), how one task relates to the others (upstream / downstream), the state, clock and
  * progress of one task pod, and the stations after the tasks (整理结论 → 验收 → 独立审查 → 发布 →
  * 归档), read off the data the team already has. No Svelte, no fetch; unit-tested in track.test.ts.

@@ -324,7 +324,7 @@ def test_plan_card_lists_members_tasks_and_buttons(linked):
     assert text.startswith("<code>TEAM #111111</code>\n🟣 <b>研究 &lt;雨&gt;</b> · 计划好了\n两人并行")  # no workflow given: none shown
     assert "<b>乘组 2 位</b>\n<blockquote><b>researcher</b> · 研究员\n  Hermes · gemini-chat\n<b>dev</b> · 开发\n" in text
     assert "  codex（agy 不可用）</blockquote>" in text and "codex · gpt-chat" not in text  # runners bring their own model
-    assert "<b>航线 2 步</b>（最多同时 2 个）\n<blockquote>1. 查资料 — researcher\n2. 画图 — dev（等 1）</blockquote>" in text
+    assert "<b>共 2 步</b>（最多同时 2 个）\n<blockquote>1. 查资料 — researcher\n2. 画图 — dev（等 1）</blockquote>" in text
     specs = [spec for row in buttons for _l, spec in row]
     assert f"cb:ap:{team['id']}" in specs and f"cb:cx:{team['id']}" in specs
     assert "gpt-chat" in text
@@ -491,7 +491,7 @@ def _run(coro_fn):
 
 def test_team_command_starts_a_team_with_its_origin(linked, monkeypatch):
     calls = []
-    monkeypatch.setattr(linked.link, "create", lambda owner, goal, origin, auto_start=False, workflow="auto":
+    monkeypatch.setattr(linked.link, "create", lambda owner, goal, origin, auto_start=False, workflow="auto", work_preset="":
                         calls.append((owner, goal, origin)) or {"id": "11111111-2222-3333-4444-555555555555", "title": goal})
     result = _run(lambda: linked.telegram.on_pre_gateway_dispatch(event=_event("/team 研究下雨天山上的云")))
     assert result == {"action": "skip", "reason": "halo team command"}
@@ -729,7 +729,7 @@ def test_halowebui_client_sends_key_and_owner_and_reads_errors(linked, monkeypat
 
 def test_team_command_can_start_without_approval(linked, monkeypatch):
     calls = []
-    monkeypatch.setattr(linked.link, "create", lambda owner, goal, origin, auto_start=False, workflow="auto":
+    monkeypatch.setattr(linked.link, "create", lambda owner, goal, origin, auto_start=False, workflow="auto", work_preset="":
                         calls.append((goal, auto_start)) or {"id": "11111111-2222-3333-4444-555555555555", "title": goal})
     for text in ("/team 直接 写一首诗", "/team ！写一首诗", "/team 自动：写一首诗", "/team 直接对比两个方案"):
         _run(lambda: linked.telegram.on_pre_gateway_dispatch(event=_event(text)))
@@ -739,25 +739,25 @@ def test_team_command_can_start_without_approval(linked, monkeypatch):
 
 def test_team_command_picks_a_workflow(linked, monkeypatch):
     split = linked.telegram.split_team_args
-    assert split("多模型 给 HaloWebUI 加按钮") == ("给 HaloWebUI 加按钮", False, "dev_pipeline")
-    assert split("多模型研发：加按钮") == ("加按钮", False, "dev_pipeline")
+    assert split("多模型 给 HaloWebUI 加按钮") == ("给 HaloWebUI 加按钮", False, "work", "deep")
+    assert split("多模型研发：加按钮") == ("加按钮", False, "work", "deep")
     # 「快速研发」 is no longer a standalone /team workflow selector; code-change goals auto-promote to /work 快速
-    assert split("直接 快速研发 修 bug") == ("快速研发 修 bug", True, "auto")
-    assert split("快速研发 修 bug") == ("快速研发 修 bug", False, "auto")
-    assert split("！多模型 加按钮") == ("加按钮", True, "dev_pipeline")
-    assert split("自由协作 分析一下") == ("分析一下", False, "auto")
+    assert split("直接 快速研发 修 bug") == ("快速研发 修 bug", True, "auto", "")
+    assert split("快速研发 修 bug") == ("快速研发 修 bug", False, "auto", "")
+    assert split("！多模型 加按钮") == ("加按钮", True, "work", "deep")
+    assert split("自由协作 分析一下") == ("分析一下", False, "auto", "")
     # 「快速」 alone, or a word without a separator after it, is part of the goal
-    assert split("快速 看下日志") == ("快速 看下日志", False, "auto")
-    assert split("多模型对比一下") == ("多模型对比一下", False, "auto")
-    assert split("多模型 多模型研发 x") == ("多模型研发 x", False, "dev_pipeline")
+    assert split("快速 看下日志") == ("快速 看下日志", False, "auto", "")
+    assert split("多模型对比一下") == ("多模型对比一下", False, "auto", "")
+    assert split("多模型 多模型研发 x") == ("多模型研发 x", False, "work", "deep")
     assert "/team 快速研发" not in linked.telegram.USAGE
     assert "自动转 /work 快速" in linked.telegram.USAGE
     calls = []
-    monkeypatch.setattr(linked.link, "create", lambda owner, goal, origin, auto_start=False, workflow="auto":
-                        calls.append((goal, auto_start, workflow)) or {"id": "11111111-2222-3333-4444-555555555555", "title": goal})
+    monkeypatch.setattr(linked.link, "create", lambda owner, goal, origin, auto_start=False, workflow="auto", work_preset="":
+                        calls.append((goal, auto_start, workflow, work_preset)) or {"id": "11111111-2222-3333-4444-555555555555", "title": goal})
     _run(lambda: linked.telegram.on_pre_gateway_dispatch(event=_event("/team 多模型 给 HaloWebUI 加按钮")))
-    assert calls == [("给 HaloWebUI 加按钮", False, "dev_pipeline")]
-    assert linked.sent[-1]["text"].startswith("<code>TEAM #111111 · 多模型研发</code>\n🔵 <b>给 HaloWebUI 加按钮</b> · 已交给负责人做计划")
+    assert calls == [("给 HaloWebUI 加按钮", False, "work", "deep")]
+    assert linked.sent[-1]["text"].startswith("<code>TEAM #111111 · /work 深度</code>\n🔵 <b>给 HaloWebUI 加按钮</b> · 已交给负责人做计划")
     _run(lambda: linked.telegram.on_pre_gateway_dispatch(event=_event("/team 分析一下日志")))
     assert linked.sent[-1]["text"].startswith("<code>TEAM #111111</code>\n")  # a free team may still turn into /work
 
@@ -896,7 +896,7 @@ def test_work_without_a_project_says_it_works_in_a_fresh_directory(linked, monke
         "📁 没认出项目，在新目录里做：负责人自己拆任务，不提交、不部署；做完自动清理临时文件，产出留着。",
         "要在项目里做，就在需求里写上项目名，能认出的有：HaloWebUI、AICheckIn（hub）。",
         "计划好就直接开始；需要你处理或做完了会发到这里。"]
-    assert "航线" not in receipt and "提交推送部署清理" not in receipt
+    assert "共 " not in receipt and "提交推送部署清理" not in receipt
     tg = linked.telegram
     many = tg.fresh_started({"id": "t1", "title": "x"}, [f"p{i}" for i in range(10)])
     assert "能认出的有：p0、p1、p2、p3、p4、p5、p6、p7 等 10 个。" in many and "p8" not in many
@@ -926,7 +926,7 @@ def test_work_receipt_and_help_read_the_current_configuration(linked, pkg, monke
     route = [line.split(". ", 1)[1] for line in receipt.split("\n") if line[:1].isdigit()]
     assert " → ".join(route) == linked.telegram.work_flow({"claude": "anyclaude"})  # the flow, one step a line
     assert "anyclaude 审阅规划 → agy（不行依次换 codex、hermes） 开发 → anyclaude 审阅修复" in " → ".join(route)
-    assert receipt.startswith("TEAM #111111 · /work 默认\n🔵 工作 · 已交给工作流\n📁 项目 HaloWebUI\n航线 ")
+    assert receipt.startswith("TEAM #111111 · /work 默认\n🔵 工作 · 已交给工作流\n📁 项目 HaloWebUI\n共 ")
     _run(lambda: linked.telegram.on_pre_gateway_dispatch(event=_event("/work help")))
     help_text = linked.sent[-1]["text"]
     assert linked.telegram.esc(linked.telegram.work_flow()) in help_text
@@ -976,7 +976,7 @@ def test_work_parses_shared_command_cases(case):
 def test_team_parses_newline_separators():
     from halowebui_teams.tg import split_team_args
 
-    assert split_team_args("直接\n多模型\n改个东西") == ("改个东西", True, "dev_pipeline")
+    assert split_team_args("直接\n多模型\n改个东西") == ("改个东西", True, "work", "deep")
 
 
 def test_tg_work_read_only_receipt(linked, monkeypatch, named_projects):
@@ -988,7 +988,7 @@ def test_tg_work_read_only_receipt(linked, monkeypatch, named_projects):
     _run(lambda: linked.telegram.on_pre_gateway_dispatch(event=_event("/work 快速\n只读 评估 HaloWebUI")))
     receipt = assert_telegram_html(linked.sent[-1]["text"])
     assert "已交给工作流（快速精简 · 只读结论）" in receipt
-    assert "航线 2 步" in receipt and "交付结论（不改代码、不提交、不部署）" in receipt
+    assert "共 2 步" in receipt and "交付结论（不改代码、不提交、不部署）" in receipt
     assert "提交推送部署清理" not in receipt
 
 

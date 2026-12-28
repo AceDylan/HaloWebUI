@@ -14,7 +14,6 @@ STATE = {
     "tool_selection_touched": False,
     "selected_skill_ids": [],
     "skill_selection_touched": False,
-    "multi_model_discussion_enabled": False,
     "web_search_mode": "auto",
     "web_search_mode_source": "default",
     "image_generation_enabled": False,

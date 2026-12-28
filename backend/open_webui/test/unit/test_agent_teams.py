@@ -431,7 +431,9 @@ def test_telegram_team_can_pick_a_workflow(hermes, monkeypatch):
     picked = client.post("/api/v1/teams/hermes/teams", headers=h,
                          json={"goal": "给 HaloWebUI 加个按钮", "origin": origin, "workflow": "dev_pipeline"})
     assert picked.status_code == 200
-    assert AgentTeams.get(picked.json()["id"], "u1").meta["workflow"] == "dev_pipeline"
+    # the retired name an older plugin sends: the /work profile that took its place
+    picked_meta = AgentTeams.get(picked.json()["id"], "u1").meta
+    assert (picked_meta["workflow"], picked_meta["work_preset"]) == ("work", "deep")
     plain = client.post("/api/v1/teams/hermes/teams", headers=h, json={"goal": "分析一下", "origin": origin})
     assert "workflow" not in (AgentTeams.get(plain.json()["id"], "u1").meta or {})
     assert client.post("/api/v1/teams/hermes/teams", headers=h,
@@ -1664,7 +1666,7 @@ def test_the_results_card_goes_into_its_posted_reply_and_onto_the_result_page(he
     assert out["status"] == "designing" and len(designed) == 2
 
 
-def test_dev_pipeline_workflow_runner_prefs_retry_switch_and_codex_review(hermes):
+def test_a_retired_workflow_is_work_deep_with_its_runners_retry_switch_and_codex_review(hermes):
     client = _client("u1")
     resp = client.post("/api/v1/teams/", json={
         "goal": "开发多模型协作页面",
@@ -1674,16 +1676,16 @@ def test_dev_pipeline_workflow_runner_prefs_retry_switch_and_codex_review(hermes
     })
     assert resp.status_code == 200, resp.text
     created = resp.json()
-    assert created["workflow"] == "dev_pipeline"
+    assert (created["workflow"], created["work_preset"]) == ("work", "deep")
     assert created["runner_prefs"] == {"claude": "cchclaude", "agy": "agy"}
     assert created["auto_deploy"] is True
 
     team = AgentTeams.get(created["id"], "u1")
     target = teams_utils.HermesTarget("http://hermes", {}, "u1")
-    hermes.responses[("POST", "/plan")] = {"ok": True, "plan": {**PLAN, "workflow": "dev_pipeline"}}
+    hermes.responses[("POST", "/plan")] = {"ok": True, "plan": {**PLAN, "workflow": "work"}}
     asyncio.run(teams_utils._plan_job(team, target, "", None))
     plan_call = next(c for c in hermes.calls if c[2] == "/plan")[3]
-    assert plan_call["workflow"] == "dev_pipeline"
+    assert (plan_call["workflow"], plan_call["work_preset"]) == ("work", "deep")
     assert plan_call["runner_prefs"] == {"claude": "cchclaude", "agy": "agy"}
 
     # Retry with explicit executor switch + deploy with codex_review toggle

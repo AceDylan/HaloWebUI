@@ -6,7 +6,7 @@
   is done (``tick``, from the bridge loop). The command alone: what it does and what is still going.
 * QQ also gets ``/team`` (Telegram's is tg.py, with buttons): the plan comes back as text,
   「批准」/「取消」 are plain words, the result comes back when the lead has written it. A member's
-  question (a 多模型研发's 拍板 too) and a failed task come in full, numbered; 「答 …」 answers the
+  question (a plan's 拍板 too) and a failed task come in full, numbered; 「答 …」 answers the
   question, 「重试 [说明]」 / 「按建议」 settle the failure (``_tick_prompts`` / ``_answer_prompt``). A
   team started from QQ tells QQ only (notify.target_for).
 
@@ -373,7 +373,7 @@ def usage_text(platform: str, chat_id: Any) -> str:
         from .tg import work_usage
 
         lines.append("协作台：/team 目标（可在目标前加【仅分析】或【手动发布】，项目改动默认自动发布）—— 负责人做计划发到这里，回「批准」开始、「取消」作罢（改仓库代码时自动转 /work 快速，仍先等你批准）；"
-                     "/team 直接 目标 —— 计划好就开始；/team 多模型 目标 —— 多模型研发（可以和「直接」叠着写）。"
+                     "/team 直接 目标 —— 计划好就开始；/team 多模型 目标 —— 用「/work 深度」来做（可以和「直接」叠着写）。"
                      "成员提问回「答 内容」，任务失败回「重试」或「重试 说明」。发 /team 进度 或「协作进度」查详情。")
         lines.append(html_text(work_usage()))
     going = chat_jobs(platform, chat_id)
@@ -457,12 +457,12 @@ async def _team_command(source: Any, owner: str, args: str, event: Any) -> None:
         except link.HaloError as exc:
             await _say(source, f"⚠️ {exc.message}", event)
         return
-    goal, auto_start, workflow = split_team_args(args)
+    goal, auto_start, workflow, preset = split_team_args(args)
     if not goal:
         await _say(source, usage_text(platform, source.chat_id), event)
         return
     try:
-        team = await asyncio.to_thread(link.create, owner, goal, _origin(source), auto_start, workflow)
+        team = await asyncio.to_thread(link.create, owner, goal, _origin(source), auto_start, workflow, work_preset=preset)
     except link.HaloError as exc:
         await _say(source, f"⚠️ 没能发起协作：{exc.message}", event)
         return
@@ -471,7 +471,7 @@ async def _team_command(source: Any, owner: str, args: str, event: Any) -> None:
     url = link.team_url(team["id"])
     after = ("计划好就直接开始，完成后把结论发到这里。" if auto_start
              else "计划好了发到这里（一般 1 分钟内），回「批准」才开始。")
-    lines = [*team_receipt(team, workflow, telegram=False), after, *([f"🌐 {url}"] if url else [])]
+    lines = [*team_receipt(team, workflow, preset, telegram=False), after, *([f"🌐 {url}"] if url else [])]
     await _say(source, "\n".join(lines), event)
 
 

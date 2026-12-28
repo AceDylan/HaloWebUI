@@ -456,7 +456,7 @@ describe('TeamWorkbench (mission track + log)', () => {
 		expect(target.querySelector('[data-track-pod="t_2"] [data-track-motion]')).toBeTruthy();
 	});
 
-	it('a narrow deck takes turns — 航线 / 日志 / 结论, with words — and 去回复 lands on the question', async () => {
+	it('a narrow deck takes turns — 进度 / 记录 / 结论, with words — and 去回复 lands on the question', async () => {
 		const stores = await import('$lib/stores');
 		stores.mobile.set(true);
 		try {
@@ -466,7 +466,7 @@ describe('TeamWorkbench (mission track + log)', () => {
 			await mount(TeamWorkbench, { teamId: 'team-1' });
 			await sleep(40);
 			const tabs = Array.from(target.querySelectorAll('[data-view-tab]')) as HTMLElement[];
-			expect(tabs.map((b) => (b.textContent ?? '').trim())).toEqual(['航线', '日志', '结论']);
+			expect(tabs.map((b) => (b.textContent ?? '').trim())).toEqual(['进度', '记录', '结论']);
 			expect(target.querySelector('[data-mission-track]')).toBeTruthy();
 			expect(target.querySelector('[data-narrative-feed]')).toBeFalsy();
 			// no ambient motion on a phone

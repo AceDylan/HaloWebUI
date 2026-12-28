@@ -24,7 +24,7 @@
 	} from './track';
 
 	/**
-	 * 任务航线: the team's run as one vertical energy spine — the lead on top, then the tasks in
+	 * 任务进度: the team's run as one vertical energy spine — the lead on top, then the tasks in
 	 * waves (what may run side by side), then the stations after them (整理结论 → 验收 → 独立审查 →
 	 * 发布 → 归档) and, once it is all over, a closing ring. A pod picked filters the log to its task;
 	 * a pod pointed at or focused lights what it waits on and what waits on it (no wires drawn). It
@@ -202,9 +202,9 @@
 
 <DeckPanel
 	code="TRACK · {String(tasks.length).padStart(2, '0')}"
-	title="任务航线"
+	title="任务进度"
 	class="mt h-full"
-	label="任务航线"
+	label="任务进度"
 	data-mission-track
 	data-motion={motion || undefined}
 >
@@ -225,7 +225,7 @@
 
 	{#if tasks.length}<TrackGauge {gauge} />{/if}
 	<div class="mt-scroll tm-scroll" bind:this={scrollEl} data-track-scroll>
-		<ol class="mt-spine" data-empty={!tasks.length || undefined} aria-label="任务航线">
+		<ol class="mt-spine" data-empty={!tasks.length || undefined} aria-label="任务进度">
 			<li class="mt-row mt-lead" data-track-lead>
 				<span class="mt-seg" data-spine={leadSpine} aria-hidden="true"><i /></span>
 				<span class="mt-node" aria-hidden="true"><RunSigil kind="team" state={leadTone} size={26} /></span>
@@ -234,7 +234,7 @@
 						type="button"
 						class="mt-lead-hit"
 						aria-pressed={leadPicked}
-						title={leadPicked ? '再点一次显示全部日志' : '只看负责人的协调'}
+						title={leadPicked ? '再点一次显示全部记录' : '只看负责人的协调'}
 						on:click={() => dispatch('lead')}
 						data-track-lead-filter
 					>
@@ -293,7 +293,7 @@
 					</div>
 				</li>
 			{:else}
-				<li class="mt-row"><div class="mt-body mt-empty">计划里的任务会在这里排成航线。</div></li>
+				<li class="mt-row"><div class="mt-body mt-empty">计划里的任务会按先后排在这里。</div></li>
 			{/each}
 
 			{#each stations as s, i (s.key)}

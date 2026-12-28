@@ -39,6 +39,8 @@ PLANNING_STALE_SECONDS = 600     # a planning row this old lost its background j
 STARTING_STALE_SECONDS = 120     # an approve this old has no POST left on its way (60 s timeout)
 GOAL_MAX_CHARS = 8000
 FEEDBACK_MAX_CHARS = 2000
+# Templates that are gone → the /work profile a new team gets instead (the plugin's workflow.RETIRED).
+RETIRED_WORKFLOWS = {"dev_pipeline": "deep", "dev_lite": "fast"}
 _background: set = set()
 
 

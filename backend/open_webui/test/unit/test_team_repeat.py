@@ -162,14 +162,17 @@ def test_manual_repeat_unconfirmed_returns_same_starting_receipt(hermes, monkeyp
     assert starts == [first["id"]] == [after["id"]]
 
 
-def test_repeating_a_retired_quick_dev_team_plans_it_as_work_fast(hermes, monkeypatch):
+@pytest.mark.parametrize("retired, preset, project", [
+    ("dev_lite", "fast", {"path": "/root/HaloWebUI"}), ("dev_pipeline", "deep", {"path": "/root/HaloWebUI"}),
+    ("dev_pipeline", "deep", None)])
+def test_repeating_a_team_of_a_retired_template_plans_it_as_work(hermes, monkeypatch, retired, preset, project):
     planned = []
     monkeypatch.setattr(team_repeat, "start_planning", lambda team, target, access=None: planned.append(team))
-    source = _source(project={"path": "/root/HaloWebUI"}, workflow="dev_lite")
+    source = _source(project=project, workflow=retired) if project else _source(workflow=retired)
     team = _client("u1").post(f"/api/v1/teams/{source.id}/repeat", json={"auto_start": True}).json()
     stored = AgentTeams.get(team["id"], "u1")
     assert team["status"] == "planning" and not stored.plan  # planned afresh, not the old template
-    assert (stored.meta["workflow"], stored.meta["work_preset"]) == ("work", "fast") and stored.meta["auto_start"]
+    assert (stored.meta["workflow"], stored.meta["work_preset"]) == ("work", preset) and stored.meta["auto_start"]
     assert [t.id for t in planned] == [team["id"]] and not [c for c in hermes if c[1] == ""]
 
 

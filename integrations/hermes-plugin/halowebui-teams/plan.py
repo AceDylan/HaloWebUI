@@ -530,7 +530,9 @@ def validate_plan(raw: Any, *, parallel_cap: int = DEFAULT_PARALLEL_CAP,
     if not isinstance(tasks_in, list) or not tasks_in:
         errors.append("计划里没有任务")
         tasks_in = []
-    template = bool(raw.get("workflow")) and str(raw.get("workflow")).strip().lower() in ("work", "dev_pipeline", "dev_lite")
+    from .workflow import normalize_workflow
+
+    template = normalize_workflow(raw.get("workflow")) != "auto"  # /work, or a plan of a retired template
     max_members = TEMPLATE_MAX_MEMBERS if template else MAX_MEMBERS
     max_tasks = TEMPLATE_MAX_TASKS if template else MAX_TASKS
     if len(members_in) > max_members:
@@ -865,8 +867,8 @@ def propose_plan(goal: str, workspace: str, *, feedback: str = "", previous: Opt
                  project: Optional[dict] = None, team_id: str = "", inputs: Optional[list] = None,
                  library: Optional[dict] = None, workflow: str = "auto",
                  runner_prefs: Optional[dict[str, str]] = None, work_preset: str = "") -> dict:
-    """Ask the lead model for a plan, then validate it. An explicitly chosen ``work`` / ``dev_pipeline``
-    (or legacy ``dev_lite``) is built from its template instead. A free-form (``auto``) goal on a git
+    """Ask the lead model for a plan, then validate it. An explicitly chosen ``work`` (or a workflow it
+    replaced, ``workflow.RETIRED``) is built from its template instead. A free-form (``auto``) goal on a git
     project the lead judges to change the repository is promoted to ``work``: the ``fast`` preset for
     a small change, the standard one (its plan is reviewed by another company's model) for a big one. A
     ``work`` goal without a project is planned free-form in a fresh directory (``fresh_from``)."""
@@ -884,12 +886,12 @@ def propose_plan(goal: str, workspace: str, *, feedback: str = "", previous: Opt
     ]
     all_feedbacks = ([*prev_feedbacks, feedback.strip()] if (feedback and feedback.strip()) else prev_feedbacks)[-10:]
     combined_feedback = "\n".join(all_feedbacks)
-    wf = wf_mod.normalize_workflow(workflow)
-    if wf == "auto" and previous and not prev_promoted:
+    asked = workflow
+    if wf_mod.normalize_workflow(workflow) == "auto" and previous and not prev_promoted:
         # a /work goal re-planned in its fresh directory is still a /work goal (a project may be named now)
-        wf = wf_mod.normalize_workflow(previous.get("workflow") or previous.get("fresh_from"))
+        asked = previous.get("workflow") or previous.get("fresh_from")
     prefs = wf_mod.normalize_runner_prefs(runner_prefs or (previous or {}).get("runner_prefs"))
-    preset = wf_mod.normalize_work_preset(work_preset or (previous or {}).get("work_preset"))
+    wf, preset = wf_mod.current_workflow(asked, work_preset or (previous or {}).get("work_preset"))
 
     def finished(plan: dict, attempts: int) -> dict:
         estimate = progress.estimate_plan(plan)
@@ -903,16 +905,16 @@ def propose_plan(goal: str, workspace: str, *, feedback: str = "", previous: Opt
         # lead divides the work in a fresh directory instead (nothing to ship; cleaned up when done).
         wf, fresh_from, project = "auto", wf, None
     if wf != "auto":
-        progress.planning_step(team_id, "check", f"正在按「{wf_mod.WORKFLOW_LABELS[wf]}」生成多模型协作计划并检查执行器")
+        progress.planning_step(team_id, "check", f"正在按「{wf_mod.WORKFLOW_LABELS[wf]}」生成计划并检查执行器")
         raw = wf_mod.build_pipeline_plan(
-            goal, workflow=wf, project=project, feedback=combined_feedback, runner_prefs=prefs, inputs=inputs,
+            goal, project=project, feedback=combined_feedback, runner_prefs=prefs, inputs=inputs,
             lead_model={"model": lead_model, "requested": lead_model} if lead_model else None,
             work_preset=preset)
         if all_feedbacks:
             raw["feedback_history"] = all_feedbacks
         plan, errors = validate_plan(raw, parallel_cap=parallel_cap)
         if plan is None:
-            return {"ok": False, "error": "研发流水线计划校验失败：" + "；".join(errors)}
+            return {"ok": False, "error": "工作流计划校验失败：" + "；".join(errors)}
         return finished(plan, 1)
 
     library = library_mod.usable(library)
@@ -967,7 +969,7 @@ def propose_plan(goal: str, workspace: str, *, feedback: str = "", previous: Opt
                     size_note = f"是大活（{big}），规划先让另一家模型审一遍；" if big else ""
                     progress.planning_step(team_id, "check", f"要改仓库代码，{size_note}自动切入「{entry}」，{ship_note}")
                     parsed = wf_mod.build_pipeline_plan(
-                        goal, workflow="work", work_preset=promoted, project=project, feedback=combined_feedback,
+                        goal, work_preset=promoted, project=project, feedback=combined_feedback,
                         runner_prefs=chosen, inputs=inputs, promoted_from="auto", lead_model=used, big=big)
                     from_template = True
             if all_feedbacks:

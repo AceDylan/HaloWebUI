@@ -209,7 +209,7 @@ def plan_message(team: dict, *, started: bool = False) -> tuple[str, list]:
     if review or audit.get("enabled"):
         lines.append("🧭 " + esc(" · ".join(x for x in (review, audit.get("text") if audit.get("enabled") else "") if x)))
     lines.append("")
-    lines.append(f"<b>航线 {len(tasks)} 步</b>（最多同时 {plan.get('max_parallel') or 2} 个）")
+    lines.append(f"<b>共 {len(tasks)} 步</b>（最多同时 {plan.get('max_parallel') or 2} 个）")
     keys = {t.get("key"): i for i, t in enumerate(tasks, 1)}
     route = []
     for i, t in enumerate(tasks[:20], 1):

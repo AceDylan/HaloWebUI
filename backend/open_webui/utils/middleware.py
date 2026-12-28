@@ -5609,7 +5609,7 @@ async def background_tasks_handler(request, user, metadata, tasks, event_emitter
             return result.changed
 
         async def generate_or_fallback_chat_title() -> tuple[str, str]:
-            # Image-only / multi-model-discussion sessions can't dispatch text
+            # Image-only sessions can't dispatch text
             # completion to their primary model. We still try the configured
             # external task model (a text model) when available; the
             # generate_title() guard rejects the call when no safe text model

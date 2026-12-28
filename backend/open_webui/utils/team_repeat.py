@@ -27,6 +27,7 @@ from open_webui.models.agent_team_schedules import AgentTeamScheduleModel, Agent
 from open_webui.models.agent_teams import AgentTeamModel, AgentTeams, bucket_of
 from open_webui.utils.agent_teams import (
     ENABLE_AGENT_TEAMS,
+    RETIRED_WORKFLOWS,
     AssistantAccess,
     StartUnconfirmed,
     TeamsError,
@@ -63,8 +64,8 @@ async def repeat_team(request, user, source: AgentTeamModel, *, auto_start: bool
                       schedule_id: Optional[str] = None, operation_id: Optional[str] = None,
                       on_created: Optional[Callable[[str], None]] = None) -> AgentTeamModel:
     """A new team from ``source``: its own chat, the same plan, ready for approval (or started).
-    A team of the retired 「快速研发」 (``dev_lite``) is planned afresh as ``/work`` 快速 instead (its
-    template is gone); ``auto_start`` then starts it once that plan is ready."""
+    A team of a retired template (``agent_teams.RETIRED_WORKFLOWS``) is planned afresh as the ``/work``
+    profile that took its place; ``auto_start`` then starts it once that plan is ready."""
     from open_webui.utils import team_chats
 
     manual_id = AgentTeams.repeat_id(user.id, source.id, operation_id) if operation_id else None
@@ -91,9 +92,9 @@ async def repeat_team(request, user, source: AgentTeamModel, *, auto_start: bool
         meta["schedule_id"] = schedule_id
     if auto_start:
         meta["auto_start"] = True
-    replan = meta.get("workflow") == "dev_lite" and meta.get("project")
+    replan = meta.get("workflow") in RETIRED_WORKFLOWS
     if replan:
-        meta.update(workflow="work", work_preset="fast")
+        meta.update(workflow="work", work_preset=RETIRED_WORKFLOWS[meta["workflow"]])
     if manual_id:
         team, claimed = AgentTeams.claim_repeat(manual_id, source, meta)
         if not claimed:

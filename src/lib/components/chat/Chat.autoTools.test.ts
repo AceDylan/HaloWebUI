@@ -198,7 +198,6 @@ const createChatHarness = (overrides: Partial<ChatHarnessState> = {}) => {
 		webSearchSelectionSyncReady: false,
 		selectedModels: [GPT_CHAT.id],
 		atSelectedModel: undefined,
-		multiModelDiscussionEnabled: false,
 		hermesOptions: { dispatch: null },
 		EMPTY_HERMES_RUN_OPTIONS: { dispatch: null },
 		NEW_CHAT_HERMES_RUN_OPTIONS: { dispatch: null },
@@ -364,7 +363,7 @@ describe('Chat.svelte setToolIds real logic', () => {
 		expect(state.selectedToolIds).toEqual([WEBOBSIDIAN_VAULT_TOOL_ID]);
 	});
 
-	it('clears vault on multi-model, discuss dispatch, legacy multiModelDiscussionEnabled, and empty selection, preserving other tools', async () => {
+	it('clears vault on multi-model, discuss dispatch, and empty selection, preserving other tools', async () => {
 		const { state } = createChatHarness({
 			selectedModels: [MODEL_WITH_DEFAULT_TOOL.id],
 			toolAutoSelectActive: true
@@ -380,14 +379,6 @@ describe('Chat.svelte setToolIds real logic', () => {
 
 		// Leave 讨论 → vault comes back
 		state.hermesOptions = { dispatch: null };
-		await state.setToolIds();
-		expect(state.selectedToolIds).toEqual([OTHER_TOOL.id, WEBOBSIDIAN_VAULT_TOOL_ID]);
-
-		// Legacy multi-model discussion toggle
-		state.multiModelDiscussionEnabled = true;
-		await state.setToolIds();
-		expect(state.selectedToolIds).toEqual([OTHER_TOOL.id]);
-		state.multiModelDiscussionEnabled = false;
 		await state.setToolIds();
 		expect(state.selectedToolIds).toEqual([OTHER_TOOL.id, WEBOBSIDIAN_VAULT_TOOL_ID]);
 
@@ -633,7 +624,6 @@ describe('Chat.svelte compiled reactive dependencies for setToolIds', () => {
 				'atSelectedModel',
 				'selectedModels',
 				'modelsMap',
-				'multiModelDiscussionEnabled',
 				'hermesOptions',
 				'toolAutoSelectActive',
 				'hasPersistedComposerState',

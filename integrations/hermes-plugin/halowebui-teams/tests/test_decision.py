@@ -90,9 +90,11 @@ def test_decision_picks_the_engine_not_the_order_inside_it(pkg, monkeypatch, pla
 
 def test_decision_leaves_a_template_plan_alone(pkg, monkeypatch, availability):
     _cfg(pkg, monkeypatch)
-    plan = pkg.plan.propose_plan("修接口", "/tmp/ws", workflow="dev_lite")["plan"]
-    decided, errors = pkg.plan.apply_decision(plan, {"codex-dev": {"executor": "hermes"}})
-    assert not errors and {m["name"]: m["executor"] for m in decided["members"]}["codex-dev"] == "codex"
+    project = {"name": "repo", "path": "/tmp/repo", "branch": "main"}
+    plan = pkg.plan.propose_plan("修接口", "/tmp/ws", workflow="work", project=project)["plan"]
+    before = {m["name"]: m["executor"] for m in plan["members"]}
+    decided, errors = pkg.plan.apply_decision(plan, {name: {"executor": "hermes"} for name in before})
+    assert not errors and {m["name"]: m["executor"] for m in decided["members"]} == before
 
 
 def test_decision_chosen_task_falls_back_at_runtime(pkg, monkeypatch, team_id, plan_dict, availability):

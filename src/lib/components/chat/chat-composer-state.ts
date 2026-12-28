@@ -111,8 +111,6 @@ const COMPOSER_KEYS = [
 	'selectedSkillIds',
 	'web_search_mode',
 	'webSearchMode',
-	'multi_model_discussion_enabled',
-	'multiModelDiscussionEnabled',
 	'image_generation_enabled',
 	'imageGenerationEnabled',
 	'code_interpreter_enabled',
@@ -132,7 +130,6 @@ export type SavedComposer = {
 	skillSelectionTouched?: boolean;
 	webSearchMode: WebSearchMode;
 	webSearchModeSource: WebSearchModeSource;
-	multiModelDiscussionEnabled?: boolean;
 	imageGenerationEnabled?: boolean;
 	imageGenerationOptions?: ImageGenerationOptions;
 	codeInterpreterEnabled?: boolean;
@@ -178,11 +175,6 @@ export const readSavedComposer = (
 		skillSelectionTouched: saved('skill_selection_touched', 'skillSelectionTouched', Boolean),
 		webSearchMode: webSearch.mode,
 		webSearchModeSource: webSearch.source,
-		multiModelDiscussionEnabled: saved(
-			'multi_model_discussion_enabled',
-			'multiModelDiscussionEnabled',
-			Boolean
-		),
 		imageGenerationEnabled: saved('image_generation_enabled', 'imageGenerationEnabled', Boolean),
 		imageGenerationOptions: saved(
 			'image_generation_options',

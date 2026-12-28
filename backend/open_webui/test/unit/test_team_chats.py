@@ -288,11 +288,12 @@ def test_the_team_list_comes_a_page_at_a_time_with_server_filters_and_counts(env
 
 def test_card_text_includes_workflow_badge_when_not_auto(env):
     client = _client("tc-wf")
-    t_pipe = client.post("/api/v1/teams/", json={"goal": "多模型开发协作台", "workflow": "dev_pipeline"}).json()
-    _, chain = _messages(t_pipe["chat_id"], "tc-wf")
-    assert "多模型研发" in chain[1]["content"]
-
     from open_webui.models.agent_teams import AgentTeamModel
+
+    # teams of the retired templates keep the name they were made with
+    pipeline = AgentTeamModel(id="legacy-pipe", user_id="tc-wf", title="旧研发", goal="开发",
+                              status="plan_ready", meta={"workflow": "dev_pipeline"}, created_at=0, updated_at=0)
+    assert "多模型研发" in team_chats.card_text(pipeline)
 
     assert client.post("/api/v1/teams/", json={"goal": "快速修个 bug", "workflow": "dev_lite"}).status_code == 422
     legacy = AgentTeamModel(id="legacy-lite", user_id="tc-wf", title="旧快研", goal="修 bug",

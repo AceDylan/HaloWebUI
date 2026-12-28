@@ -429,7 +429,7 @@ def test_a_task_the_lead_adds_for_a_work_member_keeps_its_configured_chain(pkg, 
     cfg = pkg.runners.work_config()
     cfg["steps"]["dev"] = {"runner": "codex", "fallback": ["officlaude"]}
     monkeypatch.setattr(pkg.runners, "work_config", lambda: cfg)
-    created = pkg.teams.create_team(team_id, workflow.build_pipeline_plan("修个 bug", workflow="work"), owner=OWNER)
+    created = pkg.teams.create_team(team_id, workflow.build_pipeline_plan("修个 bug"), owner=OWNER)
     slug = created["board"]
     lead.fake.change.append({
         "reply": "补一个开发任务。",

@@ -345,7 +345,7 @@ def test_a_saved_strategy_reaches_the_team_its_cards_and_its_release(pkg, team_i
     cfg["audit"].update(reviewer={"runner": "cchclaude", "fallback": [], "model": "opus"})
     ws.save(cfg)
     try:
-        raw = workflow.build_pipeline_plan("myapp 给设置页加一个开关", workflow="work",
+        raw = workflow.build_pipeline_plan("myapp 给设置页加一个开关",
                                            project={"path": str(repo), "name": "myapp", "branch": "main"})
         plan, errors = pkg.plan.validate_plan(raw)
         assert not errors

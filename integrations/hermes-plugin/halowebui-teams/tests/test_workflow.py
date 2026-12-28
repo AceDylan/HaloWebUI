@@ -1,78 +1,36 @@
-"""Multi-model dev pipeline templates (workflow.py) and per-family runner overrides."""
+"""The /work template (workflow.py) and per-family runner overrides."""
 
 import pytest
 
 
-def test_dev_pipeline_full_dag_matches_reference_workflow(pkg, availability):
-    res = pkg.plan.propose_plan(
-        "给协作台增加多模型研发流水线和审批界面",
-        "/tmp/ws",
-        workflow="dev_pipeline",
-    )
-    assert res["ok"] is True
+@pytest.mark.parametrize("retired, preset", [("dev_pipeline", "deep"), ("dev_lite", "fast")])
+def test_a_retired_workflow_is_planned_as_the_work_profile_that_took_its_place(pkg, availability, retired, preset):
+    import halowebui_teams.workflow as wf
+
+    res = pkg.plan.propose_plan("给协作台加个按钮", "/tmp/ws", workflow=retired, project=PROJECT)
+    assert res["ok"] is True, res
     plan = res["plan"]
-    assert plan["workflow"] == "dev_pipeline"
-    members = {m["name"]: m for m in plan["members"]}
-    assert set(members) == {"claude-lead", "agy-advisor", "codex-dev"}
-    assert members["claude-lead"]["executor"] == "officlaude"
-    assert members["claude-lead"]["executor_source"] == "auto"
-    assert members["agy-advisor"]["executor"] == "offiagy"
-    assert members["agy-advisor"]["executor_source"] == "auto"
-    assert members["codex-dev"]["executor"] == "codex"
-
-    tasks = {t["key"]: t for t in plan["tasks"]}
-    assert len(tasks) == 9
-    # T2 (Claude) and T3 (AGY) both depend on T1 and run in parallel
-    assert tasks["T2"]["depends_on"] == ["T1"] and tasks["T2"]["member"] == "claude-lead"
-    assert tasks["T3"]["depends_on"] == ["T1"] and tasks["T3"]["member"] == "agy-advisor"
-    # T4 compares both proposals and pauses with QUESTION: for user approval
-    assert tasks["T4"]["depends_on"] == ["T2", "T3"] and "QUESTION:" in tasks["T4"]["description"]
-    # T5-T7: design draft -> AGY UX/copy review -> revise + backend spec
-    assert tasks["T5"]["member"] == "claude-lead" and tasks["T6"]["member"] == "agy-advisor"
-    assert tasks["T7"]["depends_on"] == ["T6"]
-    # T8: Codex implements backend; T9: Claude reads diff, builds frontend, runs tests
-    assert tasks["T8"]["member"] == "codex-dev" and tasks["T9"]["member"] == "claude-lead"
+    assert (plan["workflow"], plan["work_preset"]) == ("work", preset)
+    assert plan["title"].startswith("工作：")
+    same = pkg.plan.propose_plan("给协作台加个按钮", "/tmp/ws", workflow="work", work_preset=preset, project=PROJECT)["plan"]
+    assert [t["title"] for t in plan["tasks"]] == [t["title"] for t in same["tasks"]]
+    # a profile that was asked for wins; a plan of the retired template planned again goes the same way
+    assert wf.current_workflow(retired, "fast") == ("work", "fast") and wf.current_workflow("work") == ("work", "")
+    again = pkg.plan.propose_plan("给协作台加个按钮", "/tmp/ws", project=PROJECT, feedback="文案短一点",
+                                  previous={"workflow": retired, "members": [], "tasks": []})["plan"]
+    assert (again["workflow"], again["work_preset"]) == ("work", preset)
 
 
-def test_dev_pipeline_skips_design_for_backend_only_goal(pkg, availability):
-    res = pkg.plan.propose_plan("纯后端接口优化：新增缓存层与单测", "/tmp/ws", workflow="dev_pipeline")
-    assert res["ok"] is True
-    tasks = {t["key"]: t for t in res["plan"]["tasks"]}
-    assert len(tasks) == 7
-    assert tasks["T5"]["member"] == "claude-lead" and tasks["T6"]["member"] == "codex-dev"
-    assert tasks["T7"]["member"] == "claude-lead"
+def test_a_team_planned_by_a_retired_template_keeps_its_plan_and_its_review(pkg, availability):
+    import halowebui_teams.workflow as wf
 
-
-def test_dev_lite_pipeline_and_explicit_runner_prefs_never_auto_fallback(pkg, availability):
-    availability.down["cchclaude"] = "cchclaude 维护中"
-    res = pkg.plan.propose_plan(
-        "修一个后端接口并发 bug",
-        "/tmp/ws",
-        workflow="dev_lite",
-        runner_prefs={"claude": "cchclaude"},
-    )
-    assert res["ok"] is True
-    plan = res["plan"]
-    assert plan["workflow"] == "dev_lite" and plan["runner_prefs"] == {"claude": "cchclaude"}
-    assert len(plan["tasks"]) == 3
-    by = {m["name"]: m for m in plan["members"]}
-    # User explicitly picked cchclaude -> locked, does NOT auto-fallback to anyclaude
-    assert by["claude-lead"]["executor"] == "cchclaude"
-    assert by["claude-lead"]["executor_source"] == "user"
-    assert by["claude-lead"]["runner"] is None
-    assert "维护中" in by["claude-lead"]["runner_note"]
-    assert by["codex-dev"]["runner"] == "codex"
-
-
-def test_dev_pipeline_auto_mode_walks_family_order_when_top_down(pkg, availability):
-    availability.down["officlaude"] = "官方 Claude 5 小时额度剩余 0%"
-    availability.down["offiagy"] = "offiagy OAuth 过期"
-    res = pkg.plan.propose_plan("新增协作统计页面", "/tmp/ws", workflow="dev_pipeline")
-    assert res["ok"] is True
-    by = {m["name"]: m for m in res["plan"]["members"]}
-    assert by["claude-lead"]["executor"] == "officlaude" and by["claude-lead"]["runner"] == "cchclaude"
-    assert by["agy-advisor"]["executor"] == "offiagy" and by["agy-advisor"]["runner"] == "agy"
-    assert by["codex-dev"]["runner"] == "codex"
+    old = {"title": "研发：加按钮", "workflow": "dev_pipeline",
+           "members": [{"name": f"m-{i}", "role": "开发", "kind": "code"} for i in range(3)],
+           "tasks": [{"key": f"T{i}", "title": f"第 {i} 步", "member": f"m-{i % 3}", "depends_on": [f"T{i - 1}"] if i > 1 else [],
+                      "description": "做"} for i in range(1, 10)]}
+    plan, errors = pkg.plan.validate_plan(old)  # approval checks a waiting plan again
+    assert not errors and plan["workflow"] == "dev_pipeline" and len(plan["tasks"]) == 9
+    assert not wf.skips_codex_review("dev_pipeline") and wf.skips_codex_review("work")
 
 
 PROJECT = {"name": "HaloWebUI", "path": "/root/HaloWebUI", "branch": "main"}
@@ -123,7 +81,7 @@ def test_read_only_goal_leaves_change_requests_editable(goal):
 def test_work_builds_a_read_only_project_plan():
     from halowebui_teams.workflow import build_pipeline_plan
 
-    plan = build_pipeline_plan("评估 HaloWebUI" + NOTES + "\n用户约束：只读任务", workflow="work", project=PROJECT)
+    plan = build_pipeline_plan("评估 HaloWebUI" + NOTES + "\n用户约束：只读任务", project=PROJECT)
     assert plan["repo_change"] is False and plan["codex_review"] is False
     assert [task["step"] for task in plan["tasks"]] == ["plan", "plan_review"]
     assert plan["strategy"]["read_only"] is True and plan["strategy"]["review"] == {}
@@ -139,7 +97,7 @@ def test_work_builds_a_read_only_project_plan():
 def test_work_keeps_change_requests_editable(goal):
     from halowebui_teams.workflow import build_pipeline_plan
 
-    plan = build_pipeline_plan(goal, workflow="work", project=PROJECT, feedback="只读 评估登录")
+    plan = build_pipeline_plan(goal, project=PROJECT, feedback="只读 评估登录")
     assert plan["repo_change"] is True and plan["strategy"]["read_only"] is False
     assert any(task["step"] == "dev" for task in plan["tasks"])
 
@@ -483,9 +441,9 @@ def test_auto_promotion_respects_custom_work_fast_preset_config(pkg, availabilit
 
 
 def test_chosen_template_keeps_the_chosen_lead_model(pkg, availability):
-    plan = pkg.plan.propose_plan("改接口", "/tmp/ws", workflow="dev_lite", lead_model="claude-chat")["plan"]
+    plan = pkg.plan.propose_plan("改接口", "/tmp/ws", workflow="work", project=PROJECT, lead_model="claude-chat")["plan"]
     assert plan["lead_model"]["requested"] == "claude-chat"
-    plan = pkg.plan.propose_plan("改接口", "/tmp/ws", workflow="dev_lite")["plan"]
+    plan = pkg.plan.propose_plan("改接口", "/tmp/ws", workflow="work", project=PROJECT)["plan"]
     assert not plan["lead_model"].get("model")
 
 
@@ -686,7 +644,7 @@ def test_work_plan_review_is_a_dependency_and_cli_prefs_lock_by_primary_family(p
     cfg["steps"]["review"] = {"runner": "cchclaude", "fallback": []}
     monkeypatch.setattr(pkg.runners, "work_config", lambda: cfg)
     availability.down.update(agy="网关不可用", codex="维护中", cchclaude="额度不足", reclaude="账号不可用")
-    raw = workflow.build_pipeline_plan("修个 bug", workflow="work")
+    raw = workflow.build_pipeline_plan("修个 bug")
     plan, errors = pkg.plan.validate_plan(raw)
     assert not errors
     assert plan["layers"] == [["T1"], ["T2"], ["T3"], ["T4"]]
@@ -702,7 +660,7 @@ def test_work_plan_review_is_a_dependency_and_cli_prefs_lock_by_primary_family(p
 
     preview, _ = pkg.plan.validate_plan(raw, check_runners=False)
     assert preview["members"][0]["executor"] == preview["members"][0]["recommended"] == "agy"
-    locked = workflow.build_pipeline_plan("修个 bug", workflow="work", runner_prefs={"claude": "reclaude"})
+    locked = workflow.build_pipeline_plan("修个 bug", runner_prefs={"claude": "reclaude"})
     plan, errors = pkg.plan.validate_plan(locked)
     assert not errors
     for m in plan["members"]:
@@ -720,7 +678,7 @@ def test_work_board_uses_the_saved_chain_for_launch_runtime_and_retry(pkg, team_
     chain = ["codex", "officlaude", "agy"]
     cfg["steps"]["plan"] = {"runner": chain[0], "fallback": chain[1:]}
     monkeypatch.setattr(pkg.runners, "work_config", lambda: cfg)
-    raw = workflow.build_pipeline_plan("修个 bug", workflow="work")
+    raw = workflow.build_pipeline_plan("修个 bug")
     created = pkg.teams.create_team(team_id, raw, owner="u1")
     slug, tid = created["board"], created["tasks"]["T1"]
     assert pkg.common.read_team(slug)["tasks"][tid]["chain"] == chain
@@ -749,7 +707,7 @@ def test_work_empty_fallback_pauses_without_choosing_the_next_family_runner(pkg,
     cfg["steps"]["plan"]["fallback"] = []
     monkeypatch.setattr(pkg.runners, "work_config", lambda: cfg)
     availability.down["offiagy"] = "未登录"
-    created = pkg.teams.create_team(team_id, workflow.build_pipeline_plan("修个 bug", workflow="work"), owner="u1")
+    created = pkg.teams.create_team(team_id, workflow.build_pipeline_plan("修个 bug"), owner="u1")
     slug, tid = created["board"], created["tasks"]["T1"]
     pkg.reclaude.tick_board(slug, pkg.common.read_team(slug))
     with pkg.common.board_conn(slug) as conn:
@@ -767,7 +725,7 @@ def test_work_unavailable_native_runner_with_no_fallback_is_never_ready(pkg, tea
     cfg["steps"]["plan"] = {"runner": "hermes", "fallback": []}
     monkeypatch.setattr(pkg.runners, "work_config", lambda: cfg)
     availability.down["hermes"] = "已停用"
-    created = pkg.teams.create_team(team_id, workflow.build_pipeline_plan("修个 bug", workflow="work"), owner="u1")
+    created = pkg.teams.create_team(team_id, workflow.build_pipeline_plan("修个 bug"), owner="u1")
     slug, tid = created["board"], created["tasks"]["T1"]
     with pkg.common.board_conn(slug) as conn:
         assert pkg.common.kb().get_task(conn, tid).status == "blocked"
@@ -781,7 +739,7 @@ def test_work_native_outage_routes_to_fallback_and_generic_questions_still_block
     cfg = pkg.runners.work_config()
     cfg["steps"]["plan"] = {"runner": "hermes", "fallback": ["codex"]}
     monkeypatch.setattr(pkg.runners, "work_config", lambda: cfg)
-    created = pkg.teams.create_team(team_id, workflow.build_pipeline_plan("修个 bug", workflow="work"), owner="u1")
+    created = pkg.teams.create_team(team_id, workflow.build_pipeline_plan("修个 bug"), owner="u1")
     slug, tid, dev = created["board"], created["tasks"]["T1"], created["tasks"]["T2"]
     kb = pkg.common.kb()
     with pkg.common.board_conn(slug) as conn:
@@ -893,7 +851,7 @@ def test_work_modular_flags_persisted_onto_team_board_for_deploy_review(pkg, tea
     cfg.update(plan_review=True, plan_approval=True, split_dev=True, codex_review=True)
     monkeypatch.setattr(pkg.runners, "work_config", lambda: cfg)
 
-    raw = workflow.build_pipeline_plan("新增后端接口", workflow="work")
+    raw = workflow.build_pipeline_plan("新增后端接口")
     plan, errors = pkg.plan.validate_plan(raw)
     assert not errors
     assert plan["codex_review"] is True

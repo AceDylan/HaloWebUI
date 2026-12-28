@@ -20,6 +20,7 @@
 		user,
 		chatBookmarkIds,
 		bookmarksState,
+		socket,
 		temporaryChatEnabled
 	} from '$lib/stores';
 	import { addBookmark, removeBookmarkByMessage } from '$lib/apis/bookmarks';
@@ -101,7 +102,8 @@
 		Bookmark as BookmarkIcon,
 		Columns2,
 		ImagePlus,
-		NotebookPen
+		NotebookPen,
+		SearchCheck
 	} from 'lucide-svelte';
 	import BranchCompare from './BranchCompare.svelte';
 	import ExcerptEditor from '$lib/components/common/ExcerptEditor.svelte';
@@ -120,6 +122,7 @@
 	import ContentRenderer from './ContentRenderer.svelte';
 	import TeamChatCard from '$lib/components/teams/TeamChatCard.svelte';
 	import ModeDispatchCard from './ModeDispatchCard.svelte';
+	import { critiqueReply } from '$lib/apis/discussions';
 	import VideoTaskChatCard from './VideoTaskChatCard.svelte';
 	import AutoDispatchCard from '$lib/components/auto/AutoDispatchCard.svelte';
 	import TeamResultBar from '$lib/components/teams/TeamResultBar.svelte';
@@ -1037,6 +1040,33 @@
 			toast.error(typeof error === 'string' && error ? error : '配图没能开始，请稍后再试');
 		} finally {
 			pictureStarting = false;
+		}
+	};
+
+	// 「挑毛病」: a finished reply with something written in it (not a run's card, not a check itself).
+	$: critique = (message as { critique?: { chat_id?: string } } | undefined)?.critique;
+	$: critiquable = Boolean(
+		bookmarkable &&
+			message?.done &&
+			!message?.error &&
+			!modeDispatch &&
+			!teamDispatchId &&
+			`${message?.content ?? ''}`.trim()
+	);
+	let critiqueStarting = false;
+	const startCritique = async () => {
+		showMoreMenu = false;
+		if (critiqueStarting || !message?.id) return;
+		critiqueStarting = true;
+		try {
+			const out = await critiqueReply(localStorage.token, chatId, message.id, $socket?.id);
+			const kept = history.messages[message.id];
+			history.messages[message.id] = { ...kept, critique: { chat_id: out.chat_id } } as typeof kept;
+			toast.success(out.deduplicated ? '已经在挑了，结果会发回这个对话' : '开始挑毛病：两个别家模型只找错误和遗漏，结果会发回这个对话');
+		} catch (error) {
+			toast.error((error as { message?: string })?.message || '没能开始，请稍后再试');
+		} finally {
+			critiqueStarting = false;
 		}
 	};
 
@@ -2019,6 +2049,9 @@
 										{#if modeDispatch}
 											<ModeDispatchCard kind={modeDispatch.kind} chatId={modeDispatch.chatId} {history} />
 										{/if}
+										{#if critique?.chat_id && !modeDispatch}
+											<ModeDispatchCard kind="discuss" chatId={critique.chat_id} {history} />
+										{/if}
 										{#if teamResultId && message?.done !== false}
 											<TeamResultBar teamId={teamResultId} />
 										{/if}
@@ -2286,6 +2319,18 @@
 												>
 													<Columns2 class="w-4 h-4 shrink-0" strokeWidth={1.75} />
 													<span>并排对比</span>
+												</DropdownMenu.Item>
+											{/if}
+
+											{#if critiquable}
+												<DropdownMenu.Item
+													class="{menuItemClass} {critiqueStarting ? 'opacity-50' : ''}"
+													disabled={critiqueStarting}
+													data-halo-critique
+													on:click={startCritique}
+												>
+													<SearchCheck class="w-4 h-4 shrink-0" strokeWidth={1.75} />
+													<span>挑毛病</span>
 												</DropdownMenu.Item>
 											{/if}
 
@@ -2826,6 +2871,18 @@
 													>
 														<Columns2 class="w-4 h-4 shrink-0" strokeWidth={1.75} />
 														<span>并排对比</span>
+													</DropdownMenu.Item>
+												{/if}
+
+												{#if critiquable}
+													<DropdownMenu.Item
+														class="{menuItemClass} {critiqueStarting ? 'opacity-50' : ''}"
+														disabled={critiqueStarting}
+														data-halo-critique
+														on:click={startCritique}
+													>
+														<SearchCheck class="w-4 h-4 shrink-0" strokeWidth={1.75} />
+														<span>挑毛病</span>
 													</DropdownMenu.Item>
 												{/if}
 

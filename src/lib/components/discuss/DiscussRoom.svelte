@@ -41,7 +41,9 @@
 	import ClampText from '$lib/components/starcore/ClampText.svelte';
 	import { trackHeight } from '$lib/components/starcore/track-height';
 	import { currentStep, reportStep, shortId, type RunStep, type RunTone, type TelemetryItem } from '$lib/components/starcore/run-model';
+	import ClarifyCard from './ClarifyCard.svelte';
 	import ConclusionCard from './ConclusionCard.svelte';
+	import MemoriesPanel from './MemoriesPanel.svelte';
 	import ResearchPanel from './ResearchPanel.svelte';
 	import { citationEvidence, discussionDraft, discussionTeamDraft } from './citation-handoff';
 	import VaultNotesPanel from './VaultNotesPanel.svelte';
@@ -98,7 +100,13 @@
 
 	$: title = discussion?.title ?? '讨论';
 	$: last = asks[asks.length - 1] ?? null;
-	$: delivered = Boolean(last?.origin?.chatId && last.status === 'done' && discussion?.report?.run_id === last.id && discussion.report?.message_id);
+	// the chat the discussion was sent from: its question's conclusion goes back there by itself, a
+	// later question's when 「发回原对话」 is pressed
+	$: sentFrom = asks.find((a) => a.origin?.chatId)?.origin?.chatId ?? '';
+	$: sendable = Boolean(sentFrom && last && !last.origin?.chatId && last.status === 'done' && last.conclusion?.status === 'done');
+	$: outcomes = discussion?.outcomes ?? {};
+	$: sent = Boolean(last && last.status === 'done' && discussion?.report?.run_id === last.id && discussion.report?.message_id);
+	$: delivered = Boolean(last?.origin?.chatId && sent);
 	$: awaitingDelivery = Boolean(last?.origin?.chatId && last.status === 'done' && !delivered);
 	$: deliveryLabel = delivered ? '已完成 · 已送达' : awaitingDelivery ? '已完成 · 待送达' : '';
 
@@ -109,7 +117,7 @@
 	$: hasSpoken = !!last?.turns?.some((t) => t.status === 'done');
 	$: settled = !!last && !liveNow;
 	$: canConclude = settled && hasSpoken && last?.conclusion?.status !== 'done';
-	$: canContinue = settled && hasSpoken && last?.mode !== 'review';
+	$: canContinue = settled && hasSpoken && last?.mode !== 'review' && !last?.critique;
 	// a question that failed, was stopped or cut off picks up where it was
 	$: canResume = settled && ['error', 'stopped', 'interrupted'].includes(last?.status ?? '');
 	$: resumeLabel = resumeText(last?.status);
@@ -396,18 +404,18 @@
 	};
 	// 「看结果」: the reply the conclusion became in the chat it was sent from
 	const openResult = () => {
-		const origin = last?.origin?.chatId;
+		const origin = last?.origin?.chatId || sentFrom;
 		if (!origin) return;
 		if (discussion?.report?.message_id) pendingMessageReveal.set({ chatId: origin, messageId: discussion.report.message_id });
 		goto(`/c/${origin}`);
 	};
 	// 「重新同步结果」: it did not make it into that chat by itself (the chat stayed busy, a restart)
 	let bringing = false;
-	const bring = async () => {
+	const bring = async (askId?: string) => {
 		if (bringing) return;
 		bringing = true;
 		try {
-			await reportBackDiscussion(localStorage.token, chatId);
+			await (askId ? reportBackDiscussion(localStorage.token, chatId, askId) : reportBackDiscussion(localStorage.token, chatId));
 			await load();
 		} catch (e: any) {
 			toast.error(e?.message || '同步失败');
@@ -418,6 +426,10 @@
 	let retrying = '';
 	// Earlier questions show their question and conclusion; their turns fold away until asked for.
 	let openedAsks = new Set<string>();
+	// A question that is finished when the page opens it: the conclusion first, what was said folded
+	// under it. One that finishes while it is on screen keeps its place (nothing jumps).
+	let watched = new Set<string>();
+	$: if (last && isLive(last.status) && !watched.has(last.id)) watched = watched.add(last.id);
 	const toggleAsk = (id: string, e?: Event) =>
 		keepPlace(e?.currentTarget ?? null, () => {
 			openedAsks.has(id) ? openedAsks.delete(id) : openedAsks.add(id);
@@ -668,6 +680,24 @@
 					{@const isLast = ai === asks.length - 1}
 					{@const folded = !isLast && !openedConsoles.has(ask.id)}
 					{@const askSteps = stepsOf(ask, isLast, $now)}
+					{@const concluded = ask.status === 'done' && !watched.has(ask.id)}
+					{@const conclusionProps = {
+						ask,
+						next:
+							ask === last && settled
+								? {
+										chat: continueInChat,
+										answer: toAnswer,
+										team: teamsEnabled ? toTeams : null,
+										studio: studioAllowed ? toStudio : null,
+										hermes: canHandOff ? openHermes : null
+									}
+								: null,
+						rewrite: ask === last && canConclude ? conclude : null,
+						finish: ask.status === 'done' ? finishFor(ask) : null,
+						outcome: outcomes[ask.id] ?? null,
+						busy
+					}}
 					<section class="flex flex-col gap-5" data-discuss-ask={ask.id} in:fade={{ duration: 200 }}>
 						<RunConsole
 							kind="discuss"
@@ -702,7 +732,7 @@
 								{/if}
 							</svelte:fragment>
 							<svelte:fragment slot="facts">
-								{#if !folded && (ask.files?.length || ask.context?.text || ask.origin?.chatId)}
+								{#if !folded && (ask.files?.length || ask.critique?.text || ask.context?.text || ask.origin?.chatId)}
 									<div class="mt-2 flex flex-col gap-2">
 										{#if ask.files?.length}
 											<div class="flex flex-wrap items-center gap-2" data-discuss-files>
@@ -725,6 +755,14 @@
 													{/if}
 												{/each}
 											</div>
+										{/if}
+										{#if ask.critique?.text}
+											<details class="dc-context text-xs text-gray-500 dark:text-gray-400" data-discuss-critique>
+												<summary class="inline-flex cursor-pointer items-center gap-1 rounded-full hover:text-gray-800 dark:hover:text-gray-200"
+													>被挑的回答{ask.critique.model ? `（${ask.critique.model}）` : ''}</summary
+												>
+												<div class="sc-well mt-1.5 max-h-64 overflow-y-auto whitespace-pre-wrap leading-relaxed">{ask.critique.text}</div>
+											</details>
 										{/if}
 										{#if ask.context?.text}
 											<details class="dc-context text-xs text-gray-500 dark:text-gray-400" data-discuss-context>
@@ -812,6 +850,27 @@
 											</button>
 										{/if}
 									</div>
+								{:else if isLast && sendable}
+									<div
+										class="flex min-w-0 flex-1 flex-wrap items-center gap-2 text-xs text-gray-600 dark:text-gray-300"
+										data-discuss-send={sent ? 'done' : 'ready'}
+									>
+										{#if sent}
+											<span class="min-w-0 flex-1">这次的结论也发回原对话了。</span>
+											<button type="button" class="tm-btn-ghost dc-jump !px-2.5 !py-1 !text-xs" on:click={openResult} data-discuss-open-result
+												>到原对话看结果 →</button
+											>
+										{:else}
+											<span class="min-w-0 flex-1">追问的结论只在讨论台，原对话里看不到。</span>
+											<button
+												type="button"
+												class="tm-btn-ghost dc-jump !px-2.5 !py-1 !text-xs disabled:opacity-60"
+												disabled={bringing}
+												on:click={() => bring(ask.id)}
+												data-discuss-send-back>{bringing ? '正在发回…' : '发回原对话'}</button
+											>
+										{/if}
+									</div>
 								{:else if isLast && ask.status === 'done' && ask.origin?.chatId}
 									<div
 										class="flex min-w-0 flex-1 flex-wrap items-center gap-2 text-xs text-gray-600 dark:text-gray-300"
@@ -836,7 +895,7 @@
 												type="button"
 												class="tm-btn-ghost dc-jump !px-2.5 !py-1 !text-xs disabled:opacity-60"
 												disabled={bringing}
-												on:click={bring}
+												on:click={() => bring()}
 												data-discuss-bring>{bringing ? '正在同步…' : '重新同步结果'}</button
 											>
 										{/if}
@@ -845,26 +904,36 @@
 							</svelte:fragment>
 						</RunConsole>
 						{#if !folded}
+							<ClarifyCard {chatId} {ask} />
+						{/if}
+						{#if concluded}
+							<ConclusionCard {...conclusionProps} />
+							{#if adaptText(ask.adapt)}
+								<p class="text-[11.5px] text-gray-500 dark:text-gray-400" data-discuss-adapt={ask.adapt?.kind}>{adaptText(ask.adapt)}</p>
+							{/if}
+						{/if}
+						{#if !folded}
 							<SeatAssistants {ask} undoable={isLast && !liveNow} {busy} on:undo={(e) => undoAssistant(e.detail)} />
 						{/if}
 
+						<MemoriesPanel memories={ask.memories ?? []} />
 						<VaultNotesPanel notes={ask.notes ?? []} />
 						<LocalInspectPanel inspect={ask.localInspect} />
 						{#if ask.research}
 							<ResearchPanel research={ask.research} />
 						{/if}
 
-						{#if ai < asks.length - 1 && !openedAsks.has(ask.id)}
+						{#if (!isLast || concluded) && !openedAsks.has(ask.id)}
 							<button
 								type="button"
 								class="dc-chip w-fit"
 								on:click={(e) => toggleAsk(ask.id, e)}
 								data-discuss-unfold={ask.id}
 							>
-								展开 {rounds.length} 轮 · {ask.turns.length} 段发言
+								看讨论过程：{rounds.length} 轮 · {ask.turns.length} 段发言{#if ask.turns.some((t) => t.status === 'error')} · 有没说完的{/if}
 							</button>
 						{:else}
-						{#if ai < asks.length - 1}
+						{#if !isLast || concluded}
 							<button type="button" class="dc-chip w-fit" on:click={(e) => toggleAsk(ask.id, e)}>收起发言</button>
 						{/if}
 						{#each rounds as { round, turns } (round)}
@@ -896,6 +965,14 @@
 										</p>
 									</div>
 								{/each}
+								{#if round === 1 && ask.glance?.points?.length}
+									<div class="dc-section px-4 py-3" data-kind="disagree" data-discuss-glance>
+										<div class="mb-1 text-[12.5px] font-semibold text-gray-800 dark:text-gray-100">主持人看出的分歧，第二轮只谈这些</div>
+										<ol class="list-decimal pl-5 text-xsm leading-relaxed text-gray-700 dark:text-gray-200">
+											{#each ask.glance.points as point}<li>{point}</li>{/each}
+										</ol>
+									</div>
+								{/if}
 							</div>
 						{/each}
 
@@ -910,27 +987,15 @@
 							{/each}
 						{/if}
 
-						{#if adaptText(ask.adapt)}
-							<p class="text-center text-[11.5px] text-gray-500 dark:text-gray-400" data-discuss-adapt={ask.adapt?.kind}>
-								{adaptText(ask.adapt)}
-							</p>
-						{/if}
+						{#if !concluded}
+							{#if adaptText(ask.adapt)}
+								<p class="text-center text-[11.5px] text-gray-500 dark:text-gray-400" data-discuss-adapt={ask.adapt?.kind}>
+									{adaptText(ask.adapt)}
+								</p>
+							{/if}
 
-						<ConclusionCard
-							{ask}
-							next={ask === last && settled
-								? {
-										chat: continueInChat,
-										answer: toAnswer,
-										team: teamsEnabled ? toTeams : null,
-										studio: studioAllowed ? toStudio : null,
-										hermes: canHandOff ? openHermes : null
-									}
-								: null}
-							rewrite={ask === last && canConclude ? conclude : null}
-							finish={ask.status === 'done' ? finishFor(ask) : null}
-							{busy}
-						/>
+							<ConclusionCard {...conclusionProps} />
+						{/if}
 
 					</section>
 				{/each}

@@ -320,7 +320,8 @@ def _assistants():
 
 
 def _plan_calls(env):
-    return [c for c in env.calls if "You staff work in HaloWebUI" in c[1][0]["content"]]
+    """The dispatcher's own calls (the moderator's table may carry its rules too)."""
+    return [c for c in env.calls if c[1][0]["content"].startswith("You staff work in HaloWebUI")]
 
 
 def test_auto_seats_are_matched_once_and_speak_with_the_full_settings(env):
@@ -421,6 +422,56 @@ def test_the_moderator_sets_the_table_and_the_seats_then_get_their_assistants(en
     asyncio.run(follow_up())
     last = asyncio.run(api.get_discussion(chat_id, USER))["asks"][-1]
     assert last["status"] == "done" and not last.get("planning") and len(_staff_calls(env)) == 1
+
+
+def _table_with(*picks):
+    seats = [{"model": "a", "role": "架构师", "duty": "看边界"}, {"model": "b", "role": "运维", "duty": "看代价"}]
+    return {"mode": "roundtable", "rounds": 1, "reason": "两个角度", "seats": [
+        {**seat, **({"assistant": pick} if pick else {})} for seat, pick in zip(seats, picks)]}
+
+
+def _run_smart(env, user=USER, question="是否将现有系统迁移到微服务"):
+    async def scenario():
+        detail = await api.create_discussion(env.request, api.CreateForm(question=question, smart=True, moderator="c"), user)
+        await _settle(detail["id"])
+        return (await api.get_discussion(detail["id"], user))["asks"][-1]
+
+    return asyncio.run(scenario())
+
+
+def test_the_table_and_the_assistants_come_in_one_reply(env):
+    env.state["staff"] = _table_with({"action": "create", "reason": "缺这个领域", "assistant": _spec("软件架构师")}, {"action": "generic"})
+    ask = _run_smart(env)
+    assert ask["status"] == "done" and ask["matching"]["status"] == "done"
+    assert [s["assistant_choice"]["action"] for s in ask["seats"]] == ["create", "generic"]
+    assert len(_staff_calls(env)) == 1 and _plan_calls(env) == []  # nobody waited for a second call
+    asked = _staff_calls(env)[0][1]
+    assert "At most 2 \"create\"" in asked[0]["content"] and "Assistants for the seats:" in asked[1]["content"]
+    # the seat speaks with the assistant's full settings
+    assert any(model == "a" and messages[0]["content"].startswith(PROMPT) for model, messages in env.calls)
+
+    # the next question uses the one there is: read, not written
+    (before,) = _assistants()
+    env.state["staff"] = _table_with({"action": "use", "ref": f"model:{before.id}"}, {"action": "use", "ref": "model:gone"})
+    ask = _run_smart(env, question="微服务怎么拆")
+    assert ask["seats"][0]["assistant_choice"]["name"] == "软件架构师" and ask["seats"][1]["assistant_choice"]["action"] == "generic"
+    (after,) = _assistants()
+    assert after.model_dump() == before.model_dump() and _plan_calls(env) == []
+
+
+def test_picks_the_library_cannot_use_are_asked_for_again(env):
+    env.state["staff"] = _table_with({"action": "use", "ref": "model:made-up"}, "架构师")
+    env.state["plan"] = {"units": [{"key": "s1", "action": "generic"}, {"key": "s2", "action": "generic"}]}
+    ask = _run_smart(env)
+    assert ask["matching"]["status"] == "done" and len(_plan_calls(env)) == 1
+
+
+def test_who_may_not_save_assistants_gets_them_for_this_run_only(env, monkeypatch):
+    monkeypatch.setattr(api, "_may_write", lambda request, user: False)
+    env.state["staff"] = _table_with({"action": "create", "assistant": _spec("软件架构师")}, {"action": "generic"})
+    ask = _run_smart(env)
+    assert ask["seats"][0]["assistant_choice"]["action"] == "temporary" and _assistants() == []
+    assert "may not save assistants" in _staff_calls(env)[0][1][0]["content"]
 
 
 def test_a_plan_that_cannot_be_used_falls_back_to_the_default_table(env):

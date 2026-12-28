@@ -76,8 +76,19 @@ export const MODES: ModeSpec[] = [
 	}
 ];
 
+/** 「挑毛病」 on a chat's reply. Started from that reply, so it is not one of the formats offered. */
+export const CRITIQUE_SPEC: ModeSpec = {
+	value: 'critique',
+	label: '挑毛病',
+	hint: '只找会影响结果的错误和遗漏，不重写回答',
+	rounds: 1,
+	fixedRounds: true,
+	roles: [],
+	roundName: (r) => (r === 1 ? '找错误和遗漏' : '互相回应')
+};
+
 export const modeSpec = (mode: string | null | undefined): ModeSpec =>
-	MODES.find((m) => m.value === mode) ?? MODES[0];
+	mode === CRITIQUE_SPEC.value ? CRITIQUE_SPEC : (MODES.find((m) => m.value === mode) ?? MODES[0]);
 
 /** A seat of a discussion not started yet. */
 /** A seat of a discussion not started yet. `assist`: matched to each question (auto, the default
@@ -192,6 +203,8 @@ export const signoffText = (signoff: DiscussSignoff | null | undefined): string 
 /** Why the rounds changed (圆桌讨论), or '' when they ran as planned. */
 export const adaptText = (adapt: DiscussAsk['adapt']): string => {
 	if (!adapt) return '';
+	if (adapt.kind === 'agreed')
+		return `第一轮大家说法一致，没有开第二轮${adapt.reason ? `：${adapt.reason}` : ''}`;
 	return adapt.kind === 'early'
 		? `第 ${adapt.round} 轮大家都表示同意，提前收尾（原定 ${adapt.planned} 轮）`
 		: `第 ${adapt.planned} 轮仍有人反对，自动加了第 ${adapt.round} 轮`;
@@ -406,7 +419,7 @@ export const runStepsOf = (ask: DiscussAsk, nowSeconds: number = Date.now() / 10
 	const round = Math.min(ask.round || 0, total);
 	steps.push({
 		key: 'talk',
-		label: '讨论',
+		label: ask.critique ? '挑毛病' : '讨论',
 		state: talked ? 'done' : ask.status === 'running' && !before ? 'active' : 'pending',
 		...(total
 			? { meter: { done: spoken, total, ...(round && !talked && ask.status === 'running' && !before ? { current: round } : {}) } }
@@ -481,10 +494,12 @@ export const askActivity = (ask: DiscussAsk | null | undefined): string => {
 		if (ask.matching?.status === 'running') return '在给每个席位匹配助手';
 		if (ask.localInspect?.status === 'running') return '在本机只读取证';
 		if (ask.research?.status === 'running') return '在网上查资料，查完放上讨论桌';
+		if (ask.glance?.status === 'running') return `主持人 ${ask.moderator?.name ?? ''} 在看第一轮说法是否一致`;
 		const speaking = speakersOf(ask);
-		if (speaking.length) return `${speaking.join('、')} 在发言`;
+		if (speaking.length) return `${speaking.join('、')} ${ask.critique ? '在找错误和遗漏' : '在发言'}`;
 		return ask.round ? `第 ${ask.round}/${ask.rounds} 轮` : '准备开始';
 	}
+	if (ask.status === 'done' && ask.critique) return `${ask.seats.length} 个模型看过了，${ask.conclusion?.name ?? '主持人'} 合并好了`;
 	if (ask.status === 'done')
 		return `${ask.seats.length} 个模型讨论了 ${ask.rounds} 轮，${ask.conclusion?.name ?? '主持人'} 写好了结论`;
 	return '';
@@ -753,3 +768,16 @@ export const linkCitations = (markdown: string, sources: ResearchSource[] | null
 		)
 		.join('');
 };
+
+/** 「后来怎么样」 in words (讨论台's page asks some weeks after a choice was settled). */
+export const OUTCOME_LABEL: Record<'good' | 'bad' | 'no' | 'later', string> = {
+	good: '照做了，挺好',
+	bad: '照做了，不理想',
+	no: '没照它做',
+	later: '还没定'
+};
+/** What is said beside the conclusion it was noted for (not beside one written since). */
+export const outcomeText = (note: { value: string; at: number } | null | undefined, writtenAt?: number | null): string =>
+	note && (note.value === 'good' || note.value === 'bad' || note.value === 'no') && note.at >= (writtenAt ?? 0)
+		? `后来：${OUTCOME_LABEL[note.value]}`
+		: '';

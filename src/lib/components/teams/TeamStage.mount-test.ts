@@ -9,6 +9,7 @@ installDominoDom('http://localhost/');
 const api = vi.hoisted(() => ({
 	getTeam: vi.fn(),
 	deployTeamChanges: vi.fn(),
+	fillTeamGaps: vi.fn(),
 	followUpTeamConclusion: vi.fn(),
 	adjustTeam: vi.fn(),
 	decideTeamChange: vi.fn(),
@@ -19,8 +20,11 @@ const api = vi.hoisted(() => ({
 	retryTeamTask: vi.fn(),
 	sendTeamMessage: vi.fn(),
 	taskDiagnosis: vi.fn(),
+	fillGapsSaid: (r: { added?: string[] } | null) => (r?.added?.length ? 'started' : 'thinking'),
 	editTeamPlan: vi.fn(),
 	getTeamsMeta: vi.fn(),
+	PLAN_DOC: '.halo/plan.md',
+	teamFileText: vi.fn(),
 	getTeamEvents: vi.fn(async () => ({ events: [], next_after: 7, has_more: false, latest_seq: 7, reconcile: [] }))
 }));
 vi.mock('$lib/apis/teams', () => api);
@@ -305,6 +309,28 @@ describe('TeamChatCard (派发方式「协作台」 in a chat)', () => {
 		await card({ teamId: 'team-t' });
 		expect(target.querySelectorAll('[data-team-chat-talk]').length).toBe(0);
 		expect(target.querySelectorAll('[data-lead-desk]').length).toBe(0);
+		expect(target.querySelector('[data-team-continue]')).toBeFalsy(); // not confirmed that everyone stopped
+		app.$destroy();
+		target.remove();
+		const stopped = {
+			team: { id: 'team-t', title: '周报', status: 'running', phase: 'stopped', member_count: 1, task_count: 2 },
+			live: {
+				team: { phase: 'stopped', state: 'stopped', stop_confirmed: true, change: null },
+				members: [],
+				tasks: [
+					{ id: 'a', key: 'T1', status: 'done', sub_status: 'done', parents: [], children: ['b'] },
+					{ id: 'b', key: 'T2', status: 'blocked', sub_status: 'stopped', parents: ['a'], children: [] }
+				]
+			},
+			stage: { key: 'stopped', label: '已停止', at: nowTs(), steps: steps(2) }
+		};
+		api.getTeam.mockResolvedValue(stopped);
+		await card({ teamId: 'team-t' });
+		expect(target.querySelector('[data-team-stopped]').textContent).toContain('做完的 1 个任务保留，还有 1 个没做完');
+		api.controlTeam.mockResolvedValue({ state: 'running', changed: true, continued: ['T2'], waiting: [] });
+		target.querySelector('[data-team-continue]').click();
+		await vi.waitFor(() => expect(api.controlTeam).toHaveBeenLastCalledWith('tok', 'team-t', 'continue'));
+		api.controlTeam.mockClear();
 	});
 
 	const doneTeam = {
@@ -404,6 +430,41 @@ describe('TeamChatCard (派发方式「协作台」 in a chat)', () => {
 			expect(get(stores.pendingMessageReveal)).toBeNull();
 			expect(nav.goto).toHaveBeenCalledWith('/teams/team-d/conclusion');
 		}
+	});
+
+	it('done, but the release is held back: says so, lists what did not pass, and ships only after asking again', async () => {
+		const gaps = [
+			{ title: '导出按钮', result: 'fail', detail: '只有图片导出' },
+			{ title: '手机排版', result: 'unverified' }
+		];
+		api.getTeam.mockResolvedValue({
+			team: { ...doneTeam.team, auto_deploy: true },
+			live: { team: { phase: 'completed', state: 'completed', deploy: { status: 'skipped', hold: 'acceptance', error: '验收未通过' } } },
+			stage: { key: 'done', label: '发布被扣下，等你决定', at: nowTs(), steps: steps(5),
+				release: { state: 'held', label: '发布被扣下，等你决定', reason: '验收未通过', gaps, gaps_total: 2 } }
+		});
+		await card({ teamId: 'team-d' });
+		const el = target.querySelector('[data-team-chat-card]');
+		expect(target.querySelector('[data-status]').textContent.trim()).toBe('发布被扣下，等你决定');
+		expect(el.textContent).not.toContain('已完成');
+		const rows = [...target.querySelectorAll('[data-release-decision] li')].map((li: Element) => li.textContent?.replace(/\s+/g, ' ').trim());
+		expect(rows).toEqual(['✕ 导出按钮没做到只有图片导出', '– 手机排版没验证']);
+		expect(target.querySelector('[data-team-chat-redeploy]')).toBeFalsy(); // no second, unasked way to ship
+		api.deployTeamChanges.mockClear();
+		api.deployTeamChanges.mockResolvedValue({});
+		target.querySelector('[data-release-ship]').click();
+		await sleep(20);
+		expect(api.deployTeamChanges).not.toHaveBeenCalled();
+		const dialog = [...document.querySelectorAll('[role="dialog"]')].at(-1) as HTMLElement;
+		expect(dialog.textContent).toContain('「导出按钮」、「手机排版」');
+		([...document.querySelectorAll('[role="dialog"] button')] as HTMLElement[]).find((b) => b.textContent?.trim() === '仍然发布')?.click();
+		await sleep(20);
+		expect(api.deployTeamChanges).toHaveBeenCalledWith('tok', 'team-d', true);
+		expect(text('[data-release-fill-hint]')).toContain('只补上面这 2 条');
+		api.fillTeamGaps.mockResolvedValue({ applied: true, reopened: true, added: ['T8', 'T9'] });
+		target.querySelector('[data-release-fill]').click();
+		await sleep(20);
+		expect(api.fillTeamGaps).toHaveBeenCalledWith('tok', 'team-d');
 	});
 
 	it('done says so once: the chip, then only what it does not say (tasks, time, the check), the release folded', async () => {
@@ -672,6 +733,69 @@ describe('TeamChatCard (派发方式「协作台」 in a chat)', () => {
 		(target.querySelector('[data-team-chat-stop]') as any).click();
 		await sleep(20);
 		expect(api.controlTeam).toHaveBeenCalledWith('tok', 'team-a', 'stop');
+	});
+
+	it('the plan the team works by can be read once it is final', async () => {
+		const task = (key: string, status: string) => ({
+			id: `t_${key}`, key, seq: 1, title: key, member: 'planner', executor: 'codex', status, sub_status: status,
+			parents: [], children: [], created_at: 1, started_at: 1, completed_at: null, attempts: 1, current_run: null,
+			result: '', block_reason: '', consecutive_failures: 0
+		});
+		const answer = (review: string) => ({
+			team: {
+				id: 'team-p', title: '迁移', status: 'running', phase: 'running', member_count: 1, task_count: 2,
+				plan: { members: [], tasks: [{ key: 'T1', step: 'plan' }, { key: 'T2', step: 'plan_review' }] }
+			},
+			live: { team: { phase: 'running', state: 'running', change: null }, tasks: [task('T1', 'done'), task('T2', review)] },
+			stage: { key: 'running', label: '成员执行中', now: 'planner', at: nowTs(), steps: steps(2) }
+		});
+		api.getTeam.mockResolvedValue(answer('running'));
+		await card({ teamId: 'team-p' });
+		expect(target.querySelector('[data-team-plan-doc]')).toBeFalsy();
+		app.$destroy();
+		target.remove();
+		api.getTeam.mockResolvedValue(answer('done'));
+		api.teamFileText.mockResolvedValue('# 规划\n改三个文件');
+		await card({ teamId: 'team-p' });
+		expect(text('[data-team-chat-plan-doc="done"]')).toContain('规划已定稿');
+		(target.querySelector('[data-team-plan-doc]') as HTMLElement).click();
+		await sleep(30);
+		expect(api.teamFileText).toHaveBeenCalledWith('tok', 'team-p', '.halo/plan.md');
+		expect(document.querySelector('[data-team-plan-doc-view]')).toBeTruthy();
+	});
+
+	it("a member's question with options is answered by picking them, with the recommended one marked", async () => {
+		api.getTeam.mockResolvedValue({
+			team: { id: 'team-q', title: '整理配置', status: 'running', phase: 'attention', member_count: 1, task_count: 1 },
+			live: {
+				team: { phase: 'attention', state: 'running', change: null },
+				tasks: [
+					{
+						id: 't1', key: 'T1', seq: 1, title: '整理配置', member: 'coder', executor: 'codex',
+						status: 'running', sub_status: 'waiting_user', parents: [], children: [], created_at: 1,
+						started_at: 1, completed_at: null, attempts: 1, result: '', block_reason: '', consecutive_failures: 0,
+						current_run: { id: 1, question: 'QUESTION:\n1. 旧配置怎么处理？\n   - A. 保留（推荐）：随时能退回\n   - B. 清理' }
+					}
+				]
+			},
+			stage: { key: 'attention', label: '需要你处理', now: 'coder 在等你回答', at: nowTs(), steps: steps(2) }
+		});
+		api.sendTeamMessage.mockResolvedValue({ comment_id: 1, delivery: 'live', expect: '' });
+		await card({ teamId: 'team-q' });
+		const need = target.querySelector('[data-team-chat-questions="t1"]') as HTMLElement;
+		expect(need.textContent).toContain('推荐');
+		expect(need.textContent).toContain('随时能退回');
+		expect(target.querySelector('[data-team-chat-reply-text="t1"]')).toBeFalsy();
+		const buttons = Array.from(need.querySelectorAll('button')).map((b) => (b.textContent ?? '').trim());
+		expect(buttons).toEqual(['就这样回答']); // a member has nothing to release
+		const radios = Array.from(need.querySelectorAll('input')) as HTMLInputElement[];
+		radios[1].dispatchEvent(new Event('change'));
+		await sleep(5);
+		(need.querySelector('button') as HTMLButtonElement).click();
+		await sleep(20);
+		const sent = api.sendTeamMessage.mock.calls.at(-1)!;
+		expect(sent.slice(0, 3)).toEqual(['tok', 'team-q', 't1']);
+		expect(sent[3]).toContain('→ B. 清理');
 	});
 
 	// a /work team the plugin built and ran (work_strategy.build → create_team → dispatch → snapshot):

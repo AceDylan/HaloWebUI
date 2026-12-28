@@ -9,13 +9,24 @@ from typing import Literal, Optional
 from fastapi import APIRouter, Depends, HTTPException, Request
 from open_webui.models.agent_team_groups import OVER, WORKING, AgentProjectSets, AgentTeamGroups
 from open_webui.models.agent_teams import AgentTeams
-from open_webui.utils.agent_teams import FEEDBACK_MAX_CHARS, GOAL_MAX_CHARS, TeamsError, hermes_call, hermes_target
+from open_webui.utils.agent_teams import (
+    FEEDBACK_MAX_CHARS,
+    GOAL_MAX_CHARS,
+    INPUT_FILES_MAX,
+    TeamsError,
+    hermes_call,
+    hermes_target,
+    input_files,
+)
 from open_webui.utils.auth import get_verified_user
 from open_webui.utils.team_groups import (
     ACCEPTANCE,
     MAX_PARALLEL,
     _save,
     brief_group,
+    can_continue,
+    continued,
+    files_of,
     items_of,
     keep,
     kick,
@@ -27,10 +38,12 @@ from open_webui.utils.team_groups import (
     projects_of,
     public_group,
     release_order,
+    why_not_continue,
+    with_files,
 )
 from open_webui.utils.vault_notes import TeamVaultMode
 from open_webui.routers.answers import cursor_of, parse_cursor
-from open_webui.routers.teams import _enabled, _raise, clean_runner_prefs
+from open_webui.routers.teams import _enabled, _hermes_caller, _raise, clean_runner_prefs, continue_team
 from pydantic import BaseModel, Field
 
 log = logging.getLogger(__name__)
@@ -52,6 +65,8 @@ class CreateGroupForm(BaseModel):
     lead_model: Optional[str] = Field(default=None, max_length=120)
     runner_prefs: dict[str, str] = Field(default_factory=dict)
     vault_mode: TeamVaultMode = "legacy"
+    # Files uploaded with the goal (their ids): the plan says which repository gets which.
+    files: list[str] = Field(default_factory=list, max_length=INPUT_FILES_MAX)
 
 
 class GroupProject(BaseModel):
@@ -61,6 +76,8 @@ class GroupProject(BaseModel):
     depends_on: list[str] = Field(default_factory=list, max_length=MAX_PROJECTS)
     skip: bool = False
     reason: str = Field(default="", max_length=300)
+    # which of the group's files its team gets; None (a page from before): as the plan had it
+    files: Optional[list[str]] = Field(default=None, max_length=INPUT_FILES_MAX)
 
 
 class GroupPlanForm(BaseModel):
@@ -77,7 +94,7 @@ class ReplanGroupForm(BaseModel):
 
 
 class GroupControlForm(BaseModel):
-    action: Literal["pause", "resume", "stop"]
+    action: Literal["pause", "resume", "stop", "continue"]
 
 
 class PartForm(BaseModel):
@@ -198,6 +215,11 @@ async def create_group(request: Request, form: CreateGroupForm, user=Depends(get
     settings = {"projects": projects, "max_parallel": form.max_parallel, "auto_release": form.auto_release,
                 "workflow": form.workflow, "work_preset": form.work_preset if form.workflow == "work" else "",
                 "lead_model": (form.lead_model or "").strip(), "runner_prefs": clean_runner_prefs(form.runner_prefs)}
+    inputs = input_files(form.files, user)
+    if form.files and len(inputs) < len(set(form.files)):
+        raise HTTPException(status_code=404, detail="有附件找不到（没上传成功，或不是你的文件）")
+    if inputs:
+        settings["inputs"] = inputs
     if form.vault_mode != "legacy":
         settings["vault_mode"] = form.vault_mode if user.role == "admin" else "off"
     group = AgentTeamGroups.insert(user.id, goal, new_title(goal), settings)
@@ -221,7 +243,7 @@ async def edit_plan(request: Request, group_id: str, form: GroupPlanForm, user=D
         if group.revision != form.revision:
             raise TeamsError(409, "计划刚在别处改过，请刷新后再保存")
         plan = {**(group.plan or {}), "contract": form.contract, "acceptance": form.acceptance,
-                "projects": [{**p.model_dump(), "name": p.key} for p in form.projects]}
+                "projects": [{**p.model_dump(exclude={"files"}), "name": p.key} for p in form.projects]}
         checked = await hermes_call(target, "POST", "/groups/check", json_body={"plan": plan})
         if not isinstance(checked, dict) or not checked.get("ok"):
             raise TeamsError(400, str((checked or {}).get("error") or "计划没通过检查"))
@@ -231,7 +253,9 @@ async def edit_plan(request: Request, group_id: str, form: GroupPlanForm, user=D
         if form.auto_release is not None:
             settings["auto_release"] = form.auto_release
         kept = {k: v for k, v in (group.plan or {}).items() if k in ("title", "summary", "lead_model")}
-        return _save(group, plan={**checked["plan"], **kept}, settings=settings)
+        had = {p["key"]: p.get("files") or [] for p in projects_of(group)}
+        chosen = {p.key: had.get(p.key, []) if p.files is None else p.files for p in form.projects}
+        return _save(group, plan=with_files({**checked["plan"], **kept}, list(files_of(group)), chosen), settings=settings)
 
     return await _change(request, user, group_id, run)
 
@@ -291,11 +315,17 @@ async def delete_group(group_id: str, user=Depends(get_verified_user)):
 
 @router.post("/{group_id}/control")
 async def control(request: Request, group_id: str, form: GroupControlForm, user=Depends(get_verified_user)):
-    """暂停 / 继续 / 停止整个协作: no new repository, acceptance or release starts, and the teams at work get the same."""
+    """暂停 / 继续 / 停止整个协作: no new repository, acceptance or release starts, and the teams at work get the same.
+    接着做 (``continue``): a stopped one goes on from where it stood, what is done stays done."""
     async def run(group, target):
         if form.action == "stop":
             _expect(group, *WORKING, "rejected", "release_failed")
-            group = _save(group, status="stopped", state={"paused": False}, finished_at=int(time.time()))
+            group = _save(group, status="stopped", state={"paused": False, "stopped_from": group.status}, finished_at=int(time.time()))
+        elif form.action == "continue":
+            _expect(group, "stopped")
+            if not can_continue(group):
+                raise TeamsError(409, "计划还没批准就停下了，没有可以接着做的，重新发起就行")
+            group = continued(group)
         else:
             _expect(group, *WORKING, "rejected", "release_failed")
             group = _save(group, state={"paused": form.action == "pause"})
@@ -311,7 +341,10 @@ async def control(request: Request, group_id: str, form: GroupControlForm, user=
 async def _control_team(team, action: str, target, user) -> None:
     """One part, best effort: one that cannot take it (finished, not reachable) keeps none of the others."""
     try:
-        if team.status == "running" and team.phase not in ("completed", "stopped"):
+        if action == "continue":
+            if team.status == "running" and team.phase == "stopped" and not why_not_continue(team):
+                await continue_team(team, target, user.name or "")
+        elif team.status == "running" and team.phase not in ("completed", "stopped"):
             result = await hermes_call(target, "POST", f"/{team.id}/control", json_body={"action": action, "actor": user.name or ""})
             if action == "stop":
                 sure = isinstance(result, dict) and result.get("state") == "stopped" and result.get("stop_confirmed") is True
@@ -410,3 +443,36 @@ async def rollback(request: Request, group_id: str, form: RollbackForm, user=Dep
         return _save(group, status="rolling_back", state={"rollback": out, "items": items, "paused": False}, finished_at=None)
 
     return await _change(request, user, group_id, run)
+
+
+# --- decided in Telegram (the Hermes plugin's group_cards.py) ------------------------------------------------
+
+class DecideForm(BaseModel):
+    """One press on the message that told the owner: the same steps as on the page."""
+
+    action: Literal["approve", "cancel", "replan", "release", "retry_release", "finish", "again", "rework", "override"]
+    feedback: str = Field(default="", max_length=FEEDBACK_MAX_CHARS)
+    # what the message was about: a plan changed since, or a later acceptance, is not decided by it
+    revision: Optional[int] = None
+    attempt: Optional[int] = None
+
+
+@router.post("/hermes/{group_id}/decide")
+async def hermes_decide(request: Request, group_id: str, form: DecideForm, caller=Depends(_hermes_caller)):
+    user, _target_ = caller
+    group = _own(group_id, user)
+    if form.action in ("approve", "cancel", "replan"):
+        if form.revision is not None and form.revision != group.revision:
+            raise HTTPException(status_code=409, detail="计划已经变过，请打开页面看最新的")
+    elif form.attempt is not None and form.attempt != int(((group.state or {}).get("acceptance") or {}).get("attempt") or 0):
+        raise HTTPException(status_code=409, detail="这是上一轮验收的消息，请看最新的")
+    if form.action == "approve":
+        return await approve(request, group_id, user)
+    if form.action == "cancel":
+        return await cancel(group_id, user)
+    if form.action == "replan":
+        return await replan(request, group_id, ReplanGroupForm(feedback=form.feedback), user)
+    if form.action in ("release", "retry_release", "finish"):
+        action = {"release": "start", "retry_release": "retry", "finish": "finish"}[form.action]
+        return await release(request, group_id, ReleaseForm(action=action), user)
+    return await decide_acceptance(request, group_id, AcceptanceForm(action=form.action), user)

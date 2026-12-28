@@ -20,6 +20,8 @@
 	import ReportMarkdown from './ReportMarkdown.svelte';
 	import RunnerBadge from './RunnerBadge.svelte';
 	import StatusChip from './StatusChip.svelte';
+	import RunQuestionCard from '$lib/components/chat/MessageInput/RunQuestionCard.svelte';
+	import { parseMemberQuestions } from '$lib/utils/run-questions';
 	import TeamAvatar from './TeamAvatar.svelte';
 	import {
 		avatarKind,
@@ -300,14 +302,14 @@
 		if (logTimer) clearInterval(logTimer);
 	});
 
-	const send = async () => {
-		const body = note.trim();
+	const send = async (words?: string) => {
+		const body = (words ?? note).trim();
 		const target = taskId ?? memberTarget?.id ?? null;
 		if (!body || !target || sending) return;
 		sending = true;
 		try {
 			const result = await sendTeamMessage(localStorage.token, teamId, target, body);
-			note = '';
+			if (words === undefined) note = '';
 			lastExpect = result.expect;
 			dispatch('changed');
 		} catch (error) {
@@ -550,6 +552,19 @@
 				<div class="font-semibold mb-1">{task.executor} 在等你回答：</div>
 				{task.current_run.question}
 			</div>
+			{@const asked = canWrite && state?.sub_status === 'waiting_user' ? parseMemberQuestions(task.current_run.question) : []}
+			{#if asked.length}
+				<div data-team-task-questions>
+					<RunQuestionCard
+						embedded
+						questions={asked}
+						runner={task.member}
+						runId="team:{teamId}:{task.id}:{task.attempts ?? 0}"
+						{sending}
+						onSend={(text) => void send(text)}
+					/>
+				</div>
+			{/if}
 		{/if}
 		{#if !replay && task.current_run?.runner_phase === 'quota_wait'}
 			<div
@@ -848,7 +863,7 @@
 		{/if}
 
 		{#if canWrite}
-			<form class="flex flex-col gap-1.5" on:submit|preventDefault={send}>
+			<form class="flex flex-col gap-1.5" on:submit|preventDefault={() => send()}>
 				<label class="tm-eyebrow" for="team-note-{task.id}">给 {task.member} 补充说明</label>
 				<textarea
 					id="team-note-{task.id}"
@@ -962,7 +977,7 @@
 			</dd>
 		</dl>
 		{#if canWriteMember && memberTarget}
-			<form class="flex flex-col gap-1.5" on:submit|preventDefault={send} data-member-note>
+			<form class="flex flex-col gap-1.5" on:submit|preventDefault={() => send()} data-member-note>
 				<label class="tm-eyebrow" for="team-member-note-{member.name}"
 					>给 {member.name} 补充说明（发到它{['running', 'review'].includes(
 						states.get(memberTarget.id)?.status ?? memberTarget.status

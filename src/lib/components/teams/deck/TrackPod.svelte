@@ -88,7 +88,7 @@
 		type="button"
 		class="mt-pod-hit"
 		aria-pressed={selected}
-		aria-label="{label}。{selected ? '再点一次取消筛选' : '只看这个任务的日志'}"
+		aria-label="{label}。{selected ? '再点一次取消筛选' : '只看这个任务的记录'}"
 		on:click={() => dispatch('select', task.id)}
 		data-track-pick={task.id}
 	/>

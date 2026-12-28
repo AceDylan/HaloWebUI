@@ -451,7 +451,7 @@ def catalog_view(assistants: list[dict], templates: list[dict], bases: list[dict
 # The dispatcher
 
 
-DISPATCH_SYSTEM = """You staff work in HaloWebUI with the user's assistants. An assistant is a base model plus a system prompt that makes it a specialist; the "library" lists the user's own ("ref": "model:…", "editable" says whether it may be rewritten) and built-in templates ("ref": "builtin:…", read-only). For every unit you are given (one question, a team member's duty or a discussion seat), pick:
+DISPATCH_RULES = """You staff work in HaloWebUI with the user's assistants. An assistant is a base model plus a system prompt that makes it a specialist; the "library" lists the user's own ("ref": "model:…", "editable" says whether it may be rewritten) and built-in templates ("ref": "builtin:…", read-only). For every unit you are given (one question, a team member's duty or a discussion seat), pick:
 
 - "use": a library assistant or a built-in template whose speciality clearly covers the unit. Prefer this whenever it is true.
 - "update": a library assistant with "editable": true is the right field but lacks a capability this KIND of work needs (a skill, a method, an output format, a quality bar). Rewrite its whole system prompt: keep everything it already does and add the missing capability in general terms. Never widen an assistant into another field (a Python tutor does not become a database architect): that is a different assistant. A built-in template cannot be updated in place: to improve one, "create" a new assistant from it and set "from" to its ref.
@@ -462,11 +462,56 @@ Rules:
 - "base_model" of a new assistant: default_base_model unless a base_model_cards entry (the user's note on when to pick that model) clearly fits the assistant's field better.
 - Several units may share one assistant. When several units need the same upgrade, give the same "ref" and the same complete "system_prompt" for each.
 - At most {max_create} "create" and {max_update} "update" in this reply.
-- A new or rewritten system prompt (in the user's language) states: the role and its expertise; how it works through a task (clarify the goal, method, checks for mistakes); the output format; the quality bar (precise, concrete, says what it does not know, no filler). 150-500 words. A name is 2-8 Chinese characters (or 1-3 English words for an English user), naming the speciality, without "助手" unless needed; "domain" is its field in 2-6 characters.
+- A new or rewritten system prompt (in the user's language) states: the role and its expertise; how it works through a task (clarify the goal, method, checks for mistakes); the output format; the quality bar (precise, concrete, says what it does not know, no filler). 150-500 words. A name is 2-8 Chinese characters (or 1-3 English words for an English user), naming the speciality, without "助手" unless needed; "domain" is its field in 2-6 characters."""
+
+DISPATCH_SYSTEM = DISPATCH_RULES + """
 
 Reply with one JSON object and nothing else:
 {{"units": [{{"key": "<the unit's key>", "action": "use" | "update" | "create"{generic_action}, "ref": "<library ref, for use / update>", "reason": "<one sentence in the user's language: why this assistant suits the unit>", "change": "<update / create: one short sentence, what it can now do>", "assistant": {{"name": "...", "emoji": "<one emoji>", "domain": "...", "description": "<one sentence>", "system_prompt": "...", "base_model": "<a name from base_models>", "from": "<builtin ref it grew from, if any>"}}}}]{extra_fields}}}
 "assistant" is required for create; for update give "system_prompt" (the complete new prompt) and optionally "description"; omit it for use."""
+
+
+def _generic_rule(allow_generic: bool) -> str:
+    return '- "generic": no specialist is needed for this unit; it keeps its plain role.\n' if allow_generic else ""
+
+
+def _catalog(assistants: list[dict], templates: list[dict], bases: list[dict], default_base: str) -> dict:
+    return {
+        "library": catalog_view(assistants, templates, bases),
+        "base_models": [b["name"] for b in bases],
+        **({"base_model_cards": {b["name"]: b["card"] for b in bases if b.get("card")}} if any(b.get("card") for b in bases) else {}),
+        "default_base_model": base_name(bases, default_base),
+    }
+
+
+NO_WRITE_NOTE = ('This user may not save assistants: "update" and "create" are used for this run only, not saved. '
+                 'Still prefer "use".')
+
+
+def staffing_brief(
+    assistants: list[dict],
+    templates: list[dict],
+    bases: list[dict],
+    *,
+    default_base: str,
+    may_write: bool,
+    rules: Iterable[str] = (),
+) -> tuple[str, str]:
+    """(system part, user part) for a planner that staffs its units in the reply it writes anyway (讨论台's
+    moderator): the dispatcher's own rules and library, each unit's pick under "assistant". The picks go
+    through normalize_decisions and carry_out like the dispatcher's."""
+    system = (
+        DISPATCH_RULES.format(generic_rule=_generic_rule(True), max_create=MAX_CREATE_PER_RUN, max_update=MAX_UPDATE_PER_RUN)
+        + '\n\nEach seat is a unit. Its pick goes into the seat as "assistant": {"action": "use" | "update" | "create" | "generic", '
+        '"ref": "<library ref, for use / update>", "reason": "<one sentence: why it suits the seat>", "change": "<update / create: '
+        'one short sentence, what it can now do>", "assistant": {"name": "...", "emoji": "<one emoji>", "domain": "...", '
+        '"description": "<one sentence>", "system_prompt": "...", "base_model": "<a name from base_models>", "from": "<builtin ref '
+        'it grew from, if any>"}}. The inner "assistant" is required for create; for update give "system_prompt" (the complete new '
+        'prompt); leave it out for use and generic.'
+    )
+    notes = [rule for rule in rules if rule] + ([] if may_write else [NO_WRITE_NOTE])
+    return system + "".join(f"\n- {note}" for note in notes), "Assistants for the seats:\n" + json.dumps(
+        _catalog(assistants, templates, bases, default_base), ensure_ascii=False, indent=1)
 
 
 def dispatch_messages(
@@ -487,7 +532,7 @@ def dispatch_messages(
     max_update: int = MAX_UPDATE_PER_RUN,
 ) -> list[dict]:
     system = DISPATCH_SYSTEM.format(
-        generic_rule='- "generic": no specialist is needed for this unit; it keeps its plain role.\n' if allow_generic else "",
+        generic_rule=_generic_rule(allow_generic),
         generic_action=' | "generic"' if allow_generic else "",
         max_create=max_create,
         max_update=max_update,
@@ -495,16 +540,13 @@ def dispatch_messages(
     )
     notes = list(rules)
     if not may_write:
-        notes.append('This user may not save assistants: "update" and "create" are used for this run only, not saved. Still prefer "use".')
+        notes.append(NO_WRITE_NOTE)
     payload = {
         "task": task,
         **({"background": background[:3000]} if background else {}),
         "language": lang_hint,
         "units": units,
-        "library": catalog_view(assistants, templates, bases),
-        "base_models": [b["name"] for b in bases],
-        **({"base_model_cards": {b["name"]: b["card"] for b in bases if b.get("card")}} if any(b.get("card") for b in bases) else {}),
-        "default_base_model": base_name(bases, default_base),
+        **_catalog(assistants, templates, bases, default_base),
     }
     content = json.dumps(payload, ensure_ascii=False, indent=1)
     if notes:

@@ -10,6 +10,7 @@ import os
 import sys
 import tempfile
 import time
+import types
 from pathlib import Path
 
 _TMP = Path(tempfile.mkdtemp(prefix="halo-agent-teams-test-"))
@@ -339,6 +340,19 @@ def test_proxy_routes_pass_owner_and_validate_task_ids(hermes):
     row = AgentTeams.get(team_id, "u1")
     assert row.phase == "stopped" and row.finished_at
     assert client.post(f"/api/v1/teams/{team_id}/control", json={"action": "explode"}).status_code == 422
+    # 「接着做」: an older plugin says so in words; then the row is at work again
+    hermes.fail[("POST", "/control")] = teams_utils.TeamsError(400, "unknown action", remote_status=400)
+    old = client.post(f"/api/v1/teams/{team_id}/control", json={"action": "continue"})
+    assert old.status_code == 409 and "插件还是旧版" in old.json()["detail"]
+    assert AgentTeams.get(team_id, "u1").phase == "stopped"
+    hermes.fail.clear()
+    hermes.responses[("POST", "/control")] = {"state": "running", "changed": True, "continued": ["T2"], "waiting": []}
+    hermes.responses[("GET", f"/{team_id}")] = {"team": {"state": "running", "phase": "running"}, "tasks": []}
+    out = client.post(f"/api/v1/teams/{team_id}/control", json={"action": "continue"}).json()
+    assert out["continued"] == ["T2"]
+    row = AgentTeams.get(team_id, "u1")
+    assert row.phase == "running" and row.finished_at is None and not (row.meta or {}).get("settled")
+    assert _client("u2").post(f"/api/v1/teams/{team_id}/control", json={"action": "continue"}).status_code == 404
 
 
 def test_feature_flag_off_hides_every_route(hermes, monkeypatch):
@@ -430,7 +444,9 @@ def test_telegram_team_can_pick_a_workflow(hermes, monkeypatch):
     picked = client.post("/api/v1/teams/hermes/teams", headers=h,
                          json={"goal": "给 HaloWebUI 加个按钮", "origin": origin, "workflow": "dev_pipeline"})
     assert picked.status_code == 200
-    assert AgentTeams.get(picked.json()["id"], "u1").meta["workflow"] == "dev_pipeline"
+    # the retired name an older plugin sends: the /work profile that took its place
+    picked_meta = AgentTeams.get(picked.json()["id"], "u1").meta
+    assert (picked_meta["workflow"], picked_meta["work_preset"]) == ("work", "deep")
     plain = client.post("/api/v1/teams/hermes/teams", headers=h, json={"goal": "分析一下", "origin": origin})
     assert "workflow" not in (AgentTeams.get(plain.json()["id"], "u1").meta or {})
     assert client.post("/api/v1/teams/hermes/teams", headers=h,
@@ -591,6 +607,11 @@ def test_lead_routes_are_proxied_and_new_work_reopens_a_finished_team(hermes):
     assert client.post(f"/api/v1/teams/{team_id}/adjust", json={"text": ""}).status_code == 422
     client.post(f"/api/v1/teams/{team_id}/adjust/gaps")
     assert hermes.calls[-1][2].endswith("/adjust/gaps")
+    assert AgentTeams.get(team_id, "u1").phase == "completed"  # the lead is writing the tasks
+    hermes.responses[("POST", "/adjust/gaps")] = {"applied": True, "reopened": True, "added": ["T4"]}
+    client.post(f"/api/v1/teams/{team_id}/adjust/gaps")
+    assert AgentTeams.get(team_id, "u1").phase == "running"
+    AgentTeams.update(team_id, "u1", phase="completed", finished_at=int(time.time()))
     assert client.post(f"/api/v1/teams/{team_id}/change/../apply").status_code == 404
     assert client.post(f"/api/v1/teams/{team_id}/change/abcd1234/explode").status_code == 422
     hermes.responses[("POST", "/change/abcd1234/apply")] = {"applied": True, "reopened": True, "added": ["T4"]}
@@ -1042,6 +1063,36 @@ def test_every_stage_says_where_the_team_is_and_how_long_it_may_take(hermes):
     assert "stage" not in listed() and mine() == calls  # settled: not asked again
 
 
+def test_a_held_release_is_on_the_list_until_it_is_decided(hermes):
+    owner = "u-held"
+    client = _client(owner)
+    team_id = client.post("/api/v1/teams/", json={"goal": "做导出"}).json()["id"]
+    AgentTeams.update(team_id, owner, status="running", phase="completed", plan=PLAN, finished_at=int(time.time()))
+    release = {"state": "held", "label": "发布被扣下，等你决定", "reason": "导出按钮没做到"}
+    live = {"phase": "completed", "conclusion": {"status": "ready", "acceptance": {"status": "ready", "verdict": "partial"}},
+            "deploy": {"status": "skipped", "hold": "acceptance"},
+            "stage": {"key": "done", "label": release["label"], "now": release["reason"], "release": {**release, "gaps": []}}}
+    hermes.responses[("GET", team_id)] = {"team": live, "tasks": [], "generated_at": 1790000200}
+
+    def listed():
+        return next(t for t in client.get("/api/v1/teams/").json()["teams"] if t["id"] == team_id)
+
+    row = listed()
+    assert row["progress"]["release"] == release and row["stage"]["release"] == "held"
+    # settled, but read on: it may be decided from Telegram
+    assert listed()["progress"]["release"]["state"] == "held"
+    # 「仍然发布」 here: no longer waiting for the user, and read again until it is over
+    hermes.responses[("POST", f"{team_id}/changes/deploy")] = {"deploy": {"status": "running"}}
+    assert client.post(f"/api/v1/teams/{team_id}/changes/deploy", json={"cleanup": True}).status_code == 200
+    team = AgentTeams.get(team_id, owner)
+    assert "release" not in team.meta["progress"] and team.meta["settled"] is False
+    live.update(deploy={"status": "succeeded"}, stage={"key": "done", "label": "已完成", "now": "完整结果已经整理好"})
+    assert "release" not in listed()["progress"]
+    # one that repairs itself waits for nobody
+    recovering = {"team": {"stage": {"release": {"state": "recovering", "label": "正在自动处理"}}}, "tasks": []}
+    assert "release" not in teams_utils.snapshot_progress(recovering)
+
+
 def test_a_plan_that_draws_takes_the_users_own_image_templates_along(hermes):
     from open_webui.models.image_studio import ImageStudioItemForm, ImageStudioItems
 
@@ -1157,13 +1208,14 @@ def test_a_chat_message_becomes_a_team_with_what_was_said_before(hermes, monkeyp
                         lambda chat_id, title: titles.__setitem__(chat_id, title))
     monkeypatch.setattr(dispatch, "attachments", lambda metadata, user: [{"name": "体检报告.pdf", "path": "/data/uploads/a.pdf"}])
     user = _User("u-chat")
-    out = asyncio.run(dispatch.run_team_dispatch(None, {"messages": messages}, user,
+    out = asyncio.run(dispatch.run_team_dispatch(None, {"messages": messages, "hermes_options": {"dispatch": "team", "delivery": "manual"}}, user,
                                                  {"chat_id": "chat-9", "message_id": "m-2"}, "hermes-agent"))
     assert out == {"status": True, "task_id": "task-1"}
     asyncio.run(jobs[0])
     team = planned[0]
     assert team.chat_id == "chat-9" and team.goal.startswith("帮我做一份完整的戒烟计划")
     assert team.meta["auto_start"] is True and team.meta["inputs"] == [{"name": "体检报告.pdf", "path": "/data/uploads/a.pdf"}]
+    assert team.meta["delivery_policy"] == "manual" and team.meta["auto_deploy"] is False
     chat_id, message_id, fields = saved[0]
     assert (chat_id, message_id) == ("chat-9", "m-2") and fields["done"] is True
     assert fields["team_dispatch"] == {"team_id": team.id} and "已交给协作台" in fields["content"]
@@ -1188,6 +1240,33 @@ def test_a_chat_message_becomes_a_team_with_what_was_said_before(hermes, monkeyp
     asyncio.run(jobs[0])
     fields = saved[0][2]
     assert "team_dispatch" not in fields and "没有可用的 Hermes 连接" in fields["content"] and fields["error"]
+
+
+def test_the_composer_says_what_becomes_of_the_changes():
+    from open_webui.utils import agent_team_dispatch as dispatch
+    from open_webui.utils import team_chats
+
+    def picked(value):
+        return dispatch.picked_delivery({"hermes_options": {"dispatch": "team", "delivery": value}})
+
+    assert [picked(v) for v in ("auto", "manual", "analysis", "push", None)] == ["auto", "manual", "analysis", "", ""]
+    assert dispatch.picked_delivery({}) == "" and dispatch.picked_delivery(None) == ""
+
+    def meta(goal, delivery):
+        out = {}
+        teams_utils.set_delivery_policy(out, goal)
+        if "delivery_policy" not in out:
+            teams_utils.set_delivery_policy(out, "", delivery)
+        return out
+
+    assert meta("修一下登录页", "auto") == {"delivery_policy": "auto"}  # released as before
+    assert meta("修一下登录页", "manual") == {"delivery_policy": "manual", "auto_deploy": False}
+    assert meta("【仅分析】登录页", "auto")["delivery_policy"] == "analysis"  # typed in front of it: that wins
+    # the card says so
+    team = types.SimpleNamespace(title="登录页", meta={"auto_start": True, "delivery_policy": "manual"})
+    assert "等你发布" in team_chats.card_text(team)
+    team.meta["delivery_policy"] = "auto"
+    assert "等你发布" not in team_chats.card_text(team)
 
 
 def test_files_given_with_the_goal_reach_the_lead_and_the_team(hermes, monkeypatch):
@@ -1600,7 +1679,7 @@ def test_the_results_card_goes_into_its_posted_reply_and_onto_the_result_page(he
     assert out["status"] == "designing" and len(designed) == 2
 
 
-def test_dev_pipeline_workflow_runner_prefs_retry_switch_and_codex_review(hermes):
+def test_a_retired_workflow_is_work_deep_with_its_runners_retry_switch_and_codex_review(hermes):
     client = _client("u1")
     resp = client.post("/api/v1/teams/", json={
         "goal": "开发多模型协作页面",
@@ -1610,16 +1689,16 @@ def test_dev_pipeline_workflow_runner_prefs_retry_switch_and_codex_review(hermes
     })
     assert resp.status_code == 200, resp.text
     created = resp.json()
-    assert created["workflow"] == "dev_pipeline"
+    assert (created["workflow"], created["work_preset"]) == ("work", "deep")
     assert created["runner_prefs"] == {"claude": "cchclaude", "agy": "agy"}
     assert created["auto_deploy"] is True
 
     team = AgentTeams.get(created["id"], "u1")
     target = teams_utils.HermesTarget("http://hermes", {}, "u1")
-    hermes.responses[("POST", "/plan")] = {"ok": True, "plan": {**PLAN, "workflow": "dev_pipeline"}}
+    hermes.responses[("POST", "/plan")] = {"ok": True, "plan": {**PLAN, "workflow": "work"}}
     asyncio.run(teams_utils._plan_job(team, target, "", None))
     plan_call = next(c for c in hermes.calls if c[2] == "/plan")[3]
-    assert plan_call["workflow"] == "dev_pipeline"
+    assert (plan_call["workflow"], plan_call["work_preset"]) == ("work", "deep")
     assert plan_call["runner_prefs"] == {"claude": "cchclaude", "agy": "agy"}
 
     # Retry with explicit executor switch + deploy with codex_review toggle

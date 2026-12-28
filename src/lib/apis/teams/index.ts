@@ -219,6 +219,17 @@ export type StageRunningLine = {
 	typical_high?: number;
 };
 
+/** A finished team's release that did not go out and waits for you (`recovering`: goes on by itself). */
+export type ReleaseState = 'held' | 'skipped' | 'failed' | 'interrupted' | 'recovering';
+export type TeamRelease = {
+	state: ReleaseState;
+	label: string;
+	reason?: string;
+	/** what the acceptance held it back for */
+	gaps?: { title: string; result?: 'fail' | 'unverified'; detail?: string }[];
+	gaps_total?: number;
+};
+
 export type TeamStage = {
 	key: StageKey;
 	label?: string;
@@ -240,6 +251,8 @@ export type TeamStage = {
 	model?: string | null;
 	attempt?: number | null;
 	task?: string;
+	/** `done`, but what it made is not out yet */
+	release?: TeamRelease;
 };
 
 /** What the team list carries of a stage. */
@@ -254,6 +267,7 @@ export type StageBrief = {
 	overtime?: boolean;
 	after_approval?: number;
 	after_approval_high?: number;
+	release?: ReleaseState;
 };
 
 export type DeployProfile = {
@@ -304,6 +318,24 @@ export type TeamDeployState = {
 
 export type TeamVaultMode = 'legacy' | 'reference' | 'off';
 
+/** 「挑一遍」: what models of other companies found in the plan that waits for approval. */
+export type PlanCritiqueItem = {
+	id: string;
+	kind: 'missing' | 'extra' | 'change';
+	/** The task it is about ("" = the plan as a whole). */
+	task: string;
+	problem: string;
+	fix: string;
+	by: string[];
+};
+export type PlanCritique = {
+	status: 'running' | 'done' | 'failed';
+	started_at?: number | null;
+	reviewers?: string[] | null;
+	items?: PlanCritiqueItem[] | null;
+	error?: string | null;
+};
+
 export type Team = {
 	vault_mode?: TeamVaultMode;
 	id: string;
@@ -313,6 +345,8 @@ export type Team = {
 	status: TeamStatus;
 	phase: string | null;
 	plan?: TeamPlan | null;
+	/** Of the plan on screen; gone once the lead plans again. */
+	plan_critique?: PlanCritique | null;
 	auto_deploy?: boolean;
 	delivery_policy?: 'manual'|'analysis'|'auto'|null;
 	workflow?: TeamWorkflow;
@@ -338,6 +372,8 @@ export type Team = {
 		total: number;
 		/** tasks paused on a spent quota: waiting for your choice / for the reset */
 		quota?: { ask: number; waiting: number };
+		/** finished, but its release did not go out and waits for you */
+		release?: { state: ReleaseState; label: string; reason?: string };
 	} | null;
 	/** Nothing runs in it (never approved, cancelled, failed or finished): it can be removed. */
 	deletable?: boolean;
@@ -749,6 +785,8 @@ export type TeamsMeta = {
 		cache_seconds: number;
 	};
 	assistants: AssistantRef[];
+	/** Members the host runs at the same time (an older plugin does not say). */
+	parallel_cap?: number;
 	/** Git repositories on the Hermes host a team can work in (its own branch, a worktree). */
 	projects?: { path: string; name: string; aliases: string[] }[];
 	/** The user's own image templates (HaloWebUI 生图模板): styles 「为结果配图」 can draw in. */
@@ -1017,6 +1055,10 @@ export const getTeam = (token: string, teamId: string) =>
 		stage?: TeamStage | null;
 	}>(token, 'GET', `/${id(teamId)}`);
 
+/** 「挑一遍」: two models of other companies look at the plan; what they find comes with getTeam. */
+export const critiqueTeamPlan = (token: string, teamId: string) =>
+	request<Team>(token, 'POST', `/${id(teamId)}/plan/critique`);
+
 /** ``project``: undefined keeps the plan's place; "" or "none" = a fresh directory; a path = that repository. */
 export const replanTeam = (token: string, teamId: string, feedback: string, project?: string) =>
 	request<Team>(
@@ -1176,6 +1218,21 @@ export const teamFilePath = (teamId: string, path: string) =>
 export const teamFileUrl = (teamId: string, path: string) =>
 	`${WEBUI_BASE_URL}${teamFilePath(teamId, path)}`;
 
+/** The plan a /work team works by, written by its planner (work_strategy.py). */
+export const PLAN_DOC = '.halo/plan.md';
+
+/** A text file of the workspace. The error carries the response's `status`. */
+export const teamFileText = async (token: string, teamId: string, path: string): Promise<string> => {
+	const res = await fetch(teamFileUrl(teamId, path), {
+		headers: { Accept: 'text/plain', Authorization: `Bearer ${token}` }
+	});
+	if (!res.ok) {
+		const detail = await res.json().then((body) => body?.detail, () => '');
+		throw Object.assign(new Error(typeof detail === 'string' && detail ? detail : `HTTP ${res.status}`), { status: res.status });
+	}
+	return res.text();
+};
+
 /** After 「撤销升级」 (undoAssistantRun with `team:<id>`): record on the team that it was undone. */
 export const markTeamAssistantReverted = (token: string, teamId: string, assistantId: string) =>
 	request<Team>(token, 'POST', `/${id(teamId)}/assistants/reverted`, { id: assistantId });
@@ -1270,8 +1327,14 @@ export const retryTeamTask = (
 export const adjustTeam = (token: string, teamId: string, text: string) =>
 	request<TeamChangeRequest>(token, 'POST', `/${id(teamId)}/adjust`, { text });
 
+/** 「让团队补上」: the tasks went on the board (`added`), or the lead is writing them (`status: 'thinking'`). */
 export const fillTeamGaps = (token: string, teamId: string) =>
-	request<TeamChangeRequest>(token, 'POST', `/${id(teamId)}/adjust/gaps`);
+	request<{ status?: string; added?: string[]; titles?: string[] }>(token, 'POST', `/${id(teamId)}/adjust/gaps`);
+
+export const fillGapsSaid = (result: { added?: string[] } | null | undefined): string =>
+	result?.added?.length
+		? `已加任务开做（${result.added.join('、')}），做完重新验收`
+		: '已交给负责人，任务写好就开做';
 
 export const decideTeamChange = (
 	token: string,
@@ -1305,9 +1368,16 @@ export type TeamControlResult = {
 	stop_confirmed?: boolean;
 	unconfirmed_tasks?: PendingTeamStop[];
 	terminal_tasks?: string[];
+	/** 接着做: the keys of the tasks that go on, and of those that still wait for the user. */
+	continued?: string[];
+	waiting?: string[];
 };
 
-export const controlTeam = (token: string, teamId: string, action: 'pause' | 'resume' | 'stop') =>
+export const controlTeam = (
+	token: string,
+	teamId: string,
+	action: 'pause' | 'resume' | 'stop' | 'continue'
+) =>
 	request<TeamControlResult>(token, 'POST', `/${id(teamId)}/control`, { action });
 
 /** Carry out one decision for paused tasks. A 409 says they were decided elsewhere already. */

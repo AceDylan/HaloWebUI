@@ -244,7 +244,7 @@
 					<p data-group-goal>{group.goal}</p>
 				</section>
 
-				{#if canPause(group) || canStop(group) || canDelete(group)}
+				{#if canPause(group) || canStop(group) || canDelete(group) || group.can_continue}
 					<div class="gg-row" data-group-controls>
 						{#if !planned && group.projects.length}<span class="gg-dim" data-group-tally>{tally(group.projects)}</span>{/if}
 						<span class="gg-row ml-auto">
@@ -267,6 +267,16 @@
 										data-group-pause>{busy === 'pause' ? '处理中…' : '暂停整个协作'}</button
 									>
 								{/if}
+							{/if}
+							{#if group.can_continue}
+								<button
+									type="button"
+									class="tm-btn-primary !py-1.5 !text-xs"
+									disabled={!!busy}
+									title="从停下的地方接着做，做好的仓库不重做"
+									on:click={() => act('continue', (t) => controlGroup(t, groupId, 'continue'), '接着做了，做好的仓库保留')}
+									data-group-continue>{busy === 'continue' ? '处理中…' : '接着做'}</button
+								>
 							{/if}
 							{#if canStop(group)}
 								<button type="button" class="tm-btn-ghost !text-xs" disabled={!!busy} on:click={() => confirm('stop')} data-group-stop>停止</button>
@@ -475,7 +485,7 @@
 >
 	<div class="flex flex-col gap-2 text-sm text-gray-500 dark:text-gray-400" data-group-confirm={ask}>
 		{#if ask === 'stop'}
-			<p>在做的仓库会停下，不再验收和发布。已有的改动、分支和结论都保留，不会清理；之后不能从这里继续，只能重新发起。</p>
+			<p>在做的仓库会停下，不再验收和发布。已有的改动、分支和结论都保留，不会清理；之后可以点「接着做」，从停下的地方继续。</p>
 		{:else if ask === 'delete'}
 			<p>只删除这次跨项目协作的记录。各仓库自己的协作、分支和已发布的内容不受影响。</p>
 		{:else if ask === 'release' || ask === 'retry'}

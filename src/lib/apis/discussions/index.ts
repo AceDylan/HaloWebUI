@@ -7,7 +7,7 @@ import { pageQuery, type PageQuery } from '$lib/apis/paging';
 
 /** 讨论台 (multi-model discussion room) API — see backend/open_webui/routers/discussions.py. */
 
-export type DiscussMode = 'roundtable' | 'compare' | 'debate' | 'review' | 'brainstorm';
+export type DiscussMode = 'roundtable' | 'compare' | 'debate' | 'review' | 'brainstorm' | 'critique';
 
 export type DiscussSeat = {
 	id: string;
@@ -239,15 +239,27 @@ export type DiscussAsk = {
 	context?: DiscussContext | null;
 	/** Sent from a chat (派发方式「讨论」): the conclusion goes back to that chat. */
 	origin?: DispatchOrigin | null;
+	/** 挑毛病: the chat's reply this question checks. */
+	critique?: { text: string; model: string; messageId: string } | null;
 	startedAt: number;
 	endedAt?: number | null;
 	usage: DiscussUsage;
 	error?: string | null;
 	illustration?: ModeIllustration | null;
 	card?: ModeCard | null;
-	/** 圆桌讨论 changed its rounds: everyone agreed early, or the last round still had an objection */
-	adapt?: { kind: 'early' | 'extra'; round: number; planned: number } | null;
+	/** 圆桌讨论 changed its rounds: the first round already agreed (`reason`: why, in the moderator's
+	 * words), everyone agreed early, or the last round still had an objection */
+	adapt?: { kind: 'agreed' | 'early' | 'extra'; round: number; planned: number; reason?: string } | null;
+	/** 圆桌讨论: the moderator's look at round 1 — agreed, or the open points round 2 is about */
+	glance?: { status: 'running' | 'done' | 'error'; agree?: boolean; why?: string; points?: string[] } | null;
 	signoff?: DiscussSignoff | null;
+	/** the user's own saved memories (设置 → 记忆) everyone at the table was given; absent on old records */
+	memories?: { id: string; text: string; pinned?: boolean }[];
+	/** 开聊前先问一句: at most two questions with options; `usual` holds until the user answers */
+	clarify?: {
+		status: 'waiting' | 'running' | 'done' | 'skipped';
+		questions?: { id: string; text: string; options: string[]; usual: number; answer?: number | null }[];
+	} | null;
 };
 
 export type Discussion = {
@@ -260,6 +272,8 @@ export type Discussion = {
 	setup: DiscussSetup;
 	asks: DiscussAsk[];
 	running: boolean;
+	/** 「后来怎么样」, by question */
+	outcomes?: Record<string, DiscussOutcomeNote>;
 	/** Creating it again returned the discussion already started for this question. */
 	deduplicated?: boolean;
 };
@@ -287,6 +301,10 @@ export type DiscussionSummary = {
 	/** 结论配图 of the last conclusion: whether it is still being drawn. */
 	picture?: Pick<ModeIllustration, 'status' | 'startedAt'> | null;
 };
+
+/** How a conclusion turned out: 照做了，挺好 / 照做了，不理想 / 没照它做 / 还没定 / 别问这条. */
+export type DiscussOutcome = 'good' | 'bad' | 'no' | 'later' | 'skip';
+export type DiscussOutcomeNote = { value: DiscussOutcome; at: number };
 
 export class DiscussApiError extends Error {
 	status: number;
@@ -343,6 +361,8 @@ export const createDiscussion = (
 		moderator: string;
 		research?: boolean;
 		local_inspect?: boolean;
+		/** false: leave the user's saved memories out this time (they are off altogether in 设置 → 记忆) */
+		memory?: boolean;
 		files?: string[];
 		context?: { text: string; title?: string; chat_id?: string | null } | null;
 		/** One per question: a retry with the same key gets the same discussion back. */
@@ -360,8 +380,31 @@ export const getDiscussion = (token: string, chatId: string) =>
 export const askDiscussion = (token: string, chatId: string, question: string, rounds?: number, parentAskId?: string) =>
 	request<Discussion>(token, 'POST', `/${id(chatId)}/ask`, { question, rounds: rounds ?? null, parent_ask_id: parentAskId });
 
+/** 「后来怎么样」: one choice settled some weeks ago that has no outcome yet. */
+export type DiscussLookBack = { id: string; ask_id: string; title: string; question: string; preview: string; updated_at: number };
+export const getDiscussionLookBack = (token: string) =>
+	request<{ item: DiscussLookBack | null }>(token, 'GET', '/look-back');
+export const noteDiscussionOutcome = (token: string, chatId: string, askId: string, value: DiscussOutcome) =>
+	request<DiscussOutcomeNote>(token, 'POST', `/${id(chatId)}/outcome`, { ask_id: askId, value });
+
 export const interjectDiscussion = (token: string, chatId: string, text: string, askId: string, executionId: string) =>
 	request<{ ok: boolean }>(token, 'POST', `/${id(chatId)}/interject`, { text, ask_id: askId, execution_id: executionId });
+
+/** One tap on an option of 「开聊前先问一句」. */
+export const answerDiscussion = (
+	token: string,
+	chatId: string,
+	askId: string,
+	executionId: string,
+	question: string,
+	option: number
+) =>
+	request<{ ok: boolean }>(token, 'POST', `/${id(chatId)}/clarify`, {
+		ask_id: askId,
+		execution_id: executionId,
+		question,
+		option
+	});
 
 export const stopDiscussion = (token: string, chatId: string, askId: string, executionId: string) =>
 	request<Discussion & ModeStopReceipt>(token, 'POST', `/${id(chatId)}/stop`, { ask_id: askId, execution_id: executionId });
@@ -384,9 +427,19 @@ export const retryDiscussionTurn = (token: string, chatId: string, turn: string)
 export const undoSeatAssistant = (token: string, chatId: string, seat: string) =>
 	request<Discussion>(token, 'POST', `/${id(chatId)}/undo-assistant`, { seat });
 
+/** 「挑毛病」: two models of other families look for errors and omissions in a chat's reply; the merged
+ * findings come back into that chat. `deduplicated`: one is already running on that reply. */
+export const critiqueReply = (token: string, chatId: string, messageId: string, sessionId?: string | null) =>
+	request<{ chat_id: string; deduplicated?: boolean }>(token, 'POST', '/critique', {
+		chat_id: chatId,
+		message_id: messageId,
+		...(sessionId ? { session_id: sessionId } : {})
+	});
+
 /** 「把结论放进这个对话」: the conclusion of a discussion sent from a chat, into that chat now. */
-export const reportBackDiscussion = (token: string, chatId: string) =>
-	request<ReportBack>(token, 'POST', `/${id(chatId)}/report-back`);
+/** A conclusion into the chat the discussion was sent from: the dispatched question's, or `askId`'s. */
+export const reportBackDiscussion = (token: string, chatId: string, askId?: string) =>
+	request<ReportBack>(token, 'POST', `/${id(chatId)}/report-back`, askId ? { ask_id: askId } : undefined);
 
 /** 「生成 HTML 卡片」: a conclusion's card (the last question's unless `askId`), designed by AGY. */
 export const makeDiscussionCard = (token: string, chatId: string, askId?: string) =>

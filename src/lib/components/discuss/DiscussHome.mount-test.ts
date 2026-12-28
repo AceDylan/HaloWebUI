@@ -9,6 +9,8 @@ const api = vi.hoisted(() => ({
 	listDiscussions: vi.fn(),
 	createDiscussion: vi.fn(),
 	deleteDiscussion: vi.fn(),
+	getDiscussionLookBack: vi.fn(),
+	noteDiscussionOutcome: vi.fn(),
 	DiscussApiError: class DiscussApiError extends Error {
 		status: number;
 		constructor(status: number, message: string) {
@@ -77,6 +79,9 @@ beforeEach(() => {
 		{ id: 'f.claude-chat', name: 'claude-chat', selection_id: 'm-claude' }
 	]);
 	stores.config.set({ hermes_agent_model_ids: ['hermes-agent'] } as any);
+	api.noteDiscussionOutcome.mockReset();
+	api.getDiscussionLookBack.mockReset();
+	api.getDiscussionLookBack.mockResolvedValue({ item: null });
 	api.listDiscussions.mockResolvedValue({
 		items: [
 			{
@@ -178,8 +183,7 @@ describe('DiscussHome', () => {
 		box.dispatchEvent(new (globalThis as any).Event('input'));
 		await sleep(20);
 		expect(start.disabled).toBe(false);
-		(target.querySelector('[data-discuss-research-toggle]') as any).click();
-		await sleep(20);
+		// 联网查资料 is on by itself
 		expect(target.querySelector('[data-discuss-research-toggle]')!.getAttribute('aria-pressed')).toBe('true');
 		api.createDiscussion.mockResolvedValue({ id: 'new1', asks: [] });
 		target.querySelector('[data-discuss-composer]')!.dispatchEvent(new (globalThis as any).Event('submit', { cancelable: true }));
@@ -203,6 +207,85 @@ describe('DiscussHome', () => {
 		});
 		expect(nav.goto).toHaveBeenCalledWith('/discuss/new1');
 		expect(JSON.parse(localStorage.getItem('halo.discuss.last')!)).toMatchObject({ mode: 'debate', research: true });
+	});
+
+	it('快速开始: everyday questions that fill the box and leave the way of discussing to the moderator', async () => {
+		localStorage.removeItem('halo.discuss.last');
+		const target = await mount();
+		await until(() => target.querySelectorAll('[data-discuss-quick]').length === 4);
+		const cards = [...target.querySelectorAll('[data-discuss-quick]')] as HTMLElement[];
+		expect(cards.map((c) => c.getAttribute('data-discuss-quick'))).toEqual(['审一下这份方案', '买哪个', '两个 AI 说法不一，听谁的', '这件事要不要做']);
+		const words = cards.map((c) => c.textContent).join(' ');
+		for (const format of ['圆桌讨论', '正反辩论', '独立评审', '头脑风暴']) expect(words).not.toContain(format);
+		cards[1].click();
+		await sleep(20);
+		expect((target.querySelector('#discuss-question') as HTMLTextAreaElement).value).toContain('预算：');
+		expect(target.querySelector('[data-discuss-smart="on"]')!.getAttribute('aria-checked')).toBe('true');
+	});
+
+	it('后来怎么样: asks once about a choice settled weeks ago, and a tap keeps the answer', async () => {
+		let target = await mount();
+		await until(() => !!target.querySelector('[data-discuss-row="d1"]'));
+		expect(target.querySelector('[data-discuss-look-back]')).toBeFalsy();
+		app.$destroy();
+
+		api.getDiscussionLookBack.mockResolvedValue({
+			item: { id: 'd7', ask_id: 'q7', title: '选型', question: '用 Postgres 还是 SQLite？', preview: '用 Postgres', updated_at: Math.floor(Date.now() / 1000) - 22 * 86400 }
+		});
+		api.noteDiscussionOutcome.mockResolvedValue({ value: 'good', at: 1 });
+		target = await mount();
+		await until(() => !!target.querySelector('[data-discuss-look-back="d7"]'));
+		const card = target.querySelector('[data-discuss-look-back]')!;
+		expect(card.textContent!.replace(/\s+/g, ' ')).toContain('3 周前讨论过「用 Postgres 还是 SQLite？」，后来怎么样？');
+		expect((Array.from(card.querySelectorAll('[data-look-back]')) as HTMLElement[]).map((b) => b.textContent)).toEqual(['照做了，挺好', '照做了，不理想', '没照它做', '还没定']);
+		(card.querySelector('[data-look-back="good"]') as HTMLElement).click();
+		await until(() => target.querySelector('[data-discuss-look-back]')!.textContent!.includes('记下了：照做了，挺好'));
+		expect(api.noteDiscussionOutcome).toHaveBeenCalledWith(localStorage.token, 'd7', 'q7', 'good');
+		app.$destroy();
+
+		target = await mount();
+		await until(() => !!target.querySelector('[data-look-back-skip]'));
+		(target.querySelector('[data-look-back-skip]') as HTMLElement).click();
+		await until(() => !target.querySelector('[data-discuss-look-back]'));
+		expect(api.noteDiscussionOutcome).toHaveBeenLastCalledWith(localStorage.token, 'd7', 'q7', 'skip');
+	});
+
+	it('联网查资料: on by default, off only when it was turned off since', async () => {
+		const pressed = async (saved: Record<string, unknown> | null) => {
+			if (saved) localStorage.setItem('halo.discuss.last', JSON.stringify(saved));
+			const target = await mount();
+			await until(() => !!target.querySelector('[data-discuss-research-toggle]'));
+			const on = target.querySelector('[data-discuss-research-toggle]')!.getAttribute('aria-pressed');
+			localStorage.removeItem('halo.discuss.last');
+			return on;
+		};
+		expect(await pressed(null)).toBe('true');
+		// saved while off was the default: not a choice
+		expect(await pressed({ smart: true, research: false })).toBe('true');
+		expect(await pressed({ v: 2, smart: true, research: false })).toBe('false');
+	});
+
+	it('参考我的记忆 is there only while memory is on in the settings, and can be left out', async () => {
+		let target = await mount();
+		await until(() => !!target.querySelector('[data-discuss-research-toggle]'));
+		expect(target.querySelector('[data-discuss-memory-toggle]')).toBeFalsy();
+		app.$destroy();
+		document.body.innerHTML = '';
+		stores.settings.set({ memory: true });
+		target = await mount();
+		await until(() => !!target.querySelector('[data-discuss-memory-toggle]'));
+		const chip = target.querySelector('[data-discuss-memory-toggle]') as HTMLElement;
+		expect(chip.getAttribute('aria-pressed')).toBe('true');
+		chip.click();
+		const box = target.querySelector('textarea') as HTMLTextAreaElement;
+		box.value = '周末带孩子去哪玩';
+		box.dispatchEvent(new Event('input'));
+		await sleep(20);
+		api.createDiscussion.mockResolvedValue({ id: 'new2', asks: [] });
+		target.querySelector('[data-discuss-composer]')!.dispatchEvent(new Event('submit', { cancelable: true }));
+		await until(() => api.createDiscussion.mock.calls.length > 0);
+		expect(api.createDiscussion.mock.calls[0][1].memory).toBe(false);
+		stores.settings.set({});
 	});
 
 	it('uploads dropped files with a progress ring and sends their ids', async () => {

@@ -19,6 +19,8 @@ const discussions = vi.hoisted(() => ({
 	reportBackDiscussion: vi.fn(),
 	resumeDiscussion: vi.fn(),
 	stopDiscussion: vi.fn(),
+	answerDiscussion: vi.fn(),
+	interjectDiscussion: vi.fn(),
 	concludeDiscussion: vi.fn()
 }));
 vi.mock('$lib/apis/discussions', () => discussions);
@@ -259,6 +261,51 @@ describe('ModeDispatchCard', () => {
 		expect(answers.stopAnswer.mock.calls[0].slice(1)).toEqual(['run-4', 'worker-1']);
 	});
 
+	it('讨论: the conclusion is there to read while the participants still check it', async () => {
+		const ask = {
+			id: 'd-ask', executionId: 'w-1', userMessageId: 'u', question: '选哪个？', lang: 'zh', mode: 'roundtable', rounds: 1,
+			seats: [{ id: 's1', model: 'a', name: 'a', label: 'a' }], moderator: { model: 'c', name: 'c' }, status: 'concluding', round: 1,
+			turns: [{ id: 'r1-s1', round: 1, seat: 's1', status: 'done', content: 'x' }], interjections: [],
+			conclusion: { status: 'done', content: '## 结论\n用 A' }, previousConclusions: [], startedAt: Date.now(), usage: {},
+			signoff: { status: 'running', items: [{ seat: 's1', name: 'a', status: 'waiting' }] },
+			origin: { chatId: 'chat-1', messageId: 'r1' }
+		};
+		discussions.getDiscussion.mockResolvedValue({ id: 'disc-1', asks: [ask] });
+		const history = {
+			messages: { n1: { id: 'n1', role: 'user', hermes_notice: { run_id: 'discuss:disc-1:d-ask' }, childrenIds: ['a1'] } } as Record<string, unknown>
+		};
+		await mount({ kind: 'discuss', chatId: 'disc-1', history });
+		await until(() => !!target.querySelector('[data-mode-dispatch-checking]'), 'the way to the conclusion');
+		expect(text('[data-mode-dispatch-checking]')).toContain('有异议会补在结论下面');
+		expect(target.querySelector('[data-mode-dispatch-jump]')).toBeTruthy();
+	});
+
+	it('讨论: what the moderator asks is tapped, and a line added, without leaving the chat', async () => {
+		const ask = {
+			id: 'd-ask', executionId: 'w-1', userMessageId: 'u', question: '买哪台扫地机？', lang: 'zh', mode: 'roundtable', rounds: 2,
+			seats: [{ id: 's1', model: 'a', name: 'a', label: 'a' }, { id: 's2', model: 'b', name: 'b', label: 'b' }],
+			moderator: { model: 'c', name: 'c' }, status: 'running', round: 0, turns: [], interjections: [],
+			conclusion: { status: 'waiting', content: '' }, previousConclusions: [], startedAt: Date.now(), usage: {},
+			origin: { chatId: 'chat-1', messageId: 'r1' },
+			clarify: { status: 'done', questions: [{ id: 'q1', text: '有宠物吗？', options: ['有', '没有'], usual: 1, answer: null }] }
+		};
+		discussions.getDiscussion.mockResolvedValue({ id: 'disc-1', asks: [ask] });
+		discussions.answerDiscussion.mockResolvedValue({ ok: true });
+		discussions.interjectDiscussion.mockResolvedValue({ ok: true });
+		await mount({ kind: 'discuss', chatId: 'disc-1', history: { messages: {} } });
+		await until(() => !!target.querySelector('[data-clarify-option="q1.0"]'), 'the question');
+		target.querySelector('[data-clarify-option="q1.0"]').click();
+		await until(() => discussions.answerDiscussion.mock.calls.length === 1, 'the tap');
+		expect(discussions.answerDiscussion).toHaveBeenCalledWith('tok', 'disc-1', 'd-ask', 'w-1', 'q1', 0);
+		const box = target.querySelector('[data-clarify-note]');
+		box.value = '两只猫';
+		box.dispatchEvent(new Event('input', { bubbles: true }));
+		await sleep(30);
+		target.querySelector('.cl-note').dispatchEvent(new Event('submit', { cancelable: true, bubbles: true }));
+		await until(() => discussions.interjectDiscussion.mock.calls.length === 1, 'the note');
+		expect(discussions.interjectDiscussion).toHaveBeenCalledWith('tok', 'disc-1', '两只猫', 'd-ask', 'w-1');
+	});
+
 	it('讨论: the table, the round and who speaks; deleted on its page, a quiet line', async () => {
 		const seats = [
 			{ id: 's1', model: 'a', name: 'a', label: 'a', role: '' },
@@ -330,6 +377,36 @@ describe('ModeDispatchCard', () => {
 		await mount({ kind: 'discuss', chatId: 'room-1', history: { messages: {} } });
 		await until(() => state() === 'gone', 'gone');
 		expect(text('[data-mode-dispatch-gone]')).toContain('这个讨论已经删除了');
+	});
+
+	it('挑毛病: says what it does, not a discussion format', async () => {
+		discussions.getDiscussion.mockResolvedValue({
+			id: 'room-2',
+			asks: [
+				{
+					id: 'm-1',
+					question: '该用哪个库？',
+					mode: 'critique',
+					critique: { text: '用 SQLite', model: 'gpt', messageId: 'r1' },
+					rounds: 1,
+					round: 1,
+					status: 'running',
+					seats: [
+						{ id: 's1', model: 'a', name: 'a', label: 'a', role: '' },
+						{ id: 's2', model: 'b', name: 'b', label: 'b', role: '' }
+					],
+					moderator: { model: 'c', name: 'c' },
+					turns: [{ id: 'r1-s1', round: 1, seat: 's1', status: 'streaming', content: 'x' }],
+					conclusion: { status: 'waiting', content: '', model: 'c', name: 'c' },
+					origin: { chatId: 'chat-1', messageId: 'r1' }
+				}
+			]
+		});
+		await mount({ kind: 'discuss', chatId: 'room-2', history: { messages: {} } });
+		await until(() => state() === 'running', 'the check');
+		expect(text('[data-mode-dispatch-facts]')).toBe('挑毛病 · 2 个模型 · 只找错误和遗漏');
+		expect(text('[data-mode-dispatch-line]')).toBe('a 在找错误和遗漏');
+		expect(text('[data-step="talk"] [data-step-label]')).toBe('挑毛病');
 	});
 
 	it('讨论 that stopped: resumes or concludes from the card, unless the room moved on', async () => {

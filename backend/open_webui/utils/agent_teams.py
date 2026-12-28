@@ -39,6 +39,8 @@ PLANNING_STALE_SECONDS = 600     # a planning row this old lost its background j
 STARTING_STALE_SECONDS = 120     # an approve this old has no POST left on its way (60 s timeout)
 GOAL_MAX_CHARS = 8000
 FEEDBACK_MAX_CHARS = 2000
+# Templates that are gone → the /work profile a new team gets instead (the plugin's workflow.RETIRED).
+RETIRED_WORKFLOWS = {"dev_pipeline": "deep", "dev_lite": "fast"}
 _background: set = set()
 
 
@@ -429,6 +431,10 @@ def set_delivery_policy(meta: dict, goal: str, policy: str = "") -> None:
         meta["delivery_policy"] = policy
         if policy != "auto":
             meta["auto_deploy"] = False
+
+
+DELIVERY_POLICIES = ("auto", "manual", "analysis")
+DELIVERY_NOTES = {"manual": "做完不自动发布，改动留在分支上等你发布。", "analysis": "只分析，不改文件、不提交、不部署。"}
 
 
 def ships_itself(plan: dict) -> bool:
@@ -901,7 +907,8 @@ def result_settled(live: Optional[dict]) -> bool:
 
 
 def snapshot_progress(snap: Any) -> Optional[dict]:
-    """How far a running team is, for the list: tasks done / running / needing you / total."""
+    """How far a team is, for the list: tasks done / running / needing you / total, what is paused for
+    quota, and a finished team's release that waits for the user (``release``)."""
     tasks = snap.get("tasks") if isinstance(snap, dict) else None
     if not isinstance(tasks, list):
         return None
@@ -925,7 +932,27 @@ def snapshot_progress(snap: Any) -> Optional[dict]:
             quota["ask"] += 1
         elif sub == "quota_wait":
             quota["waiting"] += 1
-    return {**out, "quota": quota} if any(quota.values()) else out
+    if any(quota.values()):
+        out["quota"] = quota
+    release = open_release(live)
+    if release:
+        out["release"] = release
+    return out
+
+
+# Hermes' states of a release that did not go out and waits for the user (the plugin's
+# progress.release_open); ``recovering`` goes on by itself.
+RELEASE_WAITS = ("held", "skipped", "failed", "interrupted")
+
+
+def open_release(live: Any) -> Optional[dict]:
+    """The release of a finished team that waits for the user: {state, label, reason}, or None."""
+    stage = live.get("stage") if isinstance(live, dict) and isinstance(live.get("stage"), dict) else {}
+    release = stage.get("release") if isinstance(stage.get("release"), dict) else {}
+    if release.get("state") not in RELEASE_WAITS:
+        return None
+    return {"state": release["state"], "label": str(release.get("label") or "发布等你决定")[:40],
+            "reason": str(release.get("reason") or "")[:200]}
 
 
 # --- stage (阶段 + 现在在做什么 + 预计时间) ----------------------------------------------------------
@@ -996,7 +1023,8 @@ def stage_brief(stage: Optional[dict]) -> Optional[dict]:
     out = {"key": stage["key"], "label": stage.get("label"), "now": str(stage.get("now") or "")[:160],
            "at": stage.get("at"), "started_at": stage.get("started_at"),
            "eta": eta.get("seconds"), "eta_high": eta.get("high"), "overtime": bool(eta.get("overtime")),
-           "after_approval": after.get("seconds"), "after_approval_high": after.get("high")}
+           "after_approval": after.get("seconds"), "after_approval_high": after.get("high"),
+           "release": (stage.get("release") or {}).get("state") if isinstance(stage.get("release"), dict) else None}
     return {k: v for k, v in out.items() if v not in (None, "", False)}
 
 
@@ -1050,6 +1078,10 @@ def public_team(team: AgentTeamModel, *, with_plan: bool = True) -> dict:
     data["vault_mode"] = team_vault_mode(meta)
     data["delivery_policy"] = meta.get("delivery_policy")
     data["auto_start"] = bool(meta.get("auto_start"))
+    if with_plan and meta.get("plan_critique"):
+        from open_webui.utils.plan_critique import public as public_critique
+
+        data["plan_critique"] = public_critique(meta, plan)  # 「挑一遍」
     data["auto_deploy"] = auto_deploys(plan, meta)
     # A /work goal that named no project is planned free-form in a fresh directory (Hermes marks the
     # plan fresh_from): the requested workflow and profile no longer describe it.

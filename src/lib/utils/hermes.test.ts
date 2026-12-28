@@ -1051,6 +1051,12 @@ describe('方式 with a model other than Hermes', () => {
 		expect(
 			modeOptionsForRequest({ dispatch: 'team', continue_run: '20260930-112556-677bec3c' })
 		).toEqual({ dispatch: 'team' });
+		// 协作 says what becomes of the code it changes; nothing else carries that
+		expect(modeOptionsForRequest({ dispatch: 'team', delivery: 'manual' })).toEqual({ dispatch: 'team', delivery: 'manual' });
+		expect(modeOptionsForMessage({ dispatch: 'team', model: 'm', provider: '', delivery: 'analysis' }, '看下')?.delivery).toBe('analysis');
+		expect(modeOptionsForRequest({ dispatch: 'team', delivery: 'push' })).toEqual({ dispatch: 'team' });
+		expect(modeOptionsForRequest({ dispatch: 'discuss', delivery: 'manual' })).toEqual({ dispatch: 'discuss' });
+		expect(hermesOptionsToKeep({ dispatch: 'team', delivery: 'manual' })).not.toHaveProperty('delivery');
 		expect(modeOptionsForRequest(options('codex'))).toBeNull();
 		expect(modeOptionsForRequest(options('auto'))).toBeNull();
 		expect(modeOptionsForRequest(null)).toBeNull();

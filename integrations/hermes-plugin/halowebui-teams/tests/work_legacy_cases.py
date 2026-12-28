@@ -133,5 +133,5 @@ def build(pkg_runners, workflow_mod, work, preset, goal, prefs):
     else:
         path.write_text(json.dumps({"work": work}, ensure_ascii=False), encoding="utf-8")
     pkg_runners._override_cache.update(mtime=None, data={})
-    return workflow_mod.build_pipeline_plan(goal, workflow="work", project=dict(PROJECT), runner_prefs=prefs,
+    return workflow_mod.build_pipeline_plan(goal, project=dict(PROJECT), runner_prefs=prefs,
                                             work_preset=preset)

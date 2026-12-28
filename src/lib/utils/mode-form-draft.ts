@@ -25,6 +25,7 @@ export type FormDraft = {
 		localInspect?: boolean;
 		/** 精答: the draft is a subject for 深度研究 */
 		deep?: boolean;
+		memory?: boolean;
 		smart?: boolean;
 		planner?: string;
 		chosen?: { ref: string; name: string } | null;

@@ -165,10 +165,6 @@ def _app(monkeypatch, model):
         ran.append("process_chat_response")
         return {"response": response}
 
-    async def discussion_completion(*_args, **_kwargs):
-        ran.append("discussion")
-        return {"discussion": True}
-
     def unexpected(*_args, **_kwargs):
         raise AssertionError("not expected on this path")
 
@@ -192,8 +188,6 @@ def _app(monkeypatch, model):
         "apply_html_visual_prompt_overlay": lambda form_data, _metadata: form_data,
         "process_chat_payload": process_chat_payload,
         "process_chat_response": process_chat_response,
-        "is_multi_model_discussion_enabled": lambda discussion: bool(discussion),
-        "generate_multi_model_discussion_completion": discussion_completion,
         "get_event_emitter": lambda _metadata: None,
         "is_hermes_agent_model": hermes_agent.is_hermes_agent_model,
         "run_hermes_agent": unexpected,
@@ -231,14 +225,6 @@ def test_chat_completion_hands_over_before_any_model_turn(handed, monkeypatch, k
     assert model_id == "gpt-chat"
 
 
-def test_chat_completion_with_a_discussion_too_follows_the_mode(handed, monkeypatch):
-    chat_completion, request, ran = _app(monkeypatch, GPT)
-    form = _request_form("discuss", discussion={"enabled": True, "models": ["gpt-chat", "claude-chat"]})
-    out = asyncio.run(chat_completion(request, form, USER))
-    assert out == {"status": True, "task_id": "discuss-task"}
-    assert "discussion" not in ran and ran == ["models"]
-
-
 @pytest.mark.parametrize("dispatch", ["auto", "codex", ""])
 def test_chat_completion_answers_auto_and_runners_as_an_ordinary_turn(handed, monkeypatch, dispatch):
     chat_completion, request, ran = _app(monkeypatch, GPT)
@@ -246,6 +232,14 @@ def test_chat_completion_answers_auto_and_runners_as_an_ordinary_turn(handed, mo
     assert out == {"response": {"choices": []}}
     assert ran == ["models", "process_chat_payload", ("model_turn", "gpt-chat"), "process_chat_response"]
     assert handed == []
+
+
+def test_chat_completion_ignores_the_retired_discussion_field(handed, monkeypatch):
+    # a page from before 讨论台 replaced it may still send one: the model answers, nothing discusses
+    chat_completion, request, ran = _app(monkeypatch, GPT)
+    form = _request_form("", discussion={"enabled": True, "participants": ["gpt-chat", "claude-chat"]})
+    assert asyncio.run(chat_completion(request, form, USER)) == {"response": {"choices": []}}
+    assert ran == ["models", "process_chat_payload", ("model_turn", "gpt-chat"), "process_chat_response"]
 
 
 def test_chat_completion_answers_a_command_as_typed(handed, monkeypatch):

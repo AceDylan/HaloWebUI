@@ -57,6 +57,7 @@ def env(monkeypatch):
     monkeypatch.setattr(mode_card, "design", _no_card)
     # 参与者复核 has its own tests (test_discussion_room.py); here the calls are the rounds'
     monkeypatch.setenv("HALO_DISCUSS_SIGNOFF", "0")
+    monkeypatch.setenv("HALO_DISCUSS_CLARIFY", "0")
     engine = create_engine("sqlite:///:memory:")
     chats_mod.Chat.__table__.create(engine)
     session = sessionmaker(bind=engine)
@@ -1006,12 +1007,12 @@ def _run_dispatch(env, monkeypatch, chat_id, metadata_extra=None):
     return reply, run_chat_id, emitted
 
 
-def test_a_chat_message_becomes_a_discussion_at_the_users_last_table(env, monkeypatch):
+def test_a_chat_message_becomes_a_discussion_its_moderator_sets(env, monkeypatch):
     from open_webui.routers import tasks
     async def title(*args):
         return {"choices": [{"message": {"content": '{"title":"数据库选择建议"}'}}]}
     monkeypatch.setattr(tasks, "generate_title", title)
-    # the user's last discussion: b and a, c presiding
+    # the user's last discussion: b and a in one round of 各自回答, c presiding
     _discuss_first(env, question="上次的问题", seats=["b", "a"], moderator="c")
     origin = _origin_chat()
     reply, run_chat_id, emitted = _run_dispatch(env, monkeypatch, origin)
@@ -1039,8 +1040,9 @@ def test_a_chat_message_becomes_a_discussion_at_the_users_last_table(env, monkey
     detail = asyncio.run(api.get_discussion(run_chat_id, USER))
     ask = detail["asks"][0]
     assert ask["question"] == "该用 Postgres 还是 SQLite？" and ask["status"] == "done"
-    assert [s["model"] for s in detail["setup"]["seats"]] == ["b", "a"]  # the same table as last time
-    assert detail["setup"]["moderator"]["model"] == "c"
+    # who presides carries over; the format and the seats are set for this question
+    assert detail["setup"]["smart"] is True and detail["setup"]["moderator"]["model"] == "c"
+    assert ask["planning"] and detail["setup"]["research"] is True
     assert ask["origin"] == {"chatId": origin, "messageId": "r1"}
     assert ask["context"]["chatId"] == origin
     assert "用户：我们要做一个记账 App" in ask["context"]["text"] and "Hermes：好的，先定数据存储。" in ask["context"]["text"]
@@ -1071,7 +1073,7 @@ def test_dispatch_reads_image_from_earlier_user_turn(env, monkeypatch):
 def test_the_conclusion_goes_back_into_the_chat_once(env, monkeypatch):
     from open_webui.utils import hermes_notify, mode_dispatch
 
-    _discuss_first(env, question="上次的问题")
+    plain = _discuss_first(env, question="自己开的讨论", seats=["a", "c"], moderator="c")
     origin = _origin_chat()
     _, run_chat_id, _ = _run_dispatch(env, monkeypatch, origin)
     ask = asyncio.run(api.get_discussion(run_chat_id, USER))["asks"][0]
@@ -1124,13 +1126,131 @@ def test_the_conclusion_goes_back_into_the_chat_once(env, monkeypatch):
     # 「把结论放进这个对话」 by hand: the route, quietly
     out = asyncio.run(api.report_back(env.request, run_chat_id, USER))
     assert out["chat_id"] == origin and posted[-1]["quiet"] is True
+    # a later question of the same discussion, asked on its page: only when the user sends it
+    async def follow_up():
+        env.request.state.MODELS = MODELS
+        await api.ask_again(env.request, run_chat_id, api.AskForm(question="那备份呢？"), USER)
+        await _settle(run_chat_id)
+        return (await api.get_discussion(run_chat_id, USER))["asks"][-1]
+
+    later_ask = asyncio.run(follow_up())
+    assert not later_ask.get("origin")
+    asyncio.run(api.report_back(env.request, run_chat_id, USER, api.FinishForm(ask_id=later_ask["id"])))
+    assert posted[-1]["chat_id"] == origin and posted[-1]["run_id"] == f"discuss:{run_chat_id}:{later_ask['id']}"
+    assert "那备份呢" in posted[-1]["notice"]
+    assert asyncio.run(api.get_discussion(run_chat_id, USER))["report"]["run_id"] == later_ask["id"]
+    with pytest.raises(HTTPException) as unknown:
+        asyncio.run(api.report_back(env.request, run_chat_id, USER, api.FinishForm(ask_id="nope")))
+    assert unknown.value.status_code == 404
     # someone else's discussion, or one not dispatched from a chat: refused
     with pytest.raises(HTTPException):
         asyncio.run(api.report_back(env.request, run_chat_id, OTHER))
-    plain = _discuss_first(env, question="自己开的讨论", seats=["a", "c"])
     with pytest.raises(HTTPException) as not_dispatched:
         asyncio.run(api.report_back(env.request, plain, USER))
     assert not_dispatched.value.status_code == 400
+
+
+def test_a_finished_or_failed_discussion_is_pushed_to_whoever_left(env, monkeypatch):
+    from open_webui.utils import mode_chats, mode_dispatch, presence
+
+    pushes = []
+
+    async def no_title(*args, **kwargs):
+        return "选数据库", None
+
+    monkeypatch.setattr(mode_chats, "auto_title_and_folder", no_title)
+    monkeypatch.setattr(mode_dispatch, "report_back_later", lambda *a: None)
+    monkeypatch.setattr(presence, "schedule_away_webhook", lambda **kw: pushes.append(kw))
+    env.request.app.state.WEBUI_NAME = "Halo"
+    env.request.app.state.config.WEBUI_URL = "https://halo.example"
+
+    async def ran(question):
+        detail = await _create(env, question=question)
+        await _settle(detail["id"])
+        return detail["id"], (await api.get_discussion(detail["id"], USER))["asks"][0]
+
+    chat_id, ask = asyncio.run(ran("选哪个"))
+    asyncio.run(ORIGINAL_AFTER_DONE(env.request, USER, chat_id, ask))
+    assert pushes[-1]["message"].startswith(f"讨论好了：选数据库 - https://halo.example/discuss/{chat_id}")
+    assert "用 Postgres" in pushes[-1]["message"] and pushes[-1]["message_id"] == ask["id"]
+    # asked from Telegram: told there by the plugin, so the push knows to stay away
+    api.told_where_asked(chats_mod.Chats.get_chat_by_id(chat_id))
+    assert presence.is_answered_elsewhere(ask["id"])
+    # sent from a chat: the reply it becomes there is pushed, not a second message
+    asyncio.run(ORIGINAL_AFTER_DONE(env.request, USER, chat_id, {**ask, "origin": {"chatId": "c-1"}}))
+    assert len(pushes) == 1
+
+    # every seat down: it ends with an error, and that is said too (the chat it came from is where to go on)
+    env.state["fail"] = {"a", "b"}
+    monkeypatch.setattr(room, "RETRY_DELAYS", (0, 0, 0))
+    broken_id, failed = asyncio.run(ran("坏掉的讨论"))
+    assert failed["status"] == "error"
+    asyncio.run(api._after_failed(env.request, USER, broken_id, {**failed, "origin": {"chatId": "c-1"}}))
+    assert pushes[-1]["message"].startswith("讨论没做完：坏掉的讨论 - https://halo.example/c/c-1")
+    assert any(e["type"] == "chat:completion" and "没做完" in e["data"]["title"] for e in env.events)
+
+
+def test_what_the_participants_object_to_goes_under_the_reply_that_is_out(env, monkeypatch):
+    from open_webui.utils import hermes_notify, message_card, mode_dispatch
+
+    origin = _origin_chat()
+    _, run_chat_id, _ = _run_dispatch(env, monkeypatch, origin)
+    ask = asyncio.run(api.get_discussion(run_chat_id, USER))["asks"][0]
+    told, section = [], "## 参与者复核\n- **a**：漏了备份"
+    written = ask["conclusion"]["content"].rstrip()
+
+    async def tell(user_id, chat_id, message_id, entry, content=None):
+        told.append((chat_id, message_id, content))
+
+    monkeypatch.setattr(message_card, "tell", tell)
+
+    def deliver(text):
+        chat = chats_mod.Chats.get_chat_by_id(origin)
+        payload = json.loads(json.dumps(chat.chat))
+        _, reply = hermes_notify.append_report_turn(payload, "通知", text, {"model": "m"}, source="discuss",
+                                                    run_id=f"discuss:{run_chat_id}:{ask['id']}")
+        chats_mod.Chats.update_chat_by_id(origin, payload, update_title=False)
+        return reply
+
+    def reply_text(message_id):
+        return chats_mod.Chats.get_chat_by_id(origin).chat["history"]["messages"][message_id]["content"]
+
+    def amend():
+        return asyncio.run(mode_dispatch.amend_report("discuss", run_chat_id, ask, written, section))
+
+    assert amend() is False  # nothing is out yet: it goes with the conclusion
+    message_id = deliver(f"{written}\n\n来源：[1] https://example.org")
+    current = chats_mod.Chats.get_chat_by_id(origin).chat["history"]["currentId"]
+    assert amend() is True
+    # right under what they checked, before the sources; the chat stays where it was
+    assert reply_text(message_id) == f"{written}\n\n{section}\n\n来源：[1] https://example.org"
+    assert chats_mod.Chats.get_chat_by_id(origin).chat["history"]["currentId"] == current
+    assert told == [(origin, message_id, reply_text(message_id))]
+    assert amend() is False and len(told) == 1  # once
+
+    # edited by the user meanwhile: their text stays, the check goes to the end
+    chats_mod.Chats.upsert_message_to_chat_by_id_and_message_id(origin, message_id, {"content": "我改过的结论"})
+    assert amend() is True and reply_text(message_id) == f"我改过的结论\n\n{section}"
+    # the whole way: the report is still on its way when the check ends
+    order = []
+
+    async def slow_report(*args, **kwargs):
+        await asyncio.sleep(0.02)
+        order.append("report")
+
+    async def amended(*args):
+        order.append("check")
+
+    monkeypatch.setattr(mode_dispatch, "report_back", slow_report)
+    monkeypatch.setattr(mode_dispatch, "amend_report", amended)
+
+    async def both():
+        mode_dispatch.report_back_later(env.request, "discuss", run_chat_id, ask)
+        mode_dispatch.amend_report_later("discuss", run_chat_id, ask, written, section)
+        await asyncio.gather(*list(mode_dispatch._background))
+
+    asyncio.run(both())
+    assert order == ["report", "check"] and not mode_dispatch._delivering
 
 
 def test_after_done_sends_a_dispatched_conclusion_back(env, monkeypatch):
@@ -1173,9 +1293,25 @@ def test_a_dispatched_discussion_without_a_last_table_is_set_by_its_moderator():
     finally:
         chats_mod.Chats.get_chats_with_meta_key_by_user_id = original
     assert setup["smart"] is True and setup["seats"] == [] and setup["autoMatch"] is True
-    assert setup["moderator"]["model"] == "gpt-chat"
+    assert setup["moderator"]["model"] == "gpt-chat" and setup["research"] is True
     # the default table (when the moderator's plan is unusable): one model per family first
     assert [b["id"] for b in api._diverse(lib.library(models, USER)[1], 3)] == ["gpt-chat", "claude-chat", "deepseek-chat"]
+
+
+def test_a_dispatched_discussion_carries_over_only_who_presides(env):
+    _discuss_first(env, question="上次的问题", mode="debate", seats=["b", "a"], moderator="c", rounds=3)
+
+    def table(models=MODELS, **extra):
+        return api.dispatch_setup(USER, models, set(), **extra)
+
+    setup = table()
+    assert setup["smart"] is True and setup["seats"] == [] and setup["moderator"]["model"] == "c"
+    assert table(research=False)["research"] is False  # web search is off for everyone
+    # that moderator is gone: the usual lead
+    assert table({m: MODELS[m] for m in ("a", "b")})["moderator"]["model"] == "a"
+    # nobody chose who merges a 挑毛病
+    asyncio.run(api.critique(env.request, api.CritiqueForm(chat_id=_answered_chat(), message_id="r1"), USER))
+    assert table()["moderator"]["model"] == "c"
 
 
 def test_moderator_receives_new_models_profiles_and_selects_their_real_refs(env):
@@ -1473,6 +1609,63 @@ def test_redoing_a_turn_puts_the_moderators_model_in_a_gone_seat(env):
     assert all(turn["status"] == "done" for turn in ask["turns"])
 
 
+def test_memories_go_to_the_table_only_while_the_users_switch_is_on(env, monkeypatch):
+    from open_webui.models.chats import without_memories
+    from open_webui.utils import memory_index
+
+    monkeypatch.setattr(memory_index, "memories_for_discussion",
+                        lambda request, user, question: [{"id": "m1", "text": "预算紧", "pinned": True}] if memory_index.memory_on(user) else [])
+    on = SimpleNamespace(**{**vars(USER), "settings": SimpleNamespace(ui={"memory": True})})
+
+    async def asked(user, **form):
+        detail = await api.create_discussion(env.request, api.CreateForm(
+            question=f"买哪个？{form}{user.settings.ui}", research=False, seats=[api.SeatForm(model="a"), api.SeatForm(model="b")], moderator="c", rounds=1, **form), user)
+        await _settle(detail["id"])
+        return (await api.get_discussion(detail["id"], user))["asks"][0], detail["id"]
+
+    ask, chat_id = asyncio.run(asked(on))
+    assert [m["text"] for m in ask["memories"]] == ["预算紧"]
+    # a shared link does not carry them
+    shared = without_memories(chats_mod.Chats.get_chat_by_id(chat_id).chat)
+    assert "预算紧" not in json.dumps([m.get("discussion_room", {}).get("memories") for m in shared["history"]["messages"].values()])
+    assert asyncio.run(asked(on, memory=False))[0]["memories"] == []
+    off = SimpleNamespace(**{**vars(USER), "settings": SimpleNamespace(ui={})})
+    assert asyncio.run(asked(off))[0]["memories"] == []
+
+
+def test_a_question_before_the_start_is_answered_with_one_tap(env):
+    env.state["delay"] = 0.03
+
+    async def scenario():
+        detail = await _create(env, rounds=2)
+        chat_id = detail["id"]
+        live = room.LIVE[chat_id]
+        live.ask["clarify"] = {"status": "done", "questions": [
+            {"id": "q1", "text": "预算？", "options": ["低", "高"], "usual": 0, "answer": None}]}
+        target = _target(detail["asks"][-1]).model_dump()
+
+        def tap(question="q1", option=1, user=USER, **over):
+            return api.answer_question(chat_id, api.ClarifyForm(question=question, option=option, **{**target, **over}), user)
+
+        out = await tap()
+        assert out["clarify"]["questions"][0]["answer"] == 1
+        for bad, code in ((tap(option=5), 400), (tap(question="q9"), 400), (tap(execution_id="old"), 409)):
+            with pytest.raises(HTTPException) as refused:
+                await bad
+            assert refused.value.status_code == code
+        with pytest.raises(HTTPException) as other:  # nobody else's discussion
+            await tap(user=SimpleNamespace(id="someone", role="user", name="x"))
+        assert other.value.status_code == 404
+        await _settle(chat_id)
+        with pytest.raises(HTTPException) as late:
+            await tap()
+        assert late.value.status_code == 409
+        stored = (await api.get_discussion(chat_id, USER))["asks"][0]
+        assert stored["clarify"]["questions"][0]["answer"] == 1
+
+    asyncio.run(scenario())
+
+
 def test_stale_execution_cannot_interject_conclude_or_add_a_round(env):
     async def scenario():
         first = await _create(env)
@@ -1599,3 +1792,147 @@ def test_slow_vault_lookup_rechecks_parent_before_followup(env, monkeypatch):
         assert [a["question"] for a in (await api.get_discussion(chat_id, USER))["asks"]][1:] == ["另一台的追问"]
 
     asyncio.run(scenario())
+
+
+def _answered_chat(**reply):
+    chat_id = _origin_chat("选数据库")
+    chats_mod.ChatTable().upsert_message_to_chat_by_id_and_message_id(
+        chat_id, "r1", {"content": "用 SQLite，它支持多写。", "model": "a", "modelName": "a", "done": True, **reply}
+    )
+    return chat_id
+
+
+def test_critique_checks_a_reply_with_two_other_models_and_reports_back(env, monkeypatch):
+    chat_id = _answered_chat()
+
+    async def scenario():
+        out = await api.critique(env.request, api.CritiqueForm(chat_id=chat_id, message_id="r1"), USER)
+        again = await api.critique(env.request, api.CritiqueForm(chat_id=chat_id, message_id="r1"), USER)
+        assert again == {"chat_id": out["chat_id"], "deduplicated": True}
+        await _settle(out["chat_id"])
+        return out["chat_id"]
+
+    run_id = asyncio.run(scenario())
+    ask = asyncio.run(api.get_discussion(run_id, USER))["asks"][0]
+    assert ask["status"] == "done" and ask["mode"] == "critique" and ask["rounds"] == 1
+    assert ask["critique"] == {"text": "用 SQLite，它支持多写。", "model": "a", "messageId": "r1"}
+    # the question as asked, the conversation before it as background, the way back
+    assert ask["question"] == "该用 Postgres 还是 SQLite？" and "记账 App" in ask["context"]["text"]
+    assert ask["origin"] == {"chatId": chat_id, "messageId": "r1"}
+    # three calls: two reviewers and the moderator that merges; no 参与者复核
+    assert len(env.calls) == 3 and ask.get("signoff") is None
+    assert "用 SQLite，它支持多写。" in str(env.calls[0][1])
+    table = chats_mod.ChatTable()
+    reply = table.get_chat_by_id(chat_id).chat["history"]["messages"]["r1"]
+    assert reply["critique"] == {"chat_id": run_id} and reply["content"] == "用 SQLite，它支持多写。"
+    assert table.get_chat_by_id(run_id).meta["dispatched_from"] == chat_id
+    assert table.get_chat_by_id(run_id).meta["discussion_room"]["mode"] == "critique"
+    # one look only
+    with pytest.raises(HTTPException) as more:
+        asyncio.run(api.continue_discussion(env.request, run_id, _target(ask), USER))
+    assert more.value.status_code == 400 and "只看一遍" in more.value.detail
+
+    from open_webui.utils import mode_dispatch
+
+    notice, content, _ = mode_dispatch.report_of("discuss", run_id, ask)
+    assert "挑毛病" in notice and "a 那条回答的错误和遗漏" in notice and content
+
+
+def test_critique_only_reads_the_users_own_finished_replies(env):
+    chat_id = _answered_chat()
+    writing = _answered_chat(done=False)
+
+    def ask(chat, message, user=USER):
+        with pytest.raises(HTTPException) as refused:
+            asyncio.run(api.critique(env.request, api.CritiqueForm(chat_id=chat, message_id=message), user))
+        return refused.value.status_code
+
+    assert ask(chat_id, "r1", OTHER) == 404  # somebody else's chat
+    assert ask(chat_id, "q1") == 404  # not a reply
+    assert ask(chat_id, "nope") == 404
+    assert ask(writing, "r1") == 409
+    assert env.calls == []
+
+
+def test_a_follow_up_under_a_critique_has_the_checked_reply_at_hand(env):
+    chat_id = _answered_chat()
+
+    async def scenario():
+        run_id = (await api.critique(env.request, api.CritiqueForm(chat_id=chat_id, message_id="r1"), USER))["chat_id"]
+        await _settle(run_id)
+        env.calls.clear()
+        await api.ask_again(env.request, run_id, api.AskForm(question="那该怎么改？"), USER)
+        await _settle(run_id)
+        return run_id
+
+    ask = asyncio.run(api.get_discussion(asyncio.run(scenario()), USER))["asks"][-1]
+    assert ask["mode"] == "compare" and not ask.get("critique")
+    assert "用 SQLite，它支持多写。" in str(env.calls[0][1])
+
+
+def test_a_discussion_looks_things_up_unless_told_not_to(env):
+    form = {"question": "买哪个？", "seats": [api.SeatForm(model="a"), api.SeatForm(model="b")], "rounds": 1, "moderator": "c"}
+    assert api.CreateForm(**form).research is True
+
+    def research_of(**extra):
+        async def scenario():
+            detail = await api.create_discussion(env.request, api.CreateForm(**{**form, **extra}), USER)
+            await _settle(detail["id"])
+            return detail["asks"][0].get("research")
+
+        return asyncio.run(scenario())
+
+    # the admin turned web search off: nothing is looked up, and nothing reads as failed
+    env.request.app.state.config = SimpleNamespace(ENABLE_WEB_SEARCH=False)
+    assert research_of() is None
+    env.request.app.state.config = SimpleNamespace(ENABLE_WEB_SEARCH=True)
+    assert research_of(research=False) is None
+
+
+def test_a_choice_settled_weeks_ago_is_asked_about_once(env, monkeypatch):
+    from open_webui.utils import discussion_outcomes as outcomes
+
+    now = int(__import__("time").time())
+    chats = chats_mod.Chats
+
+    def aged(chat_id, days, **meta):
+        """As if it had been over for this long."""
+        with chats_mod.get_db() as db:
+            row = db.get(chats_mod.Chat, chat_id)
+            row.updated_at = now - days * 86400
+            row.meta = {**row.meta, "discussion_room": {**row.meta["discussion_room"], "updatedAt": (now - days * 86400) * 1000, **meta}}
+            db.commit()
+
+    def asked():
+        return asyncio.run(api.look_back(USER))["item"]
+
+    choice = _discuss_first(env, question="用 Postgres 还是 SQLite？", seats=["a", "c"], moderator="c")
+    plain = _discuss_first(env, question="讲讲事务隔离级别", seats=["a", "c"], moderator="c")
+    assert asked() is None  # too early to know
+    aged(plain, 20)
+    assert asked() is None  # nothing was chosen there
+    aged(choice, 200)
+    assert asked() is None  # too long ago
+    aged(choice, 20, status="error")
+    assert asked() is None
+    aged(choice, 20, status="done")
+    item = asked()
+    assert item["id"] == choice and item["question"].startswith("用 Postgres") and item["preview"]
+    assert asyncio.run(api.look_back(SimpleNamespace(id="u2", role="user")))["item"] is None
+
+    # one tap keeps it, and the list stays in its order
+    before = chats.get_chat_by_id(choice).updated_at
+    asyncio.run(api.note_outcome(choice, api.OutcomeForm(ask_id=item["ask_id"], value="good"), USER))
+    assert asked() is None and chats.get_chat_by_id(choice).updated_at == before
+    detail = asyncio.run(api.get_discussion(choice, USER))
+    assert detail["outcomes"][item["ask_id"]]["value"] == "good"
+    # 还没定: asked again a month later
+    told = {item["ask_id"]: {"value": "later", "at": (now - 10 * 86400) * 1000}}
+    chats.set_chat_meta_value_by_id(choice, outcomes.KEY, told)
+    assert asked() is None
+    aged(choice, 50)
+    chats.set_chat_meta_value_by_id(choice, outcomes.KEY, {item["ask_id"]: {"value": "later", "at": (now - 31 * 86400) * 1000}})
+    assert asked()["id"] == choice
+    with pytest.raises(HTTPException) as refused:
+        asyncio.run(api.note_outcome(choice, api.OutcomeForm(ask_id="nope", value="good"), USER))
+    assert refused.value.status_code == 404

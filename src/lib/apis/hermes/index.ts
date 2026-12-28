@@ -229,6 +229,8 @@ export type TaskInboxItem = RunnerModel & {
 	unread?: boolean;
 	/** Explicit recovery semantics on failed/stopped tasks: continue original vs start fresh. */
 	recovery?: 'continue' | 'restart' | null;
+	/** Where it is started again with its goal filled in (协作). */
+	restart_href?: string | null;
 };
 
 export type InboxSource = 'telegram' | 'qqbot' | 'runner';

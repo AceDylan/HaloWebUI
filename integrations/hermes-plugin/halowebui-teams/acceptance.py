@@ -13,7 +13,7 @@ This module checks that answer, grades what did not pass, and decides:
 
 The grade is worked out here from what the lead observed; the lead does not decide what ships. The old
 fields stay what readers of them expect: ``verdict`` (met | partial | unmet, from the grades) and
-``gaps`` (what 「让团队补上」 asks for).
+``gaps`` (what 「让团队补上」 makes good: one press puts them on the board, ``fill``).
 """
 
 from __future__ import annotations
@@ -21,7 +21,7 @@ from __future__ import annotations
 import os
 import shutil
 from pathlib import Path
-from typing import Any, Optional
+from typing import Any, Callable, Optional
 
 from .common import TEAM_EVENT_TASK, append_event, board_conn, logger, now, read_team, redact, set_board_archived, update_team
 
@@ -133,6 +133,13 @@ def summarize(items: list[dict]) -> dict:
                      for i in items if i.get("grade") in (*BLOCKING, "minor")]}
 
 
+def to_fill(acceptance: dict) -> list[dict]:
+    """The gaps 「让团队补上」 works on: what keeps the result from being done; the small unverified ones
+    only when there is nothing else. (model.ts gapsToFill names the same ones beside the button.)"""
+    gaps = [g for g in acceptance.get("gaps") or [] if isinstance(g, dict)]
+    return [g for g in gaps if g.get("grade") != "minor"] or gaps
+
+
 def keep_screenshots(team: dict, items: list[dict]) -> None:
     """Screenshots outside ``.halo/`` go with the worktree when the release cleans it up: a copy in
     ``.halo/evidence/`` is what the report links to."""
@@ -195,7 +202,7 @@ def release_hold(team: dict) -> str:
     tried = len(team.get("gap_refills") or [])
     parts = [f"{len(missing)} 项要求没有做到（{_titles(missing)}）" if missing else "",
              f"{len(unverified)} 项关键要求没有验证（{_titles(unverified)}）" if unverified else ""]
-    return ("验收未通过：" + "，".join(p for p in parts if p) + (f"；已自动补做 {tried} 次" if tried else "") + "。" + tail)
+    return ("验收未通过：" + "，".join(p for p in parts if p) + (f"；已补做 {tried} 次" if tried else "") + "。" + tail)
 
 
 # --- 自动补做 ----------------------------------------------------------------------------------------
@@ -209,8 +216,9 @@ def _to_refill(team: dict, items: list[dict]) -> list[dict]:
     return todo if made == 0 or any(i["grade"] == "missing" for i in todo) else []
 
 
-def _refusal(slug: str, team: dict) -> str:
-    """Why this team does not go back to work by itself ('' when it may)."""
+def _refusal(slug: str, team: dict, *, asked: bool = False) -> str:
+    """Why this team does not go back to work by itself ('' when it may; *asked*: the user pressed
+    「让团队补上」, which a rewritten conclusion does not stand in the way of)."""
     from . import deploy
 
     project = team.get("project") or {}
@@ -220,7 +228,7 @@ def _refusal(slug: str, team: dict) -> str:
         return "not on a project branch"
     if team.get("state") != "completed" or team.get("repo_change") is False:
         return "not a finished team that changes code"
-    if (entry.get("by") or "auto") != "auto":
+    if not asked and (entry.get("by") or "auto") != "auto":
         return "the user had the conclusion rewritten"
     if release.get("status") in ("running", "interrupted") or (
             release.get("status") == "succeeded" and int(release.get("round") or 0) == int(team.get("round") or 0)):
@@ -246,10 +254,11 @@ def _members(team: dict) -> tuple[Optional[dict], Optional[dict], Optional[dict]
     return fixer, (front if front and fixer and front["name"] != fixer["name"] else None), reviewer
 
 
-def _fix_text(rows: list[dict], number: int) -> str:
+def _fix_text(rows: list[dict], number: int, asked: bool) -> str:
     from .work_strategy import FIX_TAIL, STATIC_GATE
 
-    lines = [f"负责人逐项验收时发现下面这些用户点名的要求没有做到，或没有验证（第 {number}/{MAX_REFILLS} 次自动补做）。"
+    why = "用户看过后要求补上" if asked else f"第 {number}/{MAX_REFILLS} 次自动补做"
+    lines = [f"负责人逐项验收时发现下面这些用户点名的要求没有做到，或没有验证（{why}）。"
              "只处理这些条目，已经通过的不要重做：", ""]
     for index, row in enumerate(rows, 1):
         lines.append(f"{index}. 【{'没做到' if row['grade'] == 'missing' else '没验证'}】{row['title']}"
@@ -277,15 +286,31 @@ def refill(slug: str, items: list[dict]) -> list[str]:
     """Put what is missing back on the board and reopen the team; the keys of the new tasks ([] when it
     stays as it is). Called while the acceptance still says 「checking」, so nobody — the notices, the
     release, a 跨项目协作 waiting for this repository — sees the team as finished in between."""
-    from . import review_loop, teams
+    return _place(slug, lambda team: _to_refill(team, items), items)
+
+
+def fill(slug: str) -> list[str]:
+    """「让团队补上」: the acceptance's gaps as tasks at once, whatever was tried before (the user asks).
+    [] when this team is not made for it — no branch, a review that never passed, already released:
+    then the lead plans it (lead.fill_gaps)."""
+    entry = ((read_team(slug) or {}).get("conclusion") or {}).get("acceptance") or {}
+    items = entry.get("items") or []
+    named = {g.get("title") for g in to_fill(entry)}
+    return _place(slug, lambda _team: [i for i in items if i.get("title") in named and i.get("result") != "pass"],
+                  items, asked=True)
+
+
+def _place(slug: str, pick: Callable[[dict], list[dict]], items: list[dict], *, asked: bool = False) -> list[str]:
+    from . import projects, review_loop, teams
+    from .vault_archive import workspace_lock
     from .work_strategy import FIX_TAIL, RUNNER_TAGS
 
     with teams._lock:
         team = read_team(slug) or {}
-        todo = _to_refill(team, items)
+        todo = pick(team)
         if not todo:
             return []
-        if why := _refusal(slug, team):
+        if why := _refusal(slug, team, asked=asked):
             logger.info("halowebui-teams: gaps of %s are not refilled: %s", slug, why)
             return []
         teams.refuse_during_release_fix(slug)
@@ -310,7 +335,7 @@ def refill(slug: str, items: list[dict]) -> list[str]:
         for step, member, rows in sides:
             if rows:
                 planned.append(({"key": f"T{next_key + len(planned)}", "title": f"{tag(member)} 补上验收缺口（第 {number} 次）",
-                                 "description": _fix_text(rows, number), "step": step,
+                                 "description": _fix_text(rows, number, asked), "step": step,
                                  "depends_on": [planned[-1][0]["key"]] if planned else last}, member))
         fix_keys = [task["key"] for task, _ in planned]
         if reviewer:
@@ -319,7 +344,13 @@ def refill(slug: str, items: list[dict]) -> list[str]:
                              "description": _review_text(todo, fix_keys, tail), "step": "review",
                              "depends_on": fix_keys}, reviewer))
         stamp = now()
-        update_team(slug, lambda rec: teams.reopen(rec, stamp))
+        with workspace_lock(slug):  # an empty worktree may be cleaned up while the user was deciding
+            if asked:
+                try:
+                    projects.prepare_followup_locked(slug, read_team(slug) or team)
+                except projects.ProjectError as exc:
+                    raise teams.TeamError(exc.status, "没能恢复团队工作区：" + exc.message) from None
+            update_team(slug, lambda rec: teams.reopen(rec, stamp))
         set_board_archived(slug, False)
         team = read_team(slug) or team
         keys = dict(team.get("keys") or {})
@@ -336,13 +367,15 @@ def refill(slug: str, items: list[dict]) -> list[str]:
                 rec["keys"] = keys
                 rec["gap_refills"] = [*(rec.get("gap_refills") or []), {
                     "at": stamp, "tasks": new_keys, "titles": [i["title"] for i in todo],
-                    "items": [{"title": i["title"], "result": i["result"]} for i in items]}]
+                    "items": [{"title": i["title"], "result": i["result"]} for i in items],
+                    **({"by": "user"} if asked else {})}]
                 if reviewer and isinstance(rec.get("strategy"), dict):
                     rec["strategy"] = {**rec["strategy"], "final_review": new_keys[-1]}
 
             update_team(slug, mutate)
             append_event(conn, TEAM_EVENT_TASK, "halo_team", {
                 "action": "gap_refill", "added": new_keys, "attempt": number, "max": MAX_REFILLS,
+                **({"by": "user"} if asked else {}),
                 "titles": [redact(i["title"], 40) for i in todo][:5]})
     teams.nudge_dispatch(slug)
     logger.info("halowebui-teams: %s left %d requirement(s) open, added %s", slug, len(todo), ", ".join(new_keys))

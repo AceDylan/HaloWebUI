@@ -14,8 +14,6 @@
 
 	export let selectedModels = [''];
 	export let disabled = false;
-	export let multiModelDiscussionEnabled = false;
-	export let maxDiscussionModels = 5;
 
 	export let showSetDefault = true;
 	/**
@@ -36,22 +34,8 @@
 	$: canUseMultipleModels =
 		$user?.role === 'admin' || ($user?.permissions?.chat?.multiple_models ?? true);
 	$: selectedModelCount = selectedModels.filter((model) => `${model ?? ''}`.trim()).length;
-	$: showMultiModelDiscussionToggle = canUseMultipleModels && selectedModels.length >= 2;
-	$: discussionDisabled = disabled || !canUseMultipleModels || selectedModelCount < 2;
-	$: discussionIssue = !canUseMultipleModels
-		? $i18n.t('Multiple models are not enabled for your account')
-		: selectedModelCount < 2
-			? $i18n.t('Select at least 2 models to start a discussion')
-			: selectedModelCount > maxDiscussionModels
-				? $i18n.t('Discussion uses the first {{count}} selected models', {
-						count: maxDiscussionModels
-					})
-				: '';
-	// Discussions moved to their own page (讨论台, /discuss): the old in-chat switch is gone, and a
-	// value restored from an older chat's composer state is turned off rather than silently used.
-	$: if (multiModelDiscussionEnabled) {
-		multiModelDiscussionEnabled = false;
-	}
+	// Several models picked in an older chat: the way to 讨论台.
+	$: showDiscuss = !disabled && canUseMultipleModels && selectedModelCount >= 2;
 	$: discussHref = `/discuss?models=${encodeURIComponent(
 		selectedModels.filter((model) => `${model ?? ''}`.trim()).join(',')
 	)}`;
@@ -174,11 +158,11 @@
 		</div>
 	{/if}
 
-	{#if showMultiModelDiscussionToggle && !discussionDisabled}
+	{#if showDiscuss}
 		<a
 			href={discussHref}
 			class="mt-1.5 inline-flex max-w-full items-center gap-1 rounded-full bg-white/85 px-2 py-0.5 text-xs text-gray-500 backdrop-blur-sm transition hover:bg-gray-100 hover:text-gray-900 dark:bg-gray-900/70 dark:text-gray-400 dark:hover:bg-gray-800 dark:hover:text-gray-100"
-			title={discussionIssue || '让这几个模型在讨论台里讨论，主持人给出结论'}
+			title="让这几个模型在讨论台里讨论，主持人给出结论"
 			data-open-discuss
 			on:click={(event) => {
 				if (!onDiscuss || event.metaKey || event.ctrlKey || event.shiftKey) return;

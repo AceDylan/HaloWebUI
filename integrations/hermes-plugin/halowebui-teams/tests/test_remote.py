@@ -233,7 +233,7 @@ PLAN_TEAM = {"id": "5f3c2a10-team-q", "title": "做个小工具", "status": "pla
 
 def test_qq_team_plan_approve_and_result(remote, monkeypatch, tmp_path):
     created = []
-    monkeypatch.setattr(remote.link, "create", lambda owner, goal, origin, auto, workflow="auto": created.append((goal, origin, auto))
+    monkeypatch.setattr(remote.link, "create", lambda owner, goal, origin, auto, workflow="auto", work_preset="": created.append((goal, origin, auto))
                         or {"id": "5f3c2a10-team-q", "title": goal})
     _dispatch(remote.remote, _event("qqbot", QQ_USER, "/team 做个小工具"))
     assert created == [("做个小工具", {"platform": "qqbot", "chat_id": QQ_USER, "user_id": QQ_USER}, False)]
@@ -416,11 +416,11 @@ def test_install_captures_the_adapters(remote):
 
 def test_qq_team_command_picks_a_workflow(remote, monkeypatch):
     created = []
-    monkeypatch.setattr(remote.link, "create", lambda owner, goal, origin, auto, workflow="auto":
-                        created.append((goal, auto, workflow)) or {"id": "5f3c2a10-team-m", "title": goal})
+    monkeypatch.setattr(remote.link, "create", lambda owner, goal, origin, auto, workflow="auto", work_preset="":
+                        created.append((goal, auto, workflow, work_preset)) or {"id": "5f3c2a10-team-m", "title": goal})
     _dispatch(remote.remote, _event("qqbot", QQ_USER, "/team 直接 多模型 给 HaloWebUI 加按钮"))
-    assert created == [("给 HaloWebUI 加按钮", True, "dev_pipeline")]
-    assert remote.sent[-1]["text"].startswith("◈ TEAM #5f3c2a · 多模型研发\n🔵 给 HaloWebUI 加按钮 · 已交给负责人做计划\n")
+    assert created == [("给 HaloWebUI 加按钮", True, "work", "deep")]
+    assert remote.sent[-1]["text"].startswith("◈ TEAM #5f3c2a · /work 深度\n🔵 给 HaloWebUI 加按钮 · 已交给负责人做计划\n")
 
 
 def test_qq_prompt_replies_parse():
@@ -564,7 +564,7 @@ def test_qq_work_command_starts_the_work_workflow(remote, monkeypatch, halo_know
         "◈ TEAM #5f3c2a · 自由协作", "🔵 写个周报脚本 · 已交给负责人做计划",
         "📁 没认出项目，在新目录里做：负责人自己拆任务，不提交、不部署；做完自动清理临时文件，产出留着。",
         "要在项目里做，就在需求里写上项目名，能认出的有：HaloWebUI。"]
-    assert "航线" not in text and "<" not in text and len(created) == 2
+    assert "共 " not in text and "<" not in text and len(created) == 2
 
 
 def test_qq_work_help_uses_the_same_config_as_the_start_receipt(remote, pkg, monkeypatch, tmp_path, halo_known):

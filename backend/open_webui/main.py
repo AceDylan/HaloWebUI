@@ -543,10 +543,6 @@ from open_webui.utils.chat import (
     chat_completed as chat_completed_handler,
     chat_action as chat_action_handler,
 )
-from open_webui.utils.multi_model_discussion import (
-    generate_multi_model_discussion_completion,
-    is_multi_model_discussion_enabled,
-)
 from open_webui.utils.hermes_agent import (
     HERMES_AGENT_MODEL_IDS,
     is_hermes_agent_model,
@@ -1898,7 +1894,7 @@ async def chat_completion(
 
         # 方式 精答 / 讨论 / 协作 picked in the composer for a model other than Hermes: the message
         # is handed over before anything runs for a model turn (web search, knowledge, image
-        # generation, a multi-model discussion), and the reply is the run's card. Hermes models
+        # generation), and the reply is the run's card. Hermes models
         # hand over in run_hermes_agent, which also knows 自动 and the runners.
         mode_response = await run_chat_mode_dispatch(
             request, form_data, user, metadata, model
@@ -1940,19 +1936,6 @@ async def chat_completion(
                 model,
                 events,
                 tasks,
-            )
-
-        discussion = form_data.get("discussion")
-        if is_multi_model_discussion_enabled(discussion):
-            return await generate_multi_model_discussion_completion(
-                request,
-                form_data,
-                user,
-                metadata,
-                model,
-                discussion,
-                events,
-                tasks=tasks,
             )
 
         _emitter = get_event_emitter(metadata)
@@ -2125,11 +2108,7 @@ async def chat_completion(
         # timeout / connection): retry the same model once, then answer with the
         # model's configured fallback. Both rebuild the request from the original
         # body like the retries above, so the payload is processed exactly once.
-        if (
-            original_request_body
-            and fallback_eligible(model, metadata)
-            and not is_multi_model_discussion_enabled(form_data.get("discussion"))
-        ):
+        if original_request_body and fallback_eligible(model, metadata):
             reason = transient_reason(e)
             if reason:
                 await asyncio.sleep(RETRY_DELAY_SECONDS)

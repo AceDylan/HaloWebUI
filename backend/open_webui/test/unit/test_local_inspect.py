@@ -144,7 +144,8 @@ def test_answer_desk_continues_when_local_inspect_fails():
     assert run["answer"]["content"] == "照常回答。"
 
 
-def test_discussion_room_runs_local_inspect_for_seats_and_moderator():
+def test_discussion_room_runs_local_inspect_for_seats_and_moderator(monkeypatch):
+    monkeypatch.setenv("HALO_DISCUSS_CLARIFY", "0")  # (whether the question lacks something is one more call)
     seen_prompts = []
 
     async def inspect(question, history):

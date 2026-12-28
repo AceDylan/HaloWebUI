@@ -421,7 +421,7 @@ def test_auto_deploy_reads_final_review_from_runner_result(pkg, team_id, repo, t
     monkeypatch.setattr(work_strategy, "load", lambda: strategy)
     # the review loop has used up its rounds (no next round goes on the board): the gate decides
     monkeypatch.setattr(work_strategy, "MAX_REVIEW_ROUNDS", 0)
-    plan = workflow.build_pipeline_plan("给 myapp 增加设置项", workflow="work")
+    plan = workflow.build_pipeline_plan("给 myapp 增加设置项")
     first = _create(pkg, team_id, plan, repo, auto_deploy=True)
     slug = pkg.common.board_slug(team_id)
     team = pkg.common.read_team(slug)
@@ -469,7 +469,7 @@ def test_auto_deploy_reads_final_review_from_runner_result(pkg, team_id, repo, t
 def test_read_only_work_never_auto_commits_or_deploys(pkg, team_id, repo):
     from halowebui_teams import bridge, workflow
 
-    plan = workflow.build_pipeline_plan("只读 评估 myapp", workflow="work", work_preset="fast",
+    plan = workflow.build_pipeline_plan("只读 评估 myapp", work_preset="fast",
                                         project={"path": str(repo), "name": "myapp"})
     first = pkg.teams.create_team(team_id, plan, owner="u1")
     slug = pkg.common.board_slug(team_id)

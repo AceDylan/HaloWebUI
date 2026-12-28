@@ -112,6 +112,13 @@ def sample() -> Budget:
     return Budget(slots, 2 if light and mem > 3072 and slots >= 2 and room >= 256 else light, "available")
 
 
+def members_at_once() -> int:
+    """How many members the host runs at the same time when it has the room: what the pages say."""
+    from .reclaude import _host_cap
+
+    return max(1, min(HOST_PARALLEL, _host_cap() or HOST_PARALLEL))
+
+
 class Controller:
     """Derate immediately. Require sustained headroom before raising either limit."""
     def __init__(self):

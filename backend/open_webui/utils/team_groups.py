@@ -20,7 +20,7 @@ import re
 import time
 from typing import Any, Optional
 
-from open_webui.models.agent_team_groups import WORKING, AgentTeamGroupModel, AgentTeamGroups, asks_user
+from open_webui.models.agent_team_groups import OVER, WORKING, AgentTeamGroupModel, AgentTeamGroups, asks_user
 from open_webui.models.agent_teams import AgentTeamModel, AgentTeams
 from open_webui.models.users import Users
 from open_webui.utils.agent_teams import (
@@ -31,6 +31,7 @@ from open_webui.utils.agent_teams import (
     AssistantAccess,
     TeamsError,
     default_title,
+    input_label,
     hermes_call,
     hermes_target,
     reconcile,
@@ -91,6 +92,38 @@ def items_of(group: AgentTeamGroupModel) -> dict[str, dict]:
 
 def projects_of(group: AgentTeamGroupModel) -> list[dict]:
     return [p for p in (group.plan or {}).get("projects") or [] if isinstance(p, dict) and p.get("key")]
+
+
+def files_of(group: AgentTeamGroupModel) -> dict[str, dict]:
+    """The files that came with the goal (``{name, path}``, as in a team's inputs) under a name of their
+    own each: a second one of the same name gets a number."""
+    out: dict[str, dict] = {}
+    for row in (group.settings or {}).get("inputs") or []:
+        if not isinstance(row, dict) or not row.get("path"):
+            continue
+        label, n = input_label(row), 2
+        stem, dot, end = label.rpartition(".")
+        while label in out:
+            label, n = f"{stem} ({n}).{end}" if dot and stem else f"{input_label(row)} ({n})", n + 1
+        out[label] = row
+    return out
+
+
+def with_files(plan: dict, names: list[str], chosen: Optional[dict[str, list[str]]] = None) -> dict:
+    """The plan with the files each repository gets. As the lead divided them, and one it gave to nobody
+    goes to every repository that has work; ``chosen`` (the user's own division) is taken as it is."""
+    if not names:
+        return plan
+    projects = []
+    for project in plan.get("projects") or []:
+        asked = (chosen or {}).get(project.get("key")) if chosen is not None else project.get("files")
+        projects.append({**project, "files": [] if project.get("skip") else [n for n in names if n in (asked or [])]})
+    if chosen is None:
+        left = {n for n in names if not any(n in p["files"] for p in projects)}
+        for project in projects:
+            if left and not project.get("skip"):
+                project["files"] = [n for n in names if n in project["files"] or n in left]
+    return {**plan, "projects": projects}
 
 
 def release_order(projects: list[dict]) -> list[str]:
@@ -372,6 +405,47 @@ def _save(group: AgentTeamGroupModel, *, item: Optional[tuple[str, dict]] = None
     return updated
 
 
+def can_continue(group: AgentTeamGroupModel) -> bool:
+    """A group the user stopped after its plan was approved can go on from where it stood."""
+    return group.status == "stopped" and bool(group.approved_at) and bool(projects_of(group))
+
+
+def why_not_continue(team: AgentTeamModel) -> str:
+    """Why a stopped team that is one repository's part may not go on by itself ("" = it may): never two teams
+    on one repository's part, and nothing goes on inside a group that was stopped."""
+    part = (team.meta or {}).get("group")
+    group = AgentTeamGroups.get(str(part.get("id") or ""), team.user_id) if isinstance(part, dict) else None
+    if group is None:
+        return ""
+    check = part.get("key") == ACCEPTANCE
+    current = ((group.state or {}).get("acceptance") if check else items_of(group).get(part.get("key"))) or {}
+    if current.get("team_id") != team.id or current.get("skipped"):
+        return "这一部分在跨项目协作里已经重做或跳过了，旧的这次不能再接着做"
+    if group.status == "stopped":
+        return "整个跨项目协作已经停下了：到跨项目协作的页面里点「接着做」"
+    if group.status in OVER or (check and group.status != "accepting"):
+        return "跨项目协作已经走到后面了，这一部分不能再接着做"
+    return ""
+
+
+def continued(group: AgentTeamGroupModel) -> AgentTeamGroupModel:
+    """The stopped group as it was before the stop, written down before its teams are told. A repository whose
+    team never got going is planned again; a joint acceptance that was cut short is done again."""
+    state, items = group.state or {}, items_of(group)
+    before = state.get("stopped_from")
+    if before not in ("accepted", "rejected", "releasing", "release_failed", "rolling_back"):
+        before = "releasing" if any(i.get("release") for i in items.values()) and not before else "running"
+    after: dict = {"paused": False, "stopped_from": None}
+    if before == "running":
+        for key, item in items.items():
+            team = AgentTeams.get(item["team_id"], group.user_id) if item.get("team_id") else None
+            if item.get("team_id") and (team is None or team.status == "cancelled"):
+                items = {**items, key: {**item, "team_id": None, "attempt": int(item.get("attempt") or 1) + 1, "seen": None}}
+        check = state.get("acceptance") or {}
+        after.update(items=items, acceptance={k: check[k] for k in ("attempt", "runner") if check.get(k)})
+    return _save(group, status=before, state=after, finished_at=None)
+
+
 async def _facts(group: AgentTeamGroupModel, key: str, view: dict, target) -> dict:
     """What the next repository and the joint acceptance need from a finished one."""
     team, live = view.get("team"), ((view.get("snap") or {}).get("team") or {})
@@ -401,6 +475,10 @@ async def _start(request, user, target, group: AgentTeamGroupModel, key: str, vi
     for name in ("workflow", "work_preset", "lead_model", "runner_prefs", "vault_mode"):
         if settings.get(name):
             meta[name] = settings[name]
+    files = files_of(group)
+    inputs = [files[name] for name in project.get("files") or [] if name in files]
+    if inputs:
+        meta["inputs"] = inputs
     team, made = AgentTeams.claim_group_part(team_id, group.user_id, part_goal(group, project, upstream),
                                              f"{project['name']} · {group.title}"[:60], meta)
     if made:
@@ -527,13 +605,14 @@ async def advance(request, user, target, group: AgentTeamGroupModel) -> AgentTea
 # --- planning -----------------------------------------------------------------------------------------------
 
 async def plan_job(group: AgentTeamGroupModel, target, feedback: str = "", previous: Optional[dict] = None) -> None:
-    settings = group.settings or {}
+    settings, files = group.settings or {}, list(files_of(group))
     try:
         body = await hermes_call(target, "POST", "/groups/plan", timeout=PLAN_TIMEOUT_SECONDS + 30, json_body={
             "goal": group.goal, "projects": settings.get("projects") or [], "feedback": feedback, "previous": previous,
-            "lead_model": settings.get("lead_model") or ""})
+            "lead_model": settings.get("lead_model") or "", **({"files": files} if files else {})})
         plan = (body or {}).get("plan") if isinstance(body, dict) and body.get("ok") else None
         if isinstance(plan, dict):
+            plan = with_files(plan, files)
             fields = {"status": "plan_ready", "plan": plan, "error": None, "title": (plan.get("title") or group.title)[:60]}
         else:
             fields = {"status": "plan_failed", "error": str((body or {}).get("error") or "负责人没有给出可用的计划")[:1000]}
@@ -672,10 +751,10 @@ def public_group(group: AgentTeamGroupModel, views: Optional[dict[str, dict]] = 
     paused = bool(state.get("paused"))
     return {
         "id": group.id, "title": group.title, "goal": group.goal, "status": group.status, "paused": paused,
-        "label": _label(group),
+        "label": _label(group), "can_continue": can_continue(group),
         "error": group.error, "plan": group.plan, "revision": group.revision,
         "settings": {**{k: settings.get(k) for k in ("projects", "auto_release", "workflow", "work_preset")}, "max_parallel": _room(settings)},
-        "projects": rows, "order": release_order(projects_of(group)),
+        "projects": rows, "order": release_order(projects_of(group)), "files": list(files_of(group)),
         "acceptance": {"attempt": check.get("attempt") or 0, "team_id": check.get("team_id"), "verdict": check.get("verdict"),
                        "issues": check.get("issues") or {}, "held": check.get("held") or [], "at": check.get("at"), "overridden": bool(check.get("overridden")), "runner": check.get("runner") or "",
                        "state": seen.get("state") or ("ready" if check.get("verdict") else None), "note": seen.get("note") or "",

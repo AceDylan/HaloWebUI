@@ -12,6 +12,8 @@
 	 * 「生成 HTML 卡片」 / 「生成配图」 / 「存进笔记库」 for a finished answer (精答) or conclusion (讨论台):
 	 * nothing runs on its own. Each chip asks once on user click.
 	 */
+	/** Only the one saving it, or only the ones that make something of it (a page that tucks those away). */
+	export let show: 'all' | 'save' | 'make' = 'all';
 	export let card: ModeCard | null | undefined = null;
 	export let illustration: ModeIllustration | null | undefined = null;
 	/** Whether this user may generate images at all (else no picture chip). */
@@ -92,7 +94,7 @@
 	};
 </script>
 
-{#if !cardHtml(card)}
+{#if show !== 'save' && !cardHtml(card)}
 	<button
 		type="button"
 		class="dc-chip {cardFailed ? '!text-amber-700 dark:!text-amber-300' : ''}"
@@ -106,7 +108,7 @@
 		{designing ? '正在排版卡片…' : cardFailed ? '重试 HTML 卡片' : '生成 HTML 卡片'}
 	</button>
 {/if}
-{#if pictureAllowed && picture !== 'ready'}
+{#if show !== 'save' && pictureAllowed && picture !== 'ready'}
 	<button
 		type="button"
 		class="dc-chip {picture === 'failed' && !drawing ? '!text-amber-700 dark:!text-amber-300' : ''}"
@@ -120,7 +122,7 @@
 		{drawing ? '配图中…' : picture === 'failed' ? '重新配图' : '生成配图'}
 	</button>
 {/if}
-{#if vaultAllowed && onSaveVault}
+{#if show !== 'make' && vaultAllowed && onSaveVault}
 	{#if versionPrompt}
 		<span class="inline-flex flex-wrap items-center gap-1 text-xs" role="group" aria-label="确认另存新版" data-save-vault-revision>
 			<span class="break-all">{versionPrompt.uncertain ? '归档回执与原位置不符，请先核对：' : '已有归档或同主题笔记：'}{versionPrompt.path}。另存新版不会改动原笔记。</span>

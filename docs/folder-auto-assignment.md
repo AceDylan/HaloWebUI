@@ -13,7 +13,7 @@
 | `FOLDER_AUTO_ASSIGNMENT_TIMEOUT` | `30` 秒 | 单次归类调用上限，超时只计次不移动 |
 | `FOLDER_MAX_ITEM_COUNT` | 沿用 | 分组已满时不移动 |
 
-模型解析与标题完全一致：`get_task_model_id` + 管理端的「外部任务模型」。图片对话与多模型讨论同样带 `require_external_task_model`，没有配置外部文本任务模型时直接跳过。
+模型解析与标题完全一致：`get_task_model_id` + 管理端的「外部任务模型」。图片对话同样带 `require_external_task_model`，没有配置外部文本任务模型时直接跳过。
 
 ## 精答、讨论、协作的对话
 

@@ -21,6 +21,8 @@
 		type TeamPlanMember,
 		type TeamsMeta
 	} from '$lib/apis/teams';
+	import RunQuestionCard from '$lib/components/chat/MessageInput/RunQuestionCard.svelte';
+	import { parseMemberQuestions } from '$lib/utils/run-questions';
 	import TeamAvatar from './TeamAvatar.svelte';
 	import EngineMark from './deck/EngineMark.svelte';
 	import { backupOf, needsRunner, stepRunOf, runLine, switchReasonOf } from './deck/deck';
@@ -168,8 +170,8 @@
 			showFeedback = false;
 		}
 	};
-	const reply = async (task: LiveTask) => {
-		const body = (replies[task.id] ?? '').trim();
+	const reply = async (task: LiveTask, words?: string) => {
+		const body = (words ?? replies[task.id] ?? '').trim();
 		if (!body) return;
 		const done = await act(`reply:${task.id}`, () =>
 			sendTeamMessage(localStorage.token, teamId, task.id, body)
@@ -470,6 +472,7 @@
 				{@const owner = live?.members?.find((m) => m.name === task.member)}
 				{@const backups = stuck ? backupOf(owner).filter((r) => r !== task.executor) : []}
 				{@const set = stepRunOf(task, owner)}
+				{@const asked = task.sub_status === 'waiting_user' ? parseMemberQuestions(reason(task)) : []}
 				<li
 					class="need m-0 flex flex-col gap-1.5 px-3.5 py-2.5"
 					data-tone={asking || stuck ? 'user' : 'fail'}
@@ -488,15 +491,33 @@
 							>#{task.key} {task.title}</span
 						>
 					</div>
-					<p class="whitespace-pre-wrap text-xs leading-relaxed text-gray-700 dark:text-gray-200">
-						{stuck ? switchReasonOf(task) || reason(task) : reason(task)}
-					</p>
+					{#if asked.length}
+						<details class="text-xs text-gray-500 dark:text-gray-400">
+							<summary class="cursor-pointer">看 {task.member} 的原话</summary>
+							<p class="mt-1 whitespace-pre-wrap leading-relaxed text-gray-700 dark:text-gray-200">{reason(task)}</p>
+						</details>
+					{:else}
+						<p class="whitespace-pre-wrap text-xs leading-relaxed text-gray-700 dark:text-gray-200">
+							{stuck ? switchReasonOf(task) || reason(task) : reason(task)}
+						</p>
+					{/if}
 					{#if set && (set.model || set.effort)}
 						<p class="m-0 font-mono text-2xs text-gray-500 dark:text-gray-400" data-team-chat-need-run>
 							{set.planned ? '设定 ' : ''}{runLine(set.runner, set.model, set.effort)}
 						</p>
 					{/if}
-					{#if task.sub_status === 'waiting_user'}
+					{#if asked.length}
+						<div data-team-chat-questions={task.id}>
+							<RunQuestionCard
+								embedded
+								questions={asked}
+								runner={task.member}
+								runId="team:{teamId}:{task.id}:{task.attempts ?? 0}"
+								sending={!!busy}
+								onSend={(text) => void reply(task, text)}
+							/>
+						</div>
+					{:else if task.sub_status === 'waiting_user'}
 						<div class="flex items-end gap-2">
 							<textarea
 								bind:value={replies[task.id]}

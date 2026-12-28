@@ -35,7 +35,7 @@ import time
 from pathlib import Path
 from typing import Any, Optional
 
-from . import card_text, chat_progress, chat_reply, link, notice_receipts, notify, quota_notice, runners, workflow
+from . import card_text, chat_progress, chat_reply, group_cards, link, notice_receipts, notify, quota_notice, runners, workflow
 from .common import COMMAND_SEPARATORS, logger, read_team
 from .notify import clip, esc
 
@@ -450,6 +450,9 @@ def _dispatch(event: Any) -> Optional[dict]:
         if entry and entry.get("kind") in ("plan", "plan_failed", "ask", "fail", "done", "change"):
             _spawn(_reply(source, owner, entry, str(reply_to), text, event))
             return {"action": "skip", "reason": "reply to a team notice"}
+        if entry and entry.get("kind") == "group":
+            _spawn(group_cards.on_reply(source, owner, entry, str(reply_to), text, event))
+            return {"action": "skip", "reason": "reply to a group notice"}
         # a reply to a HaloWebUI push: on in that chat (chat_reply.py), answered here
         halo_chat = chat_reply.quoted_chat(getattr(event, "reply_to_text", "") or "")
         if halo_chat:
@@ -488,7 +491,7 @@ USAGE = ("<b>协作台</b>\n"
          "默认自由协作，要改仓库时自动转 /work 快速（仍先发计划等你批准）。\n"
          "/team 【仅分析】目标 或 /team 【手动发布】目标 —— 限定交付范围。未指定时，项目代码变更默认自动发布。\n"
          "/team 直接 目标 —— 计划好就直接开始，不用批准。\n"
-         "/team 多模型 目标 —— 多模型研发：Claude 和 AGY 各出方案，合成后问你拍板（回复那条问题消息），再设计、写后端和前端。\n"
+         "/team 多模型 目标 —— 用「/work 深度」来做：不同公司的模型各出方案、互相审，计划先发给你批准。\n"
          "/team —— 最近的协作任务。\n"
          "/team 进度 [编号或 ID] —— 查看任务、验收与发布进度。\n"
          "/work 需求 —— 工作流：需求里写了项目名就在项目里规划 → 开发 → 审阅修复 → 自动发布，执行器按 HaloWebUI 设置"
@@ -507,24 +510,24 @@ async def _team_command(source: Any, owner: str, args: str, event: Any) -> None:
     if args in ("help", "帮助", "?", "？"):
         await _say(source, USAGE, None, event)
         return
-    goal, auto_start, workflow = split_team_args(args)
+    goal, auto_start, workflow, preset = split_team_args(args)
     if not goal:
         await _say(source, USAGE, None, event)
         return
     try:
-        team = await asyncio.to_thread(link.create, owner, goal, _origin(source), auto_start, workflow)
+        team = await asyncio.to_thread(link.create, owner, goal, _origin(source), auto_start, workflow, work_preset=preset)
     except link.HaloError as exc:
         await _say(source, f"⚠️ 没能发起协作：{esc(exc.message)}", None, event)
         return
     after = ("计划好就直接开始（不用批准），计划发到这里给你过目。" if auto_start
              else "计划好了发到这里（一般 1 分钟内），你批准后才会开始。")
-    await _say(source, "\n".join([*team_receipt(team, workflow), after]), _started_buttons(team["id"]), event)
+    await _say(source, "\n".join([*team_receipt(team, workflow, preset), after]), _started_buttons(team["id"]), event)
 
 
-def team_receipt(team: dict, workflow: str, *, telegram: bool = True) -> list[str]:
+def team_receipt(team: dict, workflow: str, preset: str = "", *, telegram: bool = True) -> list[str]:
     """The header of the reply to /team: the eyebrow (with the workflow only when it was asked for —
     a free one may still turn into /work once planned) and 「已交给负责人做计划」."""
-    mode = card_text.mode_word({"workflow": workflow}) if workflow and workflow != "auto" else ""
+    mode = card_text.mode_word({"workflow": workflow, "work_preset": preset}) if workflow and workflow != "auto" else ""
     lines = card_text.head(team.get("id"), mode, clip(team.get("title"), 60), "已交给负责人做计划",
                           lamp=card_text.RUNNING, telegram=telegram)
     policy = team.get("delivery_policy")
@@ -639,7 +642,7 @@ def work_started(team: dict, prefs: dict, preset: str = "", project: Optional[di
         *card_text.head(team.get("id"), card_text.work_mode(p), clip(team.get("title"), 60), f"已交给工作流{tag}",
                         lamp=card_text.RUNNING),
         f"📁 项目 <b>{esc(project.get('name'))}</b>",
-        f"<b>航线 {len(steps)} 步</b>",
+        f"<b>共 {len(steps)} 步</b>",
         card_text.blockquote([f"{i}. {esc(step)}" for i, step in enumerate(steps, 1)]),
         f"<i>{note}</i>",
     ])
@@ -701,8 +704,8 @@ def _started_buttons(team_id: str) -> list:
 
 AUTO_START_WORDS = ("直接开始", "直接", "自动开始", "自动")
 # 「快速」/「快速研发」 are not /team workflow selectors: code-change goals on git projects auto-promote to /work 快速.
-WORKFLOW_WORDS = (("多模型研发", "dev_pipeline"), ("多模型", "dev_pipeline"),
-                  ("自由协作", "auto"))
+# 「多模型」 was a template of its own once: it is /work's 深度 profile now.
+WORKFLOW_WORDS = (("多模型研发", ("work", "deep")), ("多模型", ("work", "deep")), ("自由协作", ("auto", "")))
 AUTO_START_SEPARATORS = COMMAND_SEPARATORS
 
 
@@ -714,12 +717,12 @@ def _leading_word(text: str, words) -> Optional[tuple[str, str]]:
     return None
 
 
-def split_team_args(args: str) -> tuple[str, bool, str]:
-    """``/team [直接] [多模型|自由协作] <目标>`` in either order → (goal, auto_start, workflow).
+def split_team_args(args: str) -> tuple[str, bool, str, str]:
+    """``/team [直接] [多模型|自由协作] <目标>`` in either order → (goal, auto_start, workflow, /work profile).
     「直接」 (also ``自动 …`` or ``! …``): start as soon as the plan is ready. A word counts only with a
     separator after it, so a goal that merely begins with 「直接」 is a goal."""
     text = (args or "").strip()
-    auto_start, workflow, picked = False, "auto", False
+    auto_start, (workflow, preset), picked = False, ("auto", ""), False
     modes = dict(WORKFLOW_WORDS)
     for _ in range(2):
         if not auto_start and text[:1] in ("!", "！"):
@@ -731,10 +734,10 @@ def split_team_args(args: str) -> tuple[str, bool, str]:
             continue
         found = None if picked else _leading_word(text, modes)
         if found:
-            text, workflow, picked = found[1], modes[found[0]], True
+            text, (workflow, preset), picked = found[1], modes[found[0]], True
             continue
         break
-    return text, auto_start, workflow
+    return text, auto_start, workflow, preset
 
 
 STATUS_LINE = {
@@ -761,6 +764,10 @@ def list_message(teams: list) -> tuple[str, list]:
             progress = team.get("progress") or {}
             if progress.get("total") and team.get("phase") not in ("completed",):
                 word += f" {progress.get('done', 0)}/{progress['total']}"
+            release = progress.get("release") if team.get("phase") == "completed" else None
+            if isinstance(release, dict) and release.get("label"):  # done, but its release waits for the user
+                icon = card_text.TROUBLE if release.get("state") == "failed" else card_text.YOURS
+                word = esc(clip(release["label"], 30))
         else:
             icon, word = STATUS_LINE.get(team.get("status"), ("○", team.get("status") or ""))
         url = link.team_url(team["id"])
@@ -844,7 +851,7 @@ async def _progress_command(source: Any, owner: str, selector: str, event: Any, 
             _anchor_progress_card(view, source.chat_id, getattr(source, "thread_id", None), message_id)
 
 
-async def _progress_callback(query: Any, owner: str, team_id: str, *, refresh: bool) -> None:
+async def _progress_callback(query: Any, owner: str, team_id: str, *, refresh: bool, said: str = "") -> None:
     view = await asyncio.to_thread(chat_progress.resolve_team_view, owner, team_id)
     message = query.message
     if not view or message is None:
@@ -857,9 +864,9 @@ async def _progress_callback(query: Any, owner: str, team_id: str, *, refresh: b
         result = await aedit(chat_id, message.message_id, text, buttons)
         if result in ("ok", "not_modified"):
             _anchor_progress_card(view, chat_id, thread_id, message.message_id, refresh=True)
-            await query.answer("已是最新进度" if result == "not_modified" else "已刷新进度")
+            await query.answer(said or ("已是最新进度" if result == "not_modified" else "已刷新进度"))
         else:
-            await query.answer("暂时无法刷新，发 /team 进度 查看", show_alert=True)
+            await query.answer((said + "。" if said else "") + "暂时无法刷新，发 /team 进度 查看", show_alert=True)
         return
     message_id = await asend(chat_id, text, buttons, thread_id=thread_id)
     if message_id is None:
@@ -944,10 +951,76 @@ async def _on_callback(update: Any, context: Any) -> None:
     raise ApplicationHandlerStop
 
 
-CALLBACK_DONE = {"ap": "✅ 已批准，成员开始干活了", "cx": "✖ 已取消", "rp": "🔄 负责人在重新规划", "rt": "🔁 已重试",
-                 "dx": "✅ 已按负责人的建议处理", "fx": "🛠 已交给负责人：补缺口的计划好了发到这里",
+CALLBACK_DONE = {"an": "✅ 已回答", "ap": "✅ 已批准，成员开始干活了", "cx": "✖ 已取消", "rp": "🔄 负责人在重新规划", "rt": "🔁 已重试",
+                 "dx": "✅ 已按负责人的建议处理", "fx": "🛠 已交给负责人：加好任务就开做",
                  "ca": "✅ 变更已应用", "cd": "✖ 已放弃这个变更", "kb": "📚 已存入「协作结论」知识库",
                  "dp": "🚀 已启动合并、推送、部署与清理，完成后会通知你"}
+
+
+def _rows(message: Any) -> list[list[tuple[str, str]]]:
+    """A message's buttons as ``markup`` takes them."""
+    return [[(b.text, "url:" + b.url if getattr(b, "url", None) else "cb:" + b.callback_data[3:]) for b in row]
+            for row in (message.reply_markup.inline_keyboard if message is not None and message.reply_markup else ())]
+
+
+async def _confirm_release(query: Any, team_id: str, *, asked: bool) -> None:
+    """「仍然发布」 becomes 「确认发布」 / 「先不发」 in place; 「先不发」 puts it back."""
+    yes, no = ("✅ 确认发布", f"cb:dp:{team_id}"), ("← 先不发", f"cb:db:{team_id}")
+    held = ("🚀 仍然发布", f"cb:da:{team_id}")
+    rows = []
+    for row in _rows(query.message):
+        if asked and held in row:
+            rows += [[yes, no], [b for b in row if b != held]]
+        elif not asked and yes in row:
+            rows.append([held])
+        else:
+            rows.append(row)
+    rows = [row for row in rows if row]
+    if asked:
+        await query.answer("没通过验收的条目不会因为发布而解决。确定要发布吗？")
+    else:
+        await query.answer("先不发布，分支都留着")
+    try:
+        await query.edit_message_reply_markup(reply_markup=markup(rows))
+    except Exception as exc:  # noqa: BLE001 — an old or unchanged message
+        logger.debug("halowebui-teams: could not edit the Telegram buttons: %s", exc)
+
+
+async def _answer_choice(query: Any, owner: str, team_id: str, where: str) -> Optional[str]:
+    """A tap on a member's question (asks.py): ticks an option in place, or sends the answer — then
+    what was chosen, for the message."""
+    from . import asks
+    from .teams import TeamError, post_message
+
+    message = query.message
+    entry = lookup(message.chat_id, message.message_id) or {}
+    asked = asks.questions(entry.get("question"))
+    if (entry.get("kind") != "ask" or entry.get("owner") != owner or entry.get("team") != team_id
+            or not entry.get("expected") or entry.get("acted") or not asked):
+        raise TeamError(409, "这张提问卡已过期。请打开当前任务回答。")
+    current = _rows(message)
+    picks = asks.picked(current, asked)
+    if where != "go":
+        try:
+            q, o = (int(x) for x in where.split("."))
+            asked[q]["options"][o]
+        except (ValueError, IndexError):
+            raise TeamError(400, "按钮已失效") from None
+        picks = asks.toggled(picks, asked, q, o)
+        if not asks.one_tap(asked):
+            others = [row for row in current if not row[0][1].startswith("cb:an:")]
+            await query.answer("选好后按「就这样回答」")
+            try:
+                await query.edit_message_reply_markup(reply_markup=markup(asks.rows(team_id, asked, picks) + others))
+            except Exception as exc:  # noqa: BLE001 — an old or unchanged message
+                logger.debug("halowebui-teams: could not edit the Telegram buttons: %s", exc)
+            return None
+    missing = [str(asked[q]["n"]) for q, chosen in enumerate(picks) if not chosen]
+    if missing:
+        raise TeamError(400, f"第 {'、'.join(missing)} 题还没选")
+    await asyncio.to_thread(post_message, team_id, entry["task"], asks.answer(asked, picks), owner=owner,
+                            author_name=str(getattr(query.from_user, "first_name", "") or "你")[:40], expected=entry["expected"])
+    return asks.said(asked, picks)
 
 
 async def _handle_callback(query: Any) -> None:
@@ -962,12 +1035,21 @@ async def _handle_callback(query: Any) -> None:
         await query.answer("按钮已失效")
         return
     action, team_id = parts[1], parts[2]
+    if action in group_cards.CALLBACKS:  # 跨项目协作: the whole group, decided by HaloWebUI
+        await group_cards.on_callback(query, owner, parts)
+        return
     if action in quota_notice.CALLBACKS:  # 额度受限: the message's own choices, for every task on it
         await quota_notice.on_callback(query, owner, parts)
         return
     task_id = parts[3] if len(parts) > 3 else ""
     saved: Any = None
+    filled: dict = {}
+    chosen = ""
     try:
+        if action == "an":
+            chosen = await _answer_choice(query, owner, team_id, task_id)
+            if chosen is None:  # only ticked
+                return
         expected = None
         if action in ("rt", "dx"):
             entry = lookup(query.message.chat_id, query.message.message_id) or {}
@@ -976,8 +1058,16 @@ async def _handle_callback(query: Any) -> None:
                     or entry.get("task") != task_id or entry.get("kind") not in (("ask", "fail") if action == "dx" else ("fail",))
                     or expected.get("kind") != entry.get("kind")):
                 raise TeamError(409, "旧卡片缺少任务轮次，未处理。请打开当前任务。")
+        if action in ("da", "db"):  # 「仍然发布」 of a held release: asked once more, on the same message
+            await _confirm_release(query, team_id, asked=action == "da")
+            return
         if action in ("pg", "pr"):
             await _progress_callback(query, owner, team_id, refresh=action == "pr")
+            return
+        if action == "co":  # 「接着做」 on a stopped team's card, which follows it again
+            result = await asyncio.to_thread(link.continue_stopped, owner, team_id)
+            await _progress_callback(query, owner, team_id, refresh=True,
+                                     said="▶️ 接着做了，做完的保留" if result.get("changed") else "它已经在做了")
             return
         plan_guard = {}
         if action in ("ap", "cx", "rp"):
@@ -985,7 +1075,9 @@ async def _handle_callback(query: Any) -> None:
             if entry and (entry.get("owner") != owner or entry.get("team") != team_id or entry.get("acted")):
                 raise TeamError(409, "计划卡片已过期")
             plan_guard = _plan_guard(entry)
-        if action == "ap":
+        if action == "an":  # answered above
+            pass
+        elif action == "ap":
             await asyncio.to_thread(link.approve, owner, team_id, **plan_guard)
         elif action == "cx":
             await asyncio.to_thread(link.cancel, owner, team_id, **plan_guard)
@@ -1002,8 +1094,13 @@ async def _handle_callback(query: Any) -> None:
 
             chat = getattr(query.message, "chat_id", None) or getattr(getattr(query.message, "chat", None), "id", None)
             thread = getattr(query.message, "message_thread_id", None)
-            await asyncio.to_thread(fill_gaps, team_id, owner=owner, actor=str(query.from_user.first_name or ""),
-                                    via="telegram", reply_to={"chat_id": chat, "thread_id": thread})
+            filled = await asyncio.to_thread(fill_gaps, team_id, owner=owner, actor=str(query.from_user.first_name or ""),
+                                             via="telegram", reply_to={"chat_id": chat, "thread_id": thread})
+            if filled.get("reopened"):
+                try:  # HaloWebUI's list shows the team at work again
+                    await asyncio.to_thread(link.sync, owner, team_id)
+                except link.HaloError as exc:
+                    logger.info("halowebui-teams: HaloWebUI sync after reopening %s: %s", team_id, exc.message)
         elif action == "kb":
             saved = await asyncio.to_thread(link.save_knowledge, owner, team_id)
         elif action == "dp":
@@ -1034,7 +1131,9 @@ async def _handle_callback(query: Any) -> None:
     except (link.HaloError, TeamError) as exc:
         await query.answer(clip(exc.message, 190), show_alert=True)
         return
-    note = CALLBACK_DONE[action]
+    note = CALLBACK_DONE[action] + (f"：{clip(chosen, 160)}" if chosen else "")
+    if action == "fx" and filled.get("added"):
+        note = f"🛠 已加任务开做（{'、'.join(filled['added'])}）：补 {len(filled.get('titles') or [])} 条，做完重新验收"
     if action == "kb" and isinstance(saved, dict) and saved.get("vault_path"):  # an admin's: Obsidian
         note = f"📚 已存进笔记库：{saved['vault_path']}"
     await query.answer(clip(note, 190))
@@ -1047,7 +1146,8 @@ async def _handle_callback(query: Any) -> None:
         # Links stay; so do the other buttons of a notice that 存入知识库 does not settle.
         urls = [(b.text, "url:" + b.url if getattr(b, "url", None) else "cb:" + b.callback_data[3:]) for b in row
                 if getattr(b, "url", None) or (action in ("kb", "dp") and str(b.callback_data or "").startswith("ht:")
-                                               and b.callback_data != query.data)]
+                                               and b.callback_data != query.data
+                                               and not str(b.callback_data).startswith("ht:db:"))]
         if urls:
             keep.append(urls)
     try:

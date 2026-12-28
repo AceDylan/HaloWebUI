@@ -33,7 +33,7 @@ _STATE_WORDS = {"done": "", "archived": "", "running": "执行中", "review": "�
                 "quota_ask": "额度受限，等你决定", "quota_paused": "额度受限，保持暂停", "failed": "失败",
                 "blocked": "受阻", "triage": "需处理", "stopped": "已停止"}
 _TASK_STATES = {key: (card_text.LAMPS[key], word) for key, word in _STATE_WORDS.items()}
-_DEPLOY_LABELS = {"interrupted": "发布已中断，等待恢复", "succeeded": "发布完成", "failed": "发布失败", "skipped": "已跳过发布"}
+_DEPLOY_LABELS = {"interrupted": "发布已中断，等待恢复", "succeeded": "发布完成", "failed": "发布失败", "skipped": "没有自动发布"}
 _SELECTOR = re.compile(r"([\w]+)(?:[\s:：]+([0-9a-f][0-9a-f-]*))?", re.IGNORECASE)
 _TAG = re.compile(r"</?[A-Za-z][\w-]*(?:\s+[^<>]*)?/?>")
 _DONE = ("done", "archived")
@@ -111,13 +111,17 @@ def _make_view(team: dict, stage: dict, tasks: list[dict], *, status: str, board
         "mode": card_text.mode_word(team, board),
         "status": status, "phase": phase, "stage_key": key,
         "stage_label": "等待自动发布" if deploy_pending else stage.get("label") or _STAGE_LABELS.get(key, key),
-        "stage_now": "" if deploy_pending else stage.get("now") or team.get("error") or "",
+        # (an open release says why on its own lines below)
+        "stage_now": "" if deploy_pending or (stage.get("release") and (deploy or {}).get("error"))
+        else stage.get("now") or team.get("error") or "",
         "steps": steps, "done": stage.get("done", counts.get("done", sum(t["status"] in _DONE for t in tasks))),
         "total": stage.get("total", counts.get("total", len(tasks) or team.get("task_count") or 0)),
         "started_at": team.get("approved_at") or stage.get("started_at") or team.get("created_at"),
         "finished_at": finished_at, "eta_seconds": seconds, "eta_high": high, "overtime": bool(overtime),
         "after_approval": stage.get("after_approval"), "after_approval_high": stage.get("after_approval_high"),
         "tasks": tasks, "deploy": deploy, "deploy_pending": deploy_pending, "url": link.team_url(team_id),
+        # stopped for good: every member confirmed, so it can go on (teams._continue_stopped)
+        "can_continue": key == "stopped" and board.get("stop_confirmed") is True,
         "strategy": strategy_line(team.get("strategy") or (team.get("plan") or {}).get("strategy")
                                   or board.get("strategy")),
     }
@@ -400,7 +404,8 @@ def _card_lines(view: dict, *, telegram: bool) -> tuple[list[str], list[str]]:
     deploy = view["deploy"] or {}
     release = []
     if deploy:
-        label = "发布因额度受限暂停" if deploy.get("quota_hold") else _DEPLOY_LABELS.get(deploy.get("status"), "发布")
+        label = ("发布因额度受限暂停" if deploy.get("quota_hold") else "发布被扣下" if deploy.get("hold")
+                 else _DEPLOY_LABELS.get(deploy.get("status"), "发布"))
         steps = card_text.rail((_text(step.get("label") or step.get("key"), 34), step.get("status"))
                                for step in (deploy.get("steps") or [])[:8])
         release.append(line(f"🚀 {label} {steps}" if steps else f"🚀 {label}"))
@@ -462,6 +467,8 @@ def render_telegram(view: dict, *, finalized: bool = False) -> tuple[str, list]:
     row = []
     if not finalized and is_active(view):
         row.append(("🔄 刷新进度", f"cb:pr:{view['team_id']}"))
+    if view.get("can_continue"):
+        row.append(("▶️ 接着做", f"cb:co:{view['team_id']}"))
     if view["url"]:
         row.append(("🌐 打开工作台", "url:" + view["url"]))
     deploy = view["deploy"] or {}

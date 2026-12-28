@@ -483,8 +483,10 @@ async def dispatch(request, user, row, form, decision, models, ambiguous, bases,
             setup = room.normalize_setup({"mode": "compare", "rounds": 1,
                 "seats": [{"model": b["id"]} for b in chosen], "moderator": planner["model"],
                 "research": web, "localInspect": use_local_inspect, "autoMatch": True}, models, ambiguous, user)
-            discussions._open(request, user, question=form.question, notes=notes, setup=setup, files=loaded,
+            opened = discussions._open(request, user, question=form.question, notes=notes, setup=setup, files=loaded,
                 context=context, origin=origin, on_created=bind)
+            if row["data"].get("remote"):
+                discussions.told_where_asked(opened)
         if origin:
             from open_webui.utils.mode_dispatch import mark_chat
             mark_chat(origin["chatId"], mode)

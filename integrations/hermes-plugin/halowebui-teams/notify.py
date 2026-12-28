@@ -35,6 +35,10 @@ NOTIFIED_KEEP = 200
 # What a notice carries of a question, a failure, the lead's reply or the result: all of it (tg.asend
 # sends a long notice in several messages); only beyond this is the rest left to the page.
 TEXT_MAX = 30000
+QUESTION_KEEP = 4000  # a member's question, kept with its message for the buttons under it
+ASK_AGAIN = 2 * 3600        # a question still open this long after its notice is brought up once more
+ASK_AGAIN_SEEN = 30 * 60    # ... or this long after it was only shown on the team's open page
+NIGHT = (23, 8)             # the user's hours in which that waits until morning
 DIAGNOSIS_WAIT = 120        # a failure notice waits this long for the lead's diagnosis
 DONE_FOLD_OVER = 600        # a result longer than this (characters, as shown) folds in the done notice
 ACCEPTANCE_WAIT = 180       # the done notice waits this long for the lead's acceptance check
@@ -205,7 +209,7 @@ def plan_message(team: dict, *, started: bool = False) -> tuple[str, list]:
     if review or audit.get("enabled"):
         lines.append("🧭 " + esc(" · ".join(x for x in (review, audit.get("text") if audit.get("enabled") else "") if x)))
     lines.append("")
-    lines.append(f"<b>航线 {len(tasks)} 步</b>（最多同时 {plan.get('max_parallel') or 2} 个）")
+    lines.append(f"<b>共 {len(tasks)} 步</b>（最多同时 {plan.get('max_parallel') or 2} 个）")
     keys = {t.get("key"): i for i, t in enumerate(tasks, 1)}
     route = []
     for i, t in enumerate(tasks[:20], 1):
@@ -255,16 +259,28 @@ def _task_label(task: dict) -> str:
     return esc(clip(" ".join(filter(None, (str(task.get("key") or ""), str(task.get("title") or "")))), 48))
 
 
-def ask_message(team: dict, task: dict) -> tuple[str, list]:
-    run = task.get("current_run") or {}
-    question = run.get("question") or task.get("block_reason") or "（没有写问题内容，去网页看日志）"
+def asked_text(task: dict) -> str:
+    """What a member that waits for the user wants to know, in its own words ("" when it wrote none)."""
+    return str((task.get("current_run") or {}).get("question") or task.get("block_reason") or "")
+
+
+def ask_message(team: dict, task: dict, *, waited: int = 0) -> tuple[str, list]:
+    """A member's question with its options as buttons; *waited*: it is brought up again after so long."""
+    from . import asks
+
+    question = asked_text(task) or "（没有写问题内容，去网页看日志）"
+    asked = asks.questions(asked_text(task))
     role = _member_role(team, task.get("member"))
     who = f"{esc(task.get('member'))}{f'（{esc(role)}）' if role else ''}"
-    lines = [*_head(team, "等你回复", card_text.YOURS), f"❓ {who} 在任务「{_task_label(task)}」里问你：",
+    lines = [*_head(team, f"还在等你回复（{duration(waited)}了）" if waited else "等你回复", card_text.YOURS), f"❓ {who} 在任务「{_task_label(task)}」里问你：",
              card_text.blockquote([esc(clip(plain(question), TEXT_MAX))])]  # what to answer: never folded
     lead_line, lead_buttons = _diagnosis_lines(team, task)
-    text = "\n".join(line for line in lines if line) + lead_line + "\n\n<i>直接回复这条消息就是回答它。</i>"
-    buttons = [lead_buttons] if lead_buttons else []
+    how = ("点一个选项就是回答；都不合适就直接回复这条消息。" if asks.one_tap(asked) else
+           "点选项勾好后按「就这样回答」；也可以直接回复这条消息。") if asked else "直接回复这条消息就是回答它。"
+    text = "\n".join(line for line in lines if line) + lead_line + f"\n\n<i>{how}</i>"
+    buttons = asks.rows(team["team_id"], asked) if asked else []
+    if lead_buttons:
+        buttons.append(lead_buttons)
     row = _open_row(team["team_id"])
     if row:
         buttons.append(row)
@@ -323,12 +339,12 @@ def acceptance_lines(acceptance: dict) -> list[str]:
     if len(ordered) > ACCEPTANCE_LINES:
         lines.append(f"  … 其余 {len(ordered) - ACCEPTANCE_LINES} 项见工作台")
     if refills := acceptance.get("refills"):
-        lines.append(f"  🔧 已自动补做 {len(refills)} 次")
+        lines.append(f"  🔧 已补做 {len(refills)} 次")
     return lines
 
 
 def done_message(team: dict, snap: dict, markdown: str, *, separate_deploy: bool = False) -> tuple[str, list]:
-    from . import vault_archive
+    from . import progress, vault_archive
 
     tasks = snap.get("tasks") or []
     done = sum(1 for t in tasks if t.get("status") in ("done", "archived"))
@@ -338,7 +354,11 @@ def done_message(team: dict, snap: dict, markdown: str, *, separate_deploy: bool
     finished = max(team.get("completed_at") or 0, conclusion.get("generated_at") or 0,
                    (conclusion.get("acceptance") or {}).get("at") or 0) or now()
     took = duration(finished - started) if started else ""
-    lines = _head(team, "完成", card_text.DONE)
+    # a result whose release is held back or failed is not 「完成」: the header says what is left to decide
+    held = None if separate_deploy else progress.release_open(team)
+    lines = _head(team, f"做完了，{held['label']}" if held else "完成",
+                  card_text.DONE if not held else card_text.TROUBLE if held["state"] == "failed" else
+                  card_text.RUNNING if held["state"] == "recovering" else card_text.YOURS)
     cells = card_text.bar(done, len(tasks))
     lines.append((f"<code>{cells}</code> " if cells else "") + f"{done}/{len(tasks)} 个任务"
                  + (f" · 用时 {took}" if took else ""))
@@ -441,9 +461,10 @@ def _deploy_section(team: dict) -> tuple[str, str, list[str], list]:
             lines.append(f"💡 {esc(dep['note'])}")
         return card_text.DONE, "推送部署完成", lines, []
     if status == "skipped":
-        return (card_text.YOURS, "自动发布已暂停，等你决定" if dep.get("hold") else "已跳过自动推送部署",
+        # what did not pass stays unsolved when it ships anyway: asked once more (tg.py 「da」)
+        return (card_text.YOURS, "发布被扣下，等你决定" if dep.get("hold") else "没有自动发布，等你决定",
                 [f"📁 {proj}", "└ " + esc(clip(dep.get("error") or "未满足自动部署条件", 500))],
-                [("🚀 仍要推送部署", f"cb:dp:{team['team_id']}")])
+                [("🚀 仍然发布", f"cb:da:{team['team_id']}")])
     if dep.get("ended_by_user"):
         return (card_text.STOPPED, "你终止了推送部署",
                 [f"📁 {proj}", "💡 " + esc(clip(dep.get("note") or "团队分支和已有提交都保留", 300))],
@@ -897,6 +918,32 @@ def _tick_progress(slug: str, team: dict, snap: dict, target: dict) -> None:
                                                        "owner": team.get("owner")})
 
 
+def _night() -> bool:
+    """Whether it is night where the user is (Hermes' own clock; 北京时间 without one)."""
+    try:
+        from hermes_time import now as clock
+
+        hour = clock().hour
+    except Exception:  # noqa: BLE001 — outside Hermes
+        from datetime import datetime
+
+        from .quota import BEIJING
+
+        hour = datetime.now(BEIJING).hour
+    start, end = NIGHT
+    return hour >= start or hour < end
+
+
+def _open_asks(slug: str, team: dict, asks: list[str], known: set, seen: bool) -> dict:
+    """{key: {"at", "seen"?}} of the questions that wait: since when, and whether the notice was left
+    out because the user had the team's page open. Kept in the record; answered ones drop out."""
+    before = team.get("open_asks") or {}
+    waits = {key: before.get(key) or {"at": now(), **({"seen": True} if seen and key not in known else {})} for key in asks}
+    if waits != before:
+        update_team(slug, lambda rec: rec.update(open_asks=waits))
+    return waits
+
+
 def tick_board(slug: str, team: dict) -> None:
     """One look at one team board (from the bridge loop in the gateway)."""
     from . import tg as telegram
@@ -932,16 +979,25 @@ def tick_board(slug: str, team: dict) -> None:
     known = set(team.get("notified") or [])
     new = [(key, kind, task) for key, kind, task in found if key not in known]
     _tick_deploy_handoff(slug, team, target)
-    if watching(team["team_id"]):
+    seen = watching(team["team_id"])
+    waits = _open_asks(slug, team, [key for key, kind, _task in found if kind == "ask"], known, seen)
+    if seen:
         if new:
             _remember(slug, [key for key, _kind, _task in new])
         return
+    if not _night():  # a question nobody answered, once more and only once
+        for key, kind, task in found:
+            wait = waits.get(key) or {}
+            if (key in known and f"{key}:again" not in known
+                    and now() - int(wait.get("at") or now()) >= (ASK_AGAIN_SEEN if wait.get("seen") else ASK_AGAIN)):
+                new.append((f"{key}:again", kind, task))
     sent = []
     for key, kind, task in new:
         delivery = _tg_delivery(team, target, key)
         included = None
         if kind == "ask":
-            text, buttons = ask_message(team, task)
+            asked = waits.get(key.removesuffix(":again")) or {}
+            text, buttons = ask_message(team, task, waited=now() - int(asked["at"]) if key.endswith(":again") else 0)
         elif kind == "fail":
             text, buttons = fail_message(team, task)
         else:
@@ -961,6 +1017,7 @@ def tick_board(slug: str, team: dict) -> None:
 
         telegram.remember_message(target["chat_id"], message_id, {
             **({"expected": notice_ref(task, kind)} if task is not None else {}),
+            **({"question": asked_text(task)[:QUESTION_KEEP]} if kind == "ask" else {}),
             "team": team["team_id"], "kind": kind, "task": (task or {}).get("id"), "owner": team.get("owner"),
             "member": (task or {}).get("member")})
         sent.append(key)
@@ -1014,8 +1071,8 @@ def plan_notice(owner: str, event: str, team: dict, origin: dict) -> dict:
 
 
 GROUP_NEWS = {  # status: (lamp, what the title says, what to do about it)
-    "plan_ready": (card_text.YOURS, "计划好了", "看过各仓库的分工、约定和验收标准，批准后才开始。"),
-    "plan_failed": (card_text.TROUBLE, "计划没做出来", "可以打开重新生成。"),
+    "plan_ready": (card_text.YOURS, "计划好了", "批准后才开始。要改就直接回复这条消息；完整的分工和约定在页面上。"),
+    "plan_failed": (card_text.TROUBLE, "计划没做出来", ""),
     "accepted": (card_text.YOURS, "联合验收通过，等你发布", "还没有发布任何仓库。"),
     "rejected": (card_text.YOURS, "联合验收没通过，等你决定", "还没有发布任何仓库：可以交回去返工、重新验收，或者看过后当作通过。"),
     "release_failed": (card_text.TROUBLE, "发布停住了，等你决定", "后面的仓库还没发布；已发布的可以保留，也可以回滚。"),
@@ -1024,7 +1081,8 @@ GROUP_NEWS = {  # status: (lamp, what the title says, what to do about it)
 
 
 def group_message(group: dict) -> Optional[tuple[str, list]]:
-    """A 跨项目协作 that waits for the user, or is done; decided on its page. None: nothing to tell."""
+    """A 跨项目协作 that waits for the user, or is done, without its buttons' owner (``group_notice`` adds the
+    choices, group_cards.py). None: nothing to tell."""
     news = GROUP_NEWS.get(str(group.get("status") or ""))
     if news is None:
         return None
@@ -1039,7 +1097,8 @@ def group_message(group: dict) -> Optional[tuple[str, list]]:
     rows = []
     for part in parts[:8]:
         waits = [str(d) for d in part.get("depends_on") or [] if d not in left_out]
-        note = {"plan_ready": f"等 {'、'.join(waits)}" if waits else "先做", "rejected": clip(issues.get(part.get("key")), 160),
+        does = clip(" ".join(str(part.get("goal") or "").split()), 90)
+        note = {"plan_ready": (f"等 {'、'.join(waits)}" if waits else "先做") + (f"：{does}" if does else ""), "rejected": clip(issues.get(part.get("key")), 160),
                 "release_failed": {"released": "已发布", "release_failed": "没成功"}.get(part.get("state"), "还没发布")
                 }.get(group["status"]) or ""
         rows.append(f"<b>{esc(clip(part.get('name'), 40))}</b>" + (f" · {esc(note)}" if note else ""))
@@ -1067,5 +1126,11 @@ def group_notice(owner: str, group: dict) -> dict:
     message = group_message(group) if group.get("id") else None
     if message is None:
         return {"sent": False, "reason": "nothing to tell"}
-    message_id = telegram.send(chat, *message)
+    from . import group_cards
+
+    entry = group_cards.entry_of(owner, group)
+    choices = group_cards.buttons(entry)
+    message_id = telegram.send(chat, message[0], [*choices, *message[1]])
+    if message_id is not None and choices:
+        telegram.remember_message(chat, message_id, entry)
     return {"sent": True, "message_id": message_id} if message_id is not None else {"sent": False, "reason": "send failed"}

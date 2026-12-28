@@ -9,7 +9,7 @@ from copy import deepcopy
 import json
 import logging
 import time
-from typing import Any, Awaitable, Callable, Optional
+from typing import Any, Awaitable, Callable, Literal, Optional
 
 from fastapi import APIRouter, Depends, HTTPException, Request
 from pydantic import BaseModel, Field
@@ -56,7 +56,8 @@ class CreateForm(BaseModel):
     seats: list[SeatForm] = []
     rounds: Optional[int] = None
     moderator: Optional[str] = None
-    research: bool = False
+    # 联网查资料 before the first round, unless the user turned it off
+    research: bool = True
     local_inspect: bool = False
     files: list[str] = []
     # the conversation a discussion was started from (text, title, chat_id): background for every seat
@@ -68,6 +69,8 @@ class CreateForm(BaseModel):
     auto_match: bool = False
     # 主持人安排: no seats, mode or rounds from the page; the moderator chooses them for the question
     smart: bool = False
+    # the user's saved memories go to the table while their 记忆 switch is on; False: not this time
+    memory: bool = True
 
 
 class AskForm(BaseModel):
@@ -89,6 +92,11 @@ class StopForm(BaseModel):
 
 class InterjectForm(StopForm):
     text: str
+
+
+class ClarifyForm(StopForm):
+    question: str
+    option: int
 
 
 class RetryForm(BaseModel):
@@ -117,6 +125,11 @@ async def _models(request: Request, user) -> tuple[dict, set]:
     )
 
 
+def web_search_on(request: Request) -> bool:
+    """Whether the admin left web search on: a discussion asks for it by default."""
+    return bool(getattr(getattr(request.app.state, "config", None), "ENABLE_WEB_SEARCH", True))
+
+
 def _own(chat_id: str, user):
     chat = Chats.get_chat_by_id_and_user_id(chat_id, user.id)
     if chat is None or not isinstance((chat.chat or {}).get(CHAT_KEY), dict):
@@ -131,6 +144,7 @@ def _setup_of(chat) -> dict:
     setup["localInspect"] = bool(data.get("localInspect"))
     setup["autoMatch"] = bool(data.get("autoMatch"))
     setup["smart"] = bool(data.get("smart"))
+    setup["memory"] = data.get("memory") is not False
     return setup
 
 
@@ -180,6 +194,7 @@ def _detail(chat_id: str, user) -> dict:
         "title": chat.title,
         "folder_id": chat.folder_id,
         "report": (chat.meta or {}).get("dispatch_report"),
+        "outcomes": (chat.meta or {}).get("discussion_outcomes") or {},
         "updated_at": chat.updated_at,
         "created_at": chat.created_at,
         "setup": _setup_of(chat),
@@ -379,14 +394,51 @@ async def _after_done(request: Request, user, chat_id: str, ask: dict) -> None:
         return
 
     title = await _name(request, user, chat_id, chat, ask)
-    # the app's "reply ready" toast, for when the room is not on screen
     answer = room.conclusion_answer((ask.get("conclusion") or {}).get("content") or "")
+    await _tell(request, user, chat_id, ask, title, answer)
+
+
+async def _after_signoff(request: Request, chat_id: str, ask: dict, written: str, section: str) -> None:
+    """The participants' objections came after the conclusion had gone back to its chat: under it."""
+    if ask.get("origin"):
+        from open_webui.utils import mode_dispatch
+
+        mode_dispatch.amend_report_later("discuss", chat_id, ask, written, section)
+
+
+async def _after_failed(request: Request, user, chat_id: str, ask: dict) -> None:
+    """A discussion that ended with an error says so, wherever it was started: nobody else would."""
+    if Chats.get_chat_by_id_and_user_id(chat_id, user.id) is None:
+        return
+    reason = room._clean_text(ask.get("error") or "", 200) or "原因未知"
+    await _tell(request, user, chat_id, ask, f"讨论没做完：{room._clean_text(ask.get('question') or '', 60)}",
+                f"{reason}。打开后可以从停下的地方继续。", failed=True)
+
+
+async def _tell(request: Request, user, chat_id: str, ask: dict, title: str, text: str, *, failed: bool = False) -> None:
+    """The app's toast for whoever is on another page, and the away push (设置里的通知) for whoever has
+    left: as for a chat's reply, only when no tab of theirs is on screen."""
     try:
         await _emitter(user, chat_id, ask["id"])(
-            {"type": "chat:completion", "data": {"done": True, "title": title, "content": answer[:400], "discussion_room": True}}
+            {"type": "chat:completion", "data": {"done": True, "title": title, "content": text[:400], "discussion_room": True}}
         )
     except Exception:
         pass
+    try:
+        from open_webui.utils.hermes_agent import _webhook_summary
+        from open_webui.utils.presence import schedule_away_webhook
+
+        origin = (ask.get("origin") or {}).get("chatId")
+        url = f"{request.app.state.config.WEBUI_URL}/{f'c/{origin}' if origin else f'discuss/{chat_id}'}"
+        heading = title if failed else f"讨论好了：{title or room._clean_text(ask.get('question') or '', 60)}"
+        summary = _webhook_summary(text)
+        schedule_away_webhook(
+            user_id=user.id, session_id=None, name=request.app.state.WEBUI_NAME, message=f"{heading} - {url}\n\n{summary}",
+            event_data={"action": "chat", "message": summary, "title": heading, "url": url},
+            log_tag="discussion", message_id=ask["id"],
+        )
+    except Exception as exc:
+        log.warning("discussion %s: away push failed: %s", chat_id, exc)
 
 
 async def _name(request: Request, user, chat_id: str, chat, ask: dict) -> str:
@@ -806,6 +858,9 @@ async def _lookup(request: Request, user, queries: list[str]) -> dict:
     return {"queries": queries, "docs": docs}
 
 
+# 辅助决策模型 on the moderator's table: advice, so it does not hold the start up for long
+PLAN_ADVICE_SECONDS = 30
+
 # How each format staffs its seats (the shared library's rules apply on top).
 MODE_MATCH_RULES = {
     "roundtable": "Roundtable: give the seats complementary specialists (different angles on the question); avoid two seats with the same assistant unless the question needs it.",
@@ -842,16 +897,26 @@ def _picked(ref: str, assistants: list[dict]) -> Optional[dict]:
     return None
 
 
-async def _match(request: Request, user, chat_id: str, ask: dict, call_model) -> dict:
+def _default_base(moderator: str, bases: list[dict]) -> str:
+    return moderator if any(b["id"] == moderator for b in bases) else (bases[0]["id"] if bases else "")
+
+
+def _may_write(request: Request, user) -> bool:
+    return user.role == "admin" or has_permission(user.id, "workspace.models", request.app.state.config.USER_PERMISSIONS)
+
+
+async def _match(request: Request, user, chat_id: str, ask: dict, call_model, staff: Optional[dict] = None) -> dict:
     """Each seat's assistant for this question: picked ones as they are, the automatic ones from
-    one dispatcher call for all of them (writes to the library once, by the shared rules)."""
+    one dispatcher call for all of them (writes to the library once, by the shared rules). ``staff``
+    (seat id → pick): the moderator chose them in the reply that set the table (_plan), so there is
+    nothing left to ask; the picks pass the same checks."""
     from open_webui.utils import assistant_library as lib
     from open_webui.utils.models import get_all_models
 
     await get_all_models(request, user=user)
     models_map = getattr(request.state, "MODELS", None) or {}
     assistants, bases = lib.library(models_map, user)
-    may_write = user.role == "admin" or has_permission(user.id, "workspace.models", request.app.state.config.USER_PERMISSIONS)
+    may_write = _may_write(request, user)
     seats = ask.get("seats") or []
     mode = ask.get("mode") or "roundtable"
     decisions: dict[str, dict] = {}
@@ -870,6 +935,16 @@ async def _match(request: Request, user, chat_id: str, ask: dict, call_model) ->
     error = None
     trace = None
     duties: dict[str, str] = {}
+    if auto and staff:
+        picks = {"units": [{**staff[seat["id"]], "key": seat["id"]} for seat in auto if staff.get(seat["id"])]}
+        decided = lib.normalize_decisions(
+            picks, [_unit_of(seat, None) for seat in auto], assistants, [], bases, allow_generic=True, may_write=may_write,
+            default_base=_default_base((ask.get("moderator") or {}).get("model") or auto[0]["model"], bases),
+        )
+        if decided:  # (none usable: the dispatcher is asked after all)
+            decisions.update(decided)
+            notes.update({seat["id"]: "没匹配到合适的助手，用通用角色" for seat in auto if seat["id"] not in decided})
+            auto = []
     if auto:
         previous = _last_choices(chat_id, user, ask["id"])
         question = ask.get("question") or ""
@@ -877,8 +952,7 @@ async def _match(request: Request, user, chat_id: str, ask: dict, call_model) ->
         roles = " ".join(f"{s.get('role') or ''} {s.get('duty') or ''}" for s in auto)
         short_assistants, templates = lib.shortlist(f"{question}\n{roles}\n{context[:500]}", assistants, favorites=lib.favorites_of(user))
         moderator = (ask.get("moderator") or {}).get("model") or auto[0]["model"]
-        default_base = moderator if any(b["id"] == moderator for b in bases) else (bases[0]["id"] if bases else "")
-        options = {"default_base": default_base, "may_write": may_write}
+        options = {"default_base": _default_base(moderator, bases), "may_write": may_write}
         from open_webui.utils import decision_model as dm
 
         async def advise(decider):
@@ -943,12 +1017,13 @@ async def _match(request: Request, user, chat_id: str, ask: dict, call_model) ->
 
 async def _plan(request: Request, user, ask: dict, call_model, history: list[dict]) -> dict:
     """主持人安排: the moderator reads the question and sets the table (format, rounds, seats with
-    role and duty) from the text models the user may use. A failed or unusable answer gives the
+    role and duty) from the text models the user may use, and gives each seat its assistant in the
+    same reply (``staff``: seat id → pick, for _match). A failed or unusable answer gives the
     default table (three models of different families, roundtable, two rounds) and says so."""
     from open_webui.utils import assistant_library as lib
 
     models_map, ambiguous = await _models(request, user)
-    _, bases = lib.library(models_map, user)
+    assistants, bases = lib.library(models_map, user)
     # the moderator picks by a short id (the model's name, numbered when two share it): long
     # selection ids get copied wrong
     pool = []
@@ -981,11 +1056,18 @@ async def _plan(request: Request, user, ask: dict, call_model, history: list[dic
         advice = room.plan_advice(answers, keys, reason)
         return advice, {"mode": advice["mode"], "rounds": advice["rounds"], "seats": advice["seats"], "advice": True}
 
-    advice, trace = await dm.decide(request, user, "discuss", advise, models_map=models_map, ambiguous=ambiguous, lead=moderator)
+    advice, trace = await dm.decide(request, user, "discuss", advise, models_map=models_map, ambiguous=ambiguous, lead=moderator,
+                                    timeout=PLAN_ADVICE_SECONDS)
+    context = (ask.get("context") or {}).get("text") or ""
+    shown, templates = lib.shortlist(f"{ask.get('question') or ''}\n{context[:500]}", assistants, favorites=lib.favorites_of(user))
+    staffing = lib.staffing_brief(
+        shown, templates, bases, default_base=_default_base(moderator, bases), may_write=_may_write(request, user),
+        rules=MODE_MATCH_RULES.values(),
+    )
     error = None
     try:
         messages = room.build_plan_messages(
-            ask=ask, pool=pool, history=history, advice=room.advice_block(advice, (trace or {}).get("name") or "")
+            ask=ask, pool=pool, history=history, advice=room.advice_block(advice, (trace or {}).get("name") or ""), staffing=staffing
         )
 
         async def answer() -> str:
@@ -1015,7 +1097,8 @@ async def _plan(request: Request, user, ask: dict, call_model, history: list[dic
         ambiguous,
         user,
     )
-    return {"setup": setup, "reason": draft["reason"], "error": error, "decider": trace}
+    staff = {seat["id"]: item["staff"] for seat, item in zip(setup["seats"], draft["seats"]) if item.get("staff")}
+    return {"setup": setup, "reason": draft["reason"], "error": error, "decider": trace, "staff": staff}
 
 
 def _last_choices(chat_id: str, user, current_ask_id: str) -> dict:
@@ -1061,6 +1144,12 @@ def _start(
     async def after_done(done_ask: dict):
         await _after_done(request, user, chat_id, done_ask)
 
+    async def after_signoff(checked_ask: dict, written: str, section: str):
+        await _after_signoff(request, chat_id, checked_ask, written, section)
+
+    async def after_failed(failed_ask: dict):
+        await _after_failed(request, user, chat_id, failed_ask)
+
     async def search(question: str, past: list[dict], on_progress=None):
         return await _search(
             request, user, ask["moderator"]["model"], question, past,
@@ -1078,14 +1167,25 @@ def _start(
                 parts.append(f"Earlier question: {q_prev[:300]}")
         return await inspect_host(request, user, question, context="\n\n".join(parts), mode="discuss")
 
+    staff: dict = {}  # the assistants the moderator picked with the table; only this run knows them
+
     async def match(current: dict) -> dict:
-        return await _match(request, user, chat_id, current, call_model)
+        return await _match(request, user, chat_id, current, call_model, staff)
 
     async def lookup(queries: list[str]) -> dict:
         return await _lookup(request, user, queries)
 
     async def plan(current: dict) -> dict:
-        return await _plan(request, user, current, call_model, history)
+        planned = await _plan(request, user, current, call_model, history)
+        staff.update(planned.pop("staff", None) or {})
+        return planned
+
+    async def recall(question: str) -> list[dict]:
+        from open_webui.utils.memory_index import memories_for_discussion
+
+        if setup.get("memory") is False:
+            return []
+        return await asyncio.to_thread(memories_for_discussion, request, user, question)
 
     async def browsers(current: dict) -> set:
         from open_webui.utils.mode_chats import native_search_models
@@ -1102,6 +1202,8 @@ def _start(
         call_model=call_model,
         persist=lambda current: _persist_ask(chat_id, current, setup),
         after_done=after_done,
+        after_failed=after_failed,
+        after_signoff=after_signoff,
         conclude_only=conclude_only,
         from_round=from_round,
         search=search,
@@ -1112,6 +1214,7 @@ def _start(
         images=_ask_images(ask, user) if ask.get("files") else [],
         match=match,
         lookup=lookup,
+        recall=recall,
         browsers=browsers,
         plan=plan,
         persist_setup=lambda planned: _persist_setup(chat_id, planned),
@@ -1232,6 +1335,26 @@ async def list_discussions(
     }
 
 
+@router.get("/look-back")
+async def look_back(user=Depends(get_verified_user)):
+    """「后来怎么样」: one choice settled here some weeks ago that has no outcome yet, or null."""
+    import time
+
+    from open_webui.utils import discussion_outcomes as outcomes
+
+    now = int(time.time())
+    rows, _more = Chats.page_chats_with_meta_key(user.id, META_KEY, limit=outcomes.LOOK, before=(now - outcomes.AFTER, ""))
+    for row in rows:
+        summary = row["meta"].get(META_KEY)
+        if not outcomes.due(row["meta"], row["updated_at"], summary, now):
+            continue
+        asks = _asks_of(_own(row["id"], user))
+        if asks:
+            return {"item": {"id": row["id"], "ask_id": asks[-1]["id"], "title": row["title"], "question": summary["question"],
+                             "preview": summary["preview"], "updated_at": row["updated_at"]}}
+    return {"item": None}
+
+
 def _open(
     request: Request,
     user,
@@ -1242,6 +1365,7 @@ def _open(
     files: list[dict],
     context: Optional[dict] = None,
     origin: Optional[dict] = None,
+    critique: Optional[dict] = None,
     on_created=None,
 ):
     """The discussion's chat (the question and the reply the room writes into), written and started."""
@@ -1255,6 +1379,7 @@ def _open(
         context=context,
         origin=origin,
         notes=notes,
+        critique=critique,
     )
     messages = {
         user_message_id: _user_message(user_message_id, question, None, assistant_message_id, ask["moderator"]["model"], files),
@@ -1304,50 +1429,32 @@ def _diverse(bases: list[dict], count: int) -> list[dict]:
     return picked[:count]
 
 
-def dispatch_setup(user, models_map: dict, ambiguous: set) -> dict:
-    """The table for a discussion started from a chat (派发方式「讨论」), where nobody picks
-    seats: the one the user's latest discussion had (as the page restores it), while its models
-    are still there; when that one was set by its moderator (主持人安排), or there is none, the
-    moderator sets this one too."""
+def dispatch_setup(user, models_map: dict, ambiguous: set, *, research: bool = True) -> dict:
+    """The table for a discussion started from a chat (派发方式「讨论」), where nobody picks seats:
+    the moderator sets it for this question (主持人安排) — the format, the rounds and who sits there
+    are never carried over from another question. Who presides is: the moderator of the user's
+    latest discussion while that model is still there, else the usual lead."""
     from open_webui.utils import assistant_library as lib
 
-    _, bases = lib.library(models_map, user)
-    strong = default_lead(bases, lambda b: resolve_model_from_lookup(models_map, ambiguous, b["id"]))
-    for row in Chats.get_chats_with_meta_key_by_user_id(user.id, META_KEY, limit=3):
+    def table(moderator: Optional[str]) -> dict:
+        return room.normalize_setup({"smart": True, "moderator": moderator, "research": research}, models_map, ambiguous, user)
+
+    for row in Chats.get_chats_with_meta_key_by_user_id(user.id, META_KEY, limit=5):
         chat = Chats.get_chat_by_id_and_user_id(row["id"], user.id)
-        data = ((chat.chat if chat else None) or {}).get(CHAT_KEY) if chat else None
-        if not isinstance(data, dict) or not data.get("seats"):
-            continue
-        if data.get("smart"):
-            try:
-                return room.normalize_setup(
-                    {"smart": True, "moderator": (data.get("moderator") or {}).get("model"), "research": data.get("research")},
-                    models_map,
-                    ambiguous,
-                    user,
-                )
-            except DiscussError:
-                break
-        raw = {
-            "mode": data.get("mode"),
-            "rounds": data.get("rounds"),
-            "seats": [
-                {k: seat.get(k) for k in ("model", "role", "assist", "assistant", "duty") if seat.get(k)}
-                for seat in data.get("seats") or []
-                if isinstance(seat, dict)
-            ],
-            "moderator": (data.get("moderator") or {}).get("model"),
-            "research": data.get("research"),
-            "autoMatch": data.get("autoMatch", True),
-        }
+        if chat is None or ((chat.meta or {}).get(META_KEY) or {}).get("mode") == room.CRITIQUE:
+            continue  # 挑毛病 has its own moderator, nobody chose it
+        moderator = (((chat.chat or {}).get(CHAT_KEY) or {}).get("moderator") or {}).get("model")
         try:
-            return room.normalize_setup(raw, models_map, ambiguous, user)
+            if moderator:
+                return table(moderator)
         except DiscussError:
-            break  # its models are gone: the moderator sets a new table
+            pass  # that model is gone
+        break
+    _, bases = lib.library(models_map, user)
     if len(bases) < room.MIN_SEATS:
         raise HTTPException(status_code=400, detail=f"能参加讨论的文本模型不到 {room.MIN_SEATS} 个")
     try:
-        return room.normalize_setup({"smart": True, "moderator": strong["id"]}, models_map, ambiguous, user)
+        return table(default_lead(bases, lambda b: resolve_model_from_lookup(models_map, ambiguous, b["id"]))["id"])
     except DiscussError as exc:
         _raise(exc)
 
@@ -1362,8 +1469,8 @@ async def open_for_chat(
     files: Optional[list[str]] = None,
     local_inspect: Optional[bool] = None,
 ) -> str:
-    """派发方式「讨论」 (utils/mode_dispatch.py): a chat's message as a new discussion at the
-    user's usual table (dispatch_setup), the conversation before it as background, the message's
+    """派发方式「讨论」 (utils/mode_dispatch.py): a chat's message as a new discussion whose
+    table its moderator sets (dispatch_setup), the conversation before it as background, the message's
     files on the table; the conclusion goes back to ``origin`` when it is written (``origin`` None: a
     discussion of its own, read back by routers/remote.py). Returns the discussion's chat id; raises
     HTTPException as the route does."""
@@ -1372,7 +1479,7 @@ async def open_for_chat(
         raise HTTPException(status_code=400, detail="先写下要讨论的问题")
     _check_capacity(user)
     models_map, ambiguous = await _models(request, user)
-    setup = dispatch_setup(user, models_map, ambiguous)
+    setup = dispatch_setup(user, models_map, ambiguous, research=web_search_on(request))
     if local_inspect is not None:
         setup = {**setup, "localInspect": bool(local_inspect) and may_inspect(user)}
     loaded = []
@@ -1383,9 +1490,19 @@ async def open_for_chat(
             continue  # a file that is gone: the discussion goes ahead without it
     notes = await asyncio.to_thread(notes_for, user, question)
     _check_capacity(user)
-    return _open(
+    chat = _open(
         request, user, question=question, notes=notes, setup=setup, files=loaded, context=room.clean_context(context), origin=origin
-    ).id
+    )
+    if not origin:
+        told_where_asked(chat)
+    return chat.id
+
+
+def told_where_asked(chat) -> None:
+    """Asked from Telegram / QQ (routers/remote.py): the plugin tells the result there, no push beside it."""
+    from open_webui.utils.presence import answered_elsewhere
+
+    answered_elsewhere((((chat.chat or {}).get(CHAT_KEY) or {}).get("asks") or [None])[-1])
 
 
 @router.post("/")
@@ -1406,10 +1523,11 @@ async def create_discussion(request: Request, form: CreateForm, user=Depends(get
                 "seats": [seat.model_dump() for seat in form.seats],
                 "rounds": form.rounds,
                 "moderator": form.moderator,
-                "research": form.research,
+                "research": form.research and web_search_on(request),
                 "localInspect": form.local_inspect,
                 "autoMatch": form.auto_match,
                 "smart": form.smart,
+                "memory": form.memory,
             },
             models_map,
             ambiguous,
@@ -1432,6 +1550,103 @@ async def create_discussion(request: Request, form: CreateForm, user=Depends(get
         on_created=_recent.on_create(user.id, key, submitted, effective),
     )
     return _detail(chat.id, user)
+
+
+class CritiqueForm(BaseModel):
+    """「挑毛病」 of one finished reply of the user's chat."""
+
+    chat_id: str = Field(max_length=120)
+    message_id: str = Field(max_length=120)
+    # the tab that asked: its away push follows it, as for a dispatched message
+    session_id: Optional[str] = Field(default=None, max_length=120)
+
+
+def critique_setup(user, models_map: dict, ambiguous: set, written_by: str, writer_id: str = "") -> dict:
+    """Two reviewers of other families than the model that wrote it, and the usual moderator."""
+    from open_webui.utils import critique as rules
+
+    usable = rules.usable(models_map, ambiguous, user)
+    if len(usable) < room.MIN_SEATS:
+        raise HTTPException(status_code=400, detail=f"能挑毛病的文本模型不到 {room.MIN_SEATS} 个")
+    lead = default_lead(usable, lambda b: resolve_model_from_lookup(models_map, ambiguous, b["id"]))
+    # the moderator weighs the findings, so it is not one of the reviewers (unless there are too few)
+    others = [b for b in usable if b["id"] != lead["id"]]
+    picked = rules.reviewers(others if len(others) >= room.MIN_SEATS else usable, written_by=written_by, writer_id=writer_id, count=room.MIN_SEATS)
+    try:
+        return room.normalize_setup(
+            {"mode": "compare", "rounds": 1, "seats": [{"model": b["id"]} for b in picked], "moderator": lead["id"]},
+            models_map, ambiguous, user,
+        )
+    except DiscussError as exc:
+        _raise(exc)
+
+
+@router.post("/critique")
+async def critique(request: Request, form: CritiqueForm, user=Depends(get_verified_user)):
+    """「挑毛病」: two models of other families look for errors and omissions in a chat's reply (they
+    do not answer again), the moderator merges them, and it comes back into that chat."""
+    from open_webui.utils import mode_dispatch
+    from open_webui.utils.agent_team_dispatch import split_conversation
+    from open_webui.utils.assistant_library import selection_id
+    from open_webui.utils.critique import plain_target
+    from open_webui.utils.dispatch_files import conversation_file_ids
+    from open_webui.utils.misc import get_message_list
+
+    def reply_of():
+        chat = Chats.get_chat_by_id_and_user_id(form.chat_id, user.id)
+        messages = ((chat.chat or {}).get("history") or {}).get("messages") if chat is not None else None
+        found = (messages or {}).get(form.message_id)
+        if not isinstance(found, dict) or found.get("role") != "assistant":
+            raise HTTPException(status_code=404, detail="找不到这条回答")
+        return chat, messages, found
+
+    chat, messages, reply = reply_of()
+    running = (reply.get("critique") or {}).get("chat_id")
+    if running in LIVE:
+        return {"chat_id": running, "deduplicated": True}
+    text = plain_target(reply.get("content"))
+    if reply.get("done") is False or not text:
+        raise HTTPException(status_code=409, detail="这条回答还没写完，或没有文字内容，挑不了毛病")
+    branch = (get_message_list(messages, form.message_id) or [])[:-1]
+    question, before = split_conversation(
+        branch, turns=mode_dispatch.CONTEXT_TURNS, each=mode_dispatch.CONTEXT_TURN_CHARS, total=mode_dispatch.CONTEXT_CHARS
+    )
+    asked = next((m for m in reversed(branch) if m.get("role") == "user"), {})
+    _check_capacity(user)
+    models_map, ambiguous = await _models(request, user)
+    model = resolve_model_from_lookup(models_map, ambiguous, str(reply.get("model") or "")) or {}
+    # an assistant's reply was written by the model under it
+    base = str((model.get("info") or {}).get("base_model_id") or "")
+    written_by = " ".join(x for x in (base, str(model.get("name") or reply.get("modelName") or ""), str(reply.get("model") or "")) if x)
+    setup = critique_setup(user, models_map, ambiguous, written_by, base or (selection_id(model) if model else ""))
+    loaded = []
+    for file_id in conversation_file_ids({"files": asked.get("files") or []}, [])[: room.MAX_FILES]:
+        try:
+            loaded += await asyncio.to_thread(_load_files, [file_id], user)
+        except HTTPException:
+            continue
+    # no await from here to the insert: two clicks that arrived together start one check
+    _, _, reply = reply_of()
+    running = (reply.get("critique") or {}).get("chat_id")
+    if running in LIVE:
+        return {"chat_id": running, "deduplicated": True}
+    _check_capacity(user)
+    title = "" if (chat.title or "").strip() in mode_dispatch.DEFAULT_TITLES else chat.title
+    room_chat = _open(
+        request,
+        user,
+        question=room._clean_text(question, room.QUESTION_MAX_CHARS) or "这条回答有没有问题？",
+        notes=[],
+        setup=setup,
+        files=loaded,
+        context=room.clean_context({"text": "\n\n".join(before), "title": title, "chat_id": form.chat_id}),
+        origin={"chatId": form.chat_id, "messageId": form.message_id},
+        critique={"text": text, "model": str(model.get("name") or reply.get("modelName") or reply.get("model") or ""), "messageId": form.message_id},
+    )
+    if form.session_id:
+        mode_dispatch._sessions[room_chat.id] = form.session_id
+    Chats.upsert_message_to_chat_by_id_and_message_id(form.chat_id, form.message_id, {"critique": {"chat_id": room_chat.id}})
+    return {"chat_id": room_chat.id}
 
 
 @router.get("/{chat_id}")
@@ -1466,6 +1681,8 @@ async def ask_again(request: Request, chat_id: str, form: AskForm, user=Depends(
         data.update({"seats": setup["seats"], "moderator": setup["moderator"]})
     previous_id = (data.get("asks") or [None])[-1]
     user_message_id, assistant_message_id = room.new_id(), room.new_id()
+    # a follow-up under a 挑毛病: an ordinary question about it, with the answer it checked at hand
+    checked = last.get("critique") or (last.get("context") or {}).get("critique") or {}
     ask = room.new_ask(
         question=question,
         setup=setup,
@@ -1474,6 +1691,8 @@ async def ask_again(request: Request, chat_id: str, form: AskForm, user=Depends(
         rounds=form.rounds,
         files=files,
         notes=notes,
+        context={"text": f"The answer that was checked:\n{checked['text']}"[: room.CONTEXT_MAX_CHARS], "title": "被挑毛病的回答",
+                 "chatId": None, "critique": checked} if checked.get("text") else None,
     )
     if swaps:
         ask["swaps"] = swaps
@@ -1519,6 +1738,23 @@ async def interject(chat_id: str, form: InterjectForm, user=Depends(get_verified
     items.append({"text": text, "afterRound": int(live.ask.get("round") or 0), "at": room.now_ms()})
     await live.send_state()
     return {"ok": True, "interjections": items}
+
+
+@router.post("/{chat_id}/clarify")
+async def answer_question(chat_id: str, form: ClarifyForm, user=Depends(get_verified_user)):
+    """One tap on an option of 「开聊前先问一句」: the turns written from now on, and the conclusion, go by it."""
+    _own(chat_id, user)
+    live = LIVE.get(chat_id)
+    if not live:
+        raise HTTPException(status_code=409, detail="讨论已经结束；可以直接追问")
+    form.require(live.ask)
+    if live.ask.get("status") == "concluding":
+        raise HTTPException(status_code=409, detail="主持人正在总结；结束后可以追问")
+    if not room.answer_clarify(live.ask, form.question, form.option):
+        raise HTTPException(status_code=400, detail="没有这个选项")
+    live.save()
+    await live.send_state()
+    return {"ok": True, "clarify": live.ask.get("clarify")}
 
 
 @router.post("/{chat_id}/stop")
@@ -1576,8 +1812,8 @@ async def continue_discussion(request: Request, chat_id: str, form: StopForm, us
     form.require(ask)
     if not ask.get("seats"):
         raise HTTPException(status_code=400, detail="主持人还没安排好席位；点「从停下的地方继续」")
-    if ask.get("mode") == "review":
-        raise HTTPException(status_code=400, detail="独立评审固定两轮；可以追问")
+    if ask.get("mode") in room.ONE_SHOT_MODES:
+        raise HTTPException(status_code=400, detail="挑毛病只看一遍；可以追问" if ask.get("critique") else "独立评审固定两轮；可以追问")
     done_rounds = max([turn.get("round") or 0 for turn in ask.get("turns") or []] or [0])
     if done_rounds >= room.MAX_ROUNDS + 2:
         raise HTTPException(status_code=400, detail="这一问已经讨论很多轮了；可以追问")
@@ -1665,16 +1901,46 @@ async def undo_assistant(chat_id: str, form: UndoAssistantForm, user=Depends(get
     return _detail(chat_id, user)
 
 
+class OutcomeForm(BaseModel):
+    ask_id: str = Field(max_length=120)
+    # 照做了，挺好 / 照做了，不理想 / 没照它做 / 还没定 / 别问这条
+    value: Literal["good", "bad", "no", "later", "skip"]
+
+
+@router.post("/{chat_id}/outcome")
+async def note_outcome(chat_id: str, form: OutcomeForm, user=Depends(get_verified_user)):
+    """How a conclusion turned out, in one tap; a second tap says something else."""
+    from open_webui.utils import discussion_outcomes as outcomes
+
+    chat = _own(chat_id, user)
+    ask = next((a for a in _asks_of(chat) if a.get("id") == form.ask_id), None)
+    if ask is None or (ask.get("conclusion") or {}).get("status") != "done":
+        raise HTTPException(status_code=404, detail="没有这个结论")
+    entry = {"value": form.value, "at": room.now_ms()}
+    Chats.set_chat_meta_value_by_id(chat_id, outcomes.KEY, {**((chat.meta or {}).get(outcomes.KEY) or {}), form.ask_id: entry})
+    return entry
+
+
+class FinishForm(BaseModel):
+    ask_id: Optional[str] = Field(default=None, max_length=120)
+
+
 @router.post("/{chat_id}/report-back")
-async def report_back(request: Request, chat_id: str, user=Depends(get_verified_user)):
-    """「把结论放进这个对话」: the conclusion of a discussion dispatched from a chat, into that chat
-    now (it goes there by itself when written; this is for when that did not happen)."""
+async def report_back(request: Request, chat_id: str, user=Depends(get_verified_user), form: Optional[FinishForm] = None):
+    """「发回原对话」: a conclusion of a discussion dispatched from a chat, into that chat now. The
+    dispatched question's goes there by itself when written (this is for when that did not happen);
+    a later one, asked in the discussion itself (``ask_id``), only when the user sends it."""
     from open_webui.utils import mode_dispatch
 
     chat = _own(chat_id, user)
-    ask = next((a for a in _asks_of(chat) if a.get("origin")), None)
-    if ask is None:
+    asks = _asks_of(chat)
+    sent = next((a for a in asks if a.get("origin")), None)
+    if sent is None:
         raise HTTPException(status_code=400, detail="这个讨论不是从对话里派发的")
+    ask = next((a for a in asks if a.get("id") == form.ask_id), None) if form and form.ask_id else sent
+    if ask is None:
+        raise HTTPException(status_code=404, detail="没有这个问题")
+    ask = {**ask, "origin": ask.get("origin") or sent["origin"]}
     if chat_id in LIVE and (LIVE[chat_id].ask.get("id") == ask.get("id")):
         raise HTTPException(status_code=409, detail="讨论还在进行")
     if ask.get("status") != "done" or not ((ask.get("conclusion") or {}).get("content") or "").strip():
@@ -1683,10 +1949,6 @@ async def report_back(request: Request, chat_id: str, user=Depends(get_verified_
         return await mode_dispatch.report_back(request, "discuss", chat_id, ask, quiet=True)
     except mode_dispatch.ReportError as exc:
         raise HTTPException(status_code=exc.status_code, detail=exc.detail)
-
-
-class FinishForm(BaseModel):
-    ask_id: Optional[str] = Field(default=None, max_length=120)
 
 
 @router.post("/{chat_id}/card")

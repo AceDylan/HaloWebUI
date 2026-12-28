@@ -12,6 +12,9 @@
 	export let runId = '';
 	export let sending = false;
 	export let onSend: (text: string) => void = () => {};
+	/** Inside a card that already says who asks (协作台): no header of its own, always open, and
+	 * nothing to release — the answer goes to the member. */
+	export let embedded = false;
 
 	let picks: number[][] = [];
 	/** The user's own words per question, in place of a choice or besides several. */
@@ -34,7 +37,7 @@
 		picks = items.map((item, i) => kept[i].filter((pick) => pick < item.options.length));
 		own = items.map((_, i) => draft.own?.[i] ?? '');
 		note = draft.note ?? '';
-		open = draft.open ?? !window.matchMedia?.('(max-width: 599px)').matches;
+		open = embedded || (draft.open ?? !window.matchMedia?.('(max-width: 599px)').matches);
 	}
 
 	function pick(index: number, choice: number) {
@@ -67,6 +70,7 @@
 </script>
 
 <div class="flex w-full min-w-0 flex-col gap-2.5" data-halo-run-questions>
+	{#if !embedded}
 	<div class="flex min-w-0 flex-wrap items-center gap-2">
 		<span class="inline-flex min-w-0 items-center gap-1.5 text-sm font-semibold text-gray-900 dark:text-gray-50">
 			<span class="size-2 shrink-0 rounded-full bg-amber-500" aria-hidden="true"></span>
@@ -80,10 +84,11 @@
 			on:click={toggle}>{open ? '收起' : '打开选项'}</button
 		>
 	</div>
+	{/if}
 	{#if open}
 		<div
-			id="halo-run-questions"
-			class="max-h-[min(24rem,42dvh)] space-y-2.5 overflow-y-auto overscroll-contain pr-0.5"
+			id={embedded ? undefined : 'halo-run-questions'}
+			class={embedded ? 'space-y-2' : 'max-h-[min(24rem,42dvh)] space-y-2.5 overflow-y-auto overscroll-contain pr-0.5'}
 		>
 			{#each questions as item, index (item.n)}
 				<fieldset
@@ -146,17 +151,17 @@
 		</div>
 	{/if}
 	<div class="flex flex-wrap items-center gap-2">
-		{#each [false, true] as release (release)}
+		{#each embedded ? [false] : [false, true] as release (release)}
 			<button
 				type="button"
 				class="{release ? 'workspace-chip !min-h-8 !py-1' : 'workspace-primary-button !min-h-8 px-3 !py-1 text-xs'} touch"
 				data-release={release ? '' : undefined}
-				title={release ? '发回同一个会话接着做，等于同意按发布流程发布' : '发回同一个会话接着做'}
-				aria-label={release ? '确认并发布（同意按发布流程发布）' : '确认并继续'}
+				title={embedded ? '发给提问的成员，它会接着做' : release ? '发回同一个会话接着做，等于同意按发布流程发布' : '发回同一个会话接着做'}
+				aria-label={embedded ? '就这样回答' : release ? '确认并发布（同意按发布流程发布）' : '确认并继续'}
 				disabled={sending || missing.length > 0}
 				aria-busy={sending}
 				on:click={() => onSend(answerQuestionsText(questions, picks, { release, own, note }))}
-				>{release ? '确认并发布' : '确认并继续'}</button
+				>{embedded ? (sending ? '发送中…' : '就这样回答') : release ? '确认并发布' : '确认并继续'}</button
 			>
 		{/each}
 		<span class="min-w-0 flex-1 truncate text-xs text-gray-500 dark:text-gray-400" role="status">

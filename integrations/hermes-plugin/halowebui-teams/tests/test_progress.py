@@ -175,3 +175,60 @@ def test_history_is_this_machines_own_by_executor_and_kind(pkg, team_id, plan_di
     assert stats["task"]["hermes/research"]["n"] == 1
     assert progress.typical("task", "hermes", stats, "research")["basis"] == "本机最近 1 次 hermes 调研任务"
     assert progress.typical("task", "agy", stats)["basis"].startswith("本机最近 3 次成员任务")
+
+
+HELD = {"state": "completed", "completed_at": 100, "auto_deploy": True,
+        "project": {"name": "myapp", "deploy": {
+            "status": "skipped", "by": "auto", "hold": "acceptance", "started_at": 160,
+            "error": "验收未通过：1 项要求没有做到（导出按钮）。已暂停自动推送部署，等你决定：可以让团队补上，或在「变更」里手动一键推送部署"}},
+        "conclusion": {"status": "ready", "acceptance": {"status": "ready", "verdict": "partial", "items": [
+            {"title": "导出按钮", "result": "fail", "grade": "missing", "detail": "只有图片导出"},
+            {"title": "手机排版", "result": "unverified", "grade": "unverified"},
+            {"title": "列表", "result": "pass"}, {"title": "文案", "result": "fail", "grade": "minor"}]}}}
+
+
+def _with(team, deploy=None, **over):
+    return {**team, **over, "project": {**team["project"], **(over.get("project") or {}),
+                                        "deploy": {**team["project"]["deploy"], **(deploy or {})}}}
+
+
+def test_a_held_or_failed_release_is_never_a_plain_done(progress):
+    stage = progress.stage("s", HELD, [], "completed")
+    assert stage["key"] == "done" and stage["label"] == "发布被扣下，等你决定"  # terminal for every reader, but said
+    release = stage["release"]
+    assert release["state"] == "held" and stage["now"] == release["reason"] == "验收未通过：1 项要求没有做到（导出按钮）"
+    assert [(g["title"], g["result"]) for g in release["gaps"]] == [("导出按钮", "fail"), ("手机排版", "unverified")]
+
+    def state(**kw):
+        return (progress.release_open(_with(HELD, **kw)) or {}).get("state")
+
+    assert state(deploy={"hold": None, "error": "部署入口不存在"}) == "skipped"
+    assert state(deploy={"status": "failed", "error": "CI 失败"}) == "failed"
+    assert state(deploy={"status": "failed", "auto_recover": {"status": "pending"}}) == "recovering"
+    assert state(deploy={"status": "interrupted"}) == "interrupted"
+    # nothing left to decide: it went out, is going out, was ended by the user, or belongs to an older round
+    assert state(deploy={"status": "succeeded"}) is None and state(deploy={"status": "running"}) is None
+    assert state(deploy={"status": "interrupted", "ended_by_user": True}) is None
+    assert state(completed_at=500) is None
+    # the user turned the automatic release off, merged by hand, or threw the branch away
+    assert state(auto_deploy=False) is None and state(project={"merged_at": 200}) is None
+    assert state(project={"discarded_at": 200}) is None
+    assert progress.stage("s", _with(HELD, deploy={"status": "succeeded"}), [], "completed")["label"] == "已完成"
+
+
+def test_telegram_card_and_notice_say_what_the_release_waits_for(progress, monkeypatch):
+    import halowebui_teams.chat_progress as chat
+    import halowebui_teams.notify as notify
+
+    snap = {"team": {"team_id": "a" * 8, "title": "导出", "phase": "completed", "stage": progress.stage("s", HELD, [], "completed"),
+                     "deploy": HELD["project"]["deploy"]}, "tasks": []}
+    text, _buttons = chat.render_telegram(chat.view_from_snapshot(snap, HELD), finalized=True)
+    assert "· 发布被扣下，等你决定" in text and "已完成" not in text and "🚀 发布被扣下" in text
+    assert text.count("验收未通过") == 1  # why, said once
+    assert not chat.is_active(chat.view_from_snapshot(snap, HELD))
+    team = {**HELD, "team_id": "a" * 8, "title": "导出"}
+    text, buttons = notify.done_message(team, snap, "结论")
+    assert text.split("\n")[1] == "🟣 <b>导出</b> · 做完了，发布被扣下，等你决定"
+    assert ("🚀 仍然发布", f"cb:da:{'a' * 8}") in buttons[0]
+    shipped = _with(team, deploy={"status": "succeeded", "sha": "b" * 40})
+    assert notify.done_message(shipped, snap, "结论")[0].split("\n")[1] == "🟢 <b>导出</b> · 完成"

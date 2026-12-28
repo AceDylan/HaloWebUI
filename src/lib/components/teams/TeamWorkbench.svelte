@@ -15,11 +15,13 @@
 		checkRunners,
 		controlTeam,
 		editTeamPlan,
+		fillGapsSaid,
 		fillTeamGaps,
 		getTeam,
 		getTeamEvents,
 		getTeamsMeta,
 		replanTeam,
+		critiqueTeamPlan,
 		type LiveSnapshot,
 		type TeamControlResult,
 		type Team,
@@ -41,12 +43,14 @@
 	import NarrativeFeed from './NarrativeFeed.svelte';
 	import PlanReview from './PlanReview.svelte';
 	import QuotaDecision from './QuotaDecision.svelte';
+	import ReleaseDecision from './ReleaseDecision.svelte';
 	import { waitingOn } from './quota';
 	import ReplayBar from './ReplayBar.svelte';
 	import StageRail from './StageRail.svelte';
 	import TeamAvatar from './TeamAvatar.svelte';
 	import TeamRepeat from './TeamRepeat.svelte';
 	import MissionHeader from './deck/MissionHeader.svelte';
+	import ContinueStopped from './ContinueStopped.svelte';
 	import MissionTrack from './deck/MissionTrack.svelte';
 	import {
 		effortOf,
@@ -57,6 +61,7 @@
 		strategySummary,
 		switchReasonOf
 	} from './deck/deck';
+	import PlanDoc from './PlanDoc.svelte';
 	import StrategyDetail from './deck/StrategyDetail.svelte';
 	import { shortId } from '$lib/components/starcore/run-model';
 	import { elapsed, now } from './clock';
@@ -65,6 +70,7 @@
 		countStates,
 		etaSentence,
 		foldStates,
+		gapsToFill,
 		latestActivity,
 		leadStatus,
 		liveStates,
@@ -73,6 +79,7 @@
 		openParents,
 		PHASE_LABEL,
 		phaseAt,
+		planDocState,
 		runnerLabel,
 		statusLabel,
 		taskRunner,
@@ -104,7 +111,7 @@
 	let selectedTask: string | null = null;
 	let selectedMember: string | null = null;
 	/**
-	 * The deck's view: 航线 (the mission track and, wide enough, the log beside it), 日志 (the log on
+	 * The deck's view: 进度 (the mission track and, wide enough, the log beside it), 记录 (the log on
 	 * its own — narrow decks only), 结论, 变更 (project teams).
 	 */
 	let view: 'track' | 'log' | 'conclusion' | 'changes' = 'track';
@@ -132,8 +139,8 @@
 	// a finished team's 对负责人说 is one line until asked for
 	let deskOpen = false;
 	const VIEWS: { id: 'track' | 'log' | 'conclusion' | 'changes'; label: string; icon: string }[] = [
-		{ id: 'track', label: '航线', icon: 'M5 2v12M5 4.5h6.5M5 8h6.5M5 11.5h4M3.5 2h3' },
-		{ id: 'log', label: '日志', icon: 'M3 3.5h10M3 6.5h10M3 9.5h7M3 12.5h5' },
+		{ id: 'track', label: '进度', icon: 'M5 2v12M5 4.5h6.5M5 8h6.5M5 11.5h4M3.5 2h3' },
+		{ id: 'log', label: '记录', icon: 'M3 3.5h10M3 6.5h10M3 9.5h7M3 12.5h5' },
 		{ id: 'conclusion', label: '结论', icon: 'M4 2h6l2 2v10H4Zm2 7 1.3 1.3L10 7.6' },
 		{
 			id: 'changes',
@@ -154,6 +161,7 @@
 	let projects: NonNullable<TeamsMeta['projects']> = [];
 	let hermesModels: NonNullable<TeamsMeta['hermes_models']> = [];
 	let registryError = '';
+	let parallelCap = 3;
 	let checking = false;
 	let metaRequested = false;
 	let goalOpen = false;
@@ -248,7 +256,11 @@
 	$: acceptance = conclusionBrief?.acceptance;
 	$: archive = conclusionBrief?.vault_archive;
 	$: deployBrief = live?.team.deploy ?? null;
-	$: acceptShown = acceptOpen ?? !!deployBrief?.hold;
+	// finished, but its release is held back, failed or cut off: said on the head, never a plain 「已完成」
+	$: release = !replay && phase === 'completed' ? (stage?.release ?? null) : null;
+	$: releaseWaits = !!release && release.state !== 'recovering';
+	$: heldRelease = release && ['held', 'skipped'].includes(release.state) ? release : null;
+	$: acceptShown = acceptOpen ?? (!!deployBrief?.hold && !heldRelease?.gaps?.length);
 	$: leadChange = live?.team.change ?? null;
 	$: leadModel =
 		live?.team.lead_model?.model ?? team?.plan?.lead_model?.model ?? team?.plan?.lead?.model ?? '';
@@ -258,6 +270,8 @@
 		? lastStop.stop_confirmed !== true || lastStop.state !== 'stopped'
 		: live?.team.state === 'stopped' && live.team.stop_confirmed === false);
 	$: pendingMembers = lastStop?.unconfirmed_tasks ?? live?.team.unconfirmed_tasks ?? [];
+	// every member confirmed: it can go on from what is not done (「接着做」)
+	$: canContinue = !replay && !stopPending && live?.team.state === 'stopped' && live.team.stop_confirmed === true;
 	$: stopped = phase === 'stopped' || live?.team.state === 'stopped' || stopPending;
 	// The rail while something is underway or waits for you; a finished team has its banner instead.
 	$: showStage = !!stage && !replay && !['done', 'stopped'].includes(stage.key);
@@ -265,6 +279,8 @@
 	$: running = team?.status === 'running';
 	$: headerStatus = !team
 		? null
+		: releaseWaits
+			? 'waiting_user'
 		: team.status === 'running'
 			? ({ completed: 'done', attention: 'waiting_user', paused: 'paused', stopped: 'stopped' }[
 					phase
@@ -278,7 +294,9 @@
 						: team.status.endsWith('failed')
 							? 'failed'
 							: 'queued';
-	$: headerLabel = team
+	$: headerLabel = release
+		? release.label
+		: team
 		? (PHASE_LABEL[team.status === 'running' ? phase : team.status] ?? team.status)
 		: '';
 	$: pageTitle = team
@@ -317,6 +335,8 @@
 	$: runnerTask = replay || askingTask ? null : (tasks.find((t) => needsRunner(t, states.get(t.id))) ?? null);
 	// 额度受限: what stopped on a spent quota (tasks, or the release) and waits for your choice
 	$: quotaHolds = replay ? [] : (live?.team.quota_holds ?? []);
+	// the plan written after the go-ahead (.halo/plan.md), once it is final or its author asks
+	$: planDoc = running ? planDocState(team?.plan, live?.tasks) : null;
 	$: quotaAsks = quotaHolds.filter((h) => h.state === 'ask').length;
 	$: quotaWaiting = waitingOn(tasks, quotaHolds.map((h) => h.task_id)).length;
 	let quotaEl: HTMLElement | null = null;
@@ -570,6 +590,10 @@
 	const approve = () => act(() => approveTeam(localStorage.token, teamId), '已批准，成员开始工作');
 	const replan = (feedback: string, project?: string) =>
 		act(() => replanTeam(localStorage.token, teamId, feedback, project));
+	const critique = () =>
+		act(async () => {
+			team = await critiqueTeamPlan(localStorage.token, teamId);
+		});
 	const cancel = () => act(() => cancelTeam(localStorage.token, teamId), '已取消');
 	const setExecutor = (name: string, executor: TeamExecutor, source: 'user' | 'auto') =>
 		act(async () => {
@@ -589,6 +613,7 @@
 		try {
 			const meta = await getTeamsMeta(localStorage.token);
 			registry = meta.registry;
+			parallelCap = meta.parallel_cap ?? parallelCap;
 			projects = meta.projects ?? [];
 			hermesModels = meta.hermes_models ?? [];
 			registryError = '';
@@ -627,7 +652,9 @@
 	const resumeDispatch = () =>
 		act(() => controlTeam(localStorage.token, teamId, 'resume'), '已恢复派发');
 	const fillGaps = () =>
-		act(() => fillTeamGaps(localStorage.token, teamId), '已交给负责人：它会按验收缺口提出补充计划');
+		act(async () => {
+			toast.success(fillGapsSaid(await fillTeamGaps(localStorage.token, teamId)));
+		});
 	const stopAll = () =>
 		act(async () => {
 			const receipt = await controlTeam(localStorage.token, teamId, 'stop');
@@ -731,6 +758,9 @@
 						><span>结论</span></a
 					>
 				{/if}
+				{#if planDoc && !replay}
+					<PlanDoc {teamId} draft={planDoc === 'asking'} />
+				{/if}
 				{#if team?.plan?.members?.length && team.status !== 'planning' && !replay}
 					{#key team.id}<TeamRepeat {team} />{/key}
 				{/if}
@@ -779,7 +809,7 @@
 						class="tm-btn-ghost tm-btn-danger"
 						disabled={busy}
 						on:click={() => (showStop = true)}
-						title="结束所有正在执行的成员，整个协作任务停止，不会被自动恢复"
+						title="结束所有正在执行的成员，整个协作任务停止；之后可以接着做"
 						><svg class="size-3" viewBox="0 0 12 12" aria-hidden="true"
 							><rect x="2.5" y="2.5" width="7" height="7" rx="1.5" fill="currentColor" /></svg
 						><span class="max-sm:sr-only">停止执行</span></button
@@ -943,6 +973,10 @@
 					>重新确认停止</button
 				>
 			</div>
+		{:else if canContinue && team}
+			<div class="tm-card-quiet mx-auto mt-3 max-w-4xl px-3 py-2">
+				<ContinueStopped {teamId} tasks={live?.tasks ?? []} on:changed={restart} />
+			</div>
 		{/if}
 		<div class="mx-auto max-w-4xl"><AutoRouteNotice mode="team" targetId={teamId} /></div>
 		{#if loadError && !team}
@@ -1043,9 +1077,11 @@
 						{checking}
 						{projects}
 						models={hermesModels}
+						{parallelCap}
 						on:approve={approve}
 						on:replan={(e) => replan(e.detail)}
 						on:replan-project={(e) => replan('', e.detail)}
+						on:critique={critique}
 						on:cancel={cancel}
 						on:executor={(e) => setExecutor(e.detail.name, e.detail.executor, e.detail.source)}
 						on:model={(e) => setModel(e.detail.name, e.detail.model, e.detail.source)}
@@ -1203,7 +1239,9 @@
 													? '额度受限'
 													: deployBrief.status === 'interrupted'
 														? '已中断'
-														: '未开始'}</span
+														: heldRelease
+															? '被扣下'
+															: '未开始'}</span
 								>
 							{/if}
 							{#if archive}
@@ -1227,6 +1265,11 @@
 								>
 							{/if}
 						</div>
+						{#if heldRelease}
+							<div class="accept" data-workbench-release>
+								<ReleaseDecision {teamId} release={heldRelease} canFill={!busy && leadChange?.status !== 'thinking'} on:changed={restart} />
+							</div>
+						{/if}
 						{#if conclusionBrief?.status === 'ready' && acceptance}
 							<div
 								class="accept"
@@ -1270,22 +1313,17 @@
 													{/each}
 												</ul>
 											{/if}
-											{#if deployBrief?.hold}
-												<p class="accept-full" data-release-hold>自动发布已暂停：让团队补上，或者看过后仍然发布，由你决定。</p>
-											{/if}
 											<div class="accept-actions">
-												{#if acceptance.gaps?.length}
+												{#if acceptance.gaps?.length && !heldRelease?.gaps?.length}
 													<button
 														type="button"
 														class="tm-btn-ghost accept-fill"
 														disabled={busy || leadChange?.status === 'thinking'}
 														on:click={fillGaps}
-														data-fill-gaps>让团队补上这些缺口</button
+														data-fill-gaps>让团队补上</button
 													>
-												{/if}
-												{#if deployBrief?.hold}
-													<button type="button" class="tm-btn-ghost accept-fill" on:click={() => (view = 'changes')} data-hold-changes
-														>去「变更」决定发布</button
+													<span class="accept-fill-hint" data-fill-gaps-hint
+														>只补{gapsToFill(acceptance.gaps).map((g) => `「${g.title}」`).join('、')}，点一下就加任务开做</span
 													>
 												{/if}
 											</div>
@@ -1332,7 +1370,7 @@
 				</div>
 
 				{#if view === 'track' || view === 'log'}
-					<!-- 航线: the mission track and the log — side by side on a wide deck, a segment each otherwise -->
+					<!-- 进度: the mission track and the log — side by side on a wide deck, a segment each otherwise -->
 					<div
 						class="orbit"
 						data-split={split || undefined}
@@ -1487,7 +1525,7 @@
 <ConfirmDialog
 	bind:show={showStop}
 	title="停止整个协作任务？"
-	message="将停止新任务派发，并请求结束正在执行的成员；无法确认的运行会单独列出。已完成的产出保留。停止后不会被自动恢复，也不能再继续这个协作任务。"
+	message="将停止新任务派发，并请求结束正在执行的成员；无法确认的运行会单独列出。已完成的产出保留。停下后不会自己恢复，想继续时点「接着做」，从没做完的任务接着跑。"
 	confirmLabel="停止执行"
 	on:confirm={stopAll}
 />
@@ -1551,7 +1589,7 @@
 		}
 	}
 
-	/* 航线: the track and the log. Wide: side by side, each scrolling in its own panel and together as
+	/* 进度: the track and the log. Wide: side by side, each scrolling in its own panel and together as
 	   tall as the window; narrow: one at a time (the segment), the track as long as it is */
 	.orbit {
 		display: flex;
@@ -1833,7 +1871,13 @@
 	.accept-actions {
 		display: flex;
 		flex-wrap: wrap;
-		gap: 0.4rem;
+		align-items: center;
+		gap: 0.4rem 0.6rem;
+	}
+	.accept-fill-hint {
+		min-width: 0;
+		flex: 1 1 14rem;
+		color: hsl(var(--tm-muted));
 	}
 	.accept-actions:empty {
 		display: none;

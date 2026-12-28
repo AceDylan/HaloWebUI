@@ -422,7 +422,7 @@ def test_strip_think():
 # --- runner -----------------------------------------------------------------------------------
 
 
-def _live(setup, replies, *, delay=0.0, persist=None, after_done=None, signoff=False):
+def _live(setup, replies, *, delay=0.0, persist=None, after_done=None, signoff=False, glance=False, clarify=False):
     """replies: model -> list of streams/exceptions, consumed in call order."""
     events, calls, saved = [], [], []
     queues = {model: list(items) for model, items in replies.items()}
@@ -450,6 +450,8 @@ def _live(setup, replies, *, delay=0.0, persist=None, after_done=None, signoff=F
         retry_delays=(0, 0, 0),
         stand_in_delays=(0,),
         signoff=signoff,
+        glance=glance,
+        clarify=clarify,
     )
     return live, events, calls, saved
 
@@ -1252,6 +1254,55 @@ def test_a_roundtable_ends_early_when_everyone_agrees():
     assert "positions must agree with them" in conclusion_prompt[0]["content"]
 
 
+def test_a_roundtable_that_agrees_at_once_is_concluded_without_a_second_round():
+    setup = _setup(rounds=2, moderator="c")
+    look = '```json\n{"agree": true, "why": "都选 Postgres，差别只在备份方式", "points": ["不该出现"]}\n```'
+    live, events, calls, saved = _live(
+        setup, {"a": [["A1"]], "b": [["B1"]], "c": [[look], ["## 结论\n用 Postgres"]]}, glance=True
+    )
+    asyncio.run(live.run())
+    ask = live.ask
+    assert ask["status"] == "done" and [t["id"] for t in ask["turns"]] == ["r1-s1", "r1-s2"]
+    assert ask["adapt"] == {"kind": "agreed", "round": 1, "planned": 2, "reason": "都选 Postgres，差别只在备份方式"}
+    assert ask["rounds"] == 1 and ask["glance"]["points"] == []
+    assert [model for model, _ in calls] == ["a", "b", "c", "c"]
+    assert "A1" in calls[2][1][1]["content"] and "B1" in calls[2][1][1]["content"]
+
+
+def test_a_second_round_is_about_the_points_the_moderator_found_open():
+    setup = _setup(rounds=2, moderator="c")
+    look = '{"agree": false, "why": "规模估计不同", "points": ["a 说要上集群，b 说单机够用", "备份谁来做", "三", "四"]}'
+    live, _, calls, _ = _live(
+        setup, {"a": [["A1"], ["A2"]], "b": [["B1"], ["B2"]], "c": [[look], ["## 结论\n好"]]}, glance=True
+    )
+    asyncio.run(live.run())
+    ask = live.ask
+    assert [t["round"] for t in ask["turns"]] == [1, 1, 2, 2] and not ask.get("adapt")
+    assert ask["glance"]["points"] == ["a 说要上集群，b 说单机够用", "备份谁来做", "三"]
+    second = calls[3][1][1]["content"]
+    assert "Discuss only these" in second and "1. a 说要上集群，b 说单机够用" in second
+
+
+def test_the_look_at_round_one_never_holds_a_discussion_up():
+    setup = _setup(rounds=2, moderator="c")
+    script = {"a": [["A1"], ["A2"]], "b": [["B1"], ["B2"]]}
+    # it could not be read: the rounds go on as planned
+    live, _, _, _ = _live(setup, {**script, "c": [["看起来差不多"], ["## 结论\n好"]]}, glance=True)
+    asyncio.run(live.run())
+    assert live.ask["status"] == "done" and len(live.ask["turns"]) == 4 and live.ask["glance"]["status"] == "error"
+    assert "Discuss only these" not in str(room.build_turn_messages(setup=setup, ask=live.ask, seat=setup["seats"][0], round_index=2, history=[]))
+    # the user said something during round 1: the next round has it to answer, no look
+    live, _, calls, _ = _live(setup, {**script, "c": [["## 结论\n好"]]}, glance=True)
+    live.ask["interjections"] = [{"text": "预算只有 5000", "afterRound": 1}]
+    asyncio.run(live.run())
+    assert [model for model, _ in calls] == ["a", "b", "a", "b", "c"] and not live.ask.get("glance")
+    # one planned round, or a format of its own: nothing to look for
+    for other in (_setup(rounds=1, moderator="c"), _setup(mode="brainstorm", rounds=2, moderator="c")):
+        live, _, calls, _ = _live(other, {**script, "c": [["## 结论\n好"]]}, glance=True)
+        asyncio.run(live.run())
+        assert not live.ask.get("glance")
+
+
 def test_one_more_round_when_the_last_one_still_has_an_objection_but_only_once():
     setup = _setup(rounds=2, moderator="c")
     live, events, calls, saved = _live(
@@ -1382,3 +1433,146 @@ def test_every_seat_and_the_moderator_read_the_related_notes():
     conclusion = room.build_conclusion_messages(setup=setup, ask=ask, history=[])[1]["content"]
     assert "我们用 Postgres 16。" in conclusion
     assert "knowledge base" not in room.build_turn_messages(setup=setup, ask=_ask(setup), seat=setup["seats"][0], round_index=1, history=[])[1]["content"]
+
+
+# --- 开聊前先问一句 (LiveDiscussion._run_clarify) ----------------------------------------------------
+
+BUDGET = {"q": "预算大概多少？", "options": ["1000 以内", "1000-3000", "3000 以上"], "usual": 1}
+
+
+def test_the_questions_before_the_start_are_few_and_have_options():
+    asked = room.clarify_from({"ask": [BUDGET, {"q": "没有选项"}, {"q": "只有一个", "options": ["是", "是"]},
+                                       {"q": "给谁用？", "options": ["自己", "老人"], "usual": 9}, BUDGET]})
+    assert [(q["id"], q["text"], q["usual"]) for q in asked] == [("q1", "预算大概多少？", 1), ("q2", "给谁用？", 0)]
+    for nothing in ({"ask": []}, {}, [], None, {"ask": "x"}):
+        assert room.clarify_from(nothing) == []
+
+
+def test_an_answer_reaches_the_turns_after_it_and_an_open_question_is_assumed():
+    setup = _setup(rounds=2, moderator="c")
+    asked = json.dumps({"ask": [BUDGET, {"q": "给谁用？", "options": ["自己", "老人"], "usual": 0}]}, ensure_ascii=False)
+    live, events, calls, _ = _live(
+        setup, {"a": [["A1"], ["A2"]], "b": [["B1"], ["B2"]], "c": [[asked], ["## 结论\n买 X"]]}, clarify=True
+    )
+
+    async def after_round(index):
+        assert room.answer_clarify(live.ask, "q1", 2) and not room.answer_clarify(live.ask, "q1", 7)
+
+    live._after_round = after_round
+    asyncio.run(live.run())
+    assert live.ask["status"] == "done" and live.ask["clarify"]["questions"][0]["answer"] == 2
+    turns = [m[-1]["content"] for model, m in calls if model == "a"]
+    assert "预算大概多少？ → 3000 以上" not in turns[0] and "预算大概多少？ → 3000 以上" in turns[1]
+    assert "给谁用？ → assume: 自己 (could also be: 老人)" in turns[1]
+    system, user = (part["content"] for part in calls[-1][1])
+    assert "按这样的情况说的" in system and "3000 以上" in user and "assume: 自己" in user
+    assert any((e["data"].get("ask") or {}).get("clarify", {}).get("questions") for e in events if e["data"]["kind"] == "state")
+
+
+def test_nothing_waits_for_the_questions():
+    """No question, a broken answer, a slow moderator: the discussion goes on as it did."""
+    setup = _setup(rounds=1, moderator="c")
+    for reply in (['{"ask": []}'], ["看不懂"], RuntimeError("down")):
+        live, _, calls, _ = _live(setup, {"a": [["A1"]], "b": [["B1"]], "c": [reply, ["## 结论\n好"]]}, clarify=True)
+        asyncio.run(live.run())
+        assert live.ask["status"] == "done" and room.clarify_questions(live.ask) == []
+        assert "按这样的情况说的" not in calls[-1][1][0]["content"]
+
+    live, _, _, _ = _live(setup, {"a": [["A1"]], "b": [["B1"]], "c": [["## 结论\n好"]]}, clarify=True)
+    first, real = [], live.call_model
+
+    async def slow(model, messages):
+        if model == "c" and not first:
+            first.append(1)
+            await asyncio.sleep(30)
+        return await real(model, messages)
+
+    live.call_model = slow
+    asyncio.run(asyncio.wait_for(live.run(), 5))
+    assert live.ask["status"] == "done" and live.ask["clarify"]["status"] == "skipped"
+
+
+def test_a_critique_asks_nothing_first():
+    ask = room.new_ask(question="看看", setup=_setup(), user_message_id="u", message_id="m",
+                       critique={"text": "回答", "model": "x", "messageId": "r"})
+    assert "clarify" not in ask
+
+
+# --- the user's saved memories (LiveDiscussion._run_recall) ------------------------------------------
+
+
+def test_saved_memories_reach_everyone_at_the_table_and_nothing_waits_long_for_them(monkeypatch):
+    setup = _setup(rounds=1, moderator="c")
+    live, _, calls, saved = _live(setup, {"a": [["A1"]], "b": [["B1"]], "c": [['{"ask": []}'], ["## 结论\n好"]]}, clarify=True)
+
+    async def recall(question):
+        await asyncio.sleep(0.02)
+        assert question == live.ask["question"]
+        return [{"id": "m1", "text": "不吃辣", "pinned": True}]
+
+    live.recall = recall
+    asyncio.run(live.run())
+    assert live.ask["memories"][0]["text"] == "不吃辣" and saved[-1]["memories"]
+    # the participants, the moderator's question before the start and the conclusion
+    assert len(calls) == 4 and all("- 不吃辣" in messages[-1]["content"] for _, messages in calls)
+
+    monkeypatch.setattr(room, "RECALL_TIMEOUT_SECONDS", 0.01)
+    live, _, calls, _ = _live(setup, {"a": [["A1"]], "b": [["B1"]], "c": [["## 结论\n好"]]})
+    live.recall = lambda question: asyncio.sleep(5)
+    asyncio.run(asyncio.wait_for(live.run(), 3))
+    assert live.ask["status"] == "done" and live.ask["memories"] == []
+    assert not any("saved about themselves" in messages[-1]["content"] for _, messages in calls)
+
+
+def test_a_failure_has_its_own_hook_and_a_stop_has_none():
+    ended = []
+
+    async def hook(ask):
+        ended.append(ask["status"])
+
+    setup = _setup(rounds=1, moderator="c")
+    live, _, _, _ = _live(setup, {"a": [ValueError("bad")] * 9, "b": [ValueError("bad")] * 9, "c": []}, after_done=hook)
+    live.after_failed = hook
+    asyncio.run(live.run())
+    assert ended == ["error"]
+
+    async def stopped():
+        live, _, _, _ = _live(setup, {"a": [["A"]], "b": [["B"]], "c": [["## 结论\n好"]]}, delay=0.05, after_done=hook)
+        live.after_failed = hook
+        task = asyncio.create_task(live.run())
+        await asyncio.sleep(0.02)
+        task.cancel()
+        await asyncio.gather(task, return_exceptions=True)
+        assert live.ask["status"] == "stopped"
+
+    asyncio.run(stopped())
+    assert ended == ["error"]
+
+
+def test_the_conclusion_is_handed_over_before_the_check_and_the_objections_follow():
+    setup = _setup(rounds=1, moderator="c")
+    order = []
+
+    async def after_done(ask):
+        order.append(("out", ask["conclusion"]["content"], (ask.get("signoff") or {}).get("status")))
+
+    async def after_signoff(ask, written, section):
+        order.append(("more", written, section))
+
+    live, _, _, _ = _live(
+        setup, {"a": [["A1"], ["异议：漏了备份"]], "b": [["B1"], ["确认"]], "c": [["## 结论\n用 Postgres"]]},
+        signoff=True, after_done=after_done, delay=0.01,
+    )
+    live.after_signoff = after_signoff
+    asyncio.run(live.run())
+    assert order[0] == ("out", "## 结论\n用 Postgres", "running")
+    assert order[1] == ("more", "## 结论\n用 Postgres", "## 参与者复核\n- **a**：漏了备份") and len(order) == 2
+    assert live.ask["status"] == "done" and live.ask["conclusion"]["content"].endswith("漏了备份")
+
+    # everybody agrees: handed over once, nothing to add
+    order.clear()
+    live, _, _, _ = _live(setup, {"a": [["A1"], ["确认"]], "b": [["B1"], ["确认"]], "c": [["## 结论\n好"]]},
+                          signoff=True, after_done=after_done)
+    live.after_signoff = after_signoff
+    asyncio.run(live.run())
+    assert [kind for kind, *_ in order] == ["out"]

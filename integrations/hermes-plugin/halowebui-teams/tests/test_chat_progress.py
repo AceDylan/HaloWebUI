@@ -306,6 +306,12 @@ def test_telegram_deleted_card_is_recreated_then_stopped(pkg, plan_dict, team_id
     assert pkg.common.read_team(slug)["tg_progress"]["finalized"]
     tick()
     assert len(edits) == 1
+    # every member confirmed: the card of a stopped team offers to go on
+    view = chat.view_from_snapshot(snap, {**pkg.common.read_team(slug), "stop_confirmed": True})
+    buttons = [spec for row in chat.render_telegram(view, finalized=True)[1] for _, spec in row]
+    assert f"cb:co:{team_id}" in buttons and all(len(b) <= 64 for b in buttons if b.startswith("cb:"))
+    view = chat.view_from_snapshot(snap, {**pkg.common.read_team(slug), "stop_confirmed": False})
+    assert "cb:co:" not in str(chat.render_telegram(view, finalized=True)[1])
 
 
 def test_telegram_failing_card_edits_back_off_then_let_the_card_go(pkg, plan_dict, team_id, linked, monkeypatch):
@@ -377,6 +383,38 @@ def test_telegram_buttons_open_new_card_refresh_in_place_and_respect_target(pkg,
     assert len(linked.sent) == 2 and answers[-1] == "已刷新进度"
     assert all("cb:pr:" not in spec for row in edits[-1][3] for _, spec in row)
     assert pkg.common.read_team(slug)["tg_progress"]["finalized"]
+
+
+def test_a_stopped_teams_card_goes_on_and_follows_it_again(pkg, plan_dict, team_id, linked, monkeypatch):
+    slug, clock, snap, tick = _tg_board(pkg, plan_dict, team_id, monkeypatch)
+    edits, answers, asked = [], [], []
+
+    async def edit(*args):
+        edits.append(args)
+        return "ok"
+
+    async def answer(text, **_):
+        answers.append(text)
+
+    def press(user=TG_USER):
+        query = SimpleNamespace(data=f"ht:co:{team_id}", from_user=SimpleNamespace(id=int(user)),
+                                message=SimpleNamespace(chat_id=TG_USER, message_id=9), answer=answer)
+        asyncio.run(tg._handle_callback(query))
+
+    monkeypatch.setattr(tg, "aedit", edit)
+    monkeypatch.setattr(link, "continue_stopped", lambda owner, team: asked.append((owner, team)) or {"state": "running", "changed": True})
+    press("424242")  # somebody else
+    assert not asked and "主人" in answers[-1]
+    press()
+    assert asked == [(OWNER, team_id)] and "接着做了" in answers[-1]
+    assert f"cb:pr:{team_id}" in str(edits[-1][3])  # the same card, following the work again
+
+    def refused(*_a):
+        raise link.HaloError(409, "整个跨项目协作已经停下了")
+
+    monkeypatch.setattr(link, "continue_stopped", refused)
+    press()
+    assert answers[-1] == "整个跨项目协作已经停下了" and len(edits) == 1
 
 
 def _qq_job(remote, team_id=TEAM_ID):

@@ -1,5 +1,6 @@
 import json
 import os
+import pathlib
 import uuid
 
 import pytest
@@ -234,6 +235,38 @@ def test_stop_stops_the_runner_and_nothing_restarts(pkg, setup, monkeypatch):
     s.tick()
     s.tick()
     assert len(s.fake.calls) == calls
+
+
+@pytest.mark.parametrize("stored", [True, False])
+def test_a_stopped_team_goes_on_in_the_conversation_it_had(pkg, setup, monkeypatch, stored):
+    s = setup
+    s.tick()
+    run_id = s.run_meta("T1")["runner_run_id"]
+    if not stored:
+        s.fake.write(run_id, session_id=None)
+
+    async def fake_stop(meta, stopped_by=""):
+        s.fake.write(meta["run_id"], status="stopped")
+        return ""
+
+    import gateway.runner_dispatch as rd
+
+    monkeypatch.setattr(rd, "stop_run", fake_stop)
+    pkg.teams.control(s.team_id, "stop", owner="u1")
+    calls = len(s.fake.calls)
+    out = pkg.teams.control(s.team_id, "continue", owner="u1", actor="Ace")
+    assert out["changed"] and out["continued"][0] == "T1"
+    assert s.snap("T1")["sub_status"] == "queued"
+    s.tick()
+    meta = s.run_meta("T1")
+    call, = [c for c in s.fake.calls[calls:] if any(meta["runner_run_id"] in str(part) for part in c)]
+    told = pathlib.Path(call[call.index("--task-file") + 1]).read_text(encoding="utf-8")
+    if stored:
+        assert call[1:3] == ["answer", run_id] and meta["resumed_run"] == run_id
+        assert told.startswith("上一轮做到一半时，用户停下了整个协作") and "额度" not in told and "QUESTION:" in told
+    else:  # a new conversation, told what the one before it left
+        assert call[1] == "run" and "交接" in told and s.snap("T1")["handoff"]["path"]
+    assert s.snap("T1")["sub_status"] == "running" and s.task("T1").status == "running"
 
 
 def test_one_reclaude_member_runs_at_a_time(pkg, setup, monkeypatch):

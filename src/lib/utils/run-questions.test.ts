@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { answerQuestionsText, parseRunQuestions, recommendedPicks } from './run-questions';
+import { answerQuestionsText, parseMemberQuestions, parseRunQuestions, recommendedPicks } from './run-questions';
 
 // The same cases as Hermes tests/gateway/test_runner_questions.py: change both together.
 const STANDARD = `改好了一半，有两件事要你定。
@@ -126,3 +126,13 @@ it.each(['暂不推荐', '暂时不推荐', '不太推荐', '目前不推荐', '
 		expect(questions[0].options[0].title).toContain(mark);
 	}
 );
+
+describe('parseMemberQuestions', () => {
+	it('reads options with or without the QUESTION head, and leaves the rest to typing', () => {
+		const asked = '旧接口要不要留？\n- A. 留（推荐）\n- B. 不留';
+		expect(parseMemberQuestions(asked)).toEqual(parseMemberQuestions(`QUESTION:\n${asked}`));
+		expect(parseMemberQuestions(asked)[0].options.map((o) => [o.title, o.on])).toEqual([['留', true], ['不留', false]]);
+		expect(parseMemberQuestions('需要一个登录账号')).toEqual([]);
+		expect(parseMemberQuestions(null)).toEqual([]);
+	});
+});

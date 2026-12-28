@@ -53,7 +53,7 @@ describe('AcceptanceReport', () => {
 		);
 		expect(text('[data-result="fail"]')).toContain('失败 没做到 只有图片导出');
 		expect(text('[data-result="unverified"]')).toContain('未验证 上线后自动核验');
-		expect(text('[data-acceptance-refills]')).toContain('自动补做 1 次：导出成 PDF');
+		expect(text('[data-acceptance-refills]')).toContain('已补做 1 次：导出成 PDF');
 	});
 
 	it.each([

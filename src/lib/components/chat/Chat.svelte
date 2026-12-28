@@ -174,7 +174,6 @@
 		getModelDefaultReasoningEffort,
 		getModelRequestId,
 		getModelResolutionDetail,
-		getUniqueModelIds,
 		isBlockingModelResolution,
 		normalizeReasoningEffortValue,
 		normalizeThinkingTokenValue
@@ -739,19 +738,7 @@
 	let selectedModelIds = [];
 	$: selectedModelIds =
 		atSelectedModel !== undefined ? [getModelSelectionId(atSelectedModel)] : selectedModels;
-	const MULTI_MODEL_DISCUSSION_MAX_MODELS = 5;
-	const MULTI_MODEL_DISCUSSION_DEFAULT_ROUNDS = 2;
-	const MULTI_MODEL_DISCUSSION_MAX_ROUNDS = 5;
-	let multiModelDiscussionEnabled = false;
 	let activeAssistant: ChatAssistantSnapshot | null = null;
-
-	const getMultiModelDiscussionRounds = () => {
-		const parsed = Number($settings?.multiModelDiscussionRounds ?? MULTI_MODEL_DISCUSSION_DEFAULT_ROUNDS);
-		if (!Number.isFinite(parsed)) {
-			return MULTI_MODEL_DISCUSSION_DEFAULT_ROUNDS;
-		}
-		return Math.max(1, Math.min(Math.trunc(parsed), MULTI_MODEL_DISCUSSION_MAX_ROUNDS));
-	};
 
 	let selectedToolIds: string[] = [];
 	let toolSelectionTouched = false;
@@ -1041,48 +1028,6 @@
 	const getResolvedSelectedModelIds = () =>
 		selectedModelIds.filter((id): id is string => typeof id === 'string' && id.trim() !== '');
 
-	const getDiscussionParticipantIds = (ids: string[] = getResolvedSelectedModelIds()) =>
-		getUniqueModelIds(ids).slice(0, MULTI_MODEL_DISCUSSION_MAX_MODELS);
-
-	const getDiscussionParticipantPayload = (ids: string[]) =>
-		ids
-			.map((id) => {
-				const model = getModelById(id);
-				if (!model) return null;
-
-				return {
-					id: getModelRequestId(model),
-					name: getModelChatDisplayName(model) || model.id || id
-				};
-			})
-			.filter(Boolean) as { id: string; name: string }[];
-
-	const buildDiscussionRequestPayload = (participantIds: string[]) => {
-		const participants = getDiscussionParticipantPayload(participantIds);
-		const finalModel = participants[0];
-
-	return {
-		enabled: true,
-		participants: participants.map((participant) => participant.id),
-		rounds: getMultiModelDiscussionRounds(),
-		final_model: finalModel?.id,
-		strategy: 'debate_then_summarize'
-	};
-};
-
-	const buildInitialDiscussionState = (participantIds: string[]) => {
-		const participants = getDiscussionParticipantPayload(participantIds);
-		return {
-			enabled: true,
-			status: 'running',
-			participants,
-			rounds: [],
-			finalModel: participants[0] ?? null,
-			strategy: 'debate_then_summarize',
-			updatedAt: Math.floor(Date.now() / 1000)
-		};
-	};
-
 	const getSingleSelectedReasoningModel = (): Model | null => {
 		const ids = getResolvedSelectedModelIds();
 		if (ids.length !== 1) {
@@ -1213,7 +1158,7 @@
 	// Messages typed while a reply runs, sent when it finishes. Each belongs
 	// to the chat it was typed in: one list for the whole page sent a message
 	// queued in chat A into chat B once B's reply ended.
-	type QueueRoute = { ids: string[]; labels: string[]; discussion: boolean; mentioned: boolean; features: string };
+	type QueueRoute = { ids: string[]; labels: string[]; mentioned: boolean; features: string };
 	const queueFeatureIntent = () => JSON.stringify([
 		canUseChatImageGeneration() && isImageGenerationActiveForRequest(), webSearchMode,
 		selectedToolIds, selectedSkillIds, codeInterpreterEnabled
@@ -1477,7 +1422,6 @@
 		if (activeAssistant) deactivateAssistant();
 		selectedModels = [getModelSelectionId(followupHermes)];
 		atSelectedModel = undefined;
-		multiModelDiscussionEnabled = false;
 		hermesOptions = { ...hermesOptions, dispatch: 'hermes' };
 		if (!prompt.startsWith(text)) prompt = prompt.trim() ? `${text}\n\n${prompt}` : text;
 		await tick();
@@ -1979,7 +1923,6 @@
 		tool_selection_touched: toolSelectionTouched,
 		selected_skill_ids: selectedSkillIds,
 		skill_selection_touched: skillSelectionTouched,
-		multi_model_discussion_enabled: multiModelDiscussionEnabled,
 		web_search_mode: webSearchMode,
 		web_search_mode_source: webSearchModeSource,
 		image_generation_enabled: imageGenerationEnabled,
@@ -1999,7 +1942,6 @@
 		toolSelectionTouched,
 		selectedSkillIds,
 		skillSelectionTouched,
-		multiModelDiscussionEnabled,
 		activeAssistant,
 		systemPrompt: typeof params?.system === 'string' ? params.system : null,
 		imageGenerationEnabled,
@@ -2024,8 +1966,6 @@
 		skillSelectionTouched = saved.skillSelectionTouched ?? skillSelectionTouched;
 		webSearchMode = saved.webSearchMode;
 		webSearchModeSource = saved.webSearchModeSource;
-		multiModelDiscussionEnabled =
-			saved.multiModelDiscussionEnabled ?? multiModelDiscussionEnabled;
 		imageGenerationEnabled = saved.imageGenerationEnabled ?? imageGenerationEnabled;
 		imageGenerationOptions = saved.imageGenerationOptions ?? imageGenerationOptions;
 		codeInterpreterEnabled = saved.codeInterpreterEnabled ?? codeInterpreterEnabled;
@@ -2405,7 +2345,6 @@
 		toolSelectionTouched;
 		selectedSkillIds;
 		skillSelectionTouched;
-		multiModelDiscussionEnabled;
 		webSearchMode;
 		webSearchModeSource;
 		imageGenerationEnabled;
@@ -2683,7 +2622,6 @@
 
 	$: if ($tools && (atSelectedModel || selectedModels)) {
 		modelsMap;
-		multiModelDiscussionEnabled;
 		hermesOptions;
 		toolAutoSelectActive;
 		hasPersistedComposerState;
@@ -2723,7 +2661,6 @@
 		const multi =
 			(modelsList.length !== 1 && !atSelectedModel) ||
 			hasEmptySelection ||
-			(multiModelDiscussionEnabled && !atSelectedModel) ||
 			hermesOptions?.dispatch === 'discuss';
 		const model = multi ? null : (atSelectedModel ?? getModelById(singleModelId) ?? null);
 
@@ -2936,40 +2873,6 @@
 		revealMessageId = null;
 	}
 
-	const applyDiscussionEvent = (message: any, data: any) => {
-		if (!message || !data || typeof data !== 'object') {
-			return;
-		}
-
-		if (data.state && typeof data.state === 'object') {
-			message.discussion = structuredClone(data.state);
-			return;
-		}
-
-		const discussion = message.discussion ?? {
-			enabled: true,
-			status: data.status ?? 'running',
-			participants: [],
-			rounds: [],
-			updatedAt: Math.floor(Date.now() / 1000)
-		};
-
-		if (data.status) {
-			discussion.status = data.status;
-		}
-		if (data.participants) {
-			discussion.participants = data.participants;
-		}
-		if (data.finalModel) {
-			discussion.finalModel = data.finalModel;
-		}
-		if (data.strategy) {
-			discussion.strategy = data.strategy;
-		}
-		discussion.updatedAt = Math.floor(Date.now() / 1000);
-		message.discussion = discussion;
-	};
-
 	const notifyHistoryUpdated = () => {
 		// Socket handlers mutate nested message objects; invalidate the top-level binding
 		// so child message components re-render immediately.
@@ -3178,11 +3081,6 @@
 						message.statusHistory.push(data);
 					} else {
 						message.statusHistory = [data];
-					}
-				} else if (type === 'discussion') {
-					applyDiscussionEvent(message, data);
-					if (shouldAutoScrollOnStreaming()) {
-						scrollToBottom();
 					}
 				} else if (type === 'chat:completion') {
 					await chatCompletionEventHandler(data, message, event.chat_id);
@@ -5365,7 +5263,6 @@
 			error,
 			usage,
 			files,
-			discussion,
 			hermes_run,
 			team_dispatch,
 			auto_route,
@@ -5378,10 +5275,6 @@
 			if (shouldAutoScrollOnStreaming()) {
 				scrollToBottom();
 			}
-		}
-
-		if (discussion) {
-			message.discussion = structuredClone(discussion);
 		}
 
 		if (error) {
@@ -5653,7 +5546,7 @@
 			waitingForUploads = true;
 			toast.info($i18n.t('Sending once the attachments finish uploading.'));
 			try {
-				const modelOptions = () => JSON.stringify([selectedModels, atSelectedModel, multiModelDiscussionEnabled, hermesOptions]);
+				const modelOptions = () => JSON.stringify([selectedModels, atSelectedModel, hermesOptions]);
 				const target = modelOptions();
 				const cancelled = () => !sameVisit() || target !== modelOptions() ||
 					sendFiles.some((file) => !files.includes(file));
@@ -5714,13 +5607,6 @@
 		}
 		if (!queuedRoute && JSON.stringify(selectedModels) !== JSON.stringify(_selectedModels)) {
 			selectedModels = _selectedModels;
-		}
-		if (queuedRoute ? queuedRoute.discussion : multiModelDiscussionEnabled && atSelectedModel === undefined) {
-			const discussionSelectionIds = getUniqueModelIds(_selectedModels);
-			if (_selectedModels.includes('') || discussionSelectionIds.length < 2) {
-				toast.error($i18n.t('Select at least 2 models to start a discussion'));
-				return;
-			}
 		}
 		if (_selectedModels.includes('')) {
 			toast.error(
@@ -5793,7 +5679,7 @@
 				const route: QueueRoute = {ids, features:queueFeatureIntent(), labels: ids.map((id) => {
 					const model = ($models ?? []).find((m) => getModelSelectionId(m) === id);
 					return model ? getModelChatDisplayName(model) || id : id;
-				}), discussion: atSelectedModel === undefined && multiModelDiscussionEnabled, mentioned: atSelectedModel !== undefined};
+				}), mentioned: atSelectedModel !== undefined};
 				const queuedFiles = validFiles.map((file) => normalizeInputFileForMessage(file));
 				if (failedFiles.length > 0) {
 					toast.warning(buildIgnoredFailedFilesMessage(failedFiles, $i18n.t.bind($i18n)));
@@ -6039,120 +5925,6 @@
 			}
 		}
 
-		const shouldUseMultiModelDiscussion =
-			!modelId && (queuedRoute ? queuedRoute.discussion : atSelectedModel === undefined && multiModelDiscussionEnabled);
-		if (shouldUseMultiModelDiscussion) {
-			const discussionParticipantIds = getDiscussionParticipantIds(selectedModelIds);
-			if (discussionParticipantIds.length < 2) {
-				toast.error($i18n.t('Select at least 2 models to start a discussion'));
-				return;
-			}
-
-			if (selectedModelIds.length > discussionParticipantIds.length) {
-				toast.info(
-					$i18n.t('Discussion uses the first {{count}} selected models', {
-						count: MULTI_MODEL_DISCUSSION_MAX_MODELS
-					})
-				);
-			}
-
-			const finalModelId = discussionParticipantIds[0];
-			const finalModel = getModelById(finalModelId);
-			if (!finalModel) {
-				toast.error($i18n.t(`Model {{modelId}} not found`, { modelId: finalModelId }));
-				return;
-			}
-
-			const responseMessageId = uuidv4();
-			const responseMessage = {
-				parentId: parentId,
-				id: responseMessageId,
-				childrenIds: [],
-				role: 'assistant',
-				content: '',
-				model: getModelRequestId(finalModel),
-				modelName: getModelChatDisplayName(finalModel) || finalModel.id,
-				...(getModelRef(finalModel) ? { model_ref: getModelRef(finalModel) } : {}),
-				modelIdx: 0,
-				userContext: null,
-				timestamp: Math.floor(Date.now() / 1000),
-				discussion: buildInitialDiscussionState(discussionParticipantIds),
-				...(_pendingInstruction ? { instruction: _pendingInstruction } : {})
-			};
-
-			history.messages[responseMessageId] = responseMessage;
-			history.currentId = responseMessageId;
-
-			if (parentId !== null && history.messages[parentId]) {
-				history.messages[parentId].childrenIds = [
-					...history.messages[parentId].childrenIds,
-					responseMessageId
-				];
-			}
-			history = history;
-
-			if (newChat && _history.messages[_history.currentId].parentId === null) {
-				_chatId = await initChatHandler(_history);
-			}
-
-			await tick();
-
-			_history = structuredClone(history);
-			await saveChatHandler(_chatId, _history);
-			const requestHistory: any = appendReferenceFilesToRequestHistory(
-				_history,
-				parentId,
-				referenceFiles
-			);
-
-			const messages: any[] = createMessagesList(requestHistory, parentId);
-			const hasImages = messages.some((message: any) =>
-				message.files?.some((file: any) => file.type === 'image')
-			);
-			if (hasImages) {
-				for (const participantId of discussionParticipantIds) {
-					const participantModel = getModelById(participantId);
-					if (participantModel && !(participantModel.info?.meta?.capabilities?.vision ?? true)) {
-						toast.warning(
-							$i18n.t('Model {{modelName}} is not vision capable', {
-								modelName: getModelChatDisplayName(participantModel) || participantModel.id
-							})
-						);
-					}
-				}
-			}
-
-			let userContext = null;
-			if ($settings?.memory ?? false) {
-				const res = await queryMemory(localStorage.token, prompt).catch((error) => {
-					toast.error(formatError(error));
-					return null;
-				});
-				userContext = formatMemoryContext(res);
-			}
-
-			_history.messages[responseMessageId].userContext = userContext;
-			(requestHistory.messages as Record<string, any>)[responseMessageId].userContext = userContext;
-			history.messages[responseMessageId].userContext = userContext;
-
-			const chatEventEmitter = await getChatEventEmitter(getModelRequestId(finalModel), _chatId);
-
-			// a failed send must not leave the once-a-second usage ping running for good
-			try {
-				resetAutoScrollLock();
-				scrollToBottom();
-				await sendPromptSocket(requestHistory, finalModel, responseMessageId, _chatId, {
-					discussion: buildDiscussionRequestPayload(discussionParticipantIds)
-				});
-			} finally {
-				if (chatEventEmitter) clearInterval(chatEventEmitter);
-			}
-
-			currentChatPage.set(1);
-			chats.set(await getChatList(localStorage.token, $currentChatPage));
-			return;
-		}
-
 		// Create response messages for each selected model
 		for (const [_modelIdx, modelId] of selectedModelIds.entries()) {
 			const model = getModelById(modelId);
@@ -6276,8 +6048,7 @@
 		_history,
 		model,
 		responseMessageId,
-		_chatId,
-		options: { discussion?: any } = {}
+		_chatId
 	) => {
 		ownedResponseMessageIds.add(responseMessageId);
 		const responseMessage = _history.messages[responseMessageId];
@@ -6495,7 +6266,6 @@
 				stream: stream,
 				model: getModelRequestId(model),
 				messages: messages,
-				...(options.discussion ? { discussion: options.discussion } : {}),
 				// Hermes gets every choice; any other model only 精答 / 讨论 / 协作 (main.py hands
 				// the message over instead of a model turn).
 				...(requestHermesOptions ? { hermes_options: requestHermesOptions } : {}),
@@ -7256,8 +7026,6 @@
 					{history}
 					title={$chatTitle}
 					bind:selectedModels
-					bind:multiModelDiscussionEnabled
-					maxDiscussionModels={MULTI_MODEL_DISCUSSION_MAX_MODELS}
 					onDiscuss={handOffToDiscussion}
 					shareEnabled={!!history.currentId}
 				/>

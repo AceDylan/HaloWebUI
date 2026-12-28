@@ -157,6 +157,13 @@ export const parseRunQuestions = (text: string | null | undefined): RunQuestion[
 		: questions;
 };
 
+/** What a team member asked (协作台): a runner's QUESTION block, or a member's own words written the
+ * same way. [] when nothing in it can be tapped: it is answered by typing. */
+export const parseMemberQuestions = (text: string | null | undefined): RunQuestion[] => {
+	const asked = (text ?? '').trim();
+	return asked ? parseRunQuestions(/QUESTION/.test(asked) ? asked : `QUESTION:\n${asked}`) : [];
+};
+
 /** The recommended options of each question, by index. */
 export const recommendedPicks = (questions: readonly RunQuestion[]): number[][] =>
 	questions.map((item) => item.options.flatMap((choice, index) => (choice.on ? [index] : [])));

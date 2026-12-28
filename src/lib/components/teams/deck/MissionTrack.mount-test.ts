@@ -1,4 +1,4 @@
-// 任务航线 (the mission track), mounted in a DOM: the waves and pods each state draws, a pod picked
+// 任务进度 (the mission track), mounted in a DOM: the waves and pods each state draws, a pod picked
 // and pointed at, the way to its details, the stations after the tasks, and no ambient motion
 // unless the workbench allows it.
 import { afterEach, describe, expect, it } from 'vitest';

@@ -3,6 +3,8 @@
 	import { toast } from 'svelte-sonner';
 
 	import { retryTeamTask, sendTeamMessage } from '$lib/apis/teams';
+	import RunQuestionCard from '$lib/components/chat/MessageInput/RunQuestionCard.svelte';
+	import { parseMemberQuestions } from '$lib/utils/run-questions';
 	import StatusChip from './StatusChip.svelte';
 	import { formatClock, formatDuration, type TaskState } from './model';
 	import {
@@ -17,7 +19,7 @@
 	} from './narrative';
 
 	/**
-	 * 航行日志: the team's record in time order, beside the mission track. A lifecycle ping (等待派发,
+	 * 记录: the team's record in time order, beside the mission track. A lifecycle ping (等待派发,
 	 * 开始第 N 次执行, 已启动, 完成) is one quiet tick line; what has content — said, handed over, a
 	 * batch of tool steps, a question, a failure, a retry, a milestone, a release step — is a card
 	 * with its member's colour along its edge. Questions are answered and failures retried right in
@@ -279,9 +281,13 @@
 			cancelAnimationFrame(rafHover);
 	});
 
-	const sendInlineReply = async (item: NarrativeItem) => {
+	/** The question as the member wrote it (the record shows it without its formatting). */
+	const askedText = (item: NarrativeItem) =>
+		item.sourceEvent?.text ?? item.body ?? '';
+
+	const sendInlineReply = async (item: NarrativeItem, words?: string) => {
 		if (!item.taskId || replay || teamStopped) return;
-		const text = (replyDrafts[item.id] ?? '').trim();
+		const text = (words ?? replyDrafts[item.id] ?? '').trim();
 		if (!text || busyTasks.has(item.taskId)) return;
 		busyTasks.add(item.taskId);
 		busyTasks = busyTasks;
@@ -333,7 +339,7 @@
 <div class="lg flex h-full min-h-0 flex-col" data-narrative-feed>
 	<div class="dk-panel-head lg-head">
 		<span class="dk-code">LOG · {String(items.length).padStart(2, '0')}</span>
-		<span class="dk-panel-title shrink-0">航行日志</span>
+		<span class="dk-panel-title shrink-0">记录</span>
 		{#if filtering}
 			<button
 				type="button"
@@ -358,8 +364,8 @@
 		{/if}
 		{#if visible.length !== items.length}<span class="lg-count ml-auto" title="显示条数 / 总条数">{visible.length}/{items.length}</span>{/if}
 	</div>
-	<div class="lg-bar tm-scroll tm-fade-x" role="toolbar" aria-label="日志筛选与显示">
-		<div class="tm-segment lg-seg" role="radiogroup" aria-label="筛选日志">
+	<div class="lg-bar tm-scroll tm-fade-x" role="toolbar" aria-label="记录筛选与显示">
+		<div class="tm-segment lg-seg" role="radiogroup" aria-label="筛选记录">
 			{#each CATS as opt}
 				<button
 					type="button"
@@ -423,7 +429,7 @@
 			on:touchstart|passive={onWheelOrTouch}
 			on:scroll|passive={onListScroll}
 			class="lg-list tm-scroll min-h-0 flex-1 overflow-y-auto"
-			aria-label="航行日志"
+			aria-label="团队记录"
 			aria-live="polite"
 		>
 			{#each visible as item, i (item.id)}
@@ -635,7 +641,19 @@
 									{/if}
 
 									<!-- Answer right here, while the task still waits for it -->
-									{#if actionable}
+									{@const asked = actionable ? parseMemberQuestions(askedText(item)) : []}
+									{#if actionable && asked.length}
+										<div class="mt-2" role="presentation" on:click|stopPropagation data-inline-questions={item.id}>
+											<RunQuestionCard
+												embedded
+												questions={asked}
+												runner={item.member ?? '成员'}
+												runId="team:{teamId}:{item.taskId}:{item.id}"
+												sending={taskBusy}
+												onSend={(text) => void sendInlineReply(item, text)}
+											/>
+										</div>
+									{:else if actionable}
 										<form
 											class="lg-reply"
 											on:click|stopPropagation

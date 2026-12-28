@@ -87,7 +87,6 @@ function fixture() {
 		selectedModels: ['hermes-agent'],
 		activeImageGenerationReferenceFiles: [],
 		chatFiles: [],
-		multiModelDiscussionEnabled: false,
 		parseWorkCommand: () => null,
 		hasUploadingFiles: () => false,
 		isFailedUploadFile: (f: Attachment) => f.failed,

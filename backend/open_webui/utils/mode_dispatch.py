@@ -51,6 +51,8 @@ RETRY_SECONDS = 15
 RETRY_LIMIT = 40
 
 _background: set = set()
+# reports on their way into a chat, by run ("<kind>:<chat id>:<run id>")
+_delivering: dict[str, asyncio.Task] = {}
 _backfilled: set[str] = set()
 # run chat id → the socket of the tab the message was sent from (in memory: only a hint for the
 # away push, so a tab whose socket is not registered still counts as someone looking)
@@ -133,7 +135,7 @@ def card_text(kind: str, *, error: Optional[str] = None, files: int = 0) -> str:
         return (f"🎯 已交给精答：调度器在挑最合适的助手来回答{extra}。"
                 "进度在下面的卡片里，答完后回答会发回这个对话。")
     extra = f"，附带的 {files} 个文件会放上讨论桌" if files else ""
-    return (f"💬 已交给讨论台：几个模型按你上次的设置讨论这个问题{extra}，主持人最后写结论。"
+    return (f"💬 已交给讨论台：主持人先按问题安排怎么讨论、谁参加{extra}，最后写结论。"
             "进度在下面的卡片里，结论写好后会发回这个对话。")
 
 
@@ -311,6 +313,12 @@ def report_of(kind: str, chat_id: str, run: dict) -> tuple[str, str, str]:
         moderator = ((run.get("conclusion") or {}).get("name") or (run.get("moderator") or {}).get("name") or "主持人")
         notice = (f"{MODES[kind]['notice']} 「{question}」：{len(seats)} 个模型{mode}（{'、'.join(seats)}），"
                   f"下面是 {moderator} 整理的结论。讨论台：/discuss/{chat_id}")
+        if (run.get("adapt") or {}).get("kind") == "agreed":
+            notice += " · 第一轮说法一致，没有开第二轮"
+        if run.get("critique"):
+            by = (run["critique"].get("model") or "").strip()
+            notice = (f"{MODES[kind]['notice']} 「{question}」：{len(seats)} 个模型挑毛病（{'、'.join(seats)}），只找"
+                      f"{f' {by} ' if by else '前面'}那条回答的错误和遗漏，下面是 {moderator} 合并的结果。讨论台：/discuss/{chat_id}")
     if kind == "answer":
         base = assistant.get("baseName") or assistant.get("base")
         if base:
@@ -388,6 +396,53 @@ def report_back_later(request, kind: str, chat_id: str, run: dict) -> None:
                 return
             await asyncio.sleep(RETRY_SECONDS)
         log.info("mode dispatch: %s %s not reported back, the chat stayed busy", kind, chat_id)
+
+    task = asyncio.create_task(go())
+    _background.add(task)
+    task.add_done_callback(_background.discard)
+    key = f"{kind}:{chat_id}:{run.get('id') or ''}"
+    _delivering[key] = task
+    task.add_done_callback(lambda _t: _delivering.pop(key, None))
+
+
+async def amend_report(kind: str, chat_id: str, run: dict, written: str, section: str) -> bool:
+    """Add ``section`` (参与者复核) to the reply a run already became in its chat of origin: right under
+    the text it checks (``written``), else, when the reply was edited since, at its end. A reply that is
+    gone, was stopped or has the section stays as it is. Whether it was added."""
+    from open_webui.utils import message_card
+    from open_webui.utils.hermes_notify import _delivered_report_turn
+
+    origin_id = str((run.get("origin") or {}).get("chatId") or "")
+    source = Chats.get_chat_by_id(chat_id)
+    chat = Chats.get_chat_by_id_and_user_id(origin_id, source.user_id) if origin_id and source is not None else None
+    if chat is None:
+        return False
+    delivered = _delivered_report_turn(chat.chat or {}, f"{kind}:{chat_id}:{run.get('id') or ''}"[:128])
+    reply = (((chat.chat or {}).get("history") or {}).get("messages") or {}).get(delivered[1] if delivered else "") or {}
+    current = str(reply.get("content") or "")
+    if not current or section in current or reply.get("stoppedByUser"):
+        return False
+    content = current.replace(written, f"{written}\n\n{section}", 1) if written and written in current else f"{current.rstrip()}\n\n{section}"
+    # (no await between the read above and this write; the user may have gone on: the chat stays where it is)
+    if Chats.upsert_message_to_chat_by_id_and_message_id(
+        origin_id, delivered[1], {"content": content}, guard_stopped=True, set_current=False, require_existing=True
+    ) is None:
+        return False
+    await message_card.tell(source.user_id, origin_id, delivered[1], None, content)
+    return True
+
+
+def amend_report_later(kind: str, chat_id: str, run: dict, written: str, section: str) -> None:
+    """amend_report once the report is in (it may still wait for the chat to be free)."""
+
+    async def go():
+        delivery = _delivering.get(f"{kind}:{chat_id}:{run.get('id') or ''}")
+        if delivery is not None:
+            await asyncio.wait({delivery})
+        try:
+            await amend_report(kind, chat_id, run, written, section)
+        except Exception:  # noqa: BLE001 — the conclusion is there; its page has the check
+            log.exception("mode dispatch: the check of %s %s did not reach the chat", kind, chat_id)
 
     task = asyncio.create_task(go())
     _background.add(task)

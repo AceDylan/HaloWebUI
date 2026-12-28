@@ -10,6 +10,7 @@ const api = vi.hoisted(() => ({
 	getDiscussion: vi.fn(),
 	askDiscussion: vi.fn(),
 	interjectDiscussion: vi.fn(),
+	answerDiscussion: vi.fn(),
 	stopDiscussion: vi.fn(),
 	concludeDiscussion: vi.fn(),
 	continueDiscussion: vi.fn(),
@@ -245,6 +246,114 @@ describe('DiscussRoom', () => {
 		expect(target.querySelector('[data-discuss-seat-assistant="s1"]')!.textContent).not.toContain('通用角色'); // not yet matched
 	}, 90000);
 
+	it('圆桌: the open points after round 1, or why there was no second one', async () => {
+		const ask = runningAsk();
+		Object.assign(ask, {
+			round: 2,
+			turns: [
+				...ask.turns.map((t) => ({ ...t, status: 'done', content: 'x' })),
+				{ id: 'r2-s1', round: 2, seat: 's1', status: 'streaming', content: '' }
+			],
+			glance: { status: 'done', agree: false, why: '', points: ['要不要上集群', '备份谁来做'] }
+		});
+		api.getDiscussion.mockResolvedValue(discussion(ask));
+		let target = await mount();
+		await until(() => !!target.querySelector('[data-discuss-glance]'));
+		expect([...target.querySelectorAll('[data-discuss-glance] li')].map((li) => li.textContent)).toEqual(['要不要上集群', '备份谁来做']);
+
+		api.getDiscussion.mockResolvedValue(
+			discussion({
+				...runningAsk(),
+				status: 'done',
+				rounds: 1,
+				turns: runningAsk().turns.map((t) => ({ ...t, status: 'done', content: 'x' })),
+				conclusion: { status: 'done', model: 'm-b', name: 'claude-chat', content: '## 结论\n用 Postgres' },
+				adapt: { kind: 'agreed', round: 1, planned: 2, reason: '都选 Postgres' }
+			} as unknown as ReturnType<typeof runningAsk>)
+		);
+		target = await mount();
+		await until(() => !!target.querySelector('[data-discuss-adapt="agreed"]'));
+		expect(target.querySelector('[data-discuss-adapt]')!.textContent).toContain('没有开第二轮：都选 Postgres');
+		expect(target.querySelector('[data-discuss-continue]')).toBeTruthy(); // 「再讨论一轮」 is still there
+	});
+
+	it('what the moderator asks first is answered with one tap; untapped, it says what was assumed', async () => {
+		const clarify = {
+			status: 'done',
+			questions: [
+				{ id: 'q1', text: '预算大概多少？', options: ['1000 以内', '1000-3000'], usual: 1, answer: null },
+				{ id: 'q2', text: '给谁用？', options: ['自己', '老人'], usual: 0, answer: null }
+			]
+		};
+		const memories = [{ id: 'm1', text: '家里有两只猫', pinned: true }];
+		api.getDiscussion.mockResolvedValue(discussion({ ...runningAsk(), clarify, memories } as unknown as ReturnType<typeof runningAsk>));
+		api.answerDiscussion.mockResolvedValue({ ok: true });
+		let target = await mount();
+		await until(() => !!target.querySelector('[data-discuss-clarify="open"]'));
+		expect(target.querySelector('[data-clarify-option="q1.1"]')!.textContent).toContain('常见');
+		// which of the user's memories everyone was given
+		(target.querySelector('[data-discuss-memories-toggle]') as HTMLElement).click();
+		await until(() => target.querySelector('[data-discuss-memories]')!.textContent!.includes('家里有两只猫'));
+		(target.querySelector('[data-clarify-option="q1.0"]') as HTMLElement).click();
+		await until(() => target.querySelector('[data-clarify-option="q1.0"]')?.getAttribute('aria-checked') === 'true');
+		expect(api.answerDiscussion.mock.calls[0]).toEqual(['t', 'chat1', 'ask1', 'worker1', 'q1', 0]);
+		app.$destroy();
+		document.body.innerHTML = '';
+
+		const settled = { ...clarify, questions: [{ ...clarify.questions[0], answer: 0 }, clarify.questions[1]] };
+		api.getDiscussion.mockResolvedValue(
+			discussion({
+				...runningAsk(),
+				status: 'done',
+				turns: runningAsk().turns.map((t) => ({ ...t, status: 'done', content: 'x' })),
+				conclusion: { status: 'done', model: 'm-b', name: 'claude-chat', content: '## 结论\n买 A' },
+				clarify: settled
+			} as unknown as ReturnType<typeof runningAsk>)
+		);
+		target = await mount();
+		await until(() => !!target.querySelector('[data-discuss-clarify="closed"]'));
+		const said = target.querySelector('[data-discuss-clarify]')!.textContent!.replace(/\s+/g, ' ');
+		expect(said).toContain('预算大概多少？ 1000 以内');
+		expect(said).toContain('你没选，按「自己」谈的');
+		expect(target.querySelector('[data-clarify-option]')).toBeFalsy();
+	});
+
+	it("a later question's conclusion goes back to the chat when asked to", async () => {
+		const doneAsk = (id: string, extra: Record<string, unknown> = {}) => ({
+			...runningAsk(), id, status: 'done', turns: runningAsk().turns.map((t) => ({ ...t, status: 'done', content: 'x' })),
+			conclusion: { status: 'done', model: 'm-b', name: 'claude-chat', content: '## 结论\n好' }, endedAt: Date.now(), ...extra
+		});
+		const first = doneAsk('ask1', { origin: { chatId: 'c-9', messageId: 'm' } });
+		const room = { ...discussion(first), asks: [first, doneAsk('ask2')], report: { run_id: 'ask1', message_id: 'm1', chat_id: 'c-9' } };
+		api.getDiscussion.mockResolvedValue(room);
+		api.reportBackDiscussion.mockResolvedValue({ message_id: 'm2' });
+		const target = await mount();
+		await until(() => !!target.querySelector('[data-discuss-send="ready"]'));
+		api.getDiscussion.mockResolvedValue({ ...room, report: { run_id: 'ask2', message_id: 'm2', chat_id: 'c-9' } });
+		(target.querySelector('[data-discuss-send-back]') as HTMLElement).click();
+		await until(() => !!target.querySelector('[data-discuss-send="done"]'));
+		expect(api.reportBackDiscussion).toHaveBeenCalledWith('t', 'chat1', 'ask2');
+		(target.querySelector('[data-discuss-open-result]') as HTMLElement).click();
+		expect(nav.goto).toHaveBeenCalledWith('/c/c-9');
+	});
+
+	it('a discussion that finishes on screen keeps what was said where it is', async () => {
+		api.getDiscussion.mockResolvedValue(discussion(runningAsk()));
+		const target = await mount();
+		await until(() => !!target.querySelector('[data-discuss-turn="r1-s1"]'));
+		const done = {
+			...runningAsk(),
+			status: 'done',
+			turns: runningAsk().turns.map((t) => ({ ...t, status: 'done', content: 'x' })),
+			conclusion: { status: 'done', model: 'm-b', name: 'claude-chat', content: '## 结论\n用 Postgres' }
+		};
+		emit({ kind: 'state', chatId: 'chat1', askId: 'ask1', v: 2, ask: done });
+		await until(() => !!target.querySelector('[data-discuss-conclusion="done"]'));
+		const html = target.innerHTML;
+		expect(html.indexOf('data-discuss-turn=')).toBeGreaterThan(-1);
+		expect(html.indexOf('data-discuss-turn=')).toBeLessThan(html.indexOf('data-discuss-conclusion="done"'));
+	});
+
 	it('shows the web notes, links [n] to them and retries a failed seat', async () => {
 		const ask = runningAsk();
 		const sources = [
@@ -271,6 +380,10 @@ describe('DiscussRoom', () => {
 		await until(() => (target.querySelector('[data-discuss-answer]')?.textContent ?? '').includes('Postgres'));
 		expect(target.querySelector('[data-discuss-research="done"]')!.textContent).toContain('资料 · 2 个来源');
 		expect(target.querySelector('[data-discuss-research="done"]')!.textContent).toContain('postgresql.org');
+		// finished: what was said is folded, and says that one of them did not get through
+		expect(target.querySelector('[data-discuss-unfold]')!.textContent).toContain('有没说完的');
+		(target.querySelector('[data-discuss-unfold]') as HTMLElement).click();
+		await until(() => !!target.querySelector('[data-discuss-turn="r1-s1"]'));
 		// a seat's 补查 between rounds: on the notes and on its turn
 		expect(target.querySelector('[data-discuss-lookup="done"]')!.textContent).toContain('第 1 轮后补查');
 		expect(target.querySelector('[data-discuss-lookup="done"]')!.textContent).toContain('新增 1 个来源');
@@ -289,6 +402,34 @@ describe('DiscussRoom', () => {
 		expect(api.retryDiscussionTurn.mock.calls[0].slice(1)).toEqual(['chat1', 'r1-s2']);
 	}, 90000);
 
+	it('挑毛病: the checked reply can be opened, the findings keep their own titles, no further round', async () => {
+		const ask = runningAsk();
+		Object.assign(ask, {
+			mode: 'critique',
+			critique: { text: '用 SQLite，它支持多写。', model: 'gpt-5', messageId: 'r1' },
+			rounds: 1,
+			status: 'done',
+			turns: ask.turns.map((t) => ({ ...t, status: 'done', content: '「支持多写」是错的' })),
+			conclusion: {
+				status: 'done',
+				model: 'm-b',
+				name: 'claude-chat',
+				content: '## 哪里错了\n- 「支持多写」是错的\n## 漏了什么\n没有漏掉要紧的内容。'
+			}
+		});
+		api.getDiscussion.mockResolvedValue(discussion(ask));
+		const target = await mount();
+		await until(() => (target.querySelector('[data-discuss-answer]')?.textContent ?? '').includes('支持多写'));
+		expect(target.querySelector('[data-discuss-critique]')!.textContent).toContain('被挑的回答（gpt-5）');
+		const conclusion = target.querySelector('[data-discuss-conclusion="done"]')!;
+		expect(conclusion.querySelector('.tm-eyebrow')!.textContent).toBe('挑出来的问题');
+		const heading = conclusion.querySelector('h3')!;
+		expect(heading.textContent).toBe('哪里错了');
+		expect(heading.className).not.toContain('sr-only');
+		expect(conclusion.textContent).toContain('漏了什么');
+		expect(target.querySelector('[data-discuss-continue]')).toBeFalsy();
+	});
+
 	it('renders a finished conclusion as an answer plus agreement / disagreement panels', async () => {
 		const ask = runningAsk();
 		Object.assign(ask, {
@@ -304,10 +445,22 @@ describe('DiscussRoom', () => {
 			},
 			illustration: { status: 'ready', url: '/api/v1/files/p1/content', model: 'gpt-image', template: '手绘万能图', startedAt: 1 }
 		});
-		api.getDiscussion.mockResolvedValue({ ...discussion(ask), title: '数据库选型' });
+		api.getDiscussion.mockResolvedValue({ ...discussion(ask), title: '数据库选型', outcomes: { [ask.id]: { value: 'bad', at: 20000 } } });
 		const target = await mount();
 		await until(() => (target.querySelector('[data-discuss-answer]')?.textContent ?? '').includes('Postgres'));
 		expect(target.querySelector('[data-discuss-title]')!.textContent).toBe('数据库选型');
+		// 「后来怎么样」, noted weeks later, beside the conclusion it was about
+		expect(target.querySelector('[data-discuss-conclusion]')!.textContent).toContain('后来：照做了，不理想');
+		// 带去协作 (copy, 存笔记) stay in sight; the rest is behind 「更多」
+		expect(target.querySelector('[data-discuss-copy-conclusion]')).toBeTruthy();
+		for (const tucked of ['[data-discuss-to-chat]', '[data-make-card]', '[data-discuss-hermes]', '[data-halo-speak-button]'])
+			expect(target.querySelector(`[data-discuss-conclusion] ${tucked}`), tucked).toBeFalsy();
+		const more = target.querySelector('[data-discuss-more]') as HTMLElement;
+		expect(more.getAttribute('aria-expanded')).toBe('false');
+		more.click();
+		await until(() => !!target.querySelector('[data-discuss-more-panel]'));
+		expect(more.getAttribute('aria-expanded')).toBe('true');
+		expect(target.querySelector('[data-make-card]')).toBeTruthy();
 		const speakBtn = target.querySelector('[data-discuss-conclusion] [data-halo-speak-button]');
 		expect(speakBtn?.className).toContain('max-md:min-h-10');
 		expect(speakBtn?.className).toContain('[@media(hover:none)_and_(pointer:coarse)]:min-h-10');
@@ -321,6 +474,13 @@ describe('DiscussRoom', () => {
 		await until(() => !!document.querySelector('.modal img'));
 		expect(document.querySelector('.modal img')!.getAttribute('src')).toBe('/api/v1/files/p1/content');
 		expect(target.querySelector('[data-discuss-status]')!.getAttribute('data-discuss-status')).toBe('done');
+		// the conclusion comes first; what was said is one line under it, a click away
+		const html = target.innerHTML;
+		expect(html.indexOf('data-discuss-conclusion="done"')).toBeLessThan(html.indexOf('data-discuss-unfold'));
+		expect(target.querySelector('[data-discuss-turn]')).toBeFalsy();
+		expect(target.querySelector('[data-discuss-unfold]')!.textContent!.replace(/\s+/g, ' ').trim()).toBe('看讨论过程：1 轮 · 2 段发言');
+		(target.querySelector('[data-discuss-unfold]') as HTMLElement).click();
+		await until(() => !!target.querySelector('[data-discuss-turn="r1-s1"]'));
 		expect(target.querySelector('[data-discuss-turn="r1-s1"]')!.textContent).toContain('12s · 1.2k tokens');
 		expect(target.querySelector('[data-discuss-input]')!.getAttribute('placeholder')).toContain('追问');
 		expect(target.querySelector('[data-discuss-continue]')).toBeTruthy();
@@ -536,6 +696,9 @@ describe('DiscussRoom', () => {
 		stores.config.set({ hermes_agent_model_ids: ['hermes-agent'], features: { enable_agent_teams: true } } as any);
 		const target = await mount();
 		await until(() => !!target.querySelector('[data-discuss-next]'));
+		expect(target.querySelector('[data-discuss-to-team]')).toBeTruthy();
+		(target.querySelector('[data-discuss-more]') as HTMLElement).click();
+		await until(() => !!target.querySelector('[data-discuss-to-chat]'));
 		expect(target.querySelector('[data-discuss-next]')!.textContent).toContain('带去新对话');
 		expect(target.querySelector('[data-discuss-hermes]')).toBeTruthy();
 

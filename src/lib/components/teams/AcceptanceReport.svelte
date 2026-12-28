@@ -50,7 +50,7 @@
 	</ul>
 	{#if refills.length}
 		<p class="ar-foot" data-acceptance-refills>
-			验收发现缺口后已自动补做 {refills.length} 次：{refills.map((r) => (r.titles ?? []).join('、')).filter(Boolean).join('；')}
+			验收发现缺口后已补做 {refills.length} 次：{refills.map((r) => (r.titles ?? []).join('、')).filter(Boolean).join('；')}
 		</p>
 	{/if}
 	{#if online}

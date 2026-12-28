@@ -296,9 +296,11 @@ def public_state(team: dict) -> dict:
 
 
 def request_change(team_id: str, text: str, *, owner: Optional[str] = None, actor: str = "",
-                   via: str = "web", source: str = "user", reply_to: Optional[dict] = None) -> dict:
+                   via: str = "web", source: str = "user", reply_to: Optional[dict] = None,
+                   apply_new: bool = False) -> dict:
     """Ask the lead for a change. Returns the change entry (status ``thinking``); the proposal is
-    written in the background. A newer request replaces an open proposal."""
+    written in the background. A newer request replaces an open proposal. *apply_new*: a proposal that
+    only adds work goes on the board without another press."""
     from .teams import TeamError, _require_team
 
     slug, team = _require_team(team_id, owner)
@@ -314,6 +316,8 @@ def request_change(team_id: str, text: str, *, owner: Optional[str] = None, acto
     entry = {"id": uuid.uuid4().hex[:8], "status": "thinking", "text": redact(text, REQUEST_MAX_CHARS, one_line=False),
              "by": redact(actor, 40), "via": via if via in ("web", "telegram") else "web",
              "source": source if source in ("user", "acceptance") else "user", "requested_at": now()}
+    if apply_new:
+        entry["apply_new"] = True
     if reply_to:
         entry["reply_to"] = {k: str(v)[:64] for k, v in reply_to.items() if k in ("chat_id", "thread_id") and v}
 
@@ -406,7 +410,30 @@ def _propose(slug: str, change_id: str) -> None:
         append_event(conn, TEAM_EVENT_TASK, "halo_team", {
             "action": "change_proposed" if status == "ready" else "change_answered", "change": change_id,
             "reply": redact(proposal.get("reply"), 300), "summary": change_summary(proposal)})
+    if status == "ready" and entry.get("apply_new") and _apply_new(slug, team, change_id, proposal, entry.get("by") or ""):
+        return
     _notify_change(slug)
+
+
+def _apply_new(slug: str, team: dict, change_id: str, proposal: dict, actor: str) -> bool:
+    """「让团队补上」 was the go-ahead: a proposal that only adds tasks starts. One that also cancels or
+    rewrites something stays a proposal, like one that cannot be applied any more."""
+    from . import link
+    from .teams import TeamError
+
+    if not proposal.get("add_tasks") or proposal.get("cancel_tasks") or proposal.get("edit_tasks"):
+        return False
+    try:
+        result = apply_change(team["team_id"], change_id, actor=actor)
+    except TeamError as exc:
+        logger.info("halowebui-teams: the gaps of %s wait for the user: %s", slug, exc.message)
+        return False
+    if result.get("reopened"):
+        try:  # HaloWebUI's list shows the team at work again
+            link.sync(team.get("owner") or "", team["team_id"])
+        except link.HaloError as exc:
+            logger.info("halowebui-teams: HaloWebUI sync after reopening %s: %s", slug, exc.message)
+    return True
 
 
 def _has_changes(proposal: dict) -> bool:
@@ -1098,8 +1125,10 @@ def _acceptance_material(slug: str, team: dict) -> str:
 
 def gaps_request(acceptance: dict) -> str:
     """The change request 「让团队补上」 sends for the acceptance gaps."""
+    from .acceptance import to_fill
+
     lines = ["按验收发现的缺口补上（只补这些，已完成的不要重做）："]
-    for gap in acceptance.get("gaps") or []:
+    for gap in to_fill(acceptance):
         what = "（没验证，先实际验证）" if gap.get("grade") in ("unverified", "minor") else ""
         lines.append(f"- {gap.get('title')}{what}：{gap.get('detail') or ''}".rstrip("："))
     return "\n".join(lines)[:REQUEST_MAX_CHARS]
@@ -1107,11 +1136,20 @@ def gaps_request(acceptance: dict) -> str:
 
 def fill_gaps(team_id: str, *, owner: Optional[str] = None, actor: str = "", via: str = "web",
               reply_to: Optional[dict] = None) -> dict:
+    """「让团队补上」: one press, and the team works on the listed gaps, nothing else. A project team gets
+    the tasks at once; any other team has the lead write them, and they start when they are written."""
+    from . import acceptance as report
     from .teams import TeamError, _require_team
 
-    _slug, team = _require_team(team_id, owner)
+    slug, team = _require_team(team_id, owner)
     acceptance = (team.get("conclusion") or {}).get("acceptance") or {}
     if acceptance.get("status") != "ready" or not acceptance.get("gaps"):
         raise TeamError(409, "验收没有发现缺口")
+    current = team.get("change") or {}
+    if not (current.get("status") == "thinking" and _alive("change:" + str(current.get("id")))):
+        _check_open(team)
+        if added := report.fill(slug):
+            return {"applied": True, "reopened": True, "added": added,
+                    "titles": [g.get("title") for g in report.to_fill(acceptance)]}
     return request_change(team_id, gaps_request(acceptance), owner=owner, actor=actor, via=via, source="acceptance",
-                          reply_to=reply_to)
+                          reply_to=reply_to, apply_new=True)

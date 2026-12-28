@@ -38,7 +38,7 @@ def _write(pkg, data):
 def _plan(pkg, goal=FULLSTACK, preset="", prefs=None):
     import halowebui_teams.workflow as workflow
 
-    return workflow.build_pipeline_plan(goal, workflow="work", project=dict(PROJECT), runner_prefs=prefs or {},
+    return workflow.build_pipeline_plan(goal, project=dict(PROJECT), runner_prefs=prefs or {},
                                         work_preset=preset)
 
 

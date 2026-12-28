@@ -105,7 +105,7 @@ def test_board_delivers_independent_notice_past_an_unknown_one(tmp_path, monkeyp
     monkeypatch.setattr(notify, "target_for", lambda *_: {"chat_id": "11"})
     monkeypatch.setattr(notify, "watching", lambda *_: False)
     monkeypatch.setattr(notify, "pending", lambda *_: [(k, "ask", {"id": k}) for k in ("one", "two")])
-    monkeypatch.setattr(notify, "ask_message", lambda team, task: (task["id"], []))
+    monkeypatch.setattr(notify, "ask_message", lambda team, task, waited=0: (task["id"], []))
     monkeypatch.setattr(notify, "_remember", lambda slug, keys: team["notified"].extend(keys))
     monkeypatch.setattr(notify, "_tick_progress", lambda *_: None)
     monkeypatch.setattr(tg, "markup", lambda *_: None)
@@ -315,7 +315,8 @@ def test_early_result_only_in_combined_completion(deploy_board, outcome):
     b.tick()
     b.callback()
     assert len(b.sends) == (2 if outcome == "rejected" else 1)
-    assert all("· 完成" in msg and "🚀 推送部署失败" in msg for msg in b.sends)
+    # one message: the result, whose header already says the release did not go out
+    assert all("· 做完了，发布没成功" in msg and "🚀 推送部署失败" in msg for msg in b.sends)
     assert b.receipt(key) is None  # no standalone transport attempt
     assert set(b.board()["notified"]) == (set() if outcome == "unknown" else {"done:2", key})
 
@@ -349,7 +350,7 @@ def test_bridge_recovers_late_result_without_archive_callback(deploy_board):
     b.clock[0] += notify.DEPLOY_NOTICE_WAIT
     b.tick()
     b.callback()
-    assert len(b.sends) == 2 and "跳过自动推送部署" in b.sends[-1]
+    assert len(b.sends) == 2 and "没有自动发布" in b.sends[-1]
     assert b.board()["notified"] == [key]
 
 

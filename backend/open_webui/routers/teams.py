@@ -31,6 +31,7 @@ from open_webui.utils.agent_teams import (
     hermes_call,
     hermes_file,
     INPUT_FILES_MAX,
+    RETIRED_WORKFLOWS,
     hermes_target,
     image_templates,
     input_files,
@@ -60,6 +61,7 @@ from open_webui.utils import team_chats
 from open_webui.models.agent_team_schedules import AgentTeamSchedules
 from open_webui.utils import team_repeat
 from open_webui.utils.auth import get_verified_user
+from open_webui.utils.team_groups import why_not_continue
 from open_webui.utils.hermes_image_gallery import HermesImageForm, store_image
 from open_webui.utils.video_library import CHAT_META_KEY as VIDEO_CHAT_META_KEY
 
@@ -102,7 +104,7 @@ class CreateTeamForm(BaseModel):
     auto_deploy: bool = False
     delivery_policy: Literal["", "auto", "manual", "analysis"] = ""
     # Workflow template: "auto" (free-form; git repo changes auto-promote to work/fast) |
-    # "work" (``/work``: configurable modular pipeline) | legacy "dev_pipeline".
+    # "work" (``/work``: configurable modular pipeline) | the retired "dev_pipeline" (= /work 深度 now).
     workflow: Literal["auto", "dev_pipeline", "work"] = "auto"
     # Optional one-shot /work preset: "" (use settings) | "deep" (multi-model full) | "fast" (3-step).
     work_preset: Literal["", "deep", "fast"] = ""
@@ -148,7 +150,7 @@ class MessageForm(BaseModel):
 
 
 class ControlForm(BaseModel):
-    action: Literal["pause", "resume", "stop"]
+    action: Literal["pause", "resume", "stop", "continue"]
 
 
 class QuotaHoldRef(BaseModel):
@@ -278,6 +280,7 @@ async def list_schedules(user=Depends(get_verified_user)):
 LIST_REFRESH_LIMIT = 6
 LIST_REFRESH_SECONDS = 4
 RECENT_FINISH_SECONDS = 600
+RELEASE_WAIT_SECONDS = 14 * 86400
 
 
 PAGE_SIZE = 30
@@ -292,7 +295,7 @@ async def list_teams(request: Request, chat_id: Optional[str] = None, limit: int
     """The user's teams: ``{teams, next, total, counts}``.
 
     - a page of the history, newest first (``before`` = the ``next`` of the page before, null at
-      the end), in one filter of the list (``bucket``: active / review / done / ended) and matching
+      the end), in one filter of the list (``bucket``: active / review (等你处理) / done / ended) and matching
       ``q``; the first page brings how many there are under each filter (``counts``);
     - ``chat_id``: the teams of one chat (a handful);
     - ``scope=current``: what the sidebar badge follows (at work, waiting, changed in the last two
@@ -329,9 +332,14 @@ def _with_stages(teams: list, snaps: dict) -> list[dict]:
 
 
 def _recently_finished(team, now: int) -> bool:
-    """A team that finished in the last minutes: its conclusion / acceptance may still be underway."""
-    return (team.status == "running" and team.phase == "completed" and not (team.meta or {}).get("settled")
-            and now - int(team.finished_at or 0) < RECENT_FINISH_SECONDS)
+    """A team that finished in the last minutes: its conclusion / acceptance may still be underway. One
+    whose release waits for the user is read on: it may be decided from Telegram."""
+    if team.status != "running" or team.phase != "completed":
+        return False
+    meta, age = team.meta or {}, now - int(team.finished_at or 0)
+    if (meta.get("progress") or {}).get("release"):
+        return age < RELEASE_WAIT_SECONDS
+    return not meta.get("settled") and age < RECENT_FINISH_SECONDS
 
 
 async def _fresh_list(request: Request, user, chat_id: Optional[str] = None, target=None, *,
@@ -426,7 +434,9 @@ async def _start(request: Request, user, goal: str, target, *, chat_id: Optional
     set_delivery_policy(meta, goal, delivery_policy)
     if meta.get("delivery_policy") == "analysis":
         workflow = "auto"
-    if workflow in ("dev_pipeline", "dev_lite", "work"):
+    if workflow in RETIRED_WORKFLOWS:  # an older page or plugin asks by the old name
+        workflow, work_preset = "work", work_preset or RETIRED_WORKFLOWS[workflow]
+    if workflow == "work":
         meta["workflow"] = workflow
     if workflow == "work" and work_preset in ("deep", "fast"):
         meta["work_preset"] = work_preset
@@ -498,6 +508,17 @@ def _replan(team, user, target, feedback: str, project: Optional[str] = None, ac
         raise HTTPException(status_code=409, detail="现在不能重新规划（计划已批准或正在规划）")
     start_planning(updated, target, feedback.strip(), previous, access=access)
     return updated
+
+
+@router.post("/{team_id}/plan/critique", dependencies=[Depends(_enabled)])
+async def critique_plan(request: Request, team_id: str, user=Depends(get_verified_user)):
+    """「挑一遍」: other models look at the plan that waits for approval (utils/plan_critique.py)."""
+    from open_webui.utils import plan_critique
+
+    try:
+        return public_team(await plan_critique.start(request, user, _own(team_id, user)))
+    except TeamsError as exc:
+        _raise(exc)
 
 
 @router.put("/{team_id}/plan", dependencies=[Depends(_enabled)])
@@ -815,6 +836,8 @@ async def retry_task(request: Request, team_id: str, task_id: str, form: Optiona
 @router.post("/{team_id}/control", dependencies=[Depends(_enabled)])
 async def control(request: Request, team_id: str, form: ControlForm, user=Depends(get_verified_user)):
     team, target = await _running_target(request, team_id, user)
+    if form.action == "continue":
+        return await _continue(team, target, user)
     try:
         result = await hermes_call(target, "POST", f"/{team.id}/control",
                                    json_body={"action": form.action, "actor": user.name or ""})
@@ -828,6 +851,33 @@ async def control(request: Request, team_id: str, form: ControlForm, user=Depend
     elif form.action in ("pause", "resume"):
         AgentTeams.update(team.id, user.id, phase="paused" if form.action == "pause" else "running")
     return result
+
+
+async def continue_team(team, target, actor: str) -> dict:
+    """「接着做」 a stopped team: Hermes puts what the stop interrupted back to work, what is done stays done."""
+    try:
+        result = await hermes_call(target, "POST", f"/{team.id}/control", timeout=60,
+                                   json_body={"action": "continue", "actor": actor})
+    except TeamsError as exc:
+        if exc.remote_status == 400:  # (a plugin from before this could be done)
+            raise TeamsError(409, "Hermes 上的协作插件还是旧版，更新后才能接着做") from exc
+        raise
+    AgentTeams.update(team.id, team.user_id, phase="running", finished_at=None,
+                      meta_patch={"stop_verification_pending": False, "settled": False})
+    try:
+        await reconcile(AgentTeams.get(team.id, team.user_id) or team, target)
+    except Exception:  # noqa: BLE001 — it is at work; the list catches up on its next read
+        log.debug("continue: refresh of %s failed", team.id, exc_info=True)
+    return result
+
+
+async def _continue(team, target, user) -> dict:
+    if why := why_not_continue(team):
+        raise HTTPException(status_code=409, detail=why)
+    try:
+        return await continue_team(team, target, user.name or "")
+    except TeamsError as exc:
+        _raise(exc)
 
 
 @router.post("/{team_id}/quota/decide", dependencies=[Depends(_enabled)])
@@ -952,12 +1002,16 @@ async def adjust(request: Request, team_id: str, form: AdjustForm, user=Depends(
 
 @router.post("/{team_id}/adjust/gaps", dependencies=[Depends(_enabled)])
 async def fill_gaps(request: Request, team_id: str, user=Depends(get_verified_user)):
-    """「让团队补上」: the lead's acceptance gaps as a change request."""
+    """「让团队补上」: the acceptance's gaps go back to work, at once (``added``) or once the lead has
+    written the tasks (its change entry, ``thinking``)."""
     team, target = await _running_target(request, team_id, user)
     try:
-        return await hermes_call(target, "POST", f"/{team.id}/adjust/gaps", json_body={"actor": user.name or ""})
+        result = await hermes_call(target, "POST", f"/{team.id}/adjust/gaps", json_body={"actor": user.name or ""},
+                                   timeout=60)
     except TeamsError as exc:
         _raise(exc)
+    _reopened(team, result)
+    return result
 
 
 @router.post("/{team_id}/change/{change_id}/{action}", dependencies=[Depends(_enabled)])
@@ -1052,9 +1106,11 @@ async def push_changes(request: Request, team_id: str, form: PushForm, user=Depe
 async def discard_changes(request: Request, team_id: str, user=Depends(get_verified_user)):
     team, target = await _running_target(request, team_id, user)
     try:
-        return await hermes_call(target, "POST", f"/{team.id}/changes/discard", json_body={}, timeout=120)
+        discarded = await hermes_call(target, "POST", f"/{team.id}/changes/discard", json_body={}, timeout=120)
     except TeamsError as exc:
         _raise(exc)
+    _release_decided(team)
+    return discarded
 
 
 @router.post("/{team_id}/changes/deploy", dependencies=[Depends(_enabled)])
@@ -1066,10 +1122,18 @@ async def deploy_changes(request: Request, team_id: str, form: DeployForm, user=
     if form.codex_review is not None:
         payload["codex_review"] = form.codex_review
     try:
-        return await hermes_call(target, "POST", f"/{team.id}/changes/deploy",
-                                 json_body=payload, timeout=60)
+        started = await hermes_call(target, "POST", f"/{team.id}/changes/deploy",
+                                    json_body=payload, timeout=60)
     except TeamsError as exc:
         _raise(exc)
+    _release_decided(team)
+    return started
+
+
+def _release_decided(team) -> None:
+    """The user just decided what a held release waited for: no longer 「等你处理」, and read again."""
+    progress = {k: v for k, v in ((team.meta or {}).get("progress") or {}).items() if k != "release"}
+    AgentTeams.update(team.id, team.user_id, meta_patch={"settled": False, **({"progress": progress} if progress else {})})
 
 
 @router.post("/{team_id}/changes/rollback", dependencies=[Depends(_enabled)])
@@ -1375,6 +1439,16 @@ async def hermes_approve(request: Request, team_id: str, form: Optional[PlanNoti
 async def hermes_cancel(request: Request, team_id: str, form: Optional[PlanNoticeForm] = None, caller=Depends(_hermes_caller)):
     user, _target = caller
     return public_team(_cancel(_notice_team(team_id, user, form), user))
+
+
+@router.post("/hermes/teams/{team_id}/continue")
+async def hermes_continue(team_id: str, caller=Depends(_hermes_caller)):
+    """「接着做」 on a stopped team's Telegram card."""
+    user, target = caller
+    team = _own(team_id, user)
+    if team.status != "running":
+        raise HTTPException(status_code=409, detail="这个协作任务还没有开始执行")
+    return await _continue(team, target, user)
 
 
 @router.post("/hermes/teams/{team_id}/replan")

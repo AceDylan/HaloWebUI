@@ -6,7 +6,7 @@
  * stream up to that point (each event carries the task status after it, computed by Hermes).
  * The live view additionally trusts Hermes' authoritative snapshot for the current state.
  */
-import type { HermesModel, LiveTask, TeamEvent, TeamExecutor, VaultArchive } from '$lib/apis/teams';
+import type { HermesModel, LiveTask, PlanCritiqueItem, TeamEvent, TeamExecutor, TeamPlan, VaultArchive } from '$lib/apis/teams';
 
 export type TaskState = { status: string; sub_status: string };
 
@@ -832,6 +832,31 @@ export const etaSentence = (
 };
 
 /** The badge a team's workflow shows (none for free-form 自由协作). */
+/** What 「让团队补上」 works on: the small unverified gaps only when nothing else is open (acceptance.py to_fill). */
+export const gapsToFill = <T extends { grade?: string }>(gaps: T[] | null | undefined): T[] => {
+	const all = gaps ?? [];
+	const open = all.filter((g) => g.grade !== 'minor');
+	return open.length ? open : all;
+};
+
+// the steps of /work that write .halo/plan.md, in order (work_strategy.py)
+const PLAN_STEPS = ['plan', 'plan_merge', 'plan_review'];
+
+/**
+ * Whether the plan a /work team works by can be read: 'done' once its last planning step finished,
+ * 'asking' while that step waits for the user's say (they need it to answer), null before.
+ */
+export const planDocState = (
+	plan: { tasks?: { key: string; step?: string }[] } | null | undefined,
+	tasks: { key?: string; status?: string; sub_status?: string }[] | null | undefined
+): 'done' | 'asking' | null => {
+	const last = (plan?.tasks ?? []).filter((t) => PLAN_STEPS.includes(t.step ?? '')).at(-1);
+	const now = last ? (tasks ?? []).find((t) => t.key === last.key) : null;
+	if (!now) return null;
+	if (['done', 'archived'].includes(now.status ?? '')) return 'done';
+	return now.sub_status === 'waiting_user' ? 'asking' : null;
+};
+
 export const workflowLabel = (
 	workflow: string | null | undefined,
 	promotedFrom?: string | null,
@@ -860,3 +885,16 @@ export const workflowBadgeClass = (workflow: string | null | undefined): string 
 		: workflow === 'work'
 			? 'bg-amber-500/15 text-amber-800 ring-1 ring-inset ring-amber-600/30 dark:text-amber-300'
 			: 'bg-cyan-500/12 text-cyan-800 ring-1 ring-inset ring-cyan-600/30 dark:text-cyan-300';
+
+/** 「挑一遍」 is there for the lead's own division of work, of more than two tasks (a /work template is fixed). */
+export const canCritiquePlan = (plan?: TeamPlan | null): boolean =>
+	!!plan && (!plan.workflow || plan.workflow === 'auto') && plan.effort !== 'quick' && plan.tasks.length > 2;
+
+export const CRITIQUE_KIND: Record<PlanCritiqueItem['kind'], string> = { missing: '漏了', extra: '多余', change: '要改' };
+
+/** The ticked findings as what the lead reads when it plans again. */
+export const critiqueFeedback = (items: PlanCritiqueItem[]): string =>
+	['按下面几条改计划，其他保持不变：', ...items.map((item, i) => {
+		const about = item.task ? `（${item.task}）` : '';
+		return `${i + 1}. ${CRITIQUE_KIND[item.kind]}${about}：${item.problem}${item.fix ? `。改法：${item.fix}` : ''}`;
+	})].join('\n');

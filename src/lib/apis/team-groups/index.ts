@@ -58,6 +58,8 @@ export type GroupPlanProject = {
 	depends_on: string[];
 	skip?: boolean;
 	reason?: string;
+	/** which of the group's files its team gets */
+	files?: string[];
 	/** its checkout has uncommitted changes: a release would refuse to merge over them */
 	dirty?: boolean;
 	deploy_profile?: Partial<DeployProfile> | null;
@@ -126,6 +128,8 @@ export type TeamGroup = {
 	goal: string;
 	status: GroupStatus;
 	paused: boolean;
+	/** Stopped by the user after its plan was approved: 「接着做」 goes on from where it stood. */
+	can_continue?: boolean;
 	label: string;
 	error: string | null;
 	plan: GroupPlan | null;
@@ -140,6 +144,8 @@ export type TeamGroup = {
 	projects: GroupPart[];
 	/** the order they are released in: each after the ones it depends on */
 	order: string[];
+	/** the files that came with the goal, by name */
+	files?: string[];
 	acceptance: GroupAcceptance;
 	created_at: number;
 	updated_at: number;
@@ -204,6 +210,8 @@ export const createGroup = (
 		lead_model?: string | null;
 		runner_prefs?: Record<string, string>;
 		vault_mode?: TeamVaultMode;
+		/** uploaded files (their ids); the plan says which repository gets which */
+		files?: string[];
 	}
 ) => request<TeamGroup>(token, 'POST', '/', form);
 
@@ -215,7 +223,7 @@ export const saveGroupPlan = (
 		revision: number;
 		contract: string;
 		acceptance: string[];
-		projects: Pick<GroupPlanProject, 'key' | 'path' | 'goal' | 'depends_on' | 'skip' | 'reason'>[];
+		projects: Pick<GroupPlanProject, 'key' | 'path' | 'goal' | 'depends_on' | 'skip' | 'reason' | 'files'>[];
 		max_parallel?: number;
 		auto_release?: boolean;
 	}
@@ -233,7 +241,7 @@ export const cancelGroup = (token: string, groupId: string) =>
 export const deleteGroup = (token: string, groupId: string) =>
 	request<{ ok: boolean }>(token, 'DELETE', `/${id(groupId)}`);
 
-export const controlGroup = (token: string, groupId: string, action: 'pause' | 'resume' | 'stop') =>
+export const controlGroup = (token: string, groupId: string, action: 'pause' | 'resume' | 'stop' | 'continue') =>
 	request<TeamGroup>(token, 'POST', `/${id(groupId)}/control`, { action });
 
 /** One repository: do it again from the start, go on without it, or ask its team for more. */

@@ -449,6 +449,16 @@ describe('DiscussRoom', () => {
 		const target = await mount();
 		await until(() => (target.querySelector('[data-discuss-answer]')?.textContent ?? '').includes('Postgres'));
 		expect(target.querySelector('[data-discuss-title]')!.textContent).toBe('数据库选型');
+		// 带去协作 (copy, 存笔记) stay in sight; the rest is behind 「更多」
+		expect(target.querySelector('[data-discuss-copy-conclusion]')).toBeTruthy();
+		for (const tucked of ['[data-discuss-to-chat]', '[data-make-card]', '[data-discuss-hermes]', '[data-halo-speak-button]'])
+			expect(target.querySelector(`[data-discuss-conclusion] ${tucked}`), tucked).toBeFalsy();
+		const more = target.querySelector('[data-discuss-more]') as HTMLElement;
+		expect(more.getAttribute('aria-expanded')).toBe('false');
+		more.click();
+		await until(() => !!target.querySelector('[data-discuss-more-panel]'));
+		expect(more.getAttribute('aria-expanded')).toBe('true');
+		expect(target.querySelector('[data-make-card]')).toBeTruthy();
 		const speakBtn = target.querySelector('[data-discuss-conclusion] [data-halo-speak-button]');
 		expect(speakBtn?.className).toContain('max-md:min-h-10');
 		expect(speakBtn?.className).toContain('[@media(hover:none)_and_(pointer:coarse)]:min-h-10');
@@ -684,6 +694,9 @@ describe('DiscussRoom', () => {
 		stores.config.set({ hermes_agent_model_ids: ['hermes-agent'], features: { enable_agent_teams: true } } as any);
 		const target = await mount();
 		await until(() => !!target.querySelector('[data-discuss-next]'));
+		expect(target.querySelector('[data-discuss-to-team]')).toBeTruthy();
+		(target.querySelector('[data-discuss-more]') as HTMLElement).click();
+		await until(() => !!target.querySelector('[data-discuss-to-chat]'));
 		expect(target.querySelector('[data-discuss-next]')!.textContent).toContain('带去新对话');
 		expect(target.querySelector('[data-discuss-hermes]')).toBeTruthy();
 

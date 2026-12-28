@@ -36,6 +36,9 @@ NOTIFIED_KEEP = 200
 # sends a long notice in several messages); only beyond this is the rest left to the page.
 TEXT_MAX = 30000
 QUESTION_KEEP = 4000  # a member's question, kept with its message for the buttons under it
+ASK_AGAIN = 2 * 3600        # a question still open this long after its notice is brought up once more
+ASK_AGAIN_SEEN = 30 * 60    # ... or this long after it was only shown on the team's open page
+NIGHT = (23, 8)             # the user's hours in which that waits until morning
 DIAGNOSIS_WAIT = 120        # a failure notice waits this long for the lead's diagnosis
 DONE_FOLD_OVER = 600        # a result longer than this (characters, as shown) folds in the done notice
 ACCEPTANCE_WAIT = 180       # the done notice waits this long for the lead's acceptance check
@@ -261,14 +264,15 @@ def asked_text(task: dict) -> str:
     return str((task.get("current_run") or {}).get("question") or task.get("block_reason") or "")
 
 
-def ask_message(team: dict, task: dict) -> tuple[str, list]:
+def ask_message(team: dict, task: dict, *, waited: int = 0) -> tuple[str, list]:
+    """A member's question with its options as buttons; *waited*: it is brought up again after so long."""
     from . import asks
 
     question = asked_text(task) or "（没有写问题内容，去网页看日志）"
     asked = asks.questions(asked_text(task))
     role = _member_role(team, task.get("member"))
     who = f"{esc(task.get('member'))}{f'（{esc(role)}）' if role else ''}"
-    lines = [*_head(team, "等你回复", card_text.YOURS), f"❓ {who} 在任务「{_task_label(task)}」里问你：",
+    lines = [*_head(team, f"还在等你回复（{duration(waited)}了）" if waited else "等你回复", card_text.YOURS), f"❓ {who} 在任务「{_task_label(task)}」里问你：",
              card_text.blockquote([esc(clip(plain(question), TEXT_MAX))])]  # what to answer: never folded
     lead_line, lead_buttons = _diagnosis_lines(team, task)
     how = ("点一个选项就是回答；都不合适就直接回复这条消息。" if asks.one_tap(asked) else
@@ -914,6 +918,32 @@ def _tick_progress(slug: str, team: dict, snap: dict, target: dict) -> None:
                                                        "owner": team.get("owner")})
 
 
+def _night() -> bool:
+    """Whether it is night where the user is (Hermes' own clock; 北京时间 without one)."""
+    try:
+        from hermes_time import now as clock
+
+        hour = clock().hour
+    except Exception:  # noqa: BLE001 — outside Hermes
+        from datetime import datetime
+
+        from .quota import BEIJING
+
+        hour = datetime.now(BEIJING).hour
+    start, end = NIGHT
+    return hour >= start or hour < end
+
+
+def _open_asks(slug: str, team: dict, asks: list[str], known: set, seen: bool) -> dict:
+    """{key: {"at", "seen"?}} of the questions that wait: since when, and whether the notice was left
+    out because the user had the team's page open. Kept in the record; answered ones drop out."""
+    before = team.get("open_asks") or {}
+    waits = {key: before.get(key) or {"at": now(), **({"seen": True} if seen and key not in known else {})} for key in asks}
+    if waits != before:
+        update_team(slug, lambda rec: rec.update(open_asks=waits))
+    return waits
+
+
 def tick_board(slug: str, team: dict) -> None:
     """One look at one team board (from the bridge loop in the gateway)."""
     from . import tg as telegram
@@ -949,16 +979,25 @@ def tick_board(slug: str, team: dict) -> None:
     known = set(team.get("notified") or [])
     new = [(key, kind, task) for key, kind, task in found if key not in known]
     _tick_deploy_handoff(slug, team, target)
-    if watching(team["team_id"]):
+    seen = watching(team["team_id"])
+    waits = _open_asks(slug, team, [key for key, kind, _task in found if kind == "ask"], known, seen)
+    if seen:
         if new:
             _remember(slug, [key for key, _kind, _task in new])
         return
+    if not _night():  # a question nobody answered, once more and only once
+        for key, kind, task in found:
+            wait = waits.get(key) or {}
+            if (key in known and f"{key}:again" not in known
+                    and now() - int(wait.get("at") or now()) >= (ASK_AGAIN_SEEN if wait.get("seen") else ASK_AGAIN)):
+                new.append((f"{key}:again", kind, task))
     sent = []
     for key, kind, task in new:
         delivery = _tg_delivery(team, target, key)
         included = None
         if kind == "ask":
-            text, buttons = ask_message(team, task)
+            asked = waits.get(key.removesuffix(":again")) or {}
+            text, buttons = ask_message(team, task, waited=now() - int(asked["at"]) if key.endswith(":again") else 0)
         elif kind == "fail":
             text, buttons = fail_message(team, task)
         else:

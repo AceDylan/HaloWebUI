@@ -426,6 +426,46 @@ def test_reply_to_plan_replans_and_plain_approve_approves(linked, monkeypatch):
     assert linked.telegram.on_pre_gateway_dispatch(event=_event("批准")) is None
 
 
+def test_an_open_question_is_brought_up_once_more_but_not_at_night(pkg, linked, team_id, plan_dict, monkeypatch):
+    import halowebui_teams.teams as teams
+
+    notify = linked.notify
+    _create(pkg, team_id, plan_dict)
+    slug = pkg.common.board_slug(team_id)
+    _tick(pkg, team_id, linked)  # the baseline
+    clock, night = {"at": 1_000_000}, {"now": False}
+    monkeypatch.setattr(notify, "now", lambda: clock["at"])
+    monkeypatch.setattr(notify, "_night", lambda: night["now"])
+    asked = [_ask_task("QUESTION: 用哪个邮箱？", status="blocked")]
+    monkeypatch.setattr(teams, "snapshot", lambda _id: {"team": {"phase": "attention"}, "tasks": asked})
+    linked.sent.clear()
+
+    def tick(later=0):
+        clock["at"] += later
+        _tick(pkg, team_id, linked)
+        return [m["text"] for m in linked.sent if "邮箱" in m["text"]]
+
+    assert len(tick()) == 1
+    assert len(tick(notify.ASK_AGAIN - 60)) == 1
+    night["now"] = True
+    assert len(tick(3600)) == 1  # due at night: it waits until morning
+    night["now"] = False
+    texts = tick(3600)
+    assert len(texts) == 2 and "还在等你回复（3 小时" in texts[-1]
+    assert len(tick(24 * 3600)) == 2  # once
+    asked.clear()
+    tick()
+    assert pkg.common.read_team(slug)["open_asks"] == {}
+
+    # shown on the open page only: it comes to Telegram sooner once the user has left
+    asked.append(_ask_task("QUESTION: 换哪个邮箱？", attempts=3, status="blocked"))
+    linked.sent.clear()
+    notify.mark_seen(team_id)
+    assert tick() == [] and tick(notify.ASK_AGAIN_SEEN) == []
+    notify._seen.clear()
+    assert len(tick()) == 1 and len(tick(24 * 3600)) == 1
+
+
 def test_reply_to_question_answers_the_member(linked, monkeypatch):
     import halowebui_teams.teams as teams
 

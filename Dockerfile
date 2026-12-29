@@ -32,7 +32,6 @@ ARG GID=0
 
 ######## WebUI frontend ########
 FROM --platform=$BUILDPLATFORM node:22-alpine3.20 AS frontend-build
-ARG BUILD_HASH
 ARG ENABLE_PYODIDE=false
 ARG VITE_SOURCEMAP=false
 # Peak heap of `vite build` sits just under 4GB, which is also what node picks by
@@ -56,6 +55,9 @@ COPY tailwind.config.js ./
 COPY tsconfig.json ./
 COPY vite.config.ts ./
 
+# Changes with every commit: declared after `npm ci`, or each build would reinstall the dependencies
+# (an ARG is part of the cache key of every RUN below it).
+ARG BUILD_HASH
 ENV APP_BUILD_HASH=${BUILD_HASH} \
     ENABLE_PYODIDE=${ENABLE_PYODIDE} \
     VITE_SOURCEMAP=${VITE_SOURCEMAP} \

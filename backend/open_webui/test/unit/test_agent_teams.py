@@ -520,6 +520,24 @@ def test_hermes_replan_and_cancel_and_other_owners(hermes, monkeypatch):
     assert client.post(f"/api/v1/teams/hermes/teams/{team_id}/cancel", headers=h).json()["status"] == "cancelled"
 
 
+def test_hermes_stops_a_running_team_for_its_owner(hermes, monkeypatch):
+    client = _hermes_client(monkeypatch, owners=("u1", "u2"))
+    team_id = _ready_team(_client("u1"), hermes)
+    h, url = {"X-Hermes-Key": "k", "X-Halo-Owner": "u1"}, f"/api/v1/teams/hermes/teams/{team_id}/stop"
+    assert client.post(url, headers=h).status_code == 409  # still a plan: 「取消」
+    AgentTeams.update(team_id, "u1", status="running", phase="running")
+    assert client.post(url, headers={**h, "X-Halo-Owner": "u2"}).status_code == 404
+    hermes.responses[("POST", "/control")] = {"state": "stopped", "stop_confirmed": False, "unconfirmed_tasks": [{"task_id": "t"}]}
+    assert client.post(url, headers=h).json()["stop_confirmed"] is False
+    row = AgentTeams.get(team_id, "u1")
+    assert row.phase == "attention" and not row.finished_at and row.meta["stop_verification_pending"]
+    hermes.responses[("POST", "/control")] = {"state": "stopped", "stop_confirmed": True}
+    assert client.post(url, headers=h).json()["stop_confirmed"] is True
+    row = AgentTeams.get(team_id, "u1")
+    assert row.phase == "stopped" and row.finished_at and not row.meta["stop_verification_pending"]
+    assert [c[3]["action"] for c in hermes.calls if c[2].endswith("/control")] == ["stop", "stop"]
+
+
 def test_events_pass_the_visible_flag(hermes):
     client = _client("u1")
     team_id = _ready_team(client, hermes)

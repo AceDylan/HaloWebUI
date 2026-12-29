@@ -795,3 +795,48 @@ def test_qq_question_is_brought_up_once_more(remote, monkeypatch):
     look()
     look()
     assert len(remote.sent) == 2 and "还在等你回复" in remote.sent[1]["text"] and "【#" in remote.sent[1]["text"]
+
+
+def test_qq_stop_ends_the_team_here_and_never_becomes_a_goal(remote, boards, monkeypatch):
+    asked = []
+    result = {"state": "stopped", "stop_confirmed": True, "unconfirmed_tasks": []}
+    monkeypatch.setattr(remote.link, "stop", lambda owner, team_id: asked.append((owner, team_id)) or result)
+    monkeypatch.setattr(remote.link, "create", lambda *a, **k: pytest.fail("「停止」 is not a goal"))
+    boards["b1"] = _board("running")
+    remote.remote.put_job({"kind": "team", "id": STOPPED_ID, "platform": "qqbot", "chat_id": QQ_USER, "owner": OWNER,
+                           "at": time.time(), "approved": True})
+    _dispatch(remote.remote, _event("qqbot", QQ_USER, "/team 停止"))
+    assert asked == [(OWNER, STOPPED_ID)]
+    assert "🛑 已停止" in remote.sent[-1]["text"] and "回「接着做」" in remote.sent[-1]["text"]
+    assert not remote.remote.jobs()  # told here: no second 「已停止」 from the bridge loop
+    # the other ways to say it; a bare 「停止」 is Hermes' own
+    _dispatch(remote.remote, _event("qqbot", QQ_USER, "停止协作", "78"))
+    _dispatch(remote.remote, _event("qqbot", QQ_USER, "/work 停止", "79"))
+    _dispatch(remote.remote, _event("qqbot", QQ_USER, "/team 停止 #5f3c2a10", "80"))
+    assert len(asked) == 4 and "要继续发 /team 接着做 5f3c2a10" in remote.sent[-1]["text"]
+    assert _dispatch(remote.remote, _event("qqbot", QQ_USER, "停止", "81")) is None
+    # a member that did not confirm: said so, and still followed
+    result = {"state": "stopped", "stop_confirmed": False, "unconfirmed_tasks": [{"task_id": "t1"}]}
+    _dispatch(remote.remote, _event("qqbot", QQ_USER, "/team 停止", "82"))
+    assert "还有 1 个成员没确认停下" in remote.sent[-1]["text"]
+
+
+def test_qq_stop_asks_which_of_several_and_says_when_there_is_none(remote, boards, monkeypatch):
+    monkeypatch.setattr(remote.link, "stop", lambda *a: pytest.fail("nothing to stop yet"))
+    _dispatch(remote.remote, _event("qqbot", QQ_USER, "/team 停止"))  # the only one is stopped already
+    assert "没有正在进行的协作" in remote.sent[-1]["text"]
+    boards["b1"] = _board("running")
+    boards["b2"] = {**_board("paused"), "team_id": "deadbeef-0000-4000-8000-000000000000", "title": "另一个"}
+    boards["b3"] = {**_board("running"), "team_id": "cafecafe-0000", "owner": "someone-else"}
+    _dispatch(remote.remote, _event("qqbot", QQ_USER, "/team 停止", "78"))
+    text = remote.sent[-1]["text"]
+    assert "/team 停止 5f3c2a10" in text and "/team 停止 deadbeef" in text and "cafecafe" not in text
+    _dispatch(remote.remote, _event("qqbot", QQ_USER, "/team 停止 cafecafe", "79"))
+    assert "没有找到这个编号" in remote.sent[-1]["text"]
+
+
+def test_a_goal_that_begins_with_stop_is_still_a_goal(remote, boards, monkeypatch):
+    goals = []
+    monkeypatch.setattr(remote.link, "create", lambda owner, goal, *a, **k: goals.append(goal) or {"id": "x", "title": goal})
+    _dispatch(remote.remote, _event("qqbot", QQ_USER, "/team 停止维护的依赖有哪些"))
+    assert goals == ["停止维护的依赖有哪些"]

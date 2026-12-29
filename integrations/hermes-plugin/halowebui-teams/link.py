@@ -215,6 +215,11 @@ def continue_stopped(owner: str, team_id: str) -> dict:
     return call("POST", f"/teams/{team_id}/continue", owner, {}, timeout=60)
 
 
+def stop(owner: str, team_id: str) -> dict:
+    """Stop a team at work: {"state", "stop_confirmed", "unconfirmed_tasks", …}."""
+    return call("POST", f"/teams/{team_id}/stop", owner, {}, timeout=60)
+
+
 def sync(owner: str, team_id: str) -> dict:
     """A change applied here reopened a finished team: HaloWebUI reads its live state again."""
     return call("POST", f"/teams/{team_id}/sync", owner, {}, timeout=30)
@@ -251,6 +256,12 @@ def remote_start(owner: str, kind: str, question: str, key: str, origin: Optiona
 
 def remote_state(owner: str, kind: str, run_id: str) -> dict:
     return call("GET", f"/{kind}/{run_id}", owner, prefix=REMOTE_PREFIX)
+
+
+def clarify(owner: str, chat_id: str, ask_id: str, execution_id: str, picks: dict, text: str) -> Optional[dict]:
+    """The answer to a discussion's 「开聊前先问一句」; its questions as they are now (None: past answering)."""
+    return call("POST", f"/discuss/{chat_id}/clarify", owner, {"ask_id": ask_id, "execution_id": execution_id,
+                                                               "picks": picks, "text": text}, prefix=REMOTE_PREFIX).get("clarify")
 
 
 def remote_picture(owner: str, kind: str, run_id: str) -> bytes:

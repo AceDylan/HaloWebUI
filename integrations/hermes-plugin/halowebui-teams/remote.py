@@ -29,7 +29,7 @@ import time
 from pathlib import Path
 from typing import Any, Optional
 
-from . import card_text, chat_progress, link, quota_notice
+from . import card_text, chat_progress, clarify, link, quota_notice
 from .common import logger, valid_team_id
 from .notify import clip, plain
 from . import notice_receipts
@@ -50,6 +50,9 @@ APPROVE_WORDS = {"批准", "批准并开始", "开始吧", "批准开始", "同�
 CANCEL_WORDS = {"取消", "不做了", "cancel"}
 CONTINUE_WORDS = {"接着做", "继续做"}
 _CONTINUE_RE = re.compile(r"(?:接着做|继续做)(?:\s*[#＃]?\s*([0-9a-f][0-9a-f-]{3,35}))?", re.I)
+# 「/team 停止 [编号]」, and 「停止协作」 on its own: a bare 「停止」 may be meant for Hermes
+STOP_WORDS = {"停止协作", "停下协作"}
+_STOP_RE = re.compile(r"(?:停止|停下|停掉)(?:协作)?(?:\s*[#＃]?\s*([0-9a-f][0-9a-f-]{3,35}))?", re.I)
 SEND_TIMEOUT = 60
 QQ_MILESTONE_COOLDOWN = 20
 QQ_PROGRESS_MAX = 10
@@ -280,6 +283,25 @@ def stopped_team(owner: str, chat_id: Any, selector: str = "", *, within: Option
     return max(found, key=lambda t: t.get("stopped_at") or 0, default=None)
 
 
+def stoppable_teams(owner: str, chat_id: Any, selector: str = "") -> list[dict]:
+    """The teams 「停止」 can mean: those at work (or stopped without every member's receipt) started in
+    this QQ chat, else — *selector* — any of the user's own by its number."""
+    from .common import read_team, team_boards
+
+    found = []
+    for slug in team_boards():
+        team = read_team(slug) or {}
+        if str(team.get("owner")) != str(owner) or not team.get("team_id") or not (
+                team.get("state") in ("running", "paused")
+                or (team.get("state") == "stopped" and team.get("stop_confirmed") is False)):
+            continue
+        origin = team.get("origin") if isinstance(team.get("origin"), dict) else {}
+        if (str(team["team_id"]).lower().startswith(selector.lower()) if selector
+                else origin.get("platform") == "qqbot" and str(origin.get("chat_id")) == str(chat_id)):
+            found.append(team)
+    return found
+
+
 def follow_again(slug: str, team: dict) -> None:
     """A team started from QQ that is back at work after its last notice there (接着做, 让团队补上 or a
     change, pressed anywhere): this chat hears of it again. Once per round (bridge loop)."""
@@ -366,6 +388,9 @@ def _dispatch(event: Any) -> Optional[dict]:
     if not command and (word in APPROVE_WORDS or word in CANCEL_WORDS) and open_plan(platform, source.chat_id):
         _spawn(_team_command(source, owner, "批准" if word in APPROVE_WORDS else "取消", event))
         return {"action": "skip", "reason": "answer the team plan (QQ)"}
+    if not command and word in STOP_WORDS:
+        _spawn(_stop_command(source, owner, "", event))
+        return {"action": "skip", "reason": "stop the team (QQ)"}
     if not command and word in CONTINUE_WORDS and stopped_team(owner, source.chat_id, within=APPROVE_WINDOW):
         _spawn(_team_command(source, owner, word, event))
         return {"action": "skip", "reason": "continue the stopped team (QQ)"}
@@ -420,7 +445,7 @@ def usage_text(platform: str, chat_id: Any) -> str:
 
         lines.append("协作台：/team 目标（可在目标前加【仅分析】或【手动发布】，项目改动默认自动发布）—— 负责人做计划发到这里，回「批准」开始、「取消」作罢（改仓库代码时自动转 /work 快速，仍先等你批准）；"
                      "/team 直接 目标 —— 计划好就开始；/team 多模型 目标 —— 用「/work 深度」来做（可以和「直接」叠着写）。"
-                     "成员提问回「答 内容」，任务失败回「重试」或「重试 说明」，停下的回「接着做」。发 /team 进度 或「协作进度」查详情。")
+                     "成员提问回「答 内容」，任务失败回「重试」或「重试 说明」，停下来发「/team 停止」，要继续回「接着做」。发 /team 进度 或「协作进度」查详情。")
         lines.append(html_text(work_usage()))
     going = chat_jobs(platform, chat_id)
     if going:
@@ -506,6 +531,9 @@ async def _team_command(source: Any, owner: str, args: str, event: Any) -> None:
     if again := _CONTINUE_RE.fullmatch(args.rstrip("。.!！ ")):
         await _continue_command(source, owner, again[1] or "", event)
         return
+    if halt := _STOP_RE.fullmatch(args.rstrip("。.!！ ")):
+        await _stop_command(source, owner, halt[1] or "", event)
+        return
     goal, auto_start, workflow, preset = split_team_args(args)
     if not goal:
         await _say(source, usage_text(platform, source.chat_id), event)
@@ -540,6 +568,42 @@ async def _continue_command(source: Any, owner: str, selector: str, event: Any) 
     await _say(source, f"{told}：「{clip(team.get('title'), 40)}」。发 /team 进度 看详情。", event)
 
 
+async def _stop_command(source: Any, owner: str, selector: str, event: Any) -> None:
+    """「停止」: the team at work here (the web's button). One of several has to be named."""
+    teams = await asyncio.to_thread(stoppable_teams, owner, source.chat_id, selector)
+    if not teams:
+        waiting = [] if selector else [j for j in chat_jobs(_platform(source), source.chat_id)
+                                       if j.get("kind") == "team" and not j.get("approved") and not j.get("done_sent")]
+        await _say(source, "没有找到这个编号的正在进行的协作。发 /team 看最近的协作任务。" if selector
+                   else "这里的协作还在做计划，没开始干活：计划发来后回「取消」，自动开始的等它开始再停。" if waiting
+                   else "这里没有正在进行的协作。发 /team 看最近的协作任务。", event)
+        return
+    if len(teams) > 1:
+        await _say(source, "\n".join(["有几个协作在进行，写上编号再停：", *(
+            f"• /team 停止 {str(t['team_id'])[:8]} —— {clip(t.get('title'), 40)}" for t in teams[:8])]), event)
+        return
+    team = teams[0]
+    team_id, title = str(team["team_id"]), clip(team.get("title"), 40)
+    try:
+        result = await asyncio.to_thread(link.stop, owner, team_id)
+    except link.HaloError as exc:
+        await _say(source, f"⚠️ {exc.message}", event)
+        return
+    if result.get("stop_confirmed") is not True:
+        left = len(result.get("unconfirmed_tasks") or [])
+        await _say(source, f"🛑 「{title}」不再派新任务了，但{f'还有 {left} 个成员' if left else '成员'}没确认停下。"
+                           f"过一会儿再发 /team 停止 {team_id[:8]} 核对。", event)
+        return
+    drop_job(f"team:{team_id}")  # told here; 「接着做」 has it followed again (follow_again)
+    await _say(source, f"🛑 已停止「{title}」，做完的保留。{_resume_hint(team_id, here=not selector)}", event)
+
+
+def _resume_hint(team_id: str, *, here: bool = True) -> str:
+    """How a stopped team goes on; the bare word only means one started in this chat (``stopped_team``)."""
+    command = f"/team 接着做 {team_id[:8]}"
+    return f"半小时内回「接着做」从停下的地方继续，之后发 {command}" if here else f"要继续发 {command}"
+
+
 async def _work_command(source: Any, owner: str, args: str, event: Any) -> None:
     """QQ's ``/work``: the same workflow as Telegram's (tg.py), its notices and questions come here."""
     from .tg import parse_work_args, work_place, work_started, work_usage
@@ -553,6 +617,9 @@ async def _work_command(source: Any, owner: str, args: str, event: Any) -> None:
                        event)
         else:
             await _progress_command(source, owner, selector, event, workflow_first="work")
+        return
+    if halt := _STOP_RE.fullmatch(args.rstrip("。.!！ ")):  # never a goal: /work starts without asking
+        await _stop_command(source, owner, halt[1] or "", event)
         return
     goal, prefs, preset = parse_work_args(args)
     if not goal or goal in ("help", "帮助", "?", "？"):
@@ -672,6 +739,7 @@ def _tick_run(key: str, job: dict) -> None:
             drop_job(key, expected=job)  # explicit change; an incomplete snapshot proves nothing
         return
     if status == "running":
+        clarify.tick(key, job, state)
         return
     if job["kind"] == "auto":
         _after_routing(key, job, state)
@@ -897,7 +965,7 @@ def _tick_team(key: str, job: dict) -> None:
     if phase == "running":
         return
     if phase == "stopped":
-        how = f"做完的保留。半小时内回「接着做」从停下的地方继续，之后发 /team 接着做 {job['id'][:8]}"
+        how = f"做完的保留。{_resume_hint(job['id'])}"
         if send(job, "\n".join([*_team_head(job, team, "已停止", card_text.STOPPED), how, *([f"🌐 {url}"] if url else [])])):
             drop_job(key)
         return
@@ -1011,7 +1079,7 @@ def _prompt_matches(platform, chat_id, verb, number):
     kind = VERB_KIND[verb]
     found = []
     for job in chat_jobs(platform, chat_id):
-        if job.get("kind") != "team":
+        if job.get("kind") not in ("team", "discuss"):
             continue
         for pkey, prompt in (job.get("prompts") or {}).items():
             if prompt.get("acted") or prompt.get("kind") != kind:
@@ -1019,7 +1087,7 @@ def _prompt_matches(platform, chat_id, verb, number):
             if verb == "advice" and not prompt.get("advice"):
                 continue
             if number is None or prompt.get("n") == number:
-                found.append((f"team:{job['id']}", pkey, prompt))
+                found.append((f"{job['kind']}:{job['id']}", pkey, prompt))
     return found
 
 
@@ -1111,6 +1179,9 @@ async def _answer_prompt(source: Any, owner: str, verb: str, number: Optional[in
         return
     _refresh_chat_reply_to(_platform(source), source.chat_id, getattr(event, "message_id", None))
     job_key, pkey, prompt = picked
+    if pkey == clarify.PROMPT:
+        await clarify.answer_qq(source, owner, job_key, prompt, text, event)
+        return
     team_id = job_key.split(":", 1)[1]
     author = str(getattr(source, "user_name", None) or "你")[:40]
     expected = prompt.get("expected") or {}

@@ -838,18 +838,27 @@ async def control(request: Request, team_id: str, form: ControlForm, user=Depend
     team, target = await _running_target(request, team_id, user)
     if form.action == "continue":
         return await _continue(team, target, user)
+    if form.action == "stop":
+        return await _stop(team, target, user)
     try:
         result = await hermes_call(target, "POST", f"/{team.id}/control",
                                    json_body={"action": form.action, "actor": user.name or ""})
     except TeamsError as exc:
         _raise(exc)
-    if form.action == "stop":
-        verified = isinstance(result, dict) and result.get("state") == "stopped" and result.get("stop_confirmed") is True
-        AgentTeams.update(team.id, user.id, phase="stopped" if verified else "attention",
-                          finished_at=(team.finished_at or int(time.time())) if verified else None,
-                          meta_patch={"stop_verification_pending": not verified})
-    elif form.action in ("pause", "resume"):
-        AgentTeams.update(team.id, user.id, phase="paused" if form.action == "pause" else "running")
+    AgentTeams.update(team.id, user.id, phase="paused" if form.action == "pause" else "running")
+    return result
+
+
+async def _stop(team, target, user):
+    try:
+        result = await hermes_call(target, "POST", f"/{team.id}/control",
+                                   json_body={"action": "stop", "actor": user.name or ""})
+    except TeamsError as exc:
+        _raise(exc)
+    verified = isinstance(result, dict) and result.get("state") == "stopped" and result.get("stop_confirmed") is True
+    AgentTeams.update(team.id, user.id, phase="stopped" if verified else "attention",
+                      finished_at=(team.finished_at or int(time.time())) if verified else None,
+                      meta_patch={"stop_verification_pending": not verified})
     return result
 
 
@@ -1449,6 +1458,16 @@ async def hermes_continue(team_id: str, caller=Depends(_hermes_caller)):
     if team.status != "running":
         raise HTTPException(status_code=409, detail="这个协作任务还没有开始执行")
     return await _continue(team, target, user)
+
+
+@router.post("/hermes/teams/{team_id}/stop")
+async def hermes_stop(team_id: str, caller=Depends(_hermes_caller)):
+    """「停止」 a team at work from QQ."""
+    user, target = caller
+    team = _own(team_id, user)
+    if team.status != "running":
+        raise HTTPException(status_code=409, detail="这个协作任务还没有开始执行")
+    return await _stop(team, target, user)
 
 
 @router.post("/hermes/teams/{team_id}/replan")

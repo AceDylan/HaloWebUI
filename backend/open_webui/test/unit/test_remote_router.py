@@ -125,6 +125,45 @@ def test_state_of_running_failed_and_gone_runs(client, monkeypatch):
     assert client.get("/api/v1/remote/discuss/nope", headers=H).json()["status"] == "gone"
 
 
+def _asking(status="running"):
+    return {"id": "a1", "executionId": "e1", "status": status, "round": 1, "turns": [], "clarify": {
+        "status": "done", "questions": [{"id": "q1", "text": "预算多少？", "options": ["1000 以内", "3000"], "usual": 1,
+                                         "answer": None}]}}
+
+
+class _Live:
+    def __init__(self, ask):
+        self.ask, self.sent = ask, 0
+
+    def save(self):
+        pass
+
+    async def send_state(self):
+        self.sent += 1
+
+
+def test_what_a_discussion_asks_first_is_read_and_answered_from_the_chat(client, monkeypatch):
+    live = _Live(_asking())
+    monkeypatch.setattr(remote, "_chat_run", lambda *a: (SimpleNamespace(title="买哪台"), live.ask))
+    monkeypatch.setattr(discussions, "_own", lambda chat_id, user: SimpleNamespace(id=chat_id))
+    monkeypatch.setitem(discussions.LIVE, "c1", live)
+    asked = client.get("/api/v1/remote/discuss/c1", headers=H).json()["clarify"]
+    assert (asked["ask_id"], asked["execution_id"]) == ("a1", "e1")
+    assert asked["questions"] == [{"id": "q1", "text": "预算多少？", "options": ["1000 以内", "3000"], "usual": 1, "answer": None}]
+    url, target = "/api/v1/remote/discuss/c1/clarify", {"ask_id": "a1", "execution_id": "e1"}
+    got = client.post(url, json={**target, "picks": {"q1": 0}, "text": "最好静音"}, headers=H)
+    assert got.status_code == 200 and got.json()["clarify"]["questions"][0]["answer"] == 0
+    assert live.ask["interjections"][0]["text"] == "最好静音"
+    assert client.post(url, json={**target, "picks": {"q1": 5}}, headers=H).status_code == 400
+    assert client.post(url, json=target, headers=H).status_code == 400
+    assert client.post(url, json={**target, "execution_id": "old", "picks": {"q1": 1}}, headers=H).status_code == 409
+    assert client.post(url, json={**target, "picks": {"q1": 1}}).status_code == 401
+    # the moderator is writing: nothing is asked any more
+    live.ask["status"] = "concluding"
+    assert "clarify" not in client.get("/api/v1/remote/discuss/c1", headers=H).json()
+    assert client.post(url, json={**target, "picks": {"q1": 1}}, headers=H).status_code == 409
+
+
 def test_state_of_an_auto_route(client, monkeypatch):
     rows = {"r1": {"status": "dispatched", "mode": "discuss", "target_id": "d7", "reason": "多角度", "href": "/discuss/d7",
                    "title": "比较方案", "read_only": False, "degraded": None},

@@ -35,7 +35,7 @@ import time
 from pathlib import Path
 from typing import Any, Optional
 
-from . import card_text, chat_progress, chat_reply, group_cards, link, notice_receipts, notify, quota_notice, runners, workflow
+from . import card_text, chat_progress, chat_reply, clarify, group_cards, link, notice_receipts, notify, quota_notice, runners, workflow
 from .common import COMMAND_SEPARATORS, logger, read_team
 from .notify import clip, esc
 
@@ -450,6 +450,9 @@ def _dispatch(event: Any) -> Optional[dict]:
         if entry and entry.get("kind") in ("plan", "plan_failed", "ask", "fail", "done", "change"):
             _spawn(_reply(source, owner, entry, str(reply_to), text, event))
             return {"action": "skip", "reason": "reply to a team notice"}
+        if entry and entry.get("kind") == "clarify":
+            _spawn(clarify.reply_tg(source, owner, entry, str(reply_to), text, event))
+            return {"action": "skip", "reason": "answer a discussion's question"}
         if entry and entry.get("kind") == "group":
             _spawn(group_cards.on_reply(source, owner, entry, str(reply_to), text, event))
             return {"action": "skip", "reason": "reply to a group notice"}
@@ -1040,6 +1043,9 @@ async def _handle_callback(query: Any) -> None:
         return
     if action in quota_notice.CALLBACKS:  # 额度受限: the message's own choices, for every task on it
         await quota_notice.on_callback(query, owner, parts)
+        return
+    if action == "dq":  # an option of 「开聊前先问一句」; parts[2] is the discussion
+        await clarify.on_callback(query, owner, parts)
         return
     task_id = parts[3] if len(parts) > 3 else ""
     saved: Any = None

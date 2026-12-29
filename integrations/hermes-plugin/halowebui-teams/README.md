@@ -183,11 +183,15 @@ is the Hermes side. It adds no service, port or second task store:
   as the 协作台 routes; one run per chat message); the bridge loop reads it back and sends the
   result — text, its picture, the page link — to the chat (`~/.hermes/halo-teams/remote-jobs.json`
   holds what is still awaited). 自动分流 says where it went and then follows that run; a team it
-  picks is followed by the Telegram notices above. QQ also has `/team` without buttons: the plan
+  picks is followed by the Telegram notices above. A discussion that asks something before it starts
+  (开聊前先问一句, `clarify.py`) asks it in the chat, once, without waiting: Telegram has a button per
+  option (or a reply to the message), QQ takes 「答 A」 / 「答 1A 2B」; either also in the user's own
+  words. QQ also has `/team` without buttons: the plan
   comes back as text, 「批准」/「取消」 answer it, `/team 重做 <意见>` re-plans, the result comes back
   when the lead has written it; a member's question (a plan's 拍板 too) and a failed task come
   in full and numbered (`【#n】`): 「答 …」 / 「答#n …」 answers it, 「重试 [说明]」 / 「按建议」 settle a
-  failure; a team started from QQ does not notify Telegram. QQ users are linked
+  failure; `/team 停止 [编号]` or 「停止协作」 stops one at work, 「接着做」 has it go on;
+  a team started from QQ does not notify Telegram. QQ users are linked
   in `qqbot.owners` of `halo-teams.json`. QQ groups task and release milestones into short messages,
   at most one per 20 seconds and ten per team. Use `/team 进度 [编号或 ID]`, `/work 进度`, or the exact
   phrases 「协作进度」「团队进度」「工作流进度」「看协作进度」 for a detailed reply. Set

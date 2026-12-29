@@ -61,6 +61,14 @@ def _remember(user_id: str, key: str, value: dict) -> None:
     _keys[(user_id, key)] = (now, value)
 
 
+class ClarifyForm(BaseModel):
+    """The answer to 「开聊前先问一句」 from the chat: options picked (question id → index) and / or the user's own words."""
+    ask_id: str = Field(min_length=1, max_length=64)
+    execution_id: str = Field(min_length=1, max_length=64)
+    picks: dict[str, int] = Field(default_factory=dict, max_length=8)
+    text: str = Field(default="", max_length=1000)
+
+
 class SearchForm(BaseModel):
     question: str = Field(min_length=1, max_length=8000)
 
@@ -248,6 +256,20 @@ def _chat_run(kind: str, chat_id: str, user) -> tuple[Optional[object], Optional
     return chat, (asks[-1] if asks else None)
 
 
+def _open_questions(chat_id: str) -> Optional[dict]:
+    """What a discussion under way asked the user (开聊前先问一句) while an answer still reaches it."""
+    from open_webui.routers.discussions import LIVE
+    from open_webui.utils import discussion_room as room
+
+    live = LIVE.get(chat_id)
+    ask = live.ask if live is not None else {}
+    questions = room.clarify_questions(ask)
+    if not questions or ask.get("status") != "running" or not ask.get("executionId"):
+        return None
+    return {"ask_id": ask["id"], "execution_id": ask["executionId"],
+            "questions": [{k: q.get(k) for k in ("id", "text", "options", "usual", "answer")} for q in questions]}
+
+
 def _live(kind: str) -> dict:
     if kind == "answer":
         from open_webui.routers.answers import LIVE
@@ -273,7 +295,8 @@ def chat_state(kind: str, chat_id: str, user) -> dict:
     if (not run or chat_id in _live(kind) or chat_id in DRAWING
             or status not in ("done", "stopped", "error", "interrupted")
             or (status == "done" and time.time() - ended < SETTLE_SECONDS)):
-        return {**out, "status": "running", "stage": status}
+        asked = _open_questions(chat_id) if kind == "discuss" else None
+        return {**out, "status": "running", "stage": status, **({"clarify": asked} if asked else {})}
     if status != "done":
         return {**out, "status": "failed" if status in ("error", "interrupted") else "stopped",
                 "error": str(run.get("error") or "")[:300]}
@@ -314,6 +337,23 @@ async def state(kind: Kind, run_id: str, caller=Depends(_authenticated_hermes_ca
     if kind == "auto":
         return await asyncio.to_thread(auto_state, run_id, user)
     return await asyncio.to_thread(chat_state, kind, run_id, user)
+
+
+@router.post("/discuss/{chat_id}/clarify")
+async def clarify(chat_id: str, form: ClarifyForm, caller=Depends(_authenticated_hermes_caller)):
+    """The user answered 「开聊前先问一句」 in Telegram / QQ, as with the page's options and its line for a note."""
+    from open_webui.routers import discussions
+
+    user, _target = caller
+    target = {"ask_id": form.ask_id, "execution_id": form.execution_id}
+    text = form.text.strip()
+    if not form.picks and not text:
+        raise HTTPException(status_code=400, detail="没有写回答")
+    for question, option in form.picks.items():
+        await discussions.answer_question(chat_id, discussions.ClarifyForm(**target, question=question, option=option), user)
+    if text:
+        await discussions.interject(chat_id, discussions.InterjectForm(**target, text=text), user)
+    return {"ok": True, "clarify": _open_questions(chat_id)}
 
 
 @router.get("/{kind}/{run_id}/picture")

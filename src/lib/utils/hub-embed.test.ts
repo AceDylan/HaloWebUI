@@ -8,6 +8,7 @@ import {
 	acceptHubTheme,
 	answerHubBeacon,
 	answerHubDesign,
+	answerHubReload,
 	findHubBeacon,
 	followHubTheme,
 	hubTheme,
@@ -647,5 +648,32 @@ describe("the Hub's question: what is at this spot", () => {
 			HUB
 		);
 		vi.unstubAllGlobals();
+	});
+});
+
+describe('reloading together with the Hub', () => {
+	const HUB = 'https://hub.example';
+	const post = vi.fn();
+	const parent = { postMessage: post };
+	const framed = { parent };
+	const page = { idle: vi.fn(() => false), leaving: vi.fn() };
+	const say = (data: unknown, origin = HUB, source: unknown = parent) =>
+		answerHubReload({ source, origin, data }, HUB, page, framed, null);
+
+	it('answers whether somebody is busy here, and keeps the place when the Hub goes', () => {
+		expect(say({ source: 'hub', type: 'idle', id: 7 })).toBe(true);
+		expect(post).toHaveBeenCalledWith({ source: 'halowebui', type: 'idle', id: 7, idle: false }, HUB);
+		expect(page.leaving).not.toHaveBeenCalled();
+		expect(say({ source: 'hub', type: 'reloading' })).toBe(true);
+		expect(page.leaving).toHaveBeenCalledTimes(1);
+	});
+
+	it('listens to nobody but the Hub', () => {
+		post.mockClear();
+		expect(say({ source: 'hub', type: 'idle', id: 7 }, 'https://evil.example')).toBe(false);
+		expect(say({ source: 'hub', type: 'idle', id: 7 }, HUB, {})).toBe(false);
+		expect(say({ source: 'hub', type: 'idle' })).toBe(false);
+		expect(say({ source: 'hub', type: 'enter' })).toBe(false);
+		expect(post).not.toHaveBeenCalled();
 	});
 });

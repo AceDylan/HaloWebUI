@@ -4,13 +4,13 @@
  * page no longer carry them in their first load (lazy-boundaries.test.ts keeps it that way).
  *
  * A load the person asked for (opening a dialog) says 「正在加载…」 when it takes a moment, and
- * a failed one never ends in a click that did nothing: a part lost to a deploy brings up the
- * 「有新版本」 notice (page-notices.ts), anything else says it could not load. Loads the page does
+ * a failed one never ends in a click that did nothing: a part lost to a deploy reloads the page
+ * into the new build, or says so (app-update.ts), anything else says it could not load. Loads the page does
  * on its own (a formula renderer) stay quiet and are tried again next time.
  */
 import { toast } from 'svelte-sonner';
 import { classifyClientError } from './client-errors';
-import { pageNotices } from './page-notices';
+import { partLost } from './app-update';
 
 export type Lazy<T> = {
 	/** The module's default export once loaded, else null. */
@@ -26,7 +26,7 @@ const SLOW_MS = 400;
 export const reportLoadFailure = (error: unknown, { quiet = false } = {}) => {
 	console.warn('[halo] could not load a part of the page', error);
 	if (classifyClientError({ error, source: 'rejection' }) === 'update') {
-		pageNotices().show('update');
+		void partLost();
 		return;
 	}
 	if (!quiet) toast.error('加载失败，请检查网络后重试');

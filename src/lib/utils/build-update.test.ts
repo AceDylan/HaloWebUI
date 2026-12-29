@@ -1,38 +1,27 @@
-import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 
-import { checkForNewBuild, isNewerBuild, resetBuildUpdateForTest } from './build-update';
+import { fetchServingBuild, runningBuild } from './build-update';
 
-const serving = (build: unknown, status = 200) =>
-	vi.fn().mockResolvedValue(new Response(JSON.stringify({ version: '0.6', build }), { status }));
-
-beforeEach(() => resetBuildUpdateForTest());
+const answer = (body: unknown, status = 200) =>
+	vi.fn().mockResolvedValue(new Response(JSON.stringify(body), { status })) as unknown as typeof fetch;
 
 describe('build update', () => {
 	it('only compares real builds', () => {
-		expect(isNewerBuild('aaa', 'bbb')).toBe(true);
-		expect(isNewerBuild('aaa', 'aaa')).toBe(false);
-		expect(isNewerBuild('dev-build', 'bbb')).toBe(false);
-		expect(isNewerBuild('aaa', 'dev-build')).toBe(false);
-		expect(isNewerBuild('aaa', undefined)).toBe(false);
+		expect(runningBuild('aaa')).toBe('aaa');
+		expect(runningBuild('dev-build')).toBe('');
+		expect(runningBuild(undefined)).toBe(runningBuild());
+		expect(runningBuild(null)).toBe('');
 	});
 
-	it('announces a redeploy once per build', async () => {
-		const onNewBuild = vi.fn();
-		await checkForNewBuild(onNewBuild, { running: 'aaa', fetchImpl: serving('bbb') });
-		await checkForNewBuild(onNewBuild, { running: 'aaa', fetchImpl: serving('bbb') });
-		expect(onNewBuild).toHaveBeenCalledTimes(1);
-		await checkForNewBuild(onNewBuild, { running: 'aaa', fetchImpl: serving('ccc') });
-		expect(onNewBuild).toHaveBeenLastCalledWith('ccc');
-	});
-
-	it('stays quiet on the same build or a server still restarting', async () => {
-		const onNewBuild = vi.fn();
-		await checkForNewBuild(onNewBuild, { running: 'aaa', fetchImpl: serving('aaa') });
-		await checkForNewBuild(onNewBuild, { running: 'aaa', fetchImpl: serving('bbb', 502) });
-		await checkForNewBuild(onNewBuild, {
-			running: 'aaa',
-			fetchImpl: vi.fn().mockRejectedValue(new TypeError('Failed to fetch'))
-		});
-		expect(onNewBuild).not.toHaveBeenCalled();
+	it('reads the serving build, and null while the server is away or does not say', async () => {
+		const fetchImpl = answer({ version: '1.0', build: 'bbb' });
+		expect(await fetchServingBuild(fetchImpl)).toBe('bbb');
+		expect(vi.mocked(fetchImpl).mock.calls[0][1]).toMatchObject({ cache: 'no-store' });
+		expect(await fetchServingBuild(answer({ build: 'bbb' }, 502))).toBeNull();
+		expect(await fetchServingBuild(answer({ version: '1.0' }))).toBeNull();
+		expect(await fetchServingBuild(answer({ build: 'dev-build' }))).toBeNull();
+		expect(
+			await fetchServingBuild(vi.fn().mockRejectedValue(new TypeError('Failed to fetch')))
+		).toBeNull();
 	});
 });

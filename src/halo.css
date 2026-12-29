@@ -3039,7 +3039,7 @@ html.halo-scifi.dark .halo-page-notice {
 .halo-page-notice[data-kind='error'] .halo-page-notice__dot {
 	background: oklch(0.64 0.21 18);
 }
-.halo-page-notice[data-kind='update'] .halo-page-notice__dot {
+.halo-page-notice:is([data-kind='update'], [data-kind='updating']) .halo-page-notice__dot {
 	background: var(--color-primary-500);
 }
 /* opacity only: no repaint, also on a phone */

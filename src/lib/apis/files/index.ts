@@ -1,4 +1,5 @@
 import { WEBUI_API_BASE_URL } from '$lib/constants';
+import { whileHeld } from '$lib/utils/reload-hold';
 import {
 	createResponseError,
 	parseBlobResponse,
@@ -107,7 +108,7 @@ export const sendUpload = (token: string, file: File, options: UploadOptions = {
 export const uploadFile = async (token: string, file: File, options: UploadOptions = {}) => {
 	let error = null;
 
-	const res = await sendUpload(token, file, options).catch((err) => {
+	const res = await whileHeld(() => sendUpload(token, file, options)).catch((err) => {
 		error = err.detail;
 		console.log(err);
 		return null;

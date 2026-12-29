@@ -1,7 +1,8 @@
 /**
  * The page's own status line, fixed under the top bar and centred (styles: halo.css, "page
  * notices"): 「重连中」 while the socket stays down (connection-watch.ts), and one notice at a
- * time for an uncaught error or a new version (client-errors.ts), each with 「刷新」.
+ * time for an uncaught error or a new version that is waiting for a quiet moment to load itself
+ * (app-update.ts), each with 「刷新」.
  *
  * Plain DOM on purpose: after an error inside a Svelte update nothing Svelte renders changes any
  * more, and this is exactly when the notice has to appear. It never takes the focus, sits clear
@@ -11,12 +12,15 @@
  * clipboard (or says it may be lost) and the second one reloads.
  */
 
-export type PageNoticeKind = 'error' | 'update';
+export type PageNoticeKind = 'error' | 'updating' | 'update';
 
 const TEXT: Record<PageNoticeKind, string> = {
 	error: '页面遇到错误，部分内容可能不再更新',
+	updating: 'HaloWebUI 已更新，空闲时会自动刷新',
 	update: 'HaloWebUI 已更新，刷新后可用新版本'
 };
+/** Which one stays when two want to show: a reload fixes an error too. */
+const RANK: Record<PageNoticeKind, number> = { error: 0, updating: 1, update: 2 };
 const DRAFT_COPIED = '已复制输入框里的草稿，刷新后可粘贴回来';
 const DRAFT_AT_RISK = '输入框里还有没发出去的内容，刷新后可能丢失';
 const RECONNECTING = '重连中…';
@@ -95,8 +99,7 @@ export const createPageNotices = ({
 	};
 
 	const show = (kind: PageNoticeKind) => {
-		// a new version outranks an error: the reload fixes both
-		if (notice?.isConnected && (noticeKind === kind || noticeKind === 'update')) return;
+		if (notice?.isConnected && noticeKind && RANK[noticeKind] >= RANK[kind]) return;
 		const host = ensureStack();
 		if (!host) return;
 		hide();

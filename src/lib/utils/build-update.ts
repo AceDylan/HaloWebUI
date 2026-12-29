@@ -1,36 +1,33 @@
 import { WEBUI_BASE_URL, WEBUI_BUILD_HASH } from '$lib/constants';
 
 /**
- * An open tab keeps running the bundle it loaded. After a deploy the server is a
- * newer build and new features only show up once the page is reloaded, so the
- * tab asks which build is serving whenever its socket reconnects (a deploy
- * always drops it) and offers a reload when that differs from its own.
+ * An open tab keeps running the bundle it loaded. After a deploy the server is a newer build;
+ * app-update.ts asks here which one, and reloads the tab when that differs from its own.
  */
+const TIMEOUT_MS = 10_000;
+
 const knownBuild = (build: unknown): build is string =>
 	typeof build === 'string' && build !== '' && build !== 'dev-build';
 
-export const isNewerBuild = (running: unknown, serving: unknown) =>
-	knownBuild(running) && knownBuild(serving) && running !== serving;
+/** The build this page runs, or '' when it has none to compare (a dev server). */
+export const runningBuild = (build: unknown = WEBUI_BUILD_HASH): string =>
+	knownBuild(build) ? build : '';
 
-let announced = '';
-
-export const checkForNewBuild = async (
-	onNewBuild: (build: string) => void,
-	{ running = WEBUI_BUILD_HASH, fetchImpl = fetch }: { running?: string; fetchImpl?: typeof fetch } = {}
-) => {
+/** The build serving now; null while the server is away or does not say. */
+export const fetchServingBuild = async (fetchImpl: typeof fetch = fetch): Promise<string | null> => {
+	const abort = new AbortController();
+	const timer = setTimeout(() => abort.abort(), TIMEOUT_MS);
 	try {
-		const res = await fetchImpl(`${WEBUI_BASE_URL}/api/version`, { cache: 'no-store' });
-		if (!res.ok) return;
+		const res = await fetchImpl(`${WEBUI_BASE_URL}/api/version`, {
+			cache: 'no-store',
+			signal: abort.signal
+		});
+		if (!res.ok) return null;
 		const build = (await res.json())?.build;
-		// Once per build: several reconnects during one restart say it once.
-		if (!isNewerBuild(running, build) || build === announced) return;
-		announced = build;
-		onNewBuild(build);
+		return knownBuild(build) ? build : null;
 	} catch {
-		// The server is still coming back; the next reconnect asks again.
+		return null;
+	} finally {
+		clearTimeout(timer);
 	}
-};
-
-export const resetBuildUpdateForTest = () => {
-	announced = '';
 };

@@ -279,6 +279,8 @@
 	import HermesApprovalDialog from './HermesApprovalDialog.svelte';
 	import { noticeHermesDownOnSend } from '$lib/stores/hermes-health';
 	import { TAB_ACTIVITY_TITLE_PREFIX, tabActivity } from '$lib/utils/tab-activity';
+	import { createReloadHold } from '$lib/utils/reload-hold';
+	import { restoreReadingPlace } from '$lib/utils/reload-place';
 	import { MODELS_ERROR_TOAST_ID, describeModelsError, ensureModels } from '$lib/services/models';
 	import { takeLandingPrompt } from '$lib/utils/chat-landing';
 	import { chatHandoff, handOff, HANDOFF_PATH, takeHandoff } from '$lib/utils/handoff';
@@ -2534,6 +2536,7 @@
 				await tick();
 				if (loadToken !== activeChatLoadToken || targetChatId !== chatIdProp) return;
 				scrollToBottomImmediately();
+				if (restoreReadingPlace()) autoScroll = isNearBottom();
 				const chatInput = document.getElementById('chat-input');
 				chatInput?.focus();
 				initializedChatToken = loadToken;
@@ -3406,8 +3409,13 @@
 		}
 	});
 
+	// Attached files are only in this page until they are sent: no automatic reload meanwhile.
+	const filesReloadHold = createReloadHold();
+	$: filesReloadHold.set(files.length > 0);
+
 	onDestroy(() => {
 		chatDestroyed = true;
+		filesReloadHold.set(false);
 		resetCloudDraftSession();
 		void cloudDraft?.close?.({ flush: true });
 		flushHistoryCommits();

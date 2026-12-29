@@ -18,6 +18,7 @@ import {
 	createNoticeGate,
 	type ClientErrorInput
 } from './client-errors';
+import { partLost } from './app-update';
 import { pageNotices } from './page-notices';
 import { WEBUI_API_BASE_URL, WEBUI_BUILD_HASH } from '$lib/constants';
 import {
@@ -80,7 +81,8 @@ function note(input: ClientErrorInput) {
 		}
 	}
 	if (gate.admit(kind, signature)) {
-		pageNotices().show(kind);
+		if (kind === 'update') void partLost();
+		else pageNotices().show(kind);
 	}
 }
 

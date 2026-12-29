@@ -2,10 +2,10 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 const mocks = vi.hoisted(() => ({
 	toast: { loading: vi.fn(), dismiss: vi.fn(), error: vi.fn() },
-	show: vi.fn()
+	partLost: vi.fn()
 }));
 vi.mock('svelte-sonner', () => ({ toast: mocks.toast }));
-vi.mock('./page-notices', () => ({ pageNotices: () => ({ show: mocks.show }) }));
+vi.mock('./app-update', () => ({ partLost: mocks.partLost }));
 
 const { lazy } = await import('./lazy-load');
 
@@ -17,7 +17,7 @@ afterEach(() => {
 	vi.useRealTimers();
 	vi.restoreAllMocks();
 	Object.values(mocks.toast).forEach((fn) => fn.mockReset());
-	mocks.show.mockReset();
+	mocks.partLost.mockReset();
 });
 
 const deferred = <T>() => {
@@ -51,7 +51,7 @@ describe('lazy', () => {
 		expect(mocks.toast.dismiss).toHaveBeenCalled();
 	});
 
-	it('offers the new version when the part is gone after a deploy, and tries again next time', async () => {
+	it('loads the new version when the part is gone after a deploy, and tries again next time', async () => {
 		let fail = true;
 		const part = lazy(
 			async () => {
@@ -61,7 +61,7 @@ describe('lazy', () => {
 			{ feedback: true }
 		);
 		expect(await part.load()).toBeNull();
-		expect(mocks.show).toHaveBeenCalledWith('update');
+		expect(mocks.partLost).toHaveBeenCalledTimes(1);
 		expect(mocks.toast.error).not.toHaveBeenCalled();
 		fail = false;
 		expect(await part.load()).toBe('Dialog');
@@ -74,6 +74,6 @@ describe('lazy', () => {
 		const own = lazy(() => Promise.reject(new Error('boom')));
 		expect(await own.load()).toBeNull();
 		expect(mocks.toast.error).toHaveBeenCalledTimes(1);
-		expect(mocks.show).not.toHaveBeenCalled();
+		expect(mocks.partLost).not.toHaveBeenCalled();
 	});
 });

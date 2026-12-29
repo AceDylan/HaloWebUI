@@ -46,7 +46,8 @@
 	import 'tippy.js/dist/tippy.css';
 
 	import { WEBUI_BASE_URL, WEBUI_HOSTNAME } from '$lib/constants';
-	import { checkForNewBuild } from '$lib/utils/build-update';
+	import { appUpdate } from '$lib/utils/app-update';
+	import { saveReadingPlace } from '$lib/utils/reload-place';
 	import { CLIENT_DISCONNECT, createConnectionWatch } from '$lib/utils/connection-watch';
 	import { pageNotices } from '$lib/utils/page-notices';
 	import i18n, { initI18n, getLanguages, changeLanguage } from '$lib/i18n';
@@ -78,6 +79,7 @@
 		hubPlacePath,
 		keepHistoryWithHub,
 		postActivityToHub,
+		answerHubReload,
 		postPlaceToHub,
 		rememberHubOrigin,
 		requestHubReauth
@@ -209,14 +211,11 @@
 		if (socketConnectedOnce || Date.now() - socketSetupAt > FIRST_CONNECT_GRACE_MS) {
 			chatListRefreshRevision.update((value) => value + 1);
 		}
-		// A deploy always drops the socket: after a reconnect, offer the new build.
-		if (socketConnectedOnce) void checkForNewBuild(announceNewBuild);
+		// A deploy always drops the socket: after a reconnect, look for a new build. The page
+		// reloads into it by itself once nobody is in the middle of something (app-update.ts).
+		if (socketConnectedOnce) void appUpdate()?.check(true);
 		socketConnectedOnce = true;
 	};
-
-	// The same notice a chunk lost to the deploy brings up (hooks.client.ts); its 「刷新」 keeps a
-	// draft in the composer from going with the reload.
-	const announceNewBuild = () => pageNotices().show('update');
 
 	const handleSocketReconnectAttempt = (attempt) => {
 		console.log('reconnect_attempt', attempt);
@@ -724,6 +723,7 @@
 
 	onMount(async () => {
 		initScrollbarAutohide();
+		appUpdate(); // from here on it knows when the page was last touched
 		// A notification clicked (static/sw.js focused this tab): open its chat in-app.
 		const stopNotificationClicks = listenForNotificationClicks((path) => void goto(path));
 
@@ -770,6 +770,7 @@
 			if ($socket?.connected) $socket.emit('presence:visibility', visibility);
 			if (document.visibilityState === 'visible') {
 				sessionRenewal.visible();
+				void appUpdate()?.check();
 				isLastActiveTab.set(true); // This tab is now the active tab
 				bc.postMessage('active'); // Notify other tabs that this tab is active
 			}
@@ -803,6 +804,11 @@
 			if (beaconAsk) answerHubBeacon(beaconAsk);
 			// Its "改界面" asks what is at a spot of this page (see hub-design).
 			answerHubDesign(event, $config?.hub_origin);
+			// It reloads after its own deploy, and this frame with it: only when we are idle too.
+			answerHubReload(event, $config?.hub_origin, {
+				idle: () => appUpdate()?.idle() ?? true,
+				leaving: () => saveReadingPlace()
+			});
 		};
 		window.addEventListener('message', onHubTheme);
 

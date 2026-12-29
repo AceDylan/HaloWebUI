@@ -66,7 +66,10 @@ describe('page notices', () => {
 	it('lets a new version take over from an error, not the other way round, and keeps it up', () => {
 		const { notices, runTimers } = setup();
 		notices.show('error');
+		notices.show('updating');
+		expect(text()).toBe('HaloWebUI 已更新，空闲时会自动刷新');
 		notices.show('update');
+		notices.show('updating');
 		expect(notice().getAttribute('data-kind')).toBe('update');
 		notices.show('error');
 		runTimers();

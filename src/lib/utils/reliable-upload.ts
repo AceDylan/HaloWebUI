@@ -14,6 +14,7 @@
 // working on a file whose answer may never arrive.
 
 import { getReusableFile, sendUpload, type UploadProgress } from '$lib/apis/files';
+import { whileHeld } from './reload-hold';
 
 /** Larger files are uploaded without the lookup (hashing reads the whole file into memory). */
 export const MAX_HASH_BYTES = 256 * 1024 * 1024;
@@ -233,10 +234,16 @@ export const uploadErrorText = (e: any): string =>
 			? '网络中断，上传未完成'
 			: (typeof e?.detail === 'string' && e.detail) || e?.message || '上传失败';
 
-export const uploadFileReliably = async (
+export const uploadFileReliably = (
 	token: string,
 	file: File,
 	options: ReliableUploadOptions = {}
+): Promise<ReliableUploadResult> => whileHeld(() => uploadWithRetries(token, file, options));
+
+const uploadWithRetries = async (
+	token: string,
+	file: File,
+	options: ReliableUploadOptions
 ): Promise<ReliableUploadResult> => {
 	const { signal } = options;
 	const process = options.process ?? true;

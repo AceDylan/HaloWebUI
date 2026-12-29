@@ -710,6 +710,38 @@ export const answerHubBeacon = async (
 	return beacon;
 };
 
+// ---------------------------------------------------------------------------
+// Reloading together with the Hub.
+//
+// After a deploy of its own the Hub reloads itself, and every frame in it with it. It first asks
+// each frame `{source:'hub', type:'idle', id}` — is anybody in the middle of something? — and waits
+// while one says no. Right before it goes it says `{type:'reloading'}`: the place in the chat is
+// kept then (reload-place.ts), the Hub itself remembers which chat it was.
+
+export const HUB_IDLE_MESSAGE_TYPE = 'idle';
+export const HUB_RELOADING_MESSAGE_TYPE = 'reloading';
+
+/** Handles both messages. True when `event` was one of them, really from the Hub. */
+export const answerHubReload = (
+	event: HubMessageEvent,
+	hubOrigin: unknown,
+	page: { idle: () => boolean; leaving: () => void },
+	win: FrameWindow = window as unknown as FrameWindow,
+	store: SessionStore | null = sessionStore()
+): boolean => {
+	const data = event.data as { source?: unknown; type?: unknown; id?: unknown } | null;
+	if (!data || typeof data !== 'object' || data.source !== HUB_THEME_MESSAGE_SOURCE) return false;
+	const asked = data.type === HUB_IDLE_MESSAGE_TYPE && Number.isSafeInteger(data.id);
+	if (!asked && data.type !== HUB_RELOADING_MESSAGE_TYPE) return false;
+	if (!trustedHubMessage(event, hubOrigin, win, store)) return false;
+	if (asked) {
+		postToHub({ type: HUB_IDLE_MESSAGE_TYPE, id: data.id, idle: page.idle() }, event.origin, win);
+	} else {
+		page.leaving();
+	}
+	return true;
+};
+
 /** Answers the Hub's "what is at this spot?" (see hub-design). True when `event` was that question. */
 export const answerHubDesign = (
 	event: HubMessageEvent,

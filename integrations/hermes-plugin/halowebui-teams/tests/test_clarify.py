@@ -19,8 +19,8 @@ def _discuss(remote, platform, user, asked, monkeypatch):  # noqa: F811
     """A discussion under way in *user*'s chat that asks *asked*; returns what HaloWebUI was told."""
     told, now = [], copy.deepcopy(asked)
     remote.remote.put_job({"kind": "discuss", "id": "chat-d", "platform": platform, "chat_id": user, "owner": OWNER,
-                           "at": __import__("time").time(), "question": "买哪台"})
-    monkeypatch.setattr(remote.link, "remote_state", lambda *a: {"status": "running", "title": "买哪台扫地机", "clarify": now})
+                           "at": __import__("time").time(), "question": "买哪台扫地机"})
+    monkeypatch.setattr(remote.link, "remote_state", lambda *a: {"status": "running", "title": "新讨论", "clarify": now})
 
     def answer(owner, chat_id, ask_id, execution_id, picks, text):
         told.append((owner, chat_id, ask_id, execution_id, picks, text))

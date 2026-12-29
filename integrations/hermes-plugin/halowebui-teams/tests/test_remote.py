@@ -840,3 +840,16 @@ def test_a_goal_that_begins_with_stop_is_still_a_goal(remote, boards, monkeypatc
     monkeypatch.setattr(remote.link, "create", lambda owner, goal, *a, **k: goals.append(goal) or {"id": "x", "title": goal})
     _dispatch(remote.remote, _event("qqbot", QQ_USER, "/team 停止维护的依赖有哪些"))
     assert goals == ["停止维护的依赖有哪些"]
+
+
+def test_qq_says_nothing_while_the_members_are_being_stopped(remote, boards, monkeypatch):
+    board = boards["b1"] = _board("stopped", stopped_at=time.time(), stop_confirmed=False)
+    monkeypatch.setattr("halowebui_teams.common.board_slug", lambda team_id: "b1")
+    monkeypatch.setattr(remote.remote, "_live_snapshot", lambda job: {"team": {"title": "四句诗", "phase": "attention"}, "tasks": []})
+    remote.remote.put_job({"kind": "team", "id": STOPPED_ID, "platform": "qqbot", "chat_id": QQ_USER, "owner": OWNER,
+                           "at": time.time(), "approved": True})
+    remote.remote.tick()
+    assert not remote.sent
+    board["stopped_at"] -= 120  # nobody confirmed for minutes: that one needs the user
+    remote.remote.tick()
+    assert "需要你处理" in remote.sent[-1]["text"]

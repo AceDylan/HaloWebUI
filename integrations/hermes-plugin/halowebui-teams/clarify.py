@@ -44,9 +44,9 @@ def rows(chat_id: str, questions: list) -> list:
             for q, question in enumerate(questions) for o in range(len(question["options"]))]
 
 
-def message(job: dict, title: str, questions: list, *, telegram: bool) -> str:
+def message(job: dict, questions: list, *, telegram: bool) -> str:
     many = len(questions) > 1
-    name = clip(title or job.get("question"), 60)
+    name = clip(job.get("question"), 60)  # the discussion has no title of its own yet
     lines = [f"🗣 <b>{esc(name)}</b> · 讨论想先问你" if telegram else f"🗣 {name} · 讨论想先问你"]
     for q, question in enumerate(questions):
         text = clip(question["text"], 200)
@@ -107,7 +107,7 @@ def tick(key: str, job: dict, state: dict) -> None:
     if job["platform"] == "telegram":
         from . import tg
 
-        text = (message(job, state.get("title"), questions, telegram=True)
+        text = (message(job, questions, telegram=True)
                 + "\n\n<i>不耽误他们开始：点一个选项就按它谈，不点按「常见」的谈。都不合适就直接回复这条消息。</i>")
         sent = tg.send(job["chat_id"], text, rows(job["id"], questions), thread_id=job.get("thread_id"),
                        delivery_key=f"clarify:{job['id']}:{asked['ask_id']}")
@@ -119,7 +119,7 @@ def tick(key: str, job: dict, state: dict) -> None:
     number = notice_receipts.next_number(remote._store_path(), job["platform"], job["chat_id"],
                                          max(remote._chat_numbers(job["platform"], job["chat_id"]), default=0))
     example = " ".join(_key(questions, q, 0) for q in range(len(questions)))
-    text = (f"【#{number}】" + message(job, state.get("title"), questions, telegram=False)
+    text = (f"【#{number}】" + message(job, questions, telegram=False)
             + f"\n\n不耽误他们开始：回「答 {example}」就按它谈，也可以「答 你的情况」；不回按「常见」的谈。"
             + f"同时有几个问题在等时写「答#{number} {example}」。")
     if remote.send(job, text):

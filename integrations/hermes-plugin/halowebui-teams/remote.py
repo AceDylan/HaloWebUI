@@ -53,6 +53,7 @@ _CONTINUE_RE = re.compile(r"(?:接着做|继续做)(?:\s*[#＃]?\s*([0-9a-f][0-9
 # 「/team 停止 [编号]」, and 「停止协作」 on its own: a bare 「停止」 may be meant for Hermes
 STOP_WORDS = {"停止协作", "停下协作"}
 _STOP_RE = re.compile(r"(?:停止|停下|停掉)(?:协作)?(?:\s*[#＃]?\s*([0-9a-f][0-9a-f-]{3,35}))?", re.I)
+STOP_SETTLE = 60
 SEND_TIMEOUT = 60
 QQ_MILESTONE_COOLDOWN = 20
 QQ_PROGRESS_MAX = 10
@@ -905,6 +906,15 @@ def _tick_qq_progress(key: str, job: dict, snap: dict) -> None:
         update_job(key, progress_attempt_at=stamp)
 
 
+def _stopping(team_id: str) -> bool:
+    """Its members are being stopped right now: 「attention」 until each has confirmed, usually seconds."""
+    from .common import board_slug, read_team
+
+    team = read_team(board_slug(team_id)) or {}
+    return (team.get("state") == "stopped" and team.get("stop_confirmed") is False
+            and time.time() - (team.get("stopped_at") or 0) < STOP_SETTLE)
+
+
 def _tick_team(key: str, job: dict) -> None:
     """A team started from QQ: its plan, its finish (QQ has no buttons and no plan hand-over)."""
     from .notify import plan_failed_message, plan_message
@@ -955,6 +965,8 @@ def _tick_team(key: str, job: dict) -> None:
     if phase == "attention":
         if _tick_prompts(key, job, snap) or job.get("attention_sent"):
             return
+        if _stopping(job["id"]):
+            return  # stopped a moment ago (here or on the page): 「已停止」 follows once the members confirm
         # nothing we can put to the user here (a task in triage): the page
         lines = [*_team_head(job, team, "需要你处理", card_text.YOURS), "请到网页看。", *([f"🌐 {url}"] if url else [])]
         if send(job, "\n".join(lines)):

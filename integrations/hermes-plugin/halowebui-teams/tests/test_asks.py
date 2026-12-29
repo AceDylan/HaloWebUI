@@ -31,14 +31,15 @@ def test_other_words_with_letters_are_typed(asked):
 
 
 def test_a_question_keeps_its_lines_and_other_reasons_stay_short():
-    asked = "QUESTION:\n1. 哪个？\n   - A. 甲\n   - B. 乙\n" + "说明" * 200
-    assert teams._kind_text("blocked", {"kind": "needs_input", "reason": asked}, 1) == asked
+    said = "1. 哪个？\n   - A. 甲\n   - B. 乙\n" + "说明" * 200
+    asked = f"QUESTION:\n{said}"
+    assert teams._kind_text("blocked", {"kind": "needs_input", "reason": asked}, 1) == said
     assert "\n" not in teams._kind_text("blocked", {"kind": "capability", "reason": asked}, 1)
 
     class Task:
         status, last_failure_error = "blocked", None
         block_kind = "needs_input"
 
-    assert teams._block_reason(Task, {"payload": {"reason": asked}}) == asked
+    assert teams._block_reason(Task, {"payload": {"reason": asked}}) == said
     Task.block_kind = "capability"
     assert "\n" not in teams._block_reason(Task, {"payload": {"reason": asked}})

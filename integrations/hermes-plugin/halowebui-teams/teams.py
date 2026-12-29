@@ -1247,12 +1247,17 @@ def _task_runner_info(team: dict, task_id: str, assignee: Optional[str]) -> dict
 QUESTION_MAX = 4000  # of what a member asks: its options are at its end
 
 
+def _asked(reason: Any) -> str:
+    """What a member asks, whole and as written (its options are lines), without the QUESTION: mark over it."""
+    return re.sub(r"^\s*QUESTION\s*[:：]\s*", "", redact(reason, QUESTION_MAX, one_line=False))
+
+
 def _block_reason(task: Any, last_event: Optional[dict]) -> str:
     if task.status not in ("blocked", "triage"):
         return ""
     reason = ((last_event or {}).get("payload") or {}).get("reason") or task.last_failure_error or ""
-    if (task.block_kind or "") == "needs_input":  # a question whole and as written: its options are lines
-        return redact(reason, QUESTION_MAX, one_line=False)
+    if (task.block_kind or "") == "needs_input":
+        return _asked(reason)
     return redact(reason, 400)
 
 
@@ -1558,8 +1563,8 @@ def _kind_text(kind: str, payload: dict, attempt: int) -> str:
         text = text.format(n=max(attempt, 1))
     reason = payload.get("reason") or payload.get("error")
     if kind in ("blocked", "gave_up", "crashed", "timed_out", "spawn_failed", "claim_rejected") and reason:
-        if kind == "blocked" and payload.get("kind") == "needs_input":  # what it asks, whole: the page offers its options
-            return redact(reason, QUESTION_MAX, one_line=False)
+        if kind == "blocked" and payload.get("kind") == "needs_input":
+            return _asked(reason)
         text += "：" + redact(reason, 200)
     return text
 

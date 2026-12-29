@@ -72,6 +72,21 @@ def test_finished_team_gets_a_lead_written_conclusion(pkg, monkeypatch):
     assert pkg.teams.snapshot(team_id, "u1")["team"]["conclusion"]["status"] == "ready"
 
 
+def test_the_lead_sees_what_the_user_answered_and_does_not_ask_again(pkg, monkeypatch):
+    team_id, slug, _ws = _finished_team(pkg)
+    team = pkg.common.read_team(slug)
+    first = next(tid for tid, entry in team["tasks"].items() if entry["key"] == "T1")
+    with pkg.common.board_conn(slug) as conn:
+        _kb().add_comment(conn, first, "user:Ace", "选 B 秋天")
+        _kb().add_comment(conn, first, "user:team-lead", "按原计划来")
+        _kb().add_comment(conn, first, "handoff", "接着做")
+    rows = pkg.conclusion._task_rows(slug, team)
+    assert [r["said"] for r in rows] == [["选 B 秋天"], []]
+    system, asked = (m["content"] for m in pkg.conclusion._messages(team, rows, [], []))
+    assert "不要把问题再问一遍" in system
+    assert "回答提问或补充要求）：选 B 秋天" in asked and "按原计划来" not in asked
+
+
 def test_no_model_answer_still_gives_a_conclusion_from_the_records(pkg, monkeypatch):
     monkeypatch.setattr(pkg.plan, "call_model", lambda *a, **k: (None, "负责人模型都调用失败：gpt-chat 502", {}))
     team_id, slug, _ws = _finished_team(pkg)

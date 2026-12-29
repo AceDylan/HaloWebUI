@@ -51,6 +51,8 @@ _jobs_lock = threading.Lock()
 
 SYSTEM_PROMPT = """你是协作团队的负责人（team-lead）。团队已经做完了，现在由你把这次任务的**完整结果**交给用户。你写的这一页就是用户要的东西本身，不是工作汇报：用户不关心每一步谁做了什么，只关心结果。
 
+目标里要求的中间步骤（「先问我…」「等我选了再写」）成员已经做过，用户的回答写在对应任务里：直接按回答交出结果，不要把问题再问一遍。
+
 先想清楚目标要的是什么，然后直接给出它完整的样子：
 - 问题 / 咨询 → 完整、可以直接照着做的答案（不要写成「指南已写好，见某文件」）；
 - 文章 / 报告 / 方案 / 指南 / 文案 → 完整正文；
@@ -175,6 +177,8 @@ def read_file(team: dict, rel: str) -> tuple[bytes, str, str]:
 # --- inputs ------------------------------------------------------------------------------------
 
 def _task_rows(slug: str, team: dict) -> list[dict]:
+    from .lead import LEAD_NOTE_AUTHOR
+
     task_map = team.get("tasks") or {}
     rows = []
     with board_conn(slug) as conn:
@@ -191,6 +195,8 @@ def _task_rows(slug: str, team: dict) -> list[dict]:
                 "status": task.status, "result": redact(result, 60000, one_line=False),
                 "error": redact((last.error if last else "") or task.last_failure_error or "", 400),
                 "attempts": len(runs),
+                "said": [redact(c.body, 2000, one_line=False) for c in kb().list_comments(conn, task.id)
+                         if str(c.author or "").startswith("user:") and c.author != LEAD_NOTE_AUTHOR],
             })
     rows.sort(key=lambda r: (r["seq"], r["key"] or ""))
     return rows
@@ -241,7 +247,8 @@ def _messages(team: dict, rows: list[dict], files: list[dict], texts: list[tuple
                                                   "archived": "已取消（用户要求取消或采纳了负责人跳过的建议）"}.get(
             r["status"], r["status"])
         parts.append(f"### 任务 {r['key']} {r['title']}（成员 {r['member']}，执行 {r['executor'] or '—'}，{status}，{r['attempts']} 次执行）\n"
-                     + (f"错误：{r['error']}\n" if r["error"] and r["status"] != "done" and not stopped else "") + result)
+                     + (f"错误：{r['error']}\n" if r["error"] and r["status"] != "done" and not stopped else "")
+                     + "".join(f"用户在执行中对这个成员说（回答提问或补充要求）：{said}\n" for said in r.get("said") or []) + result)
     listing = "\n".join(f"- {f['path']}（{f['kind']}，{f['size']} 字节）" for f in files[:120]) or "（工作目录里没有文件）"
     from . import projects
 

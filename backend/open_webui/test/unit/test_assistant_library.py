@@ -4,6 +4,7 @@ on in-memory chat and model tables with fake model streams."""
 import asyncio
 import json
 import pathlib
+import re
 import sys
 from contextlib import contextmanager
 from types import SimpleNamespace
@@ -79,6 +80,27 @@ def test_shortlist_keeps_favourites_and_finds_templates_by_words():
     refs = [a["ref"] for a in picked]
     assert "model:a3" in refs and "model:arch" in refs and len(picked) == 5
     assert all(t["ref"].startswith("builtin:") for t in templates) and len(templates) <= lib.SHORTLIST_BUILTIN
+
+
+def test_the_favourites_everyone_starts_with_are_not_in_every_shortlist():
+    seeded = [f"builtin:{i}" for i in ("1", "15", "14", "10", "11", "9")]
+
+    def refs(text, **kw):
+        return {t["ref"] for t in lib.shortlist(text, [], **kw)[1]}
+
+    # 「推特是做什么的」 went to 产品经理 only because it was a favourite
+    assert refs("推特是做什么的", favorites=seeded) == refs("推特是做什么的")
+    assert "builtin:1" not in refs("推特是做什么的", favorites=seeded)
+    # the user's own favourite, a ref they asked for, and one that matches all stay
+    assert "builtin:85" in refs("推特是做什么的", favorites=[*seeded, "builtin:85"])
+    assert "builtin:1" in refs("推特是做什么的", favorites=seeded, must=["builtin:1"])
+    assert "builtin:1" in refs("产品经理怎么写需求文档", favorites=seeded)
+
+
+def test_the_seeded_favourites_are_the_ones_the_page_saves():
+    page = _BACKEND_DIR.parent / "src" / "lib" / "utils" / "chat-assistants.ts"
+    ids = re.search(r"FEATURED_ASSISTANT_IDS = \[(.*?)\]", page.read_text(encoding="utf-8")).group(1)
+    assert lib.SEEDED_FAVORITES == {f"builtin:{i}" for i in re.findall(r"'(\d+)'", ids)}
 
 
 # ---------------------------------------------------------------------------------------------

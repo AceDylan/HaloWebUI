@@ -53,6 +53,9 @@ MAX_CREATE_PER_RUN = 2
 MAX_UPDATE_PER_RUN = 2
 SHORTLIST_USER = 20
 SHORTLIST_BUILTIN = 15
+# The favourites every user starts with (FEATURED_ASSISTANT_IDS in src/lib/utils/chat-assistants.ts):
+# saved by the page, not chosen by the user, so they do not get a place in every shortlist.
+SEEDED_FAVORITES = frozenset(f"builtin:{i}" for i in ("1", "15", "14", "10", "11", "9"))
 PROMPT_EXCERPT_CHARS = 300
 NAME_MAX_CHARS = 24
 DOMAIN_MAX_CHARS = 24
@@ -397,9 +400,10 @@ def shortlist(
     must: Iterable[str] = (),
 ) -> tuple[list[dict], list[dict]]:
     """(assistants, templates) worth showing the dispatcher for ``text``: favourites and refs in
-    ``must`` always, then the best matches by name, field, description (and template groups)."""
+    ``must`` always, then the best matches by name, field, description (and template groups).
+    The favourites everyone starts with (``SEEDED_FAVORITES``) have to match like any other."""
     query = _grams(text)
-    pinned = set(favorites) | set(must)
+    pinned = (set(favorites) - SEEDED_FAVORITES) | set(must)
 
     def rank(entry: dict) -> int:
         return _score(query, (entry.get("name", ""), 4), (entry.get("domain", ""), 3), (entry.get("description", ""), 1), (" ".join(entry.get("groups") or []), 1))

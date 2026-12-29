@@ -216,6 +216,29 @@ describe('Inspector (member)', () => {
 	});
 });
 
+describe('Inspector (question)', () => {
+	it("offers the options of a Hermes member's question, which is why its task is blocked", async () => {
+		api.sendTeamMessage.mockResolvedValue({ comment_id: 8, delivery: 'queued', expect: '' });
+		const { default: Inspector } = await import('./Inspector.svelte');
+		const asked = '写哪个季节？A. 春天 B. 冬天（推荐）。选好再写。';
+		const task = {
+			id: 't_1', key: 'T1', seq: 1, title: '写诗', member: 'poet', executor: 'hermes',
+			status: 'blocked', sub_status: 'waiting_user', parents: [], children: [], attempts: 1,
+			block_reason: asked, current_run: null
+		};
+		await mount(Inspector, {
+			teamId: 'team-1', taskId: 't_1', tasks: [task],
+			states: new Map([['t_1', { status: 'blocked', sub_status: 'waiting_user' }]]),
+			members: [{ name: 'poet', role: '诗人', executor: 'hermes', status: 'waiting' }],
+			events: []
+		});
+		const card = target.querySelector('[data-team-task-questions]') as HTMLElement;
+		expect(card.textContent).toContain('春天');
+		expect(card.textContent).toContain('冬天');
+		expect(target.textContent!.split(asked).length).toBe(2); // said once, not again as an error
+	});
+});
+
 describe('PlanReview', () => {
 	it('lets each member be run by Hermes or any runner', async () => {
 		const { default: PlanReview } = await import('./PlanReview.svelte');

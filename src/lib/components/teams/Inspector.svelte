@@ -191,6 +191,12 @@
 	$: stepRunText = stepRun && (stepRun.model || stepRun.effort) ? runLine(null, stepRun.model, stepRun.effort) : '';
 	$: pauses = task ? pausesOnFail(task) : false;
 	$: waitingRunner = !replay && !!task && needsRunner(task, state);
+	// what the member asked; a Hermes member's question is why its task is blocked
+	$: question =
+		replay || !task
+			? ''
+			: task.current_run?.question ||
+				(state?.sub_status === 'waiting_user' && !waitingRunner && !task.quota ? task.block_reason : '');
 	$: backups = waitingRunner ? backupOf(taskMember).filter((r) => r !== task?.executor) : [];
 	$: trail = task?.trail ?? detail?.runner?.trail ?? [];
 	$: memberDecision = member ? memberRunner(member) : null;
@@ -538,21 +544,21 @@
 				你在额度暂停时终止了这个任务，做完的部分和改动都还在工作区。
 			</div>
 		{/if}
-		{#if task.block_reason && !replay && !waitingRunner && !task.quota}
+		{#if task.block_reason && task.block_reason !== question && !replay && !waitingRunner && !task.quota}
 			<div
 				class="rounded-xl border border-red-500/20 bg-red-500/[0.07] px-3 py-2 text-xs text-red-800 dark:text-red-200 whitespace-pre-wrap break-words"
 			>
 				{task.block_reason}
 			</div>
 		{/if}
-		{#if !replay && task.current_run?.question}
+		{#if question}
 			<div
 				class="rounded-xl border border-violet-500/20 bg-violet-500/[0.07] px-3 py-2 text-xs text-violet-900 dark:text-violet-100 whitespace-pre-wrap break-words"
 			>
 				<div class="font-semibold mb-1">{task.executor} 在等你回答：</div>
-				{task.current_run.question}
+				{question}
 			</div>
-			{@const asked = canWrite && state?.sub_status === 'waiting_user' ? parseMemberQuestions(task.current_run.question) : []}
+			{@const asked = canWrite && state?.sub_status === 'waiting_user' ? parseMemberQuestions(question) : []}
 			{#if asked.length}
 				<div data-team-task-questions>
 					<RunQuestionCard

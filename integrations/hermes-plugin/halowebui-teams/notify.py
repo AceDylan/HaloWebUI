@@ -357,8 +357,7 @@ def done_message(team: dict, snap: dict, markdown: str, *, separate_deploy: bool
     # a result whose release is held back or failed is not 「完成」: the header says what is left to decide
     held = None if separate_deploy else progress.release_open(team)
     lines = _head(team, f"做完了，{held['label']}" if held else "完成",
-                  card_text.DONE if not held else card_text.TROUBLE if held["state"] == "failed" else
-                  card_text.RUNNING if held["state"] == "recovering" else card_text.YOURS)
+                  card_text.release_lamp(held))
     cells = card_text.bar(done, len(tasks))
     lines.append((f"<code>{cells}</code> " if cells else "") + f"{done}/{len(tasks)} 个任务"
                  + (f" · 用时 {took}" if took else ""))

@@ -153,6 +153,12 @@ def tick() -> None:
             except Exception:
                 logger.warning("halowebui-teams: notice tick failed for %s", slug, exc_info=True)
             try:
+                from . import remote
+
+                remote.follow_again(slug, read_team(slug) or team)
+            except Exception:
+                logger.warning("halowebui-teams: QQ follow-up failed for %s", slug, exc_info=True)
+            try:
                 report_conclusion(slug, read_team(slug) or team)
             except Exception:
                 logger.warning("halowebui-teams: conclusion hand-over failed for %s", slug, exc_info=True)

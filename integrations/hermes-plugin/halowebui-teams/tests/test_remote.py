@@ -300,7 +300,7 @@ def test_qq_team_follows_a_release_that_repairs_itself(remote, monkeypatch):
     monkeypatch.setattr(notify, "_conclusion_markdown", lambda rec: "## 结论\n做好了。")
     monkeypatch.setattr(notify, "waits_for_deploy", lambda rec: False)
     remote.remote.tick()
-    assert len(remote.sent) == 1 and "完成" in remote.sent[0]["text"]
+    assert len(remote.sent) == 1 and "做完了，发布没成功，正在自动处理" in remote.sent[0]["text"]
     key = "team:7a1b2c3d-team-r"
     assert remote.remote.jobs()[key]["recovering"] is True  # kept: the release is being repaired
     remote.remote.tick()
@@ -668,3 +668,130 @@ def test_qq_closed_numbers_are_not_reused_and_multiple_unqualified_answers_do_no
     assert "带上" in remote.sent[-1]["text"] and not calls
     _dispatch(remote.remote, _event("qqbot", QQ_USER, f"答#{current[0]} A", "82"))
     assert len(calls) == 1 and calls[0][1]["expected"] == {"kind": "ask", "task": "t_b", "attempt": 1, "run_id": "r1"}
+
+
+# --- what a QQ team can do after it stopped, finished or asked ---------------------------------------
+
+STOPPED_ID = "5f3c2a10-1111-4222-8333-444455556666"
+
+
+def _board(state, **over):
+    return {"team_id": STOPPED_ID, "owner": OWNER, "title": "四句诗", "state": state, "round": 0,
+            "origin": {"platform": "qqbot", "chat_id": QQ_USER, "user_id": QQ_USER}, **over}
+
+
+@pytest.fixture
+def boards(remote, monkeypatch):
+    kept = {"b1": _board("stopped", stopped_at=time.time(), stop_confirmed=True)}
+    monkeypatch.setattr("halowebui_teams.common.team_boards", lambda: list(kept))
+    monkeypatch.setattr("halowebui_teams.common.read_team", kept.get)
+
+    def update(slug, mutate):
+        mutate(kept[slug])
+        return kept[slug]
+    monkeypatch.setattr("halowebui_teams.common.update_team", update)
+    return kept
+
+
+def test_qq_stopped_team_goes_on_by_a_word_or_its_number(remote, boards, monkeypatch):
+    asked = []
+    monkeypatch.setattr(remote.link, "continue_stopped", lambda owner, team_id: asked.append((owner, team_id)) or {"changed": True})
+    monkeypatch.setattr(remote.link, "create", lambda *a, **k: pytest.fail("「接着做」 is not a goal"))
+    assert _dispatch(remote.remote, _event("qqbot", QQ_USER, "接着做"))["action"] == "skip"
+    assert asked == [(OWNER, STOPPED_ID)] and "接着做了，做完的保留" in remote.sent[-1]["text"]
+    _dispatch(remote.remote, _event("qqbot", QQ_USER, "/team 接着做 5f3c2a10", "78"))
+    assert len(asked) == 2
+    # stopped long ago: the word alone is a message to Hermes, the command still means this team
+    boards["b1"]["stopped_at"] = time.time() - 3600
+    assert _dispatch(remote.remote, _event("qqbot", QQ_USER, "接着做", "79")) is None
+    _dispatch(remote.remote, _event("qqbot", QQ_USER, "/team 接着做", "80"))
+    assert len(asked) == 3
+    _dispatch(remote.remote, _event("qqbot", QQ_USER, "/team 接着做 deadbeef", "81"))
+    assert len(asked) == 3 and "没有找到" in remote.sent[-1]["text"]
+    boards["b1"]["owner"] = "someone-else"
+    _dispatch(remote.remote, _event("qqbot", QQ_USER, "/team 接着做 5f3c2a10", "82"))
+    assert len(asked) == 3
+
+
+def test_qq_goal_that_begins_with_the_word_is_still_a_goal(remote, boards, monkeypatch):
+    goals = []
+    monkeypatch.setattr(remote.link, "create", lambda owner, goal, *a, **k: goals.append(goal) or {"id": "t9", "title": goal})
+    _dispatch(remote.remote, _event("qqbot", QQ_USER, "/team 接着做 上次的登录页"))
+    assert goals == ["接着做 上次的登录页"]
+
+
+def test_qq_hears_again_of_a_team_put_back_to_work(remote, boards):
+    key = f"team:{STOPPED_ID}"
+    remote.remote.follow_again("b1", boards["b1"])
+    assert remote.remote.jobs() == {}  # still stopped
+    boards["b1"].update(state="running", round=1)
+    remote.remote.follow_again("b1", boards["b1"])
+    job = remote.remote.jobs()[key]
+    assert (job["platform"], job["chat_id"], job["approved"]) == ("qqbot", QQ_USER, True)
+    remote.remote.drop_job(key)
+    remote.remote.follow_again("b1", boards["b1"])  # once per round
+    assert remote.remote.jobs() == {}
+    boards["b1"].update(round=2, origin={"platform": "qqbot", "chat_id": QQ_USER, "user_id": "STRANGER"})
+    remote.remote.follow_again("b1", boards["b1"])
+    assert remote.remote.jobs() == {}
+
+
+def test_qq_stop_notice_says_how_to_go_on(remote, monkeypatch):
+    remote.remote.put_job({"kind": "team", "id": STOPPED_ID, "owner": OWNER, "platform": "qqbot", "chat_id": QQ_USER,
+                           "question": "g", "at": time.time(), "approved": True})
+    monkeypatch.setattr(remote.link, "get", lambda *a: {"id": STOPPED_ID, "title": "四句诗", "status": "running", "phase": "stopped"})
+    monkeypatch.setattr(remote.remote, "_live_snapshot", lambda job: None)
+    remote.remote.tick()
+    assert "已停止" in remote.sent[0]["text"] and "回「接着做」" in remote.sent[0]["text"] and "/team 接着做 5f3c2a10" in remote.sent[0]["text"]
+    assert remote.remote.jobs() == {}
+
+
+def test_qq_done_notice_of_a_held_release_is_not_plain_done(remote, monkeypatch):
+    import halowebui_teams.notify as notify
+
+    remote.remote.put_job({"kind": "team", "id": "7a1b2c3d-team-h", "owner": OWNER, "platform": "qqbot",
+                           "chat_id": QQ_USER, "question": "g", "at": time.time(), "approved": True})
+    monkeypatch.setattr(remote.link, "get", lambda *a: {"id": "7a1b2c3d-team-h", "title": "t", "status": "running", "phase": "completed"})
+    board = {"team_id": "7a1b2c3d-team-h", "auto_deploy": True, "conclusion": {"status": "ready"}, "completed_at": 50,
+             "project": {"name": "calc", "deploy": {"status": "skipped", "hold": True, "started_at": 100, "finished_at": 100,
+                                                    "error": "验收未通过：1 项要求没有做到（导出）。已暂停自动推送部署"}}}
+    monkeypatch.setattr("halowebui_teams.common.read_team", lambda slug: board)
+    monkeypatch.setattr(notify, "_conclusion_markdown", lambda rec: "## 结论\n做好了。")
+    monkeypatch.setattr(notify, "waits_for_deploy", lambda rec: False)
+    remote.remote.tick()
+    title = remote.sent[0]["text"].split("\n")[1]
+    assert title.startswith("🟣") and title.endswith("做完了，发布被扣下，等你决定")
+
+
+def test_qq_question_is_brought_up_once_more(remote, monkeypatch):
+    import halowebui_teams.notify as notify
+    import halowebui_teams.teams as teams
+
+    key = f"team:{STOPPED_ID}"
+    remote.remote.put_job({"kind": "team", "id": STOPPED_ID, "owner": OWNER, "platform": "qqbot", "chat_id": QQ_USER,
+                           "question": "g", "at": time.time(), "approved": True})
+    task = {"id": "t1", "key": "T1", "title": "写诗", "member": "poet",
+            "block_reason": "QUESTION:\n1. 写哪个季节？\n   - A. 春天\n   - B. 冬天（推荐）"}
+    board = {"team_id": STOPPED_ID, "title": "四句诗", "members": []}
+    monkeypatch.setattr("halowebui_teams.common.read_team", lambda slug: board)
+    monkeypatch.setattr(notify, "pending", lambda b, s: [("ask:t1:1", "ask", task)])
+    monkeypatch.setattr(teams, "notice_ref", lambda t, kind: {"kind": kind})
+    night = {"on": False}
+    monkeypatch.setattr(notify, "_night", lambda: night["on"])
+
+    def look():
+        remote.remote._tick_prompts(key, remote.remote.jobs()[key], {"tasks": []})
+
+    look()
+    look()
+    assert len(remote.sent) == 1 and "回「答 A」这样选" in remote.sent[0]["text"] and "回复这条消息" not in remote.sent[0]["text"]
+    prompts = remote.remote.jobs()[key]["prompts"]
+    prompts["ask:t1:1"]["at"] -= notify.ASK_AGAIN + 5
+    remote.remote.update_job(key, prompts=prompts)
+    night["on"] = True
+    look()
+    assert len(remote.sent) == 1  # not at night
+    night["on"] = False
+    look()
+    look()
+    assert len(remote.sent) == 2 and "还在等你回复" in remote.sent[1]["text"] and "【#" in remote.sent[1]["text"]

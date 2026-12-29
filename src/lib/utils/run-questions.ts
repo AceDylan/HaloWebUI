@@ -157,11 +157,38 @@ export const parseRunQuestions = (text: string | null | undefined): RunQuestion[
 		: questions;
 };
 
+const INLINE_RE = /(^|[\s；;，,、。？?：:])([A-H])[.．、:：)）]\s*/g;
+const INLINE_CHARS = 40;
+
+/** One question written in a line, 「写哪个？A. 春天 B. 冬天（推荐）。选好再写」, with its options on lines of
+ * their own; anything else as it is. Same as the plugin's asks.py `spread`: change both. */
+const spreadOptions = (text: string): string => {
+	const marks = [...text.matchAll(INLINE_RE)].map((mark) => ({
+		letter: mark[2],
+		start: mark.index + mark[1].length,
+		end: mark.index + mark[0].length
+	}));
+	const head = marks.length ? text.slice(0, marks[0].start).trim() : '';
+	const letters = marks.map((mark) => mark.letter).join('');
+	if (marks.length < 2 || !head || !'ABCDEFGH'.startsWith(letters)) return text;
+	const options = marks.map((mark, index) => {
+		const words = text.slice(mark.end, marks[index + 1]?.start);
+		return (index < marks.length - 1 ? words : words.split(/[。\n]/)[0]).replace(/[\s；;，,、。]+$/, '');
+	});
+	return options.every((words) => words && words.length <= INLINE_CHARS)
+		? [head, ...options.map((words, index) => `- ${letters[index]}. ${words}`)].join('\n')
+		: text;
+};
+
 /** What a team member asked (协作台): a runner's QUESTION block, or a member's own words written the
  * same way. [] when nothing in it can be tapped: it is answered by typing. */
 export const parseMemberQuestions = (text: string | null | undefined): RunQuestion[] => {
 	const asked = (text ?? '').trim();
-	return asked ? parseRunQuestions(/QUESTION/.test(asked) ? asked : `QUESTION:\n${asked}`) : [];
+	if (!asked) return [];
+	const found = parseRunQuestions(/QUESTION/.test(asked) ? asked : `QUESTION:\n${asked}`);
+	if (found.some((item) => item.options.length > 1)) return found;
+	const spread = parseRunQuestions(`QUESTION:\n${spreadOptions(asked.replace(/^\s*QUESTION\s*[:：]/, '').trim())}`);
+	return spread.length ? spread : found;
 };
 
 /** The recommended options of each question, by index. */

@@ -236,6 +236,8 @@ def _task_body(team: dict, task: dict, member: dict) -> str:
         "result 写完整的结果（负责人会据此写最终结论；图片、截图等产出写明它在工作目录里的相对路径）。"
         "需要和别的成员沟通时用 kanban_comment 写在你的任务上。"
         "确实无法继续（缺信息、需要用户决定）时调用 kanban_block 并写明原因，不要编造结果。"
+        "要用户做选择时（kind=needs_input），reason 按这个格式分行写，用户点一下就能回答：\n"
+        "QUESTION:\n1. 问题？\n   - A. 选项（推荐）：选了会怎样\n   - B. 选项：选了会怎样\n"
         # A Hermes member follows SOUL.md's Obsidian rule like any session: on 2026-10-02 the
         # 戒烟 member spent its last 100 s checking the vault (and wrote nothing). The lead decides
         # once the team is done (vault_archive.py).
@@ -1242,10 +1244,15 @@ def _task_runner_info(team: dict, task_id: str, assignee: Optional[str]) -> dict
             "actual": actual, "trail": entry.get("trail") or []}
 
 
+QUESTION_MAX = 4000  # of what a member asks: its options are at its end
+
+
 def _block_reason(task: Any, last_event: Optional[dict]) -> str:
     if task.status not in ("blocked", "triage"):
         return ""
     reason = ((last_event or {}).get("payload") or {}).get("reason") or task.last_failure_error or ""
+    if (task.block_kind or "") == "needs_input":  # a question whole and as written: its options are lines
+        return redact(reason, QUESTION_MAX, one_line=False)
     return redact(reason, 400)
 
 
@@ -1394,7 +1401,7 @@ def timeline(team_id: str, owner: Optional[str] = None, after: int = 0, limit: i
             phase = payload.get("phase")
             # a question whole: its options are at its end
             ev = {**base, "type": "runner",
-                  "text": redact(payload.get("text"), 4000 if payload.get("phase") == "question" else 600, one_line=False),
+                  "text": redact(payload.get("text"), QUESTION_MAX if payload.get("phase") == "question" else 600, one_line=False),
                   "data": {k: payload.get(k) for k in ("phase", "runner", "runner_run_id", "resume_at", "status", "to",
                                                        "reason", "fail_kind", "hold", "decision", "by", "via")}}
             if phase in ("quota_hold", "quota_decided"):
@@ -1551,6 +1558,8 @@ def _kind_text(kind: str, payload: dict, attempt: int) -> str:
         text = text.format(n=max(attempt, 1))
     reason = payload.get("reason") or payload.get("error")
     if kind in ("blocked", "gave_up", "crashed", "timed_out", "spawn_failed", "claim_rejected") and reason:
+        if kind == "blocked" and payload.get("kind") == "needs_input":  # what it asks, whole: the page offers its options
+            return redact(reason, QUESTION_MAX, one_line=False)
         text += "：" + redact(reason, 200)
     return text
 

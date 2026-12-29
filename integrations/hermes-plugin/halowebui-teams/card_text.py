@@ -89,6 +89,13 @@ def head(team_id: Any, mode: str, title: str, tail: str = "", *, lamp: str = "",
 
 # --- gauges -----------------------------------------------------------------------------------------
 
+def release_lamp(held: Optional[dict]) -> str:
+    """The lamp of a finished team's notice: green only when no release is open (progress.release_open)."""
+    if not held:
+        return DONE
+    return {"failed": TROUBLE, "recovering": RUNNING}.get(held.get("state"), YOURS)
+
+
 def bar(done: Any, total: Any, cells: int = BAR_CELLS) -> str:
     """``▰▰▰▰▰▰▱▱▱▱`` for done/total, rounded half up; one finished task lights at least one cell and
     only a finished board lights them all. "" when there is nothing to count."""

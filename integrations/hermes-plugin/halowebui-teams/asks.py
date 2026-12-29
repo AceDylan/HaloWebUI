@@ -9,6 +9,7 @@ as before.
 
 from __future__ import annotations
 
+import re
 from typing import Any, Optional
 
 from .notify import clip
@@ -26,6 +27,23 @@ def _rules() -> Optional[Any]:
     return runner_questions
 
 
+_INLINE_RE = re.compile(r"(?:^|(?<=[\s；;，,、。？?：:]))([A-H])[.．、:：)）]\s*")
+
+
+def spread(text: str) -> str:
+    """One question written in a line, 「写哪个？A. 春天 B. 冬天（推荐）。选好再写」, with its options on lines
+    of their own; anything else as it is. Same as run-questions.ts ``spreadOptions``: change both."""
+    marks = list(_INLINE_RE.finditer(text))
+    if len(marks) < 2 or "".join(m[1] for m in marks) != "ABCDEFGH"[:len(marks)] or not text[:marks[0].start()].strip():
+        return text
+    said = [text[m.end():after.start() if after else len(text)] for m, after in zip(marks, [*marks[1:], None])]
+    said[-1] = re.split(r"[。\n]", said[-1], maxsplit=1)[0]
+    options = [re.sub(r"[\s；;，,、。]+$", "", words) for words in said]
+    if not all(0 < len(words) <= LABEL_CHARS for words in options):
+        return text
+    return "\n".join([text[:marks[0].start()].strip(), *(f"- {m[1]}. {words}" for m, words in zip(marks, options))])
+
+
 def questions(text: Any) -> list[dict]:
     """What *text* asks, when every question in it can be answered with a tap; else []."""
     rules = _rules()
@@ -34,6 +52,8 @@ def questions(text: Any) -> list[dict]:
         return []
     try:
         found = rules.parse(text if "QUESTION" in text else f"QUESTION:\n{text}")
+        if all(len(q.get("options") or []) < 2 for q in found):
+            found = rules.parse("QUESTION:\n" + spread(re.sub(r"^\s*QUESTION\s*[:：]", "", text).strip())) or found
     except Exception:  # noqa: BLE001 — a question nobody can read is typed, never lost
         return []
     options = [len(q.get("options") or []) for q in found]

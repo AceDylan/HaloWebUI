@@ -8,7 +8,8 @@
   「批准」/「取消」 are plain words, the result comes back when the lead has written it. A member's
   question (a plan's 拍板 too) and a failed task come in full, numbered; 「答 …」 answers the
   question, 「重试 [说明]」 / 「按建议」 settle the failure (``_tick_prompts`` / ``_answer_prompt``). A
-  team started from QQ tells QQ only (notify.target_for).
+  team started from QQ tells QQ only (notify.target_for). A stopped team goes on with 「接着做」;
+  one put back to work anywhere after its last notice is followed again (``follow_again``).
 
 Only users linked in ``halo-teams.json`` (``telegram.owners`` / ``qqbot.owners``) are handled; every
 other message goes on to Hermes untouched. Messages go out through the gateway's own adapters
@@ -47,6 +48,8 @@ CONCLUSION_WAIT = 15 * 60
 APPROVE_WINDOW = 30 * 60
 APPROVE_WORDS = {"批准", "批准并开始", "开始吧", "批准开始", "同意", "approve"}
 CANCEL_WORDS = {"取消", "不做了", "cancel"}
+CONTINUE_WORDS = {"接着做", "继续做"}
+_CONTINUE_RE = re.compile(r"(?:接着做|继续做)(?:\s*[#＃]?\s*([0-9a-f][0-9a-f-]{3,35}))?", re.I)
 SEND_TIMEOUT = 60
 QQ_MILESTONE_COOLDOWN = 20
 QQ_PROGRESS_MAX = 10
@@ -255,6 +258,46 @@ def open_plan(platform: str, chat_id: Any) -> Optional[dict]:
     return plans[-1] if plans else None
 
 
+def stopped_team(owner: str, chat_id: Any, selector: str = "", *, within: Optional[float] = None) -> Optional[dict]:
+    """The stopped team 「接着做」 is about: by its number, else the one stopped last of those started
+    in this QQ chat (``within``: not longer ago than this)."""
+    from .common import read_team, team_boards
+
+    found = []
+    for slug in team_boards():
+        team = read_team(slug) or {}
+        if team.get("state") != "stopped" or str(team.get("owner")) != str(owner) or not team.get("team_id"):
+            continue
+        origin = team.get("origin") if isinstance(team.get("origin"), dict) else {}
+        if selector:
+            if str(team["team_id"]).lower().startswith(selector.lower()):
+                found.append(team)
+        elif origin.get("platform") == "qqbot" and str(origin.get("chat_id")) == str(chat_id) \
+                and (within is None or time.time() - (team.get("stopped_at") or 0) <= within):
+            found.append(team)
+    if selector:
+        return found[0] if len(found) == 1 else None
+    return max(found, key=lambda t: t.get("stopped_at") or 0, default=None)
+
+
+def follow_again(slug: str, team: dict) -> None:
+    """A team started from QQ that is back at work after its last notice there (接着做, 让团队补上 or a
+    change, pressed anywhere): this chat hears of it again. Once per round (bridge loop)."""
+    from .common import update_team
+    from .notify import _own_qq_origin
+
+    rounds = int(team.get("round") or 0)
+    origin = team.get("origin") if isinstance(team.get("origin"), dict) else {}
+    if (team.get("state") != "running" or not rounds or int(team.get("qq_followed") or 0) >= rounds
+            or not _own_qq_origin(origin, team.get("owner"))):
+        return
+    if f"team:{team['team_id']}" not in jobs():
+        put_job({"platform": "qqbot", "chat_id": str(origin["chat_id"]), "at": time.time(), "kind": "team",
+                 **({"thread_id": str(origin["thread_id"])} if origin.get("thread_id") else {}),
+                 "id": team["team_id"], "owner": team["owner"], "question": clip(team.get("title"), 200), "approved": True})
+    update_team(slug, lambda rec: rec.update(qq_followed=rounds))
+
+
 # --- incoming ------------------------------------------------------------------------------------
 
 def _platform(source: Any) -> str:
@@ -323,6 +366,9 @@ def _dispatch(event: Any) -> Optional[dict]:
     if not command and (word in APPROVE_WORDS or word in CANCEL_WORDS) and open_plan(platform, source.chat_id):
         _spawn(_team_command(source, owner, "批准" if word in APPROVE_WORDS else "取消", event))
         return {"action": "skip", "reason": "answer the team plan (QQ)"}
+    if not command and word in CONTINUE_WORDS and stopped_team(owner, source.chat_id, within=APPROVE_WINDOW):
+        _spawn(_team_command(source, owner, word, event))
+        return {"action": "skip", "reason": "continue the stopped team (QQ)"}
     return None
 
 
@@ -374,7 +420,7 @@ def usage_text(platform: str, chat_id: Any) -> str:
 
         lines.append("协作台：/team 目标（可在目标前加【仅分析】或【手动发布】，项目改动默认自动发布）—— 负责人做计划发到这里，回「批准」开始、「取消」作罢（改仓库代码时自动转 /work 快速，仍先等你批准）；"
                      "/team 直接 目标 —— 计划好就开始；/team 多模型 目标 —— 用「/work 深度」来做（可以和「直接」叠着写）。"
-                     "成员提问回「答 内容」，任务失败回「重试」或「重试 说明」。发 /team 进度 或「协作进度」查详情。")
+                     "成员提问回「答 内容」，任务失败回「重试」或「重试 说明」，停下的回「接着做」。发 /team 进度 或「协作进度」查详情。")
         lines.append(html_text(work_usage()))
     going = chat_jobs(platform, chat_id)
     if going:
@@ -457,6 +503,9 @@ async def _team_command(source: Any, owner: str, args: str, event: Any) -> None:
         except link.HaloError as exc:
             await _say(source, f"⚠️ {exc.message}", event)
         return
+    if again := _CONTINUE_RE.fullmatch(args.rstrip("。.!！ ")):
+        await _continue_command(source, owner, again[1] or "", event)
+        return
     goal, auto_start, workflow, preset = split_team_args(args)
     if not goal:
         await _say(source, usage_text(platform, source.chat_id), event)
@@ -473,6 +522,22 @@ async def _team_command(source: Any, owner: str, args: str, event: Any) -> None:
              else "计划好了发到这里（一般 1 分钟内），回「批准」才开始。")
     lines = [*team_receipt(team, workflow, preset, telegram=False), after, *([f"🌐 {url}"] if url else [])]
     await _say(source, "\n".join(lines), event)
+
+
+async def _continue_command(source: Any, owner: str, selector: str, event: Any) -> None:
+    """「接着做」: the stopped team goes on where it was (Telegram has a button for it)."""
+    team = await asyncio.to_thread(stopped_team, owner, source.chat_id, selector)
+    if team is None:
+        await _say(source, "没有找到这个已停止的协作。发 /team 看最近的协作任务。" if selector
+                   else "这里没有停下的协作。发 /team 看最近的协作任务。", event)
+        return
+    try:
+        result = await asyncio.to_thread(link.continue_stopped, owner, team["team_id"])
+    except link.HaloError as exc:
+        await _say(source, f"⚠️ {exc.message}", event)
+        return
+    told = "▶️ 接着做了，做完的保留" if result.get("changed") else "它已经在做了"
+    await _say(source, f"{told}：「{clip(team.get('title'), 40)}」。发 /team 进度 看详情。", event)
 
 
 async def _work_command(source: Any, owner: str, args: str, event: Any) -> None:
@@ -538,7 +603,8 @@ _QUOTE_RE = re.compile(r"<blockquote\b[^>]*>(.*?)</blockquote>", re.S)
 def html_text(text: str) -> str:
     """A Telegram HTML notice as plain text (QQ): tags out, entities back, its Telegram hint lines out;
     the eyebrow keeps its ``◈`` and a quoted list its ``│`` edge (card_text, the same look as QQ's own)."""
-    lines = [line for line in str(text or "").split("\n") if "回复这条消息" not in line]
+    text = str(text or "").replace("；回复完成通知可以对负责人说要改什么", "")
+    lines = [line for line in text.split("\n") if "回复这条消息" not in line]
     text = _EYEBROW_RE.sub(lambda m: f"{card_text.QQ_MARK} {m.group(1)}", "\n".join(lines))
     text = _QUOTE_RE.sub(lambda m: "\n".join(card_text.edge(m.group(1).strip("\n").split("\n"))), text)
     return html.unescape(_TAG_RE.sub("", text)).strip()
@@ -814,6 +880,9 @@ def _tick_team(key: str, job: dict) -> None:
     phase = team.get("phase")
     if snap and phase in ("running", "paused", "completed"):
         _tick_qq_progress(key, job, snap)
+    if phase in ("running", "attention") and (job.get("recovering") or job.get("done_sent")):
+        # back at work after its done notice (a repair, 让团队补上): the next one goes out again
+        update_job(key, done_sent=False, recovering=False, completed_seen=None)
     url = link.team_url(job["id"])
     if phase == "attention":
         if _tick_prompts(key, job, snap) or job.get("attention_sent"):
@@ -826,11 +895,10 @@ def _tick_team(key: str, job: dict) -> None:
     if job.get("attention_sent") or job.get("prompts"):
         update_job(key, attention_sent=False, prompts={})
     if phase == "running":
-        if job.get("recovering"):  # release_repair reopened the team: its next done notice goes out again
-            update_job(key, done_sent=False, recovering=False, completed_seen=None)
         return
     if phase == "stopped":
-        if send(job, "\n".join([*_team_head(job, team, "已停止", card_text.STOPPED), *([f"🌐 {url}"] if url else [])])):
+        how = f"做完的保留。半小时内回「接着做」从停下的地方继续，之后发 /team 接着做 {job['id'][:8]}"
+        if send(job, "\n".join([*_team_head(job, team, "已停止", card_text.STOPPED), how, *([f"🌐 {url}"] if url else [])])):
             drop_job(key)
         return
     if phase == "completed":
@@ -838,7 +906,7 @@ def _tick_team(key: str, job: dict) -> None:
 
 
 def _team_done(key: str, job: dict, team: dict) -> None:
-    from . import vault_archive
+    from . import progress, vault_archive
     from .common import board_slug, read_team
     from .notify import _conclusion_markdown, acceptance_lines, deploy_lines, picture_of, waits_for_deploy
 
@@ -874,7 +942,9 @@ def _team_done(key: str, job: dict, team: dict) -> None:
         return
     markdown = _conclusion_markdown(board) if board else ""
     url = link.team_url(job["id"], "/conclusion" if markdown else "")
-    lines = _team_head(job, team, "完成", card_text.DONE, board)
+    held = progress.release_open(board) if board else None  # not 「完成」: its release waits, as on Telegram
+    lines = _team_head(job, team, f"做完了，{held['label']}" if held else "完成",
+                       card_text.release_lamp(held), board)
     counts = team.get("progress") or team.get("stage") or {}
     if gauge := card_text.energy(counts.get("done"), counts.get("total"), telegram=False):
         lines.append(f"{gauge} 个任务")
@@ -957,11 +1027,26 @@ def _chat_numbers(platform: str, chat_id: Any) -> list[int]:
     return [int(p.get("n") or 0) for j in chat_jobs(platform, chat_id) for p in (j.get("prompts") or {}).values()]
 
 
+def _numbered(text: str, number: int) -> str:
+    """A notice with its number before the title, under the eyebrow."""
+    full = html_text(text)
+    brow, _, rest = full.partition("\n")
+    return f"{brow}\n【#{number}】{rest}" if brow.startswith(card_text.QQ_MARK) and rest else f"【#{number}】{full}"
+
+
+def _answer_hint(asked: list[dict], number: int) -> str:
+    letters = all(o.get("key") for q in asked for o in q["options"])
+    pick = " ".join((str(q["n"]) if len(asked) > 1 else "") + str(q["options"][0]["key"]) for q in asked) if asked and letters else ""
+    how = f"回「答 {pick}」这样选，或回「答 你的回答」" if pick else "回「答 你的回答」转给它"
+    return f"{how}；同时有几个问题在等时写「答#{number} 内容」。"
+
+
 def _tick_prompts(key: str, job: dict, snap: Optional[dict] = None) -> bool:
     """A QQ team's members asking or failing: each notice once, in full, numbered. True when some
     notice is open (sent now or before) or will be (the lead is still diagnosing)."""
+    from . import asks
     from .common import board_slug, read_team
-    from .notify import ask_message, fail_message, pending
+    from .notify import ASK_AGAIN, _night, ask_message, asked_text, fail_message, pending
 
     snap = snap or _live_snapshot(job)
     if not snap:
@@ -973,7 +1058,14 @@ def _tick_prompts(key: str, job: dict, snap: Optional[dict] = None) -> bool:
     prompts = {k: p for k, p in (job.get("prompts") or {}).items() if k in {f[0] for f in found} and p.get("expected")}
     changed = prompts != (job.get("prompts") or {})
     for pkey, kind, task in found:
-        if pkey in prompts:
+        if told := prompts.get(pkey):
+            waited = time.time() - (told.get("at") or time.time())
+            if kind == "ask" and not told.get("acted") and not told.get("again") and waited >= ASK_AGAIN and not _night():
+                text, _buttons = ask_message(board, task, waited=int(waited))  # once more, and only once
+                if not send(job, _numbered(text, told["n"]) + f"\n\n{_answer_hint(asks.questions(asked_text(task)), told['n'])}"):
+                    break
+                prompts[pkey] = {**told, "again": True}
+                changed = True
             continue
         number = notice_receipts.next_number(_store_path(), job["platform"], job["chat_id"],
                                              max(_chat_numbers(job["platform"], job["chat_id"]), default=0))
@@ -981,15 +1073,12 @@ def _tick_prompts(key: str, job: dict, snap: Optional[dict] = None) -> bool:
         advice = diagnosis.get("status") == "ready" and diagnosis.get("action") not in (None, "", "ask_user")
         if kind == "ask":
             text, _buttons = ask_message(board, task)
-            hint = f"回「答 你的回答」转给它；同时有几个问题在等时写「答#{number} 内容」。"
+            hint = _answer_hint(asks.questions(asked_text(task)), number)
         else:
             text, _buttons = fail_message(board, task)
             hint = (f"回「重试」原样重试，「重试 说明」带着说明重试{'，「按建议」按负责人的建议处理' if advice else ''}；"
                     f"同时有几个在等时写「重试#{number}」。")
-        full = html_text(text)
-        brow, _, rest = full.partition("\n")  # the number goes before the title, under the eyebrow
-        body = f"{brow}\n【#{number}】{rest}" if brow.startswith(card_text.QQ_MARK) and rest else f"【#{number}】{full}"
-        if not send(job, f"{body}\n\n{hint}"):
+        if not send(job, f"{_numbered(text, number)}\n\n{hint}"):
             break
         from .teams import notice_ref
 

@@ -105,6 +105,7 @@ def test_journal_entry_goes_to_hermes_once_and_keeps_its_refusal(monkeypatch):
     with pytest.raises(HTTPException) as exc:
         asyncio.run(vault_router.add_journal_entry(object(), form, SimpleNamespace(id="u")))
     assert (exc.value.status_code, exc.value.detail) == (400, "日志没有写入：疑似凭据")
-    for bad in ({"content": ""}, {"key": "短"}, {"content": "字" * 32001}):
+    assert vault_router.JournalEntryForm(content="x", key="draft-1:abcdef", date="2026-12-26").date == "2026-12-26"
+    for bad in ({"content": ""}, {"key": "短"}, {"content": "字" * 32001}, {"date": "../12-26"}):
         with pytest.raises(ValidationError):
             vault_router.JournalEntryForm(**{"content": "x", "key": "draft-1:abcdef", **bad})

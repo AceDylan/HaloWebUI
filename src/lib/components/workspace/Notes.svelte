@@ -728,7 +728,7 @@
 		<div class="workspace-toolbar-row">
 			<div class="workspace-count-pill">
 				{filteredItems.length}
-				{$i18n.t('Notes')}
+				{onUse ? '份草稿' : $i18n.t('Notes')}
 			</div>
 			<div class="workspace-toolbar">
 				<div class="workspace-search workspace-toolbar-search">
@@ -737,7 +737,7 @@
 						class="w-full bg-transparent text-sm outline-none"
 						bind:value={query}
 						maxlength="512"
-						placeholder={$i18n.t('Search Notes')}
+						placeholder={onUse ? '搜索草稿' : $i18n.t('Search Notes')}
 					/>
 				</div>
 				<div class="workspace-toolbar-actions">
@@ -767,7 +767,7 @@
 			{/if}
 			{#each filteredItems as note, i}
 				<div
-					class="flex justify-between items-start w-full px-3 py-3 my-1 rounded-xl hover:bg-gray-50 dark:hover:bg-gray-850 transition group cursor-pointer
+					class="glass-item flex justify-between items-start w-full px-4 py-3 transition group cursor-pointer
 					{dropIndex === i && dragIndex !== null && dragIndex !== i ? 'border-t-2 border-blue-400' : ''}"
 					draggable={!query.trim()}
 					on:dragstart={() => handleDragStart(i)}
@@ -869,7 +869,9 @@
 				<StarcoreEmpty
 					message={query
 						? $i18n.t('No notes found matching your search')
-						: $i18n.t('No notes yet. Create your first note to get started.')}
+						: onUse
+							? '还没有草稿。写日志时点「先放着」，就会放到这里。'
+							: $i18n.t('No notes yet. Create your first note to get started.')}
 					showAction={!query}
 					on:action={openCreateModal}
 				/>

@@ -24,6 +24,9 @@ def test_entry_goes_to_the_journal_command_with_its_key(tmp_path):
     assert out["action"] == "appended" and out["path"] == "日志/2026-12/2026-12-28.md"
     assert seen["text"] == "正文"
     assert seen["args"][0] == "journal" and "--title=-甲 乙" in seen["args"] and "--key=draft:1234" in seen["args"]
+    assert not any(arg.startswith("--date") for arg in seen["args"])
+    journal.save_entry({"content": "正文", "date": "2026-12-26"}, run_dir=tmp_path, runner=runner)
+    assert "--date=2026-12-26" in seen["args"]
 
 
 @pytest.mark.parametrize("code,status", [(4, 400), (3, 409), (5, 409), (1, 502), (2, 502)])

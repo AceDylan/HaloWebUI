@@ -243,9 +243,9 @@ _JOURNAL_DAY_RE = re.compile(r"20\d\d-\d\d-\d\d")
 _BEIJING = datetime.timezone(datetime.timedelta(hours=8))
 
 
-def journal_days(limit: int = 14, today: Optional[str] = None) -> dict:
+def journal_days(limit: int = 14, today: Optional[str] = None, before: Optional[str] = None) -> dict:
     """Today's log (``content`` is "" before its first entry) and the latest earlier days, each
-    with the headings of its entries."""
+    with the headings of its entries. ``before`` a day: the ones further back; ``more``: there are."""
     today = today or datetime.datetime.now(_BEIJING).strftime("%Y-%m-%d")
     path = f"{JOURNAL_DIR}/{today[:7]}/{today}.md"
     root = vault_dir()
@@ -254,7 +254,8 @@ def journal_days(limit: int = 14, today: Optional[str] = None) -> dict:
         if _JOURNAL_DAY_RE.fullmatch(file.stem) and file.stem != today:
             rows[file.stem] = f"{JOURNAL_DIR}/{file.parent.name}/{file.name}"
     days = []
-    for day in sorted(rows, reverse=True)[:limit]:
+    earlier = sorted((day for day in rows if not before or day < before), reverse=True)
+    for day in earlier[:limit]:
         try:
             text = read_note(rows[day])["content"]
         except VaultError:
@@ -264,7 +265,7 @@ def journal_days(limit: int = 14, today: Optional[str] = None) -> dict:
         content = read_note(path)["content"]
     except VaultError:
         content = ""
-    return {"today": {"date": today, "path": path, "content": content}, "days": days}
+    return {"today": {"date": today, "path": path, "content": content}, "days": days, "more": len(earlier) > limit}
 
 
 # --- 精答 / 讨论 / 协作: the notes that bear on a question -----------------------------------

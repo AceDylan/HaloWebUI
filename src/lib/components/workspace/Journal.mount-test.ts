@@ -36,17 +36,18 @@ const today = { date: '2026-12-28', path: '日志/2026-12/2026-12-28.md', conten
 const LOCAL = 'haloJournalDraft:me';
 let destroy = () => {};
 
-const open = async () => {
+const open = async (props = {}) => {
 	const { user, models } = await import('$lib/stores');
 	user.set({ id: 'me', role: 'admin' } as Parameters<typeof user.set>[0]);
 	models.set([{ id: 'a.gpt-chat', name: 'gpt-chat' }] as unknown as Parameters<typeof models.set>[0]);
 	const { default: Journal } = await import('./Journal.svelte');
 	const app = new Journal({
 		target: document.body,
+		props,
 		context: new Map([['i18n', writable({ t: (key: string) => key })]])
 	});
 	destroy = () => app.$destroy();
-	await vi.waitFor(() => expect(text().readOnly).toBe(false));
+	if (!('drafts' in props)) await vi.waitFor(() => expect(text().readOnly).toBe(false));
 };
 const text = () => document.querySelector('textarea[aria-label="正文"]') as HTMLTextAreaElement;
 const subject = () => document.querySelector('input[aria-label="主题"]') as HTMLInputElement;
@@ -181,4 +182,71 @@ it('puts a draft aside, and takes one from 草稿 to go on with', async () => {
 	await vi.waitFor(() =>
 		expect(api.updateNoteById.mock.calls.at(-1)).toMatchObject([undefined, 'n7', { expected_version: 4, meta: { journal: true } }])
 	);
+});
+
+const DAY = (date: string, ...entries: string[]) => ({ date, path: `日志/${date.slice(0, 7)}/${date}.md`, entries });
+
+it('shows the day entry by entry, and goes further back a page at a time', async () => {
+	vault.getJournal.mockImplementation(async (_: string, before = '') =>
+		before
+			? { enabled: true, today, days: [DAY('2026-11-30', '08:00 入口收敛')], more: false }
+			: {
+					enabled: true,
+					today: { ...today, content: '# 2026-12-28 日志\n\n## 10:30 相机\n\n修好了\n\n## 14:00 出门\n\n买菜\n' },
+					days: [DAY('2026-12-26', '补记 晚饭', '21:00 散步')],
+					more: true
+				}
+	);
+	await open();
+	await vi.waitFor(() => expect(document.querySelectorAll('[data-journal-today] li').length).toBe(2));
+	expect(document.querySelector('[data-journal-today]')!.textContent).toContain('2 条');
+	const rows = () => Array.from(document.querySelectorAll('[data-journal-days] [aria-expanded]')).map((row) => row.textContent);
+	expect(rows()).toHaveLength(1);
+	expect(rows()[0]).toContain('晚饭 · 散步');
+	button('更早的').click();
+	await vi.waitFor(() => expect(rows()).toHaveLength(2));
+	expect(vault.getJournal.mock.calls.at(-1)![1]).toBe('2026-12-26');
+	expect(button('更早的')).toBeUndefined();
+	// back on the page: the first page is read again, the older one stays
+	document.dispatchEvent(new Event('visibilitychange'));
+	await vi.waitFor(() => expect(vault.getJournal).toHaveBeenCalledTimes(3));
+	expect(rows()).toHaveLength(2);
+});
+
+it('writes 补记 into the chosen day, and today again without a date', async () => {
+	const earlier = DAY('2026-12-26', '21:00 散步');
+	vault.getJournal.mockResolvedValue({ enabled: true, today, days: [earlier] });
+	vault.getVaultNote.mockResolvedValue({ content: '## 补记 晚饭\n\n火锅\n' });
+	vault.addJournalEntry.mockResolvedValue({ ok: true, action: 'appended', path: earlier.path });
+	await open();
+	const date = document.querySelector('input[aria-label="记到哪一天"]') as HTMLInputElement;
+	const pick = (value: string) => {
+		date.value = value;
+		date.dispatchEvent(new Event('change'));
+	};
+	await vi.waitFor(() => expect(date.disabled).toBe(false));
+	pick('2026-12-26');
+	type(subject(), '晚饭');
+	type(text(), '火锅');
+	expect(mirror()).toMatchObject({ day: '2026-12-26' });
+	await vi.waitFor(() => expect(button('存入日志').disabled).toBe(false));
+	button('存入日志').click();
+	await vi.waitFor(() => expect(vault.addJournalEntry).toHaveBeenCalled());
+	expect(vault.addJournalEntry.mock.calls[0][1]).toMatchObject({ title: '晚饭', date: '2026-12-26' });
+	// it opens where it went; the next entry is today's again
+	await vi.waitFor(() => expect(document.querySelectorAll('[data-journal-days] li').length).toBe(1));
+	expect(document.querySelector('.jn-day')!.textContent).toContain('今天');
+	pick(today.date);
+	type(subject(), '今天的');
+	type(text(), '正文');
+	await vi.waitFor(() => expect(button('存入日志').disabled).toBe(false));
+	button('存入日志').click();
+	await vi.waitFor(() => expect(vault.addJournalEntry).toHaveBeenCalledTimes(2));
+	expect(vault.addJournalEntry.mock.calls[1][1]).not.toHaveProperty('date');
+});
+
+it('opens on 草稿 when the address says so', async () => {
+	await open({ drafts: true });
+	expect(button('草稿').getAttribute('aria-pressed')).toBe('true');
+	expect(text()).toBeFalsy();
 });

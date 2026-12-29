@@ -121,6 +121,12 @@ def test_journal_lists_today_and_earlier_days(kb):
     (month / "2026-12-28.md").write_text(head + "## 09:00 晨跑\n\n五公里\n")
     out = vault_notes.journal_days(today="2026-12-28")
     assert "五公里" in out["today"]["content"] and [d["date"] for d in out["days"]] == ["2026-12-27"]
+    # further back, a page at a time
+    (month / "2026-12-25.md").write_text(head + "## 补记 圣诞\n\n聚餐\n")
+    out = vault_notes.journal_days(limit=1, today="2026-12-28")
+    assert [d["date"] for d in out["days"]] == ["2026-12-27"] and out["more"] is True
+    out = vault_notes.journal_days(limit=1, today="2026-12-28", before="2026-12-27")
+    assert [d["date"] for d in out["days"]] == ["2026-12-25"] and out["more"] is False
     # the modes find an entry by the subject in its heading
     assert [h["path"] for h in vault_notes.related_notes("相机取景框")] == ["日志/2026-12/2026-12-27.md"]
 

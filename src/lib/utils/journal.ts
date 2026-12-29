@@ -13,6 +13,8 @@ export type JournalDraft = {
 	key: string;
 	title: string;
 	content: string;
+	/** 补记: the earlier day it is for (YYYY-MM-DD); '' is the day it is saved. */
+	day: string;
 	/** Text the server does not have yet. */
 	dirty: boolean;
 };
@@ -22,12 +24,16 @@ const newKey = () => {
 	return Array.from(bytes, (b) => b.toString(16).padStart(2, '0')).join('');
 };
 
+const dayOr = (value: unknown) =>
+	typeof value === 'string' && /^20\d\d-\d\d-\d\d$/.test(value) ? value : '';
+
 export const emptyDraft = (): JournalDraft => ({
 	noteId: null,
 	version: 0,
 	key: newKey(),
 	title: '',
 	content: '',
+	day: '',
 	dirty: false
 });
 
@@ -46,6 +52,7 @@ export const draftFromNote = (note: NoteLike): JournalDraft => ({
 	key: typeof note.meta?.journal_key === 'string' ? note.meta.journal_key : newKey(),
 	title: note.title ?? '',
 	content: note.content ?? '',
+	day: dayOr(note.meta?.journal_day),
 	dirty: false
 });
 
@@ -61,6 +68,7 @@ export const readLocalDraft = (owner: string): JournalDraft | null => {
 			key: value.key,
 			title: String(value.title ?? ''),
 			content: value.content,
+			day: dayOr(value.day),
 			dirty: value.dirty === true
 		};
 	} catch {
@@ -134,11 +142,39 @@ export const parseTidied = (raw: string): { title: string; content: string } => 
 /** A day's note without its own "# 2026-12-28 日志" line: the page says the day itself. */
 export const journalBody = (content: string) => content.replace(/^\s*# [^\n]*\n+/, '').trim();
 
+export type JournalEntry = { time: string; title: string; text: string };
+
+/** "10:30 相机取景框" / "补记 晚饭" (vault-archive.py journal) → when, and about what. */
+export const journalHeading = (heading: string) => {
+	const [, time = '', title] = heading.trim().match(/^(?:(\d\d:\d\d|补记)(?:\s+|$))?(.*)$/) ?? [];
+	return { time, title: title || '未写主题' };
+};
+
+/** A day's entries, one per "## " heading; what the user wrote above the first one comes untitled. */
+export const journalEntries = (content: string): JournalEntry[] => {
+	const entries: (Omit<JournalEntry, 'text'> & { lines: string[] })[] = [];
+	let fence = '';
+	for (const line of journalBody(content).split('\n')) {
+		const mark = line.match(/^\s{0,3}(```+|~~~+)/)?.[1];
+		const heading = fence ? null : line.match(/^## +(.+?)\s*$/);
+		if (mark && !fence) fence = mark;
+		else if (mark && mark[0] === fence[0] && mark.length >= fence.length) fence = '';
+		if (heading) entries.push({ ...journalHeading(heading[1]), lines: [] });
+		else if (entries.length) entries[entries.length - 1].lines.push(line);
+		else if (line.trim()) entries.push({ time: '', title: '', lines: [line] });
+	}
+	return entries.map(({ lines, ...entry }) => ({ ...entry, text: lines.join('\n').trim() }));
+};
+
 const WEEKDAYS = ['周日', '周一', '周二', '周三', '周四', '周五', '周六'];
+
+export const journalDayParts = (date: string) => {
+	const [year, month, day] = date.split('-').map(Number);
+	return { year, month, day, weekday: WEEKDAYS[new Date(Date.UTC(year, month - 1, day)).getUTCDay()] };
+};
 
 /** 2026-12-28 → 12月28日 周一 */
 export const journalDayLabel = (date: string) => {
-	const [year, month, day] = date.split('-').map(Number);
-	const at = new Date(Date.UTC(year, month - 1, day));
-	return `${month}月${day}日 ${WEEKDAYS[at.getUTCDay()]}`;
+	const { month, day, weekday } = journalDayParts(date);
+	return `${month}月${day}日 ${weekday}`;
 };

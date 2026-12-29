@@ -21,6 +21,7 @@ def save_entry(payload: dict[str, Any], *, run_dir: Path | None = None, runner=_
         raise TeamError(422, "日志正文超过 32,000 字，没有写入")
     title = re.sub(r"\s+", " ", str(payload.get("title") or "")).strip()[:200]
     key = str(payload.get("key") or "").strip()
+    date = str(payload.get("date") or "").strip()
     rdir = run_dir or default_run_dir()
     rdir.mkdir(parents=True, mode=0o700, exist_ok=True)
     # "--opt=value": a title may start with a dash
@@ -29,6 +30,8 @@ def save_entry(payload: dict[str, Any], *, run_dir: Path | None = None, runner=_
         args.append(f"--title={title}")
     if key:
         args.append(f"--key={key}")
+    if date:  # 补记: an earlier day; the helper refuses a malformed or later one
+        args.append(f"--date={date}")
     proc = runner(args, stdin_text=content)
     if proc.returncode == 0:
         try:

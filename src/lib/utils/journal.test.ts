@@ -3,6 +3,8 @@ import {
 	draftFromNote,
 	journalBody,
 	journalDayLabel,
+	journalEntries,
+	journalHeading,
 	journalKey,
 	parseTidied,
 	tidyMessages
@@ -42,10 +44,25 @@ it('keys one text of one draft once, in the characters the server takes', () => 
 
 it('keeps a draft’s key across devices', () => {
 	const note = { id: 'n', title: '', content: 'x', meta: { version: 3, journal_key: 'k1' } };
-	expect(draftFromNote(note)).toMatchObject({ noteId: 'n', version: 3, key: 'k1', dirty: false });
+	expect(draftFromNote(note)).toMatchObject({ noteId: 'n', version: 3, key: 'k1', day: '', dirty: false });
+	const earlier = { ...note, meta: { ...note.meta, journal_day: '2026-12-26' } };
+	expect(draftFromNote(earlier).day).toBe('2026-12-26');
 });
 
 it('names the day', () => {
 	expect(journalDayLabel('2026-12-28')).toBe('12月28日 周一');
 	expect(journalBody('\n# 2026-12-28 日志\n\n## 10:30 甲\n\n乙\n')).toBe('## 10:30 甲\n\n乙');
+});
+
+it('splits a day into its entries', () => {
+	expect(
+		journalEntries('# 2026-12-28 日志\n\n早起\n\n## 10:30 相机\n\n修好了\n\n### 细节\n\n```sh\n## 注释\n```\n\n## 补记 晚饭\n火锅\n')
+	).toEqual([
+		{ time: '', title: '', text: '早起' },
+		{ time: '10:30', title: '相机', text: '修好了\n\n### 细节\n\n```sh\n## 注释\n```' },
+		{ time: '补记', title: '晚饭', text: '火锅' }
+	]);
+	expect(journalEntries('')).toEqual([]);
+	expect(journalHeading('自己加的标题')).toEqual({ time: '', title: '自己加的标题' });
+	expect(journalHeading('09:00')).toEqual({ time: '09:00', title: '未写主题' });
 });

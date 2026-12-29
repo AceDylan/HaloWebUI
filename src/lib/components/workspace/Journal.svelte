@@ -6,7 +6,12 @@
 	 */
 	import { onDestroy, onMount } from 'svelte';
 	import { toast } from 'svelte-sonner';
-	import { beforeNavigate } from '$app/navigation';
+	import CalendarDays from 'lucide-svelte/icons/calendar-days';
+	import ChevronRight from 'lucide-svelte/icons/chevron-right';
+	import NotebookPen from 'lucide-svelte/icons/notebook-pen';
+	import Sparkles from 'lucide-svelte/icons/sparkles';
+	import WandSparkles from 'lucide-svelte/icons/wand-sparkles';
+	import { beforeNavigate, goto } from '$app/navigation';
 	import { config, models, settings, user } from '$lib/stores';
 	import { generateTitle } from '$lib/apis';
 	import {
@@ -24,19 +29,23 @@
 		getJournal,
 		getVaultNote,
 		journalSavedText,
-		type Journal
+		type Journal,
+		type JournalDay
 	} from '$lib/apis/vault';
 	import { getModelRequestId } from '$lib/utils/chat-model-request';
 	import { discussionSeatModels } from '$lib/utils/discussion-seats';
 	import { formatError } from '$lib/utils/format-error';
 	import { resolveModelSelectionId } from '$lib/utils/model-identity';
 	import { handleLeave } from '$lib/utils/unsaved-guard';
+	import { urlForTab } from '$lib/utils/url-tab';
 	import {
 		TIDY_CHOICES,
 		draftFromNote,
 		emptyDraft,
-		journalBody,
 		journalDayLabel,
+		journalDayParts,
+		journalEntries,
+		journalHeading,
 		journalKey,
 		noteVersion,
 		parseTidied,
@@ -46,20 +55,40 @@
 		type JournalDraft
 	} from '$lib/utils/journal';
 	import ReportMarkdown from '$lib/components/teams/ReportMarkdown.svelte';
+	import WorkspaceHero from './shell/WorkspaceHero.svelte';
+	import { getActiveWorkspaceTab } from './shell/meta';
+	import JournalTimeline from './JournalTimeline.svelte';
 	import VaultNoteLink from '$lib/components/chat/Messages/Markdown/VaultNoteLink.svelte';
 	import ModelSelect from '$lib/components/common/ModelSelect.svelte';
 	import Spinner from '$lib/components/common/Spinner.svelte';
 	import Notes from './Notes.svelte';
 
 	export let linkedItem = '';
+	/** The address asks for 草稿 (?tab=drafts). */
+	export let drafts = false;
 
 	const MAX_CHARS = 32000;
 	const MODEL_KEY = 'haloJournalModel';
 	const owner = $user?.id ?? '';
 	const token = () => localStorage.token;
 
-	let tab: 'write' | 'drafts' = 'write';
+	const TABS = [
+		{ id: 'write', label: '写日志' },
+		{ id: 'drafts', label: '草稿' }
+	] as const;
+	let tab: 'write' | 'drafts' = drafts ? 'drafts' : 'write';
 	$: if (linkedItem) tab = 'drafts';
+
+	/** The tab stays in the address, so a reload lands on it again. */
+	function show(next: typeof tab) {
+		tab = next;
+		const url = urlForTab(
+			new URL(window.location.href),
+			next,
+			TABS.map((one) => one.id)
+		);
+		void goto(url, { replaceState: true, noScroll: true, keepFocus: true });
+	}
 
 	// --- the draft: kept in this browser at every key, on the server a moment later ---
 	let draft: JournalDraft = emptyDraft();
@@ -116,7 +145,8 @@
 		syncing = true;
 		const target = draft;
 		const sent = { title: draft.title, content: draft.content };
-		const body = { ...sent, meta: { journal: true, journal_key: draft.key } };
+		const day = draft.day;
+		const body = { ...sent, meta: { journal: true, journal_key: draft.key, journal_day: day } };
 		try {
 			const saved = target.noteId
 				? await updateNoteById(token(), target.noteId, { ...body, expected_version: target.version })
@@ -124,7 +154,8 @@
 			if (!saved?.id) throw new Error('no receipt');
 			target.noteId = saved.id;
 			target.version = noteVersion(saved);
-			target.dirty = target.title !== sent.title || target.content !== sent.content;
+			target.dirty =
+				target.title !== sent.title || target.content !== sent.content || target.day !== day;
 			offline = false;
 		} catch (error) {
 			if (target.noteId && statusOf(error) === 404) {
@@ -236,7 +267,7 @@
 			dropTidied();
 			before = null;
 			keep();
-			tab = 'write';
+			show('write');
 			void sync();
 		} catch (error) {
 			toast.error(formatError(error));
@@ -246,6 +277,7 @@
 	// --- the model: its text is a preview until 采用 ---
 	let modelId = '';
 	let request = '';
+	let asking = false;
 	let tidying = false;
 	let answer = '';
 	let answered = false;
@@ -329,6 +361,19 @@
 	let journal: Journal | null = null;
 	let journalError = '';
 	let opened: Record<string, string> = {};
+	let opening = '';
+	// 更早的: the pages after the first one, kept when that is read again
+	let older: JournalDay[] = [];
+	let olderMore: boolean | null = null;
+	let loadingOlder = false;
+	$: recent = journal?.days ?? [];
+	$: days = [
+		...recent,
+		...older.filter((day) => !recent.length || day.date < recent[recent.length - 1].date)
+	];
+	$: more = olderMore ?? journal?.more ?? false;
+	$: today = journal?.today ?? null;
+	$: todayCount = today?.content ? journalEntries(today.content).length : 0;
 
 	async function loadJournal() {
 		try {
@@ -339,19 +384,53 @@
 		}
 	}
 
-	async function openDay(path: string) {
-		if (path in opened) {
-			delete opened[path];
-			opened = opened;
-			return;
-		}
+	async function loadOlder() {
+		const last = days[days.length - 1];
+		if (!last || loadingOlder) return;
+		loadingOlder = true;
 		try {
-			const note = await getVaultNote(token(), path);
-			opened = { ...opened, [path]: journalBody(note.content) };
+			const page = await getJournal(token(), last.date);
+			older = [...older, ...page.days];
+			olderMore = page.more ?? false;
 		} catch (error) {
 			toast.error(formatError(error));
+		} finally {
+			loadingOlder = false;
 		}
 	}
+
+	async function readDay(path: string) {
+		opening = path;
+		try {
+			const note = await getVaultNote(token(), path);
+			opened = { ...opened, [path]: note.content };
+		} catch (error) {
+			toast.error(formatError(error));
+		} finally {
+			if (opening === path) opening = '';
+		}
+	}
+
+	async function toggleDay(path: string) {
+		if (!(path in opened)) return readDay(path);
+		delete opened[path];
+		opened = opened;
+	}
+
+	/** 补记: which day the entry is for; today is no choice of its own ('' follows the clock). */
+	function pickDay(value: string) {
+		const day = value && today && value < today.date ? value : '';
+		if (day === draft.day) return;
+		draft.day = day;
+		edited();
+	}
+	const openPicker = (event: MouseEvent) => {
+		try {
+			(event.currentTarget as HTMLInputElement).showPicker?.();
+		} catch {
+			/* the field itself still takes a date */
+		}
+	};
 
 	async function save() {
 		if (saving || conflict || tidying || !draft.content.trim() || draft.content.length > MAX_CHARS)
@@ -372,7 +451,8 @@
 			const result = await addJournalEntry(token(), {
 				title: draft.title.trim(),
 				content: draft.content,
-				key: journalKey(draft.key, draft.content)
+				key: journalKey(draft.key, draft.content),
+				...(draft.day ? { date: draft.day } : {})
 			});
 			toast.success(journalSavedText(result), { duration: result.redacted ? 10000 : 5000 });
 			if (syncTimer) clearTimeout(syncTimer);
@@ -385,6 +465,9 @@
 				);
 			}
 			await loadJournal();
+			// an earlier day got the entry: show it there
+			if (result.path !== today?.path && days.some((day) => day.path === result.path))
+				await readDay(result.path);
 		} catch (error) {
 			toast.error(formatError(error), { duration: 8000 });
 		} finally {
@@ -393,12 +476,15 @@
 	}
 
 	beforeNavigate((navigation) => {
+		if (navigation.type !== 'leave' && navigation.to?.url.pathname === '/workspace/notes') return;
 		// The draft survives in this browser: only ask when even that failed.
 		handleLeave(navigation, draft.dirty && !blank && !localOk);
 	});
 
 	const flush = () => {
 		if (document.visibilityState === 'hidden') void sync();
+		// back on the page: a new day may have begun, Hermes may have added an entry
+		else if (!saving) void loadJournal();
 	};
 	const online = () => void sync();
 
@@ -423,131 +509,112 @@
 	});
 </script>
 
-<div class="space-y-4 text-sm text-gray-800 dark:text-gray-100" data-journal>
-	<header class="halo-page-head">
-		<div class="min-w-0 max-w-3xl">
-			<h1 class="halo-page-title">
-				日志{#if journal?.today}<span class="ml-2 text-base font-normal opacity-70"
-						>{journalDayLabel(journal.today.date)}</span
-					>{/if}
-			</h1>
-			<p class="halo-page-desc">
-				随手写，或让模型整理好再存。存入日志后，精答、讨论、协作和 Hermes 都能查到；草稿只有你能看到。
-			</p>
+<div class="jn space-y-4 text-sm text-gray-800 dark:text-gray-100" data-journal>
+	<WorkspaceHero
+		activeTab={getActiveWorkspaceTab('/workspace/notes')}
+		title="日志"
+		desc="随手写，或让模型整理好再存。存入后精答、讨论、协作和 Hermes 都能查到；草稿只有你能看到。"
+	>
+		<div
+			class="jn-tabs halo-seg halo-seg-tabs inline-flex max-w-full items-center self-center"
+			role="group"
+			aria-label="日志"
+		>
+			{#each TABS as one (one.id)}
+				<button
+					type="button"
+					data-active={tab === one.id ? '' : undefined}
+					aria-pressed={tab === one.id}
+					on:click={() => show(one.id)}>{one.label}</button
+				>
+			{/each}
 		</div>
-	</header>
-	<div class="halo-seg halo-seg-tabs inline-flex max-w-full items-center" role="group" aria-label="日志">
-		<button
-			type="button"
-			data-active={tab === 'write' ? '' : undefined}
-			aria-pressed={tab === 'write'}
-			on:click={() => (tab = 'write')}>写日志</button
-		>
-		<button
-			type="button"
-			data-active={tab === 'drafts' ? '' : undefined}
-			aria-pressed={tab === 'drafts'}
-			on:click={() => (tab = 'drafts')}>草稿</button
-		>
-	</div>
+	</WorkspaceHero>
 
 	{#if tab === 'drafts'}
 		<Notes {linkedItem} onUse={pickUp} />
 	{:else}
-		<div class="grid gap-5 lg:grid-cols-[minmax(0,3fr)_minmax(0,2fr)]">
-			<section class="min-w-0 space-y-3" aria-label="写日志">
-				{#if conflict}
-					<div
-						role="alert"
-						class="space-y-2 rounded-xl border border-amber-500/20 bg-amber-500/[0.07] px-3 py-2 text-amber-900 dark:text-amber-100"
-					>
-						<strong>这份草稿在别的设备上也改过。</strong>
-						<details>
-							<summary class="cursor-pointer">看看那边写的</summary>
-							<pre class="max-h-44 overflow-auto whitespace-pre-wrap break-words">{conflict.title}
+		<div class="jn-page">
+			<div class="jn-grid">
+				<section class="workspace-section jn-editor" aria-label="写日志">
+					{#if conflict}
+						<div
+							role="alert"
+							class="space-y-2 rounded-xl border border-amber-500/20 bg-amber-500/[0.07] px-3 py-2 text-amber-900 dark:text-amber-100"
+						>
+							<strong>这份草稿在别的设备上也改过。</strong>
+							<details>
+								<summary class="cursor-pointer">看看那边写的</summary>
+								<pre class="max-h-44 overflow-auto whitespace-pre-wrap break-words">{conflict.title}
 
 {conflict.content}</pre>
-						</details>
-						<div class="flex flex-wrap gap-2">
-							<button type="button" class="workspace-chip" on:click={keepMine}>用这边的</button>
-							<button type="button" class="workspace-chip" on:click={takeTheirs}>用那边的</button>
+							</details>
+							<div class="flex flex-wrap gap-2">
+								<button type="button" class="workspace-chip" on:click={keepMine}>用这边的</button>
+								<button type="button" class="workspace-chip" on:click={takeTheirs}>用那边的</button>
+							</div>
 						</div>
-					</div>
-				{/if}
-				<input
-					class="workspace-field w-full font-medium"
-					aria-label="主题"
-					placeholder="主题（可不填，存入时自动起）"
-					maxlength="60"
-					bind:value={draft.title}
-					on:input={edited}
-					readonly={!ready || saving}
-				/>
-				<textarea
-					class="workspace-field h-[38dvh] min-h-44 w-full resize-y leading-relaxed"
-					aria-label="正文"
-					placeholder="今天有什么想记的？"
-					dir="auto"
-					bind:value={draft.content}
-					on:input={edited}
-					on:keydown={(event) => {
-						if ((event.ctrlKey || event.metaKey) && event.key === 'Enter' && !event.isComposing) {
-							event.preventDefault();
-							void save();
-						}
-					}}
-					readonly={!ready || saving}
-				></textarea>
-				<div class="flex flex-wrap items-center justify-end gap-x-3 gap-y-2">
-					<p class="mr-auto text-xs opacity-75 max-sm:w-full" role="status" data-journal-draft-state>
-						{draft.content.length} 字 · {draftState}
-					</p>
-					{#if before}
-						<button type="button" class="workspace-chip" disabled={saving} on:click={restore}
-							>换回原文</button
-						>
 					{/if}
-					<button
-						type="button"
-						class="workspace-secondary-button"
-						disabled={blank || saving || !!conflict || !ready}
-						title="留在「草稿」里，不进笔记库，模型查不到"
-						on:click={park}>先放着</button
-					>
-					<button
-						type="button"
-						class="workspace-primary-button"
-						disabled={!draft.content.trim() ||
-							draft.content.length > MAX_CHARS ||
-							saving ||
-							tidying ||
-							!!conflict ||
-							!ready}
-						on:click={save}>{saving ? '正在存…' : '存入日志'}</button
-					>
-				</div>
-				{#if draft.content.length > MAX_CHARS}
-					<p role="alert" class="text-xs text-amber-700 dark:text-amber-300">
-						一条最多 32,000 字，请分成几条存。
-					</p>
-				{/if}
 
-				<div class="space-y-3 rounded-2xl border border-[var(--surface-border-strong)] p-3">
-					<div class="flex flex-wrap items-center gap-2">
-						<span class="text-xs font-medium opacity-75">让模型整理</span>
-						<div class="workspace-field w-52 max-w-full">
-							<ModelSelect
-								bind:value={modelId}
-								models={choices}
-								disabled={tidying}
-								placeholder="选择模型"
-								searchPlaceholder="搜索模型"
-								showIdInList={false}
-								triggerClassName="text-xs"
+					<div class="jn-head">
+						<input
+							class="jn-title"
+							aria-label="主题"
+							placeholder="主题（可不填，存入时自动起）"
+							maxlength="60"
+							bind:value={draft.title}
+							on:input={edited}
+							readonly={!ready || saving}
+						/>
+						<label class="jn-day" class:is-earlier={!!draft.day} title="记到哪一天；选以前的日期就是补记">
+							<CalendarDays class="size-3.5" strokeWidth={2} aria-hidden="true" />
+							<span>{draft.day ? `补记 ${journalDayLabel(draft.day)}` : '今天'}</span>
+							<input
+								type="date"
+								aria-label="记到哪一天"
+								min="2000-01-01"
+								max={today?.date}
+								value={draft.day || today?.date || ''}
+								disabled={!ready || saving || !today}
+								on:click={openPicker}
+								on:change={(event) => pickDay(event.currentTarget.value)}
 							/>
-						</div>
+						</label>
 					</div>
-					<div class="flex flex-wrap gap-2">
+
+					<textarea
+						class="jn-text"
+						aria-label="正文"
+						placeholder="今天有什么想记的？"
+						dir="auto"
+						bind:value={draft.content}
+						on:input={edited}
+						on:keydown={(event) => {
+							if ((event.ctrlKey || event.metaKey) && event.key === 'Enter' && !event.isComposing) {
+								event.preventDefault();
+								void save();
+							}
+						}}
+						readonly={!ready || saving}
+					></textarea>
+
+					<div class="jn-tidy">
+						<div class="jn-tidy-head">
+							<span class="jn-tidy-label"
+								><Sparkles class="size-3.5" strokeWidth={2} aria-hidden="true" />让模型整理</span
+							>
+							<div class="jn-model">
+								<ModelSelect
+									bind:value={modelId}
+									models={choices}
+									disabled={tidying}
+									placeholder="选择模型"
+									searchPlaceholder="搜索模型"
+									showIdInList={false}
+									triggerClassName="text-xs text-left"
+								/>
+							</div>
+						</div>
 						{#each TIDY_CHOICES as choice (choice.key)}
 							<button
 								type="button"
@@ -556,33 +623,50 @@
 								on:click={() => tidy(choice.ask)}>{choice.label}</button
 							>
 						{/each}
-					</div>
-					<form class="flex gap-2" on:submit|preventDefault={() => tidy(request)}>
-						<input
-							class="workspace-field grow"
-							aria-label="整理要求"
-							placeholder="或者写你的要求，例如：写成今天的工作日报"
-							maxlength="500"
-							bind:value={request}
-						/>
 						<button
+							type="button"
 							class="workspace-chip"
-							disabled={!request.trim() || !draft.content.trim() || tidying || saving}>整理</button
+							aria-expanded={asking}
+							aria-pressed={asking}
+							on:click={() => (asking = !asking)}>自己写要求</button
 						>
-					</form>
+					</div>
+					{#if asking}
+						<form class="flex gap-2" on:submit|preventDefault={() => tidy(request)}>
+							<input
+								class="workspace-field grow"
+								aria-label="整理要求"
+								placeholder="例如：写成今天的工作日报"
+								maxlength="500"
+								bind:value={request}
+							/>
+							<button
+								class="workspace-chip"
+								disabled={!request.trim() || !draft.content.trim() || tidying || saving}>整理</button
+							>
+						</form>
+					{/if}
+
 					{#if tidying || answered}
-						<div class="space-y-2 border-t border-[var(--surface-border-strong)] pt-3" data-journal-preview>
+						<div class="jn-preview" data-journal-preview>
 							<p class="flex items-center gap-2 text-xs opacity-75" role="status">
-								{#if tidying}<Spinner className="size-3.5" />正在整理，原文不会动{:else}整理好了，采用之前原文不会动{/if}
+								{#if tidying}<Spinner className="size-3.5" />正在整理，原文不会动{:else}<WandSparkles
+										class="size-3.5"
+										strokeWidth={2}
+										aria-hidden="true"
+									/>整理好了，采用之前原文不会动{/if}
 							</p>
-							{#if tidied.title}<p class="font-medium">{tidied.title}</p>{/if}
+							{#if tidied.title}<p class="font-semibold">{tidied.title}</p>{/if}
 							<div class="max-h-[40dvh] overflow-y-auto">
 								<ReportMarkdown id="journal-preview" content={tidied.content} />
 							</div>
 							<div class="flex flex-wrap gap-2">
 								{#if answered}
-									<button type="button" class="workspace-chip" aria-pressed="true" on:click={() => adopt(false)}
-										>替换原文</button
+									<button
+										type="button"
+										class="workspace-chip"
+										aria-pressed="true"
+										on:click={() => adopt(false)}>替换原文</button
 									>
 									<button type="button" class="workspace-chip" on:click={() => adopt(true)}
 										>加在原文后面</button
@@ -594,59 +678,413 @@
 							</div>
 						</div>
 					{/if}
-				</div>
-			</section>
 
-			<aside class="min-w-0 space-y-4" aria-label="已记的日志">
-				{#if journalError}
-					<div role="alert" class="space-y-2">
-						<p>日志读取失败 · {journalError}</p>
-						<button type="button" class="workspace-chip" on:click={loadJournal}>重试</button>
-					</div>
-				{:else if journal && !journal.enabled}
-					<p class="opacity-75">笔记库没有接入，暂时只能写草稿。</p>
-				{:else if journal?.today}
-					<div class="space-y-2" data-journal-today>
-						<h2 class="flex items-center gap-2 font-medium">
-							今天已记
-							{#if journal.today.content}<VaultNoteLink path={journal.today.path} compact />{/if}
-						</h2>
-						{#if journal.today.content}
-							<ReportMarkdown id="journal-today" content={journalBody(journal.today.content)} />
-						{:else}
-							<p class="text-xs opacity-75">今天还没有记。</p>
+					<div class="jn-foot">
+						<p class="jn-state" role="status" data-journal-draft-state>
+							{draft.content.length} 字 · {draftState}
+						</p>
+						{#if before}
+							<button type="button" class="workspace-chip" disabled={saving} on:click={restore}
+								>换回原文</button
+							>
 						{/if}
+						<button
+							type="button"
+							class="workspace-secondary-button"
+							disabled={blank || saving || !!conflict || !ready}
+							title="留在「草稿」里，不进笔记库，模型查不到"
+							on:click={park}>先放着</button
+						>
+						<button
+							type="button"
+							class="workspace-primary-button"
+							disabled={!draft.content.trim() ||
+								draft.content.length > MAX_CHARS ||
+								saving ||
+								tidying ||
+								!!conflict ||
+								!ready}
+							title="Ctrl / ⌘ + Enter"
+							on:click={save}>{saving ? '正在存…' : '存入日志'}</button
+						>
 					</div>
-					{#if journal.days.length}
-						<div class="space-y-1" data-journal-days>
-							<h2 class="font-medium">前几天</h2>
-							{#each journal.days as day (day.path)}
-								<div>
+					{#if draft.content.length > MAX_CHARS}
+						<p role="alert" class="text-xs text-amber-700 dark:text-amber-300">
+							一条最多 32,000 字，请分成几条存。
+						</p>
+					{/if}
+				</section>
+
+				<aside class="jn-side" aria-label="已记的日志">
+					{#if journalError && !journal}
+						<div role="alert" class="workspace-section space-y-2">
+							<p>日志读取失败 · {journalError}</p>
+							<button type="button" class="workspace-chip" on:click={loadJournal}>重试</button>
+						</div>
+					{:else if journal && !journal.enabled}
+						<p class="workspace-section opacity-75">笔记库没有接入，暂时只能写草稿。</p>
+					{:else if today}
+						<section class="workspace-section" data-journal-today>
+							<h2 class="jn-side-head">
+								<span class="jn-side-title">今天</span>
+								<span class="jn-side-note"
+									>{journalDayLabel(today.date)}{todayCount ? ` · ${todayCount} 条` : ''}</span
+								>
+								{#if today.content}<span class="ml-auto"
+										><VaultNoteLink path={today.path} compact /></span
+									>{/if}
+							</h2>
+							{#if today.content}
+								<JournalTimeline id="journal-today" content={today.content} />
+							{:else}
+								<div class="jn-empty">
+									<NotebookPen class="size-5" strokeWidth={1.75} aria-hidden="true" />
+									<p>今天还没有记。</p>
+									<p class="text-xs opacity-75">在 Telegram / QQ 对 Hermes 说「记日志 ……」也会出现在这里。</p>
+								</div>
+							{/if}
+						</section>
+						{#if days.length}
+							<section class="workspace-section" data-journal-days>
+								<h2 class="jn-side-head"><span class="jn-side-title">之前</span></h2>
+								{#each days as day, i (day.path)}
+									{@const at = journalDayParts(day.date)}
+									{@const last = i ? journalDayParts(days[i - 1].date) : journalDayParts(today.date)}
+									{#if !i || at.month !== last.month || at.year !== last.year}
+										<p class="jn-month">
+											{at.year !== journalDayParts(today.date).year ? `${at.year}年` : ''}{at.month}月
+										</p>
+									{/if}
 									<button
 										type="button"
-										class="flex w-full min-w-0 items-baseline gap-2 rounded-xl px-2 py-2 text-left hover:bg-gray-500/10"
+										class="jn-row"
 										aria-expanded={day.path in opened}
-										on:click={() => openDay(day.path)}
+										on:click={() => toggleDay(day.path)}
 									>
-										<span class="shrink-0">{journalDayLabel(day.date)}</span>
-										<span class="min-w-0 truncate text-xs opacity-75"
-											>{day.entries.map((entry) => entry.replace(/^(\d\d:\d\d|补记) /, '')).join(' · ')}</span
+										<span class="jn-date"><strong>{at.day}</strong>{at.weekday}</span>
+										<span class="jn-row-text"
+											>{day.entries.map((entry) => journalHeading(entry).title).join(' · ') ||
+												'没有小标题'}</span
 										>
+										{#if opening === day.path}<Spinner className="size-3.5" />{:else}<ChevronRight
+												class="jn-chevron size-3.5"
+												strokeWidth={2}
+												aria-hidden="true"
+											/>{/if}
 									</button>
 									{#if day.path in opened}
-										<div class="px-2 pb-3">
-											<ReportMarkdown id={`journal-${day.date}`} content={opened[day.path]} />
-											<VaultNoteLink path={day.path} compact />
+										<div class="jn-opened">
+											<JournalTimeline id={`journal-${day.date}`} content={opened[day.path]} />
+											<p class="text-right"><VaultNoteLink path={day.path} compact /></p>
 										</div>
 									{/if}
-								</div>
-							{/each}
-						</div>
+								{/each}
+								{#if more}
+									<button
+										type="button"
+										class="workspace-chip mt-2 w-full"
+										disabled={loadingOlder}
+										on:click={loadOlder}>{loadingOlder ? '正在读取…' : '更早的'}</button
+									>
+								{/if}
+							</section>
+						{/if}
+					{:else}
+						<div class="workspace-section flex justify-center py-10"><Spinner /></div>
 					{/if}
-				{:else}
-					<Spinner />
-				{/if}
-			</aside>
+				</aside>
+			</div>
 		</div>
 	{/if}
 </div>
+
+<style>
+	/* Laid out by the room the page has (the sidebar, the Hub's frame, a fold), not by the screen:
+	   one column; from 600px the two lists side by side under the editor; from 900px beside it. */
+	.jn {
+		--jn-accent: var(--halo-ion);
+	}
+	/* not on .jn: a container would hold the 草稿 editor's fixed overlay inside the page */
+	.jn-page {
+		container-type: inline-size;
+	}
+	:global(html.halo-scifi) .jn {
+		--jn-accent: var(--scifi-cyan);
+	}
+	.jn-grid,
+	.jn-side {
+		display: grid;
+		grid-template-columns: minmax(0, 1fr);
+		gap: 1rem;
+		align-items: start;
+	}
+	@container (min-width: 600px) {
+		.jn-tabs {
+			margin-left: auto;
+		}
+		.jn-editor .jn-state {
+			flex: 1 1 12rem;
+		}
+		.jn-side:has(> :nth-child(2)) {
+			grid-template-columns: repeat(2, minmax(0, 1fr));
+		}
+	}
+	@container (min-width: 900px) {
+		.jn-grid {
+			grid-template-columns: minmax(0, 3fr) minmax(0, 2fr);
+		}
+		.jn-side:has(> :nth-child(2)) {
+			grid-template-columns: minmax(0, 1fr);
+		}
+	}
+
+	/* ---- the editor: one sheet, no boxes inside it ---- */
+	.jn-editor {
+		display: flex;
+		flex-direction: column;
+		gap: 0.75rem;
+		transition: border-color 0.2s;
+	}
+	.jn-editor:has(:is(.jn-title, .jn-text):focus) {
+		border-color: color-mix(in oklab, var(--jn-accent) 55%, var(--surface-border));
+	}
+	.jn-head {
+		display: flex;
+		align-items: center;
+		gap: 0.75rem;
+		padding-bottom: 0.625rem;
+		border-bottom: 1px solid var(--surface-border);
+	}
+	.jn-title {
+		flex: 1;
+		min-width: 0;
+		background: transparent;
+		outline: none;
+		font-size: 1.0625rem;
+		line-height: 1.75rem;
+		font-weight: 600;
+		text-overflow: ellipsis;
+	}
+	.jn-title::placeholder {
+		font-weight: 400;
+		font-size: 0.9375rem;
+	}
+	:is(.jn-title, .jn-text)::placeholder {
+		color: var(--color-gray-500);
+		opacity: 1;
+	}
+	.jn-day {
+		position: relative;
+		display: inline-flex;
+		flex: none;
+		align-items: center;
+		gap: 0.375rem;
+		min-height: 2.25rem;
+		padding: 0 0.75rem;
+		border-radius: 9999px;
+		border: 1px solid var(--surface-border-strong);
+		font-size: 0.75rem;
+		font-weight: 500;
+		white-space: nowrap;
+	}
+	.jn-day:hover,
+	.jn-day:focus-within {
+		border-color: color-mix(in oklab, var(--jn-accent) 55%, transparent);
+	}
+	.jn-day:focus-within {
+		box-shadow: 0 0 0 3px color-mix(in oklab, var(--jn-accent) 18%, transparent);
+	}
+	.jn-day.is-earlier {
+		border-color: color-mix(in oklab, var(--jn-accent) 45%, transparent);
+		background: color-mix(in oklab, var(--jn-accent) 11%, transparent);
+	}
+	/* the real date field covers the chip: a tap opens the system's picker */
+	.jn-day input {
+		position: absolute;
+		inset: 0;
+		width: 100%;
+		height: 100%;
+		opacity: 0;
+		cursor: pointer;
+	}
+	.jn-text {
+		width: 100%;
+		min-height: 11rem;
+		max-height: 65dvh;
+		background: transparent;
+		outline: none;
+		resize: vertical;
+		font-size: 0.9375rem;
+		line-height: 1.8;
+	}
+	/* grows with the text where the browser can */
+	@supports (field-sizing: content) {
+		.jn-text {
+			field-sizing: content;
+			resize: none;
+		}
+	}
+	@container (min-width: 900px) {
+		.jn-text {
+			min-height: max(15rem, 34dvh);
+		}
+	}
+	.jn-tidy {
+		display: flex;
+		flex-wrap: wrap;
+		align-items: center;
+		gap: 0.5rem;
+	}
+	.jn-tidy-head {
+		display: flex;
+		flex-basis: 100%;
+		align-items: center;
+		justify-content: space-between;
+		gap: 0.75rem;
+	}
+	.jn-tidy-label {
+		display: inline-flex;
+		align-items: center;
+		gap: 0.375rem;
+		white-space: nowrap;
+		font-size: 0.75rem;
+		font-weight: 600;
+		color: var(--jn-accent);
+	}
+	.jn-model {
+		width: 12rem;
+		min-width: 0;
+		margin-right: -0.625rem;
+		padding: 0.375rem 0.625rem;
+		border-radius: 0.75rem;
+	}
+	.jn-model:hover {
+		background: color-mix(in oklab, var(--jn-accent) 8%, transparent);
+	}
+	.jn-preview {
+		display: flex;
+		flex-direction: column;
+		gap: 0.625rem;
+		padding: 0.75rem 0.875rem;
+		border-radius: 0.875rem;
+		border: 1px solid color-mix(in oklab, var(--jn-accent) 35%, var(--surface-border));
+		background: color-mix(in oklab, var(--jn-accent) 5%, transparent);
+	}
+	.jn-foot {
+		display: flex;
+		flex-wrap: wrap;
+		align-items: center;
+		justify-content: flex-end;
+		gap: 0.5rem;
+		padding-top: 0.75rem;
+		border-top: 1px solid var(--surface-border);
+	}
+	.jn-state {
+		flex: 1 0 100%;
+		font-size: 0.75rem;
+		color: var(--color-gray-500);
+	}
+	:global(.dark) .jn-state {
+		color: var(--color-gray-400);
+	}
+
+	/* ---- what is already written ---- */
+	.jn-side-head {
+		display: flex;
+		align-items: baseline;
+		gap: 0.5rem;
+		margin-bottom: 0.875rem;
+	}
+	.jn-side-title {
+		font-family: var(--font-display, inherit);
+		font-size: 0.9375rem;
+		font-weight: 600;
+	}
+	.jn-side-note,
+	.jn-month {
+		font-size: 0.75rem;
+		font-variant-numeric: tabular-nums;
+		color: var(--color-gray-500);
+	}
+	:global(.dark) :is(.jn-side-note, .jn-month) {
+		color: var(--color-gray-400);
+	}
+	.jn-empty {
+		display: flex;
+		flex-direction: column;
+		align-items: center;
+		gap: 0.375rem;
+		padding: 1.5rem 0.5rem;
+		text-align: center;
+	}
+	.jn-empty :global(svg) {
+		margin-bottom: 0.25rem;
+		color: var(--jn-accent);
+	}
+	.jn-month {
+		margin: 0.75rem 0 0.25rem;
+	}
+	.jn-side-head + .jn-month {
+		margin-top: -0.25rem;
+	}
+	.jn-row {
+		display: flex;
+		width: calc(100% + 1rem);
+		align-items: center;
+		gap: 0.875rem;
+		margin: 0 -0.5rem;
+		padding: 0.5rem;
+		border-radius: 0.75rem;
+		text-align: left;
+		transition: background-color 0.15s;
+	}
+	.jn-row:hover,
+	.jn-row[aria-expanded='true'] {
+		background: color-mix(in oklab, var(--jn-accent) 8%, transparent);
+	}
+	.jn-date {
+		display: flex;
+		flex: none;
+		flex-direction: column;
+		align-items: center;
+		width: 2.25rem;
+		font-size: 0.6875rem;
+		line-height: 1.2;
+		color: var(--color-gray-500);
+	}
+	:global(.dark) .jn-date {
+		color: var(--color-gray-400);
+	}
+	.jn-date strong {
+		font-family: var(--font-display, inherit);
+		font-size: 1.125rem;
+		font-weight: 600;
+		font-variant-numeric: tabular-nums;
+		color: var(--color-gray-900);
+	}
+	:global(.dark) .jn-date strong {
+		color: var(--color-gray-100);
+	}
+	.jn-row-text {
+		display: -webkit-box;
+		flex: 1;
+		min-width: 0;
+		overflow: hidden;
+		-webkit-box-orient: vertical;
+		-webkit-line-clamp: 2;
+		line-clamp: 2;
+		font-size: 0.8125rem;
+		line-height: 1.5;
+	}
+	.jn-row :global(.jn-chevron) {
+		flex: none;
+		opacity: 0.55;
+		transition: transform 0.15s;
+	}
+	.jn-row[aria-expanded='true'] :global(.jn-chevron) {
+		transform: rotate(90deg);
+	}
+	.jn-opened {
+		padding: 0.875rem 0 0.75rem;
+	}
+</style>

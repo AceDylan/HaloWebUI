@@ -100,6 +100,8 @@ export type Journal = {
 	enabled: boolean;
 	today: { date: string; path: string; content: string } | null;
 	days: JournalDay[];
+	/** Days further back than these. */
+	more?: boolean;
 };
 export type JournalEntryResult = {
 	ok: boolean;
@@ -108,13 +110,14 @@ export type JournalEntryResult = {
 	redacted?: number | null;
 };
 
-/** 日志: today's and the days before it (backend utils/vault_notes.journal_days). */
-export const getJournal = (token: string) => call<Journal>(token, '/journal');
+/** 日志: today's and the days before it, or before `before` (backend utils/vault_notes.journal_days). */
+export const getJournal = (token: string, before = '') =>
+	call<Journal>(token, `/journal${before ? `?before=${before}` : ''}`);
 
-/** Adds an entry to today's 日志; the same key is written once. */
+/** Adds an entry to today's 日志, or an earlier day's (补记); the same key is written once. */
 export const addJournalEntry = async (
 	token: string,
-	entry: { title: string; content: string; key: string }
+	entry: { title: string; content: string; key: string; date?: string }
 ) => {
 	const result = await call<JournalEntryResult>(token, '/journal', {
 		method: 'POST',

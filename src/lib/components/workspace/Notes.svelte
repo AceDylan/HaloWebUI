@@ -898,14 +898,18 @@
 
 <!-- Note Editor Modal -->
 {#if showEditor}
-	<div class="fixed inset-0 z-50 flex items-center justify-center bg-black/50">
+	<div class="fixed inset-0 z-50 !m-0 flex items-center justify-center bg-black/50 backdrop-blur-sm">
 		<div
-			class="bg-white dark:bg-gray-900 rounded-2xl shadow-xl w-full min-w-0 max-w-3xl mx-4 max-h-[88dvh] flex flex-col"
+			class="border border-[var(--surface-border-strong)] bg-white dark:bg-gray-900 rounded-2xl shadow-xl w-full min-w-0 max-w-3xl mx-4 max-h-[88dvh] flex flex-col"
 		>
 			<div class="flex items-center justify-between px-6 py-4 border-b dark:border-gray-800">
 				<div class="flex min-w-0 items-center gap-3">
 					<h3 class="shrink-0 text-lg font-semibold">
-						{editingNote ? $i18n.t('Edit Note') : $i18n.t('Create Note')}
+						{onUse
+							? editingNote
+								? '编辑草稿'
+								: '新草稿'
+							: $i18n.t(editingNote ? 'Edit Note' : 'Create Note')}
 					</h3>
 
 					{#if activeEditors.length > 0}
@@ -1244,19 +1248,19 @@
 					{/if}
 				</div>
 				<div class="ml-auto flex flex-wrap gap-2">
-					<button type="button" class="rounded-lg px-2 py-2 text-xs hover:bg-gray-500/10"
+					<button type="button" class="workspace-chip"
 						disabled={!noteForm.content.trim()}
 						on:click={() => fileSaver.saveAs(new Blob([noteForm.content], {type: 'text/markdown;charset=utf-8'}), markdownFileName(noteForm.title))}>
 						下载 Markdown
 					</button>
 					<button
-						class="px-4 py-2 text-sm rounded-lg hover:bg-gray-100 dark:hover:bg-gray-800 transition"
+						class="workspace-secondary-button"
 						on:click={closeEditor}
 					>
 						{$i18n.t('Cancel')}
 					</button>
 					<button
-						class="px-4 py-2 text-sm rounded-lg bg-blue-600 hover:bg-blue-700 text-white transition disabled:cursor-not-allowed disabled:opacity-50"
+						class="workspace-primary-button"
 						disabled={savingNote || !!conflict || generatingTitle || uploadingImage}
 						on:click={saveNote}
 					>

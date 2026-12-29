@@ -4066,9 +4066,10 @@ html:not(.dark) .halo-btn-primary:hover:not(:disabled) {
   .halo-auth__scene { transform: translate(-50%,-50%); transition: none; }
 }
 
-[data-halo-layer] { animation: halo-panel-enter 168ms var(--spring-smooth) both; }
+/* backwards here too: a finished transform that is kept would hold a page's fixed dialogs inside the panel */
+[data-halo-layer] { animation: halo-panel-enter 168ms var(--spring-smooth) backwards; }
 [data-halo-layer='2'] { animation-delay: 72ms; }
-@media (prefers-reduced-motion: reduce) { [data-halo-layer] { animation: halo-panel-fade 120ms ease-out both; } @keyframes halo-panel-fade { from { opacity: 0; } to { opacity: 1; } } }
+@media (prefers-reduced-motion: reduce) { [data-halo-layer] { animation: halo-panel-fade 120ms ease-out backwards; } @keyframes halo-panel-fade { from { opacity: 0; } to { opacity: 1; } } }
 
 /* ---------------------------------------------------------------- official quotas */
 

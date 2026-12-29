@@ -762,8 +762,9 @@ export const linkCitations = (markdown: string, sources: ResearchSource[] | null
 				: part.replace(/\[(\d{1,2})\](?![(:\]])/g, (whole, n) => {
 						const source = byN.get(Number(n));
 						if (!source) return whole;
-						const title = (source.title || '').replace(/"/g, "'");
-						return `[[${n}]](${source.url} "${title}")`;
+						// A bare "|" (or a line break) in a table cell ends the cell, and with it the link.
+						const title = (source.title || '').replace(/\s+/g, ' ').replace(/"/g, "'").replace(/[\\|]/g, '\\$&');
+						return `[[${n}]](${source.url.replace(/\|/g, '%7C')} "${title}")`;
 					})
 		)
 		.join('');

@@ -1,3 +1,4 @@
+import { marked } from 'marked';
 import { describe, expect, it } from 'vitest';
 
 import type { DiscussAsk } from '$lib/apis/discussions';
@@ -220,6 +221,18 @@ describe('citations', () => {
 		expect(out).toContain('[3] 不是资料');
 		expect(out).toContain('[1](http://x)');
 		expect(linkCitations('a [1]', [])).toBe('a [1]');
+	});
+	it('keeps a link whole in a table when the title or address has a "|"', () => {
+		const md = '| 产品 | 历史 | 备注 |\n|---|---|---|\n| ChatGPT | 可搜索[1][2] | 按套餐 |\n\n正文[1]';
+		const html = marked.parse(
+			linkCitations(md, [
+				{ n: 1, title: 'Finding your\nchats | OpenAI', url: 'https://help.openai.com/a', excerpt: '' },
+				{ n: 2, title: 'C:\\docs\\', url: 'https://x.com/?q=a|b', excerpt: '' }
+			])
+		) as string;
+		expect(html.match(/title="Finding your chats \| OpenAI">\[1\]<\/a>/g)).toHaveLength(2);
+		expect(html).toContain('<a href="https://x.com/?q=a%7Cb" title="C:\\docs\\">[2]</a></td>');
+		expect(html).toContain('<td>按套餐</td>');
 	});
 	it('names domains', () => {
 		expect(domainOf('https://www.postgresql.org/docs')).toBe('postgresql.org');

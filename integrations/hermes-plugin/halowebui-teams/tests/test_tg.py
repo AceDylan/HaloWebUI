@@ -1099,3 +1099,100 @@ def test_tapping_an_option_answers_the_member(linked, monkeypatch):
     ask(703, ONE_QUESTION)
     tap(703, "0.0", user="999")
     assert len(posted) == 1
+
+
+STOP_A, STOP_B = "5f3c2a10-0000-4000-8000-000000000001", "deadbeef-0000-4000-8000-000000000002"
+
+
+@pytest.fixture
+def working(linked, monkeypatch):
+    """Two teams at work: one from this Telegram chat, one from QQ; ``.stopped`` collects the stops."""
+    boards = {
+        "b1": {"team_id": STOP_A, "title": "登录 <页>", "owner": OWNER, "state": "running",
+               "origin": {"platform": "telegram", "chat_id": TG_USER, "user_id": TG_USER}},
+        "b2": {"team_id": STOP_B, "title": "从 QQ 来的", "owner": OWNER, "state": "running",
+               "origin": {"platform": "qqbot", "chat_id": "Q1", "user_id": "Q1"}},
+    }
+    stopped = []
+    result = {"state": "stopped", "stop_confirmed": True, "unconfirmed_tasks": []}
+    monkeypatch.setattr("halowebui_teams.common.team_boards", lambda: list(boards))
+    monkeypatch.setattr("halowebui_teams.common.read_team", boards.get)
+    monkeypatch.setattr(linked.link, "stop", lambda owner, team_id: stopped.append((owner, team_id)) or result)
+    monkeypatch.setattr(linked.link, "recent", lambda owner: [])
+    monkeypatch.setattr(linked.link, "create", lambda *a, **k: pytest.fail("「停止」 is not a goal"))
+    return SimpleNamespace(boards=boards, stopped=stopped, result=result, sent=linked.sent, tg=linked.telegram, link=linked.link)
+
+
+def _says(working, text, **kw):
+    return _run(lambda: working.tg.on_pre_gateway_dispatch(event=_event(text, **kw)))
+
+
+def test_stop_ends_the_team_this_chat_hears_of(working):
+    for said in ("/team 停止", "/work 停止", "停止协作", "停止协作。"):
+        assert _says(working, said)["action"] == "skip"
+    assert working.stopped == [(OWNER, STOP_A)] * 4  # never the one QQ is told about
+    last = working.sent[-1]
+    assert "🛑 已停止「登录 &lt;页&gt;」，做完的保留" in last["text"] and last["reply_to"] == "77"
+    assert ("▶️ 接着做", f"cb:co:{STOP_A}") in last["buttons"][0]
+    assert _says(working, "停止") is None  # Hermes' own
+    _says(working, "/team 停止 deadbeef")  # by its number: any of the user's
+    assert working.stopped[-1] == (OWNER, STOP_B)
+
+
+def test_stop_in_reply_to_a_notice_is_that_team_not_an_answer(working):
+    working.tg.remember_message(TG_USER, 601, {"team": STOP_B, "kind": "ask", "task": "t1", "owner": OWNER, "expected": {"kind": "ask"}})
+    _says(working, "停止协作", reply_to="601")
+    assert working.stopped == [(OWNER, STOP_B)] and "已停止" in working.sent[-1]["text"]
+
+
+def test_a_stop_a_member_did_not_confirm_is_not_said_to_be_done(working):
+    working.result.update(stop_confirmed=False, unconfirmed_tasks=[{"task_id": "t1"}])
+    _says(working, "/team 停止")
+    assert "还有 1 个成员没确认停下" in working.sent[-1]["text"] and "cb:co:" not in str(working.sent[-1]["buttons"])
+
+
+def test_stop_with_nothing_at_work_says_why(working, monkeypatch):
+    working.boards["b1"]["state"] = "completed"
+    _says(working, "/team 停止")
+    assert "没有正在进行的协作" in working.sent[-1]["text"]
+    monkeypatch.setattr(working.link, "recent", lambda owner: [{"id": "x", "status": "plan_ready"}])
+    _says(working, "/team 停止")
+    assert "点「取消」" in working.sent[-1]["text"]
+    _says(working, "/team 停止 cafecafe")
+    assert "没有找到这个编号" in working.sent[-1]["text"] and not working.stopped
+
+
+def test_stop_of_several_is_picked_by_a_button(working):
+    working.boards["b2"]["origin"] = {}  # from the web: told in the owner's Telegram chat
+    _says(working, "/team 停止")
+    asked = working.sent[-1]
+    assert not working.stopped and _buttons(asked) == [f"cb:sp:{STOP_A}", f"cb:sp:{STOP_B}"]
+    answers, edits = [], []
+
+    async def answer(text, **_):
+        answers.append(text)
+
+    async def edit(reply_markup=None):
+        edits.append(reply_markup)
+
+    def press(team, user=TG_USER):
+        asyncio.run(working.tg._handle_callback(SimpleNamespace(
+            data=f"ht:sp:{team}", from_user=SimpleNamespace(id=int(user), first_name="A"), answer=answer,
+            edit_message_reply_markup=edit,
+            message=SimpleNamespace(chat_id=TG_USER, message_id=9, reply_markup=working.tg.markup(asked["buttons"])))))
+
+    press(STOP_B, user="424242")
+    assert not working.stopped and "主人" in answers[-1]
+    press(STOP_B)
+    assert working.stopped == [(OWNER, STOP_B)] and "已停止「从 QQ 来的」" in working.sent[-1]["text"]
+    assert [row[0].callback_data for row in edits[-1].inline_keyboard] == [f"ht:sp:{STOP_A}"]
+    working.boards["b1"]["state"] = "completed"  # finished before the tap
+    press(STOP_A)
+    assert len(working.stopped) == 1 and "不在进行" in answers[-1]
+
+
+def test_a_goal_that_begins_with_stop_is_a_goal_in_telegram_too(working, monkeypatch):
+    goals = []
+    monkeypatch.setattr(working.link, "create", lambda owner, goal, *a, **k: goals.append(goal) or {"id": STOP_A, "title": goal})
+    _says(working, "/team 停止维护的依赖有哪些")
+    assert goals == ["停止维护的依赖有哪些"] and not working.stopped

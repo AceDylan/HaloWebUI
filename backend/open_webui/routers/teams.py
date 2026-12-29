@@ -1462,7 +1462,7 @@ async def hermes_continue(team_id: str, caller=Depends(_hermes_caller)):
 
 @router.post("/hermes/teams/{team_id}/stop")
 async def hermes_stop(team_id: str, caller=Depends(_hermes_caller)):
-    """「停止」 a team at work from QQ."""
+    """「停止」 a team at work from Telegram or QQ."""
     user, target = caller
     team = _own(team_id, user)
     if team.status != "running":

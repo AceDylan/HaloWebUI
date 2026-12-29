@@ -284,10 +284,18 @@ def stopped_team(owner: str, chat_id: Any, selector: str = "", *, within: Option
     return max(found, key=lambda t: t.get("stopped_at") or 0, default=None)
 
 
-def stoppable_teams(owner: str, chat_id: Any, selector: str = "") -> list[dict]:
-    """The teams 「停止」 can mean: those at work (or stopped without every member's receipt) started in
-    this QQ chat, else — *selector* — any of the user's own by its number."""
+def stoppable_teams(owner: str, chat_id: Any, selector: str = "", *, platform: str = "qqbot") -> list[dict]:
+    """The teams 「停止」 can mean: those at work (or stopped without every member's receipt) this chat
+    hears of — QQ: started there; Telegram: its notices go there, so the web's too — else, with
+    *selector*, any of the user's own by its number."""
     from .common import read_team, team_boards
+    from .notify import target_for
+
+    def here(team: dict) -> bool:
+        if platform == "telegram":
+            return (target_for(team) or {}).get("chat_id") == str(chat_id)
+        origin = team.get("origin") if isinstance(team.get("origin"), dict) else {}
+        return origin.get("platform") == "qqbot" and str(origin.get("chat_id")) == str(chat_id)
 
     found = []
     for slug in team_boards():
@@ -296,11 +304,26 @@ def stoppable_teams(owner: str, chat_id: Any, selector: str = "") -> list[dict]:
                 team.get("state") in ("running", "paused")
                 or (team.get("state") == "stopped" and team.get("stop_confirmed") is False)):
             continue
-        origin = team.get("origin") if isinstance(team.get("origin"), dict) else {}
-        if (str(team["team_id"]).lower().startswith(selector.lower()) if selector
-                else origin.get("platform") == "qqbot" and str(origin.get("chat_id")) == str(chat_id)):
+        if str(team["team_id"]).lower().startswith(selector.lower()) if selector else here(team):
             found.append(team)
     return found
+
+
+def stop_selector(args: str) -> Optional[str]:
+    """``停止 [编号]`` after /team or /work: the number ("" without one), None when it is something else."""
+    halt = _STOP_RE.fullmatch((args or "").rstrip("。.!！ "))
+    return None if halt is None else halt[1] or ""
+
+
+async def stop_team(owner: str, team: dict) -> tuple[str, bool]:
+    """Stop *team*: what to tell the user, and whether every member confirmed. Raises link.HaloError."""
+    team_id, title = str(team["team_id"]), clip(team.get("title"), 40)
+    result = await asyncio.to_thread(link.stop, owner, team_id)
+    if result.get("stop_confirmed") is True:
+        return f"🛑 已停止「{title}」，做完的保留。", True
+    left = len(result.get("unconfirmed_tasks") or [])
+    return (f"🛑 「{title}」不再派新任务了，但{f'还有 {left} 个成员' if left else '成员'}没确认停下。"
+            f"过一会儿再发 /team 停止 {team_id[:8]} 核对。"), False
 
 
 def follow_again(slug: str, team: dict) -> None:
@@ -532,8 +555,8 @@ async def _team_command(source: Any, owner: str, args: str, event: Any) -> None:
     if again := _CONTINUE_RE.fullmatch(args.rstrip("。.!！ ")):
         await _continue_command(source, owner, again[1] or "", event)
         return
-    if halt := _STOP_RE.fullmatch(args.rstrip("。.!！ ")):
-        await _stop_command(source, owner, halt[1] or "", event)
+    if (halt := stop_selector(args)) is not None:
+        await _stop_command(source, owner, halt, event)
         return
     goal, auto_start, workflow, preset = split_team_args(args)
     if not goal:
@@ -583,20 +606,16 @@ async def _stop_command(source: Any, owner: str, selector: str, event: Any) -> N
         await _say(source, "\n".join(["有几个协作在进行，写上编号再停：", *(
             f"• /team 停止 {str(t['team_id'])[:8]} —— {clip(t.get('title'), 40)}" for t in teams[:8])]), event)
         return
-    team = teams[0]
-    team_id, title = str(team["team_id"]), clip(team.get("title"), 40)
+    team_id = str(teams[0]["team_id"])
     try:
-        result = await asyncio.to_thread(link.stop, owner, team_id)
+        told, stopped = await stop_team(owner, teams[0])
     except link.HaloError as exc:
         await _say(source, f"⚠️ {exc.message}", event)
         return
-    if result.get("stop_confirmed") is not True:
-        left = len(result.get("unconfirmed_tasks") or [])
-        await _say(source, f"🛑 「{title}」不再派新任务了，但{f'还有 {left} 个成员' if left else '成员'}没确认停下。"
-                           f"过一会儿再发 /team 停止 {team_id[:8]} 核对。", event)
-        return
-    drop_job(f"team:{team_id}")  # told here; 「接着做」 has it followed again (follow_again)
-    await _say(source, f"🛑 已停止「{title}」，做完的保留。{_resume_hint(team_id, here=not selector)}", event)
+    if stopped:
+        drop_job(f"team:{team_id}")  # told here; 「接着做」 has it followed again (follow_again)
+        told += _resume_hint(team_id, here=not selector)
+    await _say(source, told, event)
 
 
 def _resume_hint(team_id: str, *, here: bool = True) -> str:
@@ -619,8 +638,8 @@ async def _work_command(source: Any, owner: str, args: str, event: Any) -> None:
         else:
             await _progress_command(source, owner, selector, event, workflow_first="work")
         return
-    if halt := _STOP_RE.fullmatch(args.rstrip("。.!！ ")):  # never a goal: /work starts without asking
-        await _stop_command(source, owner, halt[1] or "", event)
+    if (halt := stop_selector(args)) is not None:  # never a goal: /work starts without asking
+        await _stop_command(source, owner, halt, event)
         return
     goal, prefs, preset = parse_work_args(args)
     if not goal or goal in ("help", "帮助", "?", "？"):

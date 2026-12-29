@@ -13,6 +13,8 @@
   answer, delivered to the member; to a failure → a note for the member, then a retry; to the
   done notice or a change card → said to the lead (``lead.request_change``; its reply and plan
   change come back here). Plain 「批准」 right after a plan card approves it.
+* ``/team 停止 [编号]``, ``/work 停止`` or 「停止协作」 stops the team at work (a button each when there
+  are several, ``sp``); a bare 「停止」 is Hermes' own.
 * Buttons also apply the lead's suggestion for a failed task (``dx``), turn the acceptance gaps
   into a change request (``fx``), and apply / discard a change proposal (``ca`` / ``cd``).
 
@@ -444,7 +446,13 @@ def _dispatch(event: Any) -> Optional[dict]:
         return {"action": "skip", "reason": "halo work command"}
     if not text or command:
         return None
+    from .remote import STOP_WORDS
+
     reply_to = getattr(event, "reply_to_message_id", None)
+    if text.rstrip("。.!！ ") in STOP_WORDS:  # as a reply to a team's notice: that team, not an answer to it
+        entry = (lookup(source.chat_id, reply_to) if reply_to else None) or {}
+        _spawn(_stop_command(source, owner, str(entry.get("team") or ""), event))
+        return {"action": "skip", "reason": "stop a team"}
     if reply_to:
         entry = lookup(source.chat_id, reply_to)
         if entry and entry.get("kind") in ("plan", "plan_failed", "ask", "fail", "done", "change"):
@@ -497,18 +505,24 @@ USAGE = ("<b>协作台</b>\n"
          "/team 多模型 目标 —— 用「/work 深度」来做：不同公司的模型各出方案、互相审，计划先发给你批准。\n"
          "/team —— 最近的协作任务。\n"
          "/team 进度 [编号或 ID] —— 查看任务、验收与发布进度。\n"
+         "/team 停止 [编号] —— 停下正在进行的协作，做完的保留；也可以直接发「停止协作」。\n"
          "/work 需求 —— 工作流：需求里写了项目名就在项目里规划 → 开发 → 审阅修复 → 自动发布，执行器按 HaloWebUI 设置"
          "（/work help 看当前流程）；没认出项目就在新目录里做，做完清理临时文件。\n"
          "回复完成通知 —— 对负责人说还要补什么、改什么。")
 
 
 async def _team_command(source: Any, owner: str, args: str, event: Any) -> None:
+    from .remote import stop_selector
+
     if args in ("", "列表", "list", "ls"):
         await _list(source, owner, event)
         return
     selector = chat_progress.parse_progress_query(args)
     if selector is not None:
         await _progress_command(source, owner, selector, event)
+        return
+    if (halt := stop_selector(args)) is not None:
+        await _stop_command(source, owner, halt, event)
         return
     if args in ("help", "帮助", "?", "？"):
         await _say(source, USAGE, None, event)
@@ -670,7 +684,65 @@ def fresh_started(team: dict, known: Optional[list[str]] = None) -> str:
     ])
 
 
+async def _stop_command(source: Any, owner: str, selector: str, event: Any) -> None:
+    """「停止」: the team at work whose notices come here (the web's button); of several, a button each."""
+    from .remote import stoppable_teams
+
+    teams = await asyncio.to_thread(stoppable_teams, owner, source.chat_id, selector, platform="telegram")
+    if len(teams) == 1:
+        await _stop_one(owner, teams[0], source.chat_id, getattr(source, "thread_id", None), getattr(event, "message_id", None))
+        return
+    if teams:
+        rows = [[(f"🛑 停止「{clip(team.get('title'), 24)}」", f"cb:sp:{team['team_id']}")] for team in teams[:8]]
+        await _say(source, "有几个协作在进行，要停哪个？", rows, event)
+        return
+    if selector:
+        await _say(source, "没有找到这个编号的正在进行的协作。发 /team 看最近的协作任务。", None, event)
+        return
+    try:
+        recent = await asyncio.to_thread(link.recent, owner)
+    except link.HaloError:
+        recent = []
+    planning = any(team.get("status") in ("planning", "plan_ready", "starting") for team in recent)
+    await _say(source, "协作还在做计划或等你批准，没开始干活：不想做就在计划上点「取消」，自动开始的等它开始再停。" if planning
+               else "现在没有正在进行的协作。发 /team 看最近的协作任务。", None, event)
+
+
+async def _stop_one(owner: str, team: dict, chat_id: Any, thread_id: Any, reply_to: Any = None) -> None:
+    from .remote import stop_team
+
+    team_id = str(team["team_id"])
+    try:
+        told, stopped = await stop_team(owner, team)
+    except link.HaloError as exc:
+        told, stopped = f"⚠️ {exc.message}", False
+    url = link.team_url(team_id)
+    row = [*([("▶️ 接着做", f"cb:co:{team_id}")] if stopped else []), *([("🌐 在网页看", "url:" + url)] if url else [])]
+    await asend(chat_id, esc(told), [row] if row else None, thread_id=thread_id, reply_to=reply_to)
+
+
+async def _stop_callback(query: Any, owner: str, team_id: str) -> None:
+    """A tap on one of several (``_stop_command``): its button goes, the others stay."""
+    from .remote import stoppable_teams
+
+    message = query.message
+    if message is None:
+        await query.answer("按钮已失效")
+        return
+    teams = await asyncio.to_thread(stoppable_teams, owner, message.chat_id, team_id, platform="telegram")
+    await query.answer("正在停下…" if teams else "它已经不在进行了")
+    try:
+        await query.edit_message_reply_markup(reply_markup=markup(
+            [row for row in _rows(message) if row[0][1] != f"cb:sp:{team_id}"]))
+    except Exception as exc:  # noqa: BLE001 — an old or unchanged message
+        logger.debug("halowebui-teams: could not edit the Telegram buttons: %s", exc)
+    if teams:
+        await _stop_one(owner, teams[0], message.chat_id, getattr(message, "message_thread_id", None))
+
+
 async def _work_command(source: Any, owner: str, args: str, event: Any) -> None:
+    from .remote import stop_selector
+
     if chat_progress.is_work_progress_query(args):
         selector = chat_progress.parse_progress_query(args)
         if selector is None:
@@ -678,6 +750,9 @@ async def _work_command(source: Any, owner: str, args: str, event: Any) -> None:
                                "要发起新需求，换个说法别用「进度 / 状态 / 详情」开头。", None, event)
         else:
             await _progress_command(source, owner, selector, event, workflow_first="work")
+        return
+    if (halt := stop_selector(args)) is not None:  # never a goal: /work starts without asking
+        await _stop_command(source, owner, halt, event)
         return
     goal, prefs, preset = parse_work_args(args)
     if not goal or goal in ("help", "帮助", "?", "？"):
@@ -1069,6 +1144,9 @@ async def _handle_callback(query: Any) -> None:
             return
         if action in ("pg", "pr"):
             await _progress_callback(query, owner, team_id, refresh=action == "pr")
+            return
+        if action == "sp":
+            await _stop_callback(query, owner, team_id)
             return
         if action == "co":  # 「接着做」 on a stopped team's card, which follows it again
             result = await asyncio.to_thread(link.continue_stopped, owner, team_id)

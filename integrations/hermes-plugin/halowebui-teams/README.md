@@ -190,7 +190,8 @@ is the Hermes side. It adds no service, port or second task store:
   comes back as text, 「批准」/「取消」 answer it, `/team 重做 <意见>` re-plans, the result comes back
   when the lead has written it; a member's question (a plan's 拍板 too) and a failed task come
   in full and numbered (`【#n】`): 「答 …」 / 「答#n …」 answers it, 「重试 [说明]」 / 「按建议」 settle a
-  failure; `/team 停止 [编号]` or 「停止协作」 stops one at work, 「接着做」 has it go on;
+  failure; `/team 停止 [编号]` or 「停止协作」 stops one at work (Telegram too, with a button per team
+  when several are, and one to go on), 「接着做」 has it go on;
   a team started from QQ does not notify Telegram. QQ users are linked
   in `qqbot.owners` of `halo-teams.json`. QQ groups task and release milestones into short messages,
   at most one per 20 seconds and ten per team. Use `/team 进度 [编号或 ID]`, `/work 进度`, or the exact

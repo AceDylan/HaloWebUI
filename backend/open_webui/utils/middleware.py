@@ -157,6 +157,7 @@ from open_webui.routers.anthropic import (
 
 from open_webui.utils.presence import schedule_away_webhook
 from open_webui.utils.chat_image_refs import extract_chat_image_file_id
+from open_webui.utils.file_resource_access import can_access_file_metadata
 from open_webui.utils.file_upload_diagnostics import (
     classify_file_upload_error,
     keeps_raw_attachment,
@@ -2563,6 +2564,23 @@ async def _ensure_requested_chat_file_modes(
                     used_cached_context=True,
                 )
             )
+
+        # A file handed over from another page (utils/handoff.ts) comes as an id only: the
+        # full text is taken from the stored file, or the model is given an empty document.
+        nested = file_item.get("file")
+        if (
+            desired_mode == FILE_PROCESSING_MODE_FULL_CONTEXT
+            and not needs_processing
+            and not ((nested if isinstance(nested, dict) else {}).get("data") or {}).get("content")
+            and can_access_file_metadata(
+                user,
+                owner=file_obj.user_id,
+                acl=file_obj.access_control,
+                collection=(file_obj.meta or {}).get("collection_name"),
+                permission="read",
+            )
+        ):
+            file_item["file"] = file_obj.model_dump()
 
     metadata["files"] = regular_files
 

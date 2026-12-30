@@ -349,3 +349,13 @@
 		transition: none;
 	}
 }
+/* fingers: taller switches, sliders and tap-to-copy values */
+@media (pointer: coarse) {
+	.tb-seg > button {
+		min-height: 2.25rem;
+	}
+	.tb-range,
+	.tb-fact button {
+		min-height: 2.25rem;
+	}
+}

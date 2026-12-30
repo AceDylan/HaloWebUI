@@ -4,6 +4,11 @@
 	 * and is never kept: not in a draft, not in storage, and the box is emptied once the link exists.
 	 */
 	import { onDestroy } from 'svelte';
+	import Eye from 'lucide-svelte/icons/eye';
+	import Flame from 'lucide-svelte/icons/flame';
+	import KeyRound from 'lucide-svelte/icons/key-round';
+	import LockKeyhole from 'lucide-svelte/icons/lock-keyhole';
+	import Timer from 'lucide-svelte/icons/timer';
 	import { toast } from 'svelte-sonner';
 	import { createBurnNote, discardBurnNote, peekBurnNote } from '$lib/apis/burn';
 	import { MAX_TEXT_BYTES, seal, textBytes } from '$lib/utils/burn-crypto';
@@ -98,80 +103,105 @@
 	};
 </script>
 
-<section class="workspace-section space-y-3" data-burn-composer>
-	{#if made}
-		<div class="space-y-3" data-burn-link={state}>
-			{#if state === 'waiting'}
-				<p class="font-medium" role="status">
-					链接好了，<span class="tabular-nums"
-						>{Math.floor(left / 60)}:{String(left % 60).padStart(2, '0')}</span
-					> 后销毁
-				</p>
-				<input
-					class="workspace-field w-full font-mono text-xs"
-					aria-label="一次性链接"
-					readonly
-					value={made.link}
-					on:focus={(event) => event.currentTarget.select()}
-				/>
-				<div class="flex flex-wrap gap-2">
-					<button type="button" class="workspace-primary-button" on:click={copy}>复制链接</button>
-					<button type="button" class="workspace-secondary-button" on:click={destroy}
-						>立即销毁</button
-					>
+<div class="lk-page">
+	<div class="lk-grid">
+		<section class="workspace-section lk-sheet" aria-label="阅后即焚" data-burn-composer>
+			{#if made}
+				<div class="flex flex-col gap-3" data-burn-link={state}>
+					{#if state === 'waiting'}
+						<p class="font-medium" role="status">
+							链接好了，<span class="lk-count"
+								>{Math.floor(left / 60)}:{String(left % 60).padStart(2, '0')}</span
+							> 后销毁
+						</p>
+						<input
+							class="lk-out"
+							aria-label="一次性链接"
+							readonly
+							value={made.link}
+							on:focus={(event) => event.currentTarget.select()}
+						/>
+						<p class="lk-note">
+							{made.locked ? '口令请换个渠道告诉对方。' : ''}别自己点开查看，看一次就没了。
+						</p>
+						<div class="lk-foot">
+							<button type="button" class="workspace-chip is-start" on:click={again}>再发一条</button>
+							<button type="button" class="workspace-secondary-button" on:click={destroy}
+								>立即销毁</button
+							>
+							<button type="button" class="workspace-primary-button" on:click={copy}
+								>复制链接</button
+							>
+						</div>
+					{:else}
+						<div class="lk-end">
+							<Flame class="size-5" strokeWidth={1.75} aria-hidden="true" />
+							<p class="font-medium" role="status">
+								{state === 'gone'
+									? '内容已销毁：对方看过了'
+									: state === 'expired'
+										? '内容已销毁：10 分钟到了'
+										: '内容已销毁，链接打不开了'}
+							</p>
+							{#if state === 'gone'}
+								<p class="lk-note">如果对方说没看到，可能是别人先点开了，请更换里面的密码。</p>
+							{/if}
+							<button type="button" class="workspace-chip mt-2" on:click={again}>再发一条</button>
+						</div>
+					{/if}
 				</div>
-				<p class="text-xs opacity-75">
-					{made.locked ? '口令请换个渠道告诉对方。' : ''}别自己点开查看，看一次就没了。
-				</p>
 			{:else}
-				<p class="font-medium" role="status">
-					{state === 'gone'
-						? '内容已销毁：对方看过了'
-						: state === 'expired'
-							? '内容已销毁：10 分钟到了'
-							: '内容已销毁，链接打不开了'}
-				</p>
-				{#if state === 'gone'}
-					<p class="text-xs opacity-75">
-						如果对方说没看到，可能是别人先点开了，请更换里面的密码。
+				<textarea
+					class="lk-text is-tall is-code"
+					rows="7"
+					aria-label="要发送的内容"
+					placeholder="密码、API Key、.env 配置…"
+					autocomplete="off"
+					spellcheck="false"
+					bind:value={text}
+				></textarea>
+				{#if tooLong}
+					<p role="alert" class="text-xs text-amber-700 dark:text-amber-300">
+						内容太长，最多约 200 KB。
 					</p>
 				{/if}
+				<div class="lk-foot">
+					<div class="lk-pass">
+						<KeyRound class="size-3.5" strokeWidth={2} aria-hidden="true" />
+						<input
+							class="workspace-field"
+							aria-label="口令"
+							placeholder="口令（可不填）"
+							autocomplete="off"
+							maxlength="200"
+							bind:value={passphrase}
+						/>
+					</div>
+					<button
+						type="button"
+						class="workspace-primary-button"
+						disabled={busy || !text.trim() || tooLong}
+						on:click={create}>{busy ? '正在加密…' : '生成链接'}</button
+					>
+				</div>
 			{/if}
-			<button type="button" class="workspace-chip" on:click={again}>再发一条</button>
-		</div>
-	{:else}
-		<textarea
-			class="workspace-field block w-full resize-y py-2.5 font-mono"
-			rows="7"
-			aria-label="要发送的内容"
-			placeholder="密码、API Key、.env 配置…"
-			autocomplete="off"
-			spellcheck="false"
-			bind:value={text}
-		></textarea>
-		<div class="flex flex-wrap items-center gap-2">
-			<input
-				class="workspace-field grow basis-48"
-				aria-label="口令"
-				placeholder="口令（可不填）"
-				autocomplete="off"
-				maxlength="200"
-				bind:value={passphrase}
-			/>
-			<button
-				type="button"
-				class="workspace-primary-button"
-				disabled={busy || !text.trim() || tooLong}
-				on:click={create}>{busy ? '正在加密…' : '生成链接'}</button
-			>
-		</div>
-		{#if tooLong}
-			<p role="alert" class="text-xs text-amber-700 dark:text-amber-300">
-				内容太长，最多约 200 KB。
-			</p>
-		{/if}
-		<p class="text-xs opacity-75">
-			在你的浏览器里加密，服务器看不到内容。对方不用登录，看过一次或满 10 分钟就销毁。
-		</p>
-	{/if}
-</section>
+		</section>
+
+		<aside class="workspace-section" aria-label="怎么保密">
+			<ul class="lk-facts">
+				<li class="lk-fact">
+					<LockKeyhole class="size-4" strokeWidth={2} aria-hidden="true" /><strong>浏览器里加密</strong>
+					<p class="lk-note">在你的浏览器里加密，服务器看不到内容。</p>
+				</li>
+				<li class="lk-fact">
+					<Eye class="size-4" strokeWidth={2} aria-hidden="true" /><strong>只能看一次</strong>
+					<p class="lk-note">对方不用登录，看过就销毁。</p>
+				</li>
+				<li class="lk-fact">
+					<Timer class="size-4" strokeWidth={2} aria-hidden="true" /><strong>最多留 10 分钟</strong>
+					<p class="lk-note">没人看，到时间也会销毁。</p>
+				</li>
+			</ul>
+		</aside>
+	</div>
+</div>

@@ -1,0 +1,238 @@
+/* 链接工具 (/workspace/links) and the public 阅后即焚 page (/burn/<id>): the 日志 page's layout.
+   Laid out by the room the page has, not by the screen: one column; from 900px the notes stand
+   beside the sheet. */
+.lk {
+	--lk-accent: var(--halo-ion);
+}
+html.halo-scifi .lk {
+	--lk-accent: var(--scifi-cyan);
+}
+.lk-page {
+	container-type: inline-size;
+}
+.lk-grid {
+	display: grid;
+	grid-template-columns: minmax(0, 1fr);
+	gap: 1rem;
+	align-items: start;
+}
+
+/* ---- the sheet: no boxes inside it ---- */
+.lk-sheet {
+	display: flex;
+	flex-direction: column;
+	gap: 0.75rem;
+	transition: border-color 0.2s;
+}
+.lk-sheet:has(.lk-text:focus) {
+	border-color: color-mix(in oklab, var(--lk-accent) 55%, var(--surface-border));
+}
+.lk-text {
+	width: 100%;
+	min-height: 8rem;
+	max-height: 60dvh;
+	background: transparent;
+	outline: none;
+	resize: vertical;
+	font-size: 0.9375rem;
+	line-height: 1.8;
+}
+.lk-text.is-tall {
+	min-height: 11rem;
+}
+.lk-text.is-code {
+	font-family: var(--font-mono);
+	font-size: 0.875rem;
+}
+.lk-text::placeholder {
+	font-family: var(--font-sans);
+	font-size: 0.9375rem;
+	color: var(--color-gray-500);
+	opacity: 1;
+}
+/* grows with the text where the browser can */
+@supports (field-sizing: content) {
+	.lk-text {
+		field-sizing: content;
+		resize: none;
+	}
+}
+.lk-foot {
+	display: flex;
+	flex-wrap: wrap;
+	align-items: center;
+	justify-content: flex-end;
+	gap: 0.5rem;
+	padding-top: 0.75rem;
+	border-top: 1px solid var(--surface-border);
+}
+.lk-foot > .is-start {
+	margin-right: auto;
+}
+.lk-pass {
+	position: relative;
+	flex: 1 1 13rem;
+	max-width: 22rem;
+	margin-right: auto;
+}
+.lk-pass svg {
+	position: absolute;
+	left: 0.75rem;
+	top: 50%;
+	transform: translateY(-50%);
+	color: var(--lk-accent);
+	pointer-events: none;
+}
+.lk-pass input {
+	width: 100%;
+	padding-left: 2.125rem;
+}
+.lk-note {
+	font-size: 0.75rem;
+	line-height: 1.6;
+	color: var(--color-gray-500);
+}
+.dark .lk-note {
+	color: var(--color-gray-400);
+}
+
+/* ---- a state, a title, the one-time link ---- */
+.lk-label {
+	display: inline-flex;
+	align-items: center;
+	gap: 0.375rem;
+	font-size: 0.75rem;
+	font-weight: 600;
+	color: var(--lk-accent);
+}
+.lk-title {
+	font-family: var(--font-display, inherit);
+	font-size: 1.0625rem;
+	line-height: 1.5;
+	font-weight: 600;
+	overflow-wrap: anywhere;
+}
+.lk-count {
+	font-family: var(--font-display, inherit);
+	font-size: 1.5rem;
+	line-height: 1.2;
+	font-weight: 600;
+	font-variant-numeric: tabular-nums;
+	color: var(--lk-accent);
+}
+.lk-out {
+	width: 100%;
+	padding: 0.75rem 0.875rem;
+	border-radius: 0.875rem;
+	border: 1px solid color-mix(in oklab, var(--lk-accent) 35%, var(--surface-border));
+	background: color-mix(in oklab, var(--lk-accent) 5%, transparent);
+	outline: none;
+	font-family: var(--font-mono);
+	font-size: 0.8125rem;
+	line-height: 1.6;
+}
+.lk-out:focus {
+	border-color: color-mix(in oklab, var(--lk-accent) 60%, transparent);
+	box-shadow: 0 0 0 3px color-mix(in oklab, var(--lk-accent) 18%, transparent);
+}
+.lk-end {
+	display: flex;
+	flex-direction: column;
+	align-items: center;
+	gap: 0.375rem;
+	padding: 1.75rem 0.5rem;
+	text-align: center;
+}
+.lk-end > svg {
+	margin-bottom: 0.25rem;
+	color: var(--lk-accent);
+}
+
+/* the digest opens right under its title: the report's own first heading keeps no gap above it */
+.lk-sheet .team-report > h2:first-child {
+	margin-top: 0.25rem;
+}
+
+/* ---- the notes beside the sheet ---- */
+.lk-facts {
+	display: grid;
+	grid-template-columns: minmax(0, 1fr);
+	gap: 1rem 1.25rem;
+}
+.lk-fact {
+	display: grid;
+	grid-template-columns: auto minmax(0, 1fr);
+	gap: 0.125rem 0.625rem;
+	align-items: center;
+	font-size: 0.8125rem;
+}
+.lk-fact > svg {
+	color: var(--lk-accent);
+}
+.lk-fact > .lk-note {
+	grid-column: 2;
+}
+
+@container (min-width: 600px) {
+	.lk-tabs {
+		margin-left: auto;
+	}
+	.lk-facts {
+		grid-template-columns: repeat(3, minmax(0, 1fr));
+		align-items: start;
+	}
+}
+@container (min-width: 900px) {
+	.lk-grid {
+		grid-template-columns: minmax(0, 3fr) minmax(0, 2fr);
+	}
+	.lk-facts {
+		grid-template-columns: minmax(0, 1fr);
+	}
+	.lk-text {
+		min-height: 11rem;
+	}
+	.lk-text.is-tall {
+		min-height: max(15rem, 34dvh);
+	}
+}
+
+/* ---- the public page: the sign-in page's backdrop, standing still ---- */
+.lk-public {
+	background: var(--surface-overlay);
+}
+html.halo-scifi .lk-public {
+	background:
+		radial-gradient(
+			ellipse 60% 45% at 50% 52%,
+			rgb(var(--halo-cyan-deep-rgb) / 0.07),
+			transparent 72%
+		),
+		#ffffff;
+}
+html.halo-scifi.dark .lk-public {
+	background:
+		radial-gradient(
+			ellipse 60% 45% at 50% 52%,
+			rgb(var(--halo-cyan-neon-rgb) / 0.07),
+			transparent 72%
+		),
+		radial-gradient(
+			ellipse 85% 60% at 60% 70%,
+			rgb(var(--scifi-violet-rgb) / 0.07),
+			transparent 75%
+		),
+		#070a16;
+}
+.lk-brand {
+	display: flex;
+	align-items: center;
+	gap: 0.6rem;
+	color: var(--color-gray-950);
+}
+.dark .lk-brand {
+	color: var(--color-gray-50);
+}
+.lk-brand .halo-wordmark {
+	color: inherit;
+}

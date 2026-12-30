@@ -47,8 +47,8 @@ def test_verdict_with_sources_from_the_search_only():
     assert r"[新华社 \[快讯\]](<https://news.example/a>)（2020-12-08）" in out["content"]
     assert "[百科](<https://wiki.example/b>)" in out["content"]
     assert seen[1] == "珠峰高度 2020 公布"
-    assert "它高 8848.86 米" in seen[0][1]["content"] and "珠峰多高" in seen[0][1]["content"]
-    assert "javascript" not in seen[2][1]["content"]  # that page is not shown to the model either
+    assert "它高 8848.86 米" in seen[0][0]["content"] and "珠峰多高" in seen[0][0]["content"]
+    assert "javascript" not in seen[2][0]["content"]  # that page is not shown to the model either
 
 
 @pytest.mark.parametrize("judged", [
@@ -72,4 +72,13 @@ def test_nothing_found_is_unknown_but_a_failed_search_is_an_error():
     with pytest.raises(fc.FactCheckError):
         run(tools([CLAIM], {"sources": [], "failed_queries": [{"query": "a"}]}), "x")
     with pytest.raises(fc.FactCheckError):
-        run(tools(["不是 JSON"]), "x")
+        run(tools(["不是 JSON", {"别的": 1}]), "x")
+
+
+def test_a_model_that_missed_the_instructions_is_asked_once_more():
+    seen = []
+    judged = {"verdict": "true", "points": [{"text": "8848.86 米", "sources": [1]}]}
+    out = run(tools(["你想对这段文字做什么？", CLAIM, '{"sources": [1.1.1]}', judged], seen=seen), "x")
+    assert out["verdict"] == "true"
+    asked = [m for m in seen if isinstance(m, list)]
+    assert len(asked) == 4 and all(len(m) == 1 and m[0]["role"] == "user" and "Return ONLY JSON" in m[0]["content"] for m in asked)

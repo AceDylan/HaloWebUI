@@ -21,6 +21,7 @@ QUOTE_MAX_CHARS = 2000
 CONTEXT_MAX_CHARS = 4000
 QUESTION_MAX_CHARS = 600
 MODEL_SECONDS = 60
+ATTEMPTS = 2
 SEARCH_SECONDS = 75
 SOURCES_MAX = 8
 EXCERPT_CHARS = 1800
@@ -81,16 +82,22 @@ def _link(source: dict) -> str:
     return f"[{title}](<{url}>){day}"
 
 
-async def _json(tools: Tools, system: str, content: str) -> dict:
+async def _json(tools: Tools, instructions: str, content: str, key: str) -> dict:
+    """The object asked for, ``key`` in it. All in one user message: a model whose channel leaves the
+    system prompt out (gemini-chat, now and then) would only ask what to do with the text."""
     from open_webui.utils.assistant_library import parse_json_object
 
-    messages = [{"role": "system", "content": system}, {"role": "user", "content": content}]
-    try:
-        return parse_json_object(await asyncio.wait_for(tools.ask(messages), MODEL_SECONDS))
-    except asyncio.TimeoutError:
-        raise FactCheckError("模型太久没有回应，请稍后再试") from None
-    except ValueError:
-        raise FactCheckError("模型没有给出可用的判断，请再试一次") from None
+    messages = [{"role": "user", "content": f"{instructions}\n\n---\n\n{content}"}]
+    for _ in range(ATTEMPTS):
+        try:
+            found = parse_json_object(await asyncio.wait_for(tools.ask(messages), MODEL_SECONDS))
+        except asyncio.TimeoutError:
+            raise FactCheckError("模型太久没有回应，请稍后再试") from None
+        except ValueError:
+            continue
+        if key in found:
+            return found
+    raise FactCheckError("模型没有给出可用的判断，请再试一次")
 
 
 def usable_sources(found: dict) -> list[dict]:
@@ -151,7 +158,7 @@ async def check(tools: Tools, quote: str, context: str = "", question: str = "")
         f"What the reader had asked:\n{question.strip()[:QUESTION_MAX_CHARS]}" if question.strip() else "",
         f"The answer around the passage:\n{context.strip()[:CONTEXT_MAX_CHARS]}" if context.strip() else "",
         f"The selected passage:\n{quote}",
-    ])))
+    ])), "checkable")
     claim = _line(asked.get("claim"), 400) or _line(quote, 400)
     if asked.get("checkable") is not True:
         return _unknown(_line(asked.get("reason"), 200) or "这句话没法用公开网页查证。")
@@ -168,6 +175,6 @@ async def check(tools: Tools, quote: str, context: str = "", question: str = "")
         f"[{n}] {_line(s.get('title'), 120)}\n{s['url']}\n{_line(s.get('published'), 20)}\n{s['excerpt']}"
         for n, s in enumerate(sources, 1))
     judged = await _json(tools, JUDGE_PROMPT.format(today=today, points=POINTS_MAX),
-                         f"Claim:\n{claim}\n\nWeb excerpts:\n{pages}")
+                         f"Claim:\n{claim}\n\nWeb excerpts:\n{pages}", "verdict")
     verdict, content = render(claim, judged, sources)
     return {"verdict": verdict, "content": content}

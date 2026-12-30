@@ -1,4 +1,4 @@
-"""「核实」: is the sentence selected in an answer true? (routers/fact_check.py)
+"""「核实」: is the sentence selected in an answer true? (routers/selection_answers.py)
 
 A model first writes the sentence out so that it can be looked up without the chat around it, or
 says why public pages cannot settle it. Then the app's own web search reads pages for it, and the

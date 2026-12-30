@@ -1,24 +1,49 @@
+<script context="module" lang="ts">
+	/** Questions on their way to the server: there is nothing to read of them yet. Shared, since a
+	 * message's buttons are mounted anew whenever the message is. */
+	const starting = new Set<string>();
+</script>
+
 <script lang="ts">
 	import { v4 as uuidv4 } from 'uuid';
 	import { toast } from 'svelte-sonner';
 	import { getContext, onDestroy, tick } from 'svelte';
 
-	import { checkFact, factContext, FACT_QUOTE_MAX_CHARS } from '$lib/apis/fact-check';
-	import { chatCompletion } from '$lib/apis/openai';
-	import { createOpenAITextStream } from '$lib/apis/streaming';
+	import {
+		dropSelectionAnswer,
+		factContext,
+		FACT_QUESTION_MAX_CHARS,
+		FACT_QUOTE_MAX_CHARS,
+		followSelectionAnswer,
+		startSelectionAnswer
+	} from '$lib/apis/selection-answers';
 	import { portal } from '$lib/components/chat/MessageInput/composer-panel';
 	import ChatBubble from '$lib/components/icons/ChatBubble.svelte';
 	import LightBlub from '$lib/components/icons/LightBlub.svelte';
 	import MagnifyingGlass from '$lib/components/icons/MagnifyingGlass.svelte';
-	import { config, mobile, settings, user } from '$lib/stores';
+	import {
+		chatId,
+		config,
+		mobile,
+		models,
+		settings,
+		temporaryChatEnabled,
+		user
+	} from '$lib/stores';
+	import { canJoinDiscussion } from '$lib/utils/discussion-seats';
 	import { formatError } from '$lib/utils/format-error';
+	import { isHermesAgentModel } from '$lib/utils/hermes';
+	import { findModelByIdentity, getModelSelectionId } from '$lib/utils/model-identity';
 	import {
 		buildSelectionThreadPrompt,
 		interruptSelectionThread,
 		materializeSelectionThreadMessages,
 		sameSelectionThreadAnchor,
-		type SelectionThread
+		type SelectionThread,
+		type SelectionThreadAssistantTurn,
+		type SelectionThreadUserTurn
 	} from '$lib/utils/selection-threads';
+	import { saveUserSettingsPatch } from '$lib/utils/user-settings';
 	import Markdown from '../Messages/Markdown.svelte';
 	import Skeleton from '../Messages/Skeleton.svelte';
 
@@ -121,12 +146,61 @@
 	let unreadThreadIds: string[] = [];
 	let lastFocusedThreadSignature = '';
 
-	const requestControllers = new Map<string, AbortController>();
+	/** The answers being read here, by turn. */
+	const readers = new Map<string, AbortController>();
+	$: threads.forEach(readOn);
+
+	// The model of each button, picked in its card and kept with the user's settings.
+	$: hermesIds = $config?.hermes_agent_model_ids;
+	$: plainModels = ($models ?? []).filter(
+		(item) => canJoinDiscussion(item as never, hermesIds) && !item.info?.base_model_id
+	);
+	$: agentModels = ($models ?? []).filter((item) => {
+		const meta = item.info?.meta as { hidden?: boolean } | undefined;
+		return isHermesAgentModel(item, hermesIds) && !meta?.hidden;
+	});
+	$: activeActionId = activeThread ? actionOf(activeThread) : '';
+	// Checking needs plain answers to read: an agent does not take that part.
+	$: offeredAgents = activeActionId === VERIFY ? [] : agentModels;
+	$: picked = pickedModel(activeActionId, $settings, $models);
+	let switching = false;
+	let switched = '';
+
+	const nameOf = (value?: string | null) =>
+		findModelByIdentity($models ?? [], value)?.name ?? String(value ?? '').split('::').at(-1) ?? '';
+
+	/** What was picked for a button, while that model is still there; '' = as it comes. */
+	const pickedModel = (actionId: string, from: typeof $settings, all: typeof $models) => {
+		const found = findModelByIdentity(all ?? [], from?.selectionModels?.[actionId]);
+		return found ? getModelSelectionId(found) : '';
+	};
+
+	const pickModel = async (event: Event & { currentTarget: HTMLSelectElement }) => {
+		const select = event.currentTarget;
+		const actionId = activeActionId;
+		if (switching || !actionId) return;
+		const next = { ...($settings?.selectionModels ?? {}) };
+		if (select.value) next[actionId] = select.value;
+		else delete next[actionId];
+		switching = true;
+		switched = '';
+		try {
+			await saveUserSettingsPatch(localStorage.token, { selectionModels: next });
+			switched = actionId;
+		} catch (error) {
+			select.value = picked;
+			toast.error(`模型没换成：${formatError(error)}`);
+		} finally {
+			switching = false;
+		}
+	};
 
 	const getActionById = (actionId?: string | null) =>
 		resolvedActions.find((action) => action.id === actionId) ??
 		resolvedActions.find((action) => action.input) ??
 		resolvedActions[0];
+
+	const actionOf = (thread: SelectionThread) => getActionById(thread.actionId)?.id ?? '';
 
 	const getThreadBusy = (thread: SelectionThread | null) => {
 		if (!thread) {
@@ -299,235 +373,145 @@
 		}
 	};
 
-	const runThreadRequest = async (args: {
-		threadId: string;
-		displayContent: string;
-		requestContent: string;
-	}) => {
-		if (!model) {
+	const updateAnswer = (
+		threadId: string,
+		turnId: string,
+		patch: Partial<SelectionThreadAssistantTurn>,
+		options: { persist?: boolean; immediate?: boolean } = { persist: false }
+	) =>
+		updateThread(
+			threadId,
+			(thread) => ({
+				...thread,
+				turns: thread.turns.map((turn) =>
+					turn.id === turnId && turn.role === 'assistant' ? { ...turn, ...patch } : turn
+				),
+				updatedAt: Date.now()
+			}),
+			options
+		);
+
+	/** Read the answer a thread waits for, from the start: after asking, and again after a reload or
+	 * when the message is shown anew. The server stores it, so nothing of it is saved from here. */
+	function readOn(thread: SelectionThread) {
+		const turn = getLastAssistantTurn(thread);
+		if (turn?.state !== 'streaming' || starting.has(turn.id) || readers.has(turn.id)) return;
+		const reader = new AbortController();
+		readers.set(turn.id, reader);
+		void followSelectionAnswer(
+			localStorage.token,
+			turn.id,
+			(content) => {
+				updateAnswer(thread.id, turn.id, { content });
+				void autoScrollThread(thread.id);
+			},
+			reader.signal
+		).then((answer) => {
+			if (reader.signal.aborted) return;
+			readers.delete(turn.id);
+			if (answer) {
+				const { content, state, error, model: by, usage } = answer;
+				updateAnswer(thread.id, turn.id, {
+					content,
+					state,
+					...(error ? { error } : {}),
+					...(by ? { model: by } : {}),
+					...(usage ? { usage } : {})
+				});
+			} else {
+				updateAnswer(thread.id, turn.id, { state: 'interrupted' }, { immediate: true });
+			}
+			if (activeThreadId !== thread.id) markThreadUnread(thread.id);
+			void autoScrollThread(thread.id);
+		});
+	}
+
+	/** Send `question` as the thread's next turn; `thread` holds what comes before it. */
+	const send = async (
+		thread: SelectionThread,
+		question: SelectionThreadUserTurn,
+		actionId: string,
+		verify: boolean
+	) => {
+		const choice = pickedModel(actionId, $settings, $models);
+		const modelId = choice || model;
+		if (!modelId) {
 			toast.error($i18n.t('Model not selected'));
 			return;
 		}
-
-		const thread = threads.find((item) => item.id === args.threadId);
-		if (!thread) {
-			return;
-		}
-
-		const userTurn = {
+		const answer: SelectionThreadAssistantTurn = {
 			id: uuidv4(),
-			role: 'user' as const,
-			displayContent: args.displayContent,
-			requestContent: args.requestContent
+			role: 'assistant',
+			content: '',
+			state: 'streaming',
+			...(verify ? {} : { model: modelId })
 		};
-		const assistantTurnId = uuidv4();
-
-		updateThread(args.threadId, (currentThread) => ({
-			...currentThread,
+		const asked: SelectionThread = {
+			...thread,
+			actionId,
 			draft: '',
-			turns: [
-				...currentThread.turns,
-				userTurn,
-				{
-					id: assistantTurnId,
-					role: 'assistant',
-					content: '',
-					state: 'streaming'
-				}
-			],
+			turns: [...thread.turns, question, answer],
 			updatedAt: Date.now()
-		}));
-
-		onSetActiveThread(args.threadId);
-
+		};
+		switched = '';
+		starting.add(answer.id);
+		updateThread(thread.id, () => asked, { persist: false });
+		onSetActiveThread(thread.id);
 		try {
-			const requestBody = floatingChatRequestFactory
-				? await floatingChatRequestFactory({
-						modelId: model,
-						messages: buildRequestMessages(thread, userTurn),
-						stream: true
-					})
-				: {
-						model,
-						messages: buildRequestMessages(thread, userTurn),
-						stream: true
-					};
-
-			const [res, controller] = await chatCompletion(localStorage.token, requestBody);
-			requestControllers.set(args.threadId, controller);
-
-			if (!(res && res.ok && res.body)) {
-				updateThread(args.threadId, (currentThread) => ({
-					...currentThread,
-					turns: currentThread.turns.map((turn) =>
-						turn.id === assistantTurnId && turn.role === 'assistant'
-							? {
-									...turn,
-									state: 'error'
-								}
-							: turn
-					),
-					updatedAt: Date.now()
-				}));
-				toast.error($i18n.t('An error occurred while fetching the explanation'));
-				return;
-			}
-
-			const textStream = await createOpenAITextStream(
-				res.body,
-				$settings?.splitLargeChunks ?? false
-			);
-
-			for await (const update of textStream) {
-				const { value, image, done, error, usage } = update;
-				if (done) {
-					updateThread(
-						args.threadId,
-						(currentThread) => ({
-							...currentThread,
-							turns: currentThread.turns.map((turn) =>
-								turn.id === assistantTurnId && turn.role === 'assistant'
-									? {
-											...turn,
-											state: 'done',
-											...(usage ? { usage } : {})
-										}
-									: turn
-							),
-							updatedAt: Date.now()
-						}),
-						{ immediate: true }
-					);
-					if (activeThreadId !== args.threadId) {
-						markThreadUnread(args.threadId);
-					}
-					await autoScrollThread(args.threadId);
-					break;
-				}
-
-				if (error) {
-					console.error(error);
-					updateThread(
-						args.threadId,
-						(currentThread) => ({
-							...currentThread,
-							turns: currentThread.turns.map((turn) =>
-								turn.id === assistantTurnId && turn.role === 'assistant'
-									? {
-											...turn,
-											state: 'error'
-										}
-									: turn
-							),
-							updatedAt: Date.now()
-						}),
-						{ immediate: true }
-					);
-					toast.error($i18n.t('An error occurred while fetching the explanation'));
-					break;
-				}
-
-				const appendValue = image?.markdown ?? value;
-				if (!appendValue) {
-					continue;
-				}
-
-				updateThread(args.threadId, (currentThread) => ({
-					...currentThread,
-					turns: currentThread.turns.map((turn) =>
-						turn.id === assistantTurnId && turn.role === 'assistant'
-							? {
-									...turn,
-									content: `${turn.content}${appendValue}`
-								}
-							: turn
-					),
-					updatedAt: Date.now()
-				}));
-				await autoScrollThread(args.threadId);
-			}
+			await startSelectionAnswer(localStorage.token, {
+				id: answer.id,
+				chat_id: $temporaryChatEnabled ? '' : $chatId,
+				thread: asked,
+				...(verify
+					? { verify: { ...verification(thread), model: choice } }
+					: { completion: await completionBody(modelId, thread, question) })
+			});
+			starting.delete(answer.id);
+			// to whoever shows the thread by now: it can be read
+			onThreadsChange((current) => [...current], { persist: false });
 		} catch (error) {
-			if ((error as Error)?.name !== 'AbortError') {
-				console.error(error);
-				updateThread(
-					args.threadId,
-					(currentThread) => ({
-						...currentThread,
-						turns: currentThread.turns.map((turn) =>
-							turn.id === assistantTurnId && turn.role === 'assistant'
-								? {
-										...turn,
-										state: 'error'
-									}
-								: turn
-						),
-						updatedAt: Date.now()
-					}),
-					{ immediate: true }
-				);
-				toast.error($i18n.t('An error occurred while fetching the explanation'));
-			}
-		} finally {
-			requestControllers.delete(args.threadId);
+			starting.delete(answer.id);
+			const reason = (error instanceof TypeError && '网络断了，没有发出去') || formatError(error);
+			updateAnswer(thread.id, answer.id, { state: 'error', error: reason }, { immediate: true });
 		}
 	};
 
-	/** 「核实」: the verdict and its sources arrive whole, as this thread's next answer. */
-	const runVerify = async (thread: SelectionThread) => {
-		if (requestControllers.has(thread.id) || getThreadBusy(thread)) return;
-		const controller = new AbortController();
-		requestControllers.set(thread.id, controller);
-		const answerId = uuidv4();
-		const finish = (content: string, state: 'done' | 'error') =>
-			updateThread(
-				thread.id,
-				(current) => ({
-					...current,
-					turns: current.turns.map((turn) =>
-						turn.id === answerId && turn.role === 'assistant' ? { ...turn, content, state } : turn
-					),
-					updatedAt: Date.now()
-				}),
-				{ immediate: true }
-			);
-		updateThread(thread.id, (current) => ({
-			...current,
-			actionId: VERIFY,
-			turns: [
-				...current.turns,
-				{
-					id: uuidv4(),
-					role: 'user',
-					displayContent: verifyAction.label,
-					requestContent: buildSelectionThreadPrompt(verifyAction.prompt, thread.quote)
-				},
-				{ id: answerId, role: 'assistant', content: '', state: 'streaming' }
-			],
-			updatedAt: Date.now()
-		}));
+	const completionBody = (
+		modelId: string,
+		thread: SelectionThread,
+		question: SelectionThreadUserTurn
+	) => {
+		const args = { modelId, messages: buildRequestMessages(thread, question), stream: true };
+		return floatingChatRequestFactory
+			? floatingChatRequestFactory(args)
+			: { model: modelId, messages: args.messages, stream: true };
+	};
+
+	const verification = (thread: SelectionThread) => {
 		// the answer itself, without its folded reasoning and tool calls
 		const content = String(messages.at(-1)?.content ?? '').replace(
 			/<(details|think|thinking|reasoning)\b[^>]*>[\s\S]*?<\/\1>/gi,
 			''
 		);
 		const asked = messages.findLast((message) => message.role === 'user');
-		try {
-			const found = await checkFact(
-				localStorage.token,
-				{
-					quote: thread.quote,
-					context: factContext(content, thread.quote, thread.anchor.start, content.length),
-					question: String(asked?.content ?? '')
-				},
-				controller.signal
-			);
-			finish(found.content, 'done');
-			if (activeThreadId !== thread.id) markThreadUnread(thread.id);
-		} catch (error) {
-			if (!controller.signal.aborted) finish(formatError(error), 'error');
-		} finally {
-			requestControllers.delete(thread.id);
-		}
+		return {
+			quote: thread.quote,
+			context: factContext(content, thread.quote, thread.anchor.start, content.length),
+			question: String(asked?.content ?? '').slice(0, FACT_QUESTION_MAX_CHARS)
+		};
+	};
+
+	/** The last question once more: after a failure, or with another model. */
+	const askAgain = (thread: SelectionThread) => {
+		const at = thread.turns.findLastIndex((turn) => turn.role === 'user');
+		const question = thread.turns[at];
+		if (question?.role !== 'user' || getThreadBusy(thread)) return;
+		void send(
+			{ ...thread, turns: thread.turns.slice(0, at) },
+			{ ...question, id: uuidv4() },
+			actionOf(thread),
+			question.requestContent === buildSelectionThreadPrompt(verifyAction.prompt, thread.quote)
+		);
 	};
 
 	const handleAction = async (action: FloatingAction) => {
@@ -540,47 +524,51 @@
 			return;
 		}
 
-		if (action.id === VERIFY) {
-			await tick();
-			await runVerify(thread);
-			return;
-		}
-
 		if (action.input) {
+			if (thread.actionId !== action.id) {
+				updateThread(thread.id, (current) => ({ ...current, actionId: action.id }));
+			}
 			await tick();
 			document.getElementById(`selection-thread-input-${thread.id}`)?.focus();
 			return;
 		}
+		if (getThreadBusy(thread)) return;
 
-		await runThreadRequest({
-			threadId: thread.id,
-			displayContent: action.label,
-			requestContent: buildSelectionThreadPrompt(action.prompt, thread.quote)
-		});
+		await send(
+			thread,
+			{
+				id: uuidv4(),
+				role: 'user',
+				displayContent: action.label,
+				requestContent: buildSelectionThreadPrompt(action.prompt, thread.quote)
+			},
+			action.id,
+			action.id === VERIFY
+		);
 	};
 
 	const handleDraftSend = async (threadId: string) => {
 		const thread = threads.find((item) => item.id === threadId);
-		if (!thread) {
-			return;
-		}
-
-		const displayContent = thread.draft.trim();
-		if (!displayContent || getThreadBusy(thread)) {
+		const displayContent = thread?.draft.trim();
+		if (!thread || !displayContent || getThreadBusy(thread)) {
 			return;
 		}
 
 		const action = getActionById(thread.actionId);
-		const requestContent =
-			thread.turns.length === 0
-				? buildSelectionThreadPrompt(action.prompt, thread.quote, displayContent)
-				: displayContent;
-
-		await runThreadRequest({
-			threadId,
-			displayContent,
-			requestContent
-		});
+		await send(
+			thread,
+			{
+				id: uuidv4(),
+				role: 'user',
+				displayContent,
+				requestContent:
+					thread.turns.length === 0
+						? buildSelectionThreadPrompt(action.prompt, thread.quote, displayContent)
+						: displayContent
+			},
+			action.id,
+			false
+		);
 	};
 
 	const handleDraftInput = (threadId: string, event: Event) => {
@@ -621,8 +609,12 @@
 			return;
 		}
 
-		requestControllers.get(threadId)?.abort();
-		requestControllers.delete(threadId);
+		for (const turn of snapshot.turns) {
+			if (turn.role !== 'assistant' || turn.state !== 'streaming') continue;
+			readers.get(turn.id)?.abort();
+			readers.delete(turn.id);
+			void dropSelectionAnswer(localStorage.token, turn.id);
+		}
 		unreadThreadIds = unreadThreadIds.filter((currentId) => currentId !== threadId);
 		onThreadsChange((currentThreads) => currentThreads.filter((thread) => thread.id !== threadId), {
 			immediate: true
@@ -658,7 +650,7 @@
 		}
 
 		onAdd({
-			modelId: model,
+			modelId: getLastAssistantTurn(thread)?.model ?? model,
 			parentId: id,
 			messages: materializeSelectionThreadMessages(thread)
 		});
@@ -692,20 +684,10 @@
 		}
 	}
 
+	// Only the reading stops: the answer goes on, and is read again when this is mounted next.
 	onDestroy(() => {
-		const runningThreadIds = new Set(requestControllers.keys());
-		requestControllers.forEach((controller) => controller.abort());
-		requestControllers.clear();
-
-		if (runningThreadIds.size > 0) {
-			onThreadsChange(
-				(currentThreads) =>
-					currentThreads.map((thread) =>
-						runningThreadIds.has(thread.id) ? interruptSelectionThread(thread) : thread
-					),
-				{ persist: false }
-			);
-		}
+		readers.forEach((reader) => reader.abort());
+		readers.clear();
 	});
 </script>
 
@@ -764,6 +746,7 @@
 	{#if activeThread}
 		{@const layout = threadLayouts[activeThread.id]}
 		{@const activeBusy = getThreadBusy(activeThread)}
+		{@const lastAnswer = getLastAssistantTurn(activeThread)}
 		{#key $mobile}
 		<div
 			use:lift
@@ -855,12 +838,22 @@
 												</p>
 											{/if}
 											<Skeleton size="sm" />
-										{:else if turn.content.trim() === '' && turn.state === 'error'}
-											<div class="text-red-600 dark:text-red-400">
-												{$i18n.t('An error occurred while fetching the explanation')}
-											</div>
-										{:else}
+										{:else if turn.content.trim() !== ''}
 											<Markdown id={`${activeThread.id}-${turn.id}`} content={turn.content} />
+										{/if}
+										{#if turn.state === 'error' && (turn.error || turn.content.trim() === '')}
+											<p class="text-red-600 dark:text-red-400" role="alert">
+												{turn.error ?? $i18n.t('An error occurred while fetching the explanation')}
+											</p>
+										{:else if turn.state === 'interrupted'}
+											<p class="text-xs text-amber-700 dark:text-amber-300">
+												回答中断了，可以点「重新回答」
+											</p>
+										{/if}
+										{#if turn.model && turn.state === 'done'}
+											<p class="mt-1.5 text-2xs text-gray-500 dark:text-gray-400" data-halo-answered-by>
+												{nameOf(turn.model)}
+											</p>
 										{/if}
 									</div>
 								{/if}
@@ -894,8 +887,43 @@
 						</button>
 					</div>
 
-					{#if !activeBusy && activeThread.turns.some((turn) => turn.role === 'assistant' && turn.state === 'done')}
-						<div class="flex justify-end pt-3">
+					<div class="flex items-center gap-2 pt-2.5 text-xs text-gray-500 dark:text-gray-400">
+						<label class="flex min-w-0 items-center gap-1.5">
+							<span class="shrink-0">模型</span>
+							<select
+								class="selection-thread-model"
+								value={picked}
+								disabled={switching}
+								data-halo-selection-model
+								on:change={pickModel}
+							>
+								<option value="">
+									{activeActionId === VERIFY ? '默认' : `跟随这条回答（${nameOf(model)}）`}
+								</option>
+								{#each offeredAgents as item (getModelSelectionId(item))}
+									<option value={getModelSelectionId(item)}>{item.name}</option>
+								{/each}
+								{#each plainModels as item (getModelSelectionId(item))}
+									<option value={getModelSelectionId(item)}>{item.name}</option>
+								{/each}
+							</select>
+						</label>
+						<span class="min-w-0 truncate" role="status"
+							>{switching ? '正在换…' : switched && switched === activeActionId ? '已换，下次就用它' : ''}</span
+						>
+					</div>
+
+					{#if !activeBusy && lastAnswer}
+						<div class="flex justify-end gap-2 pt-2.5">
+							<button
+								type="button"
+								class="selection-thread-again"
+								data-halo-selection-again
+								on:click={() => askAgain(activeThread)}
+							>
+								重新回答
+							</button>
+							{#if activeThread.turns.some((turn) => turn.role === 'assistant' && turn.state === 'done')}
 							<button
 								class="inline-flex shrink-0 items-center justify-center gap-1.5 whitespace-nowrap rounded-lg border border-gray-200/60 bg-gray-100/80 px-3.5 py-1.5 text-xs leading-none font-medium text-gray-600 transition-colors duration-150 hover:bg-gray-200 active:opacity-70 dark:border-gray-600/40 dark:bg-gray-700/60 dark:text-gray-300 dark:hover:bg-gray-600 disabled:cursor-not-allowed disabled:opacity-50"
 								disabled={activeBusy || Boolean(activeThread.addedToConversationAt)}
@@ -908,6 +936,7 @@
 									? $i18n.t('Added to conversation')
 									: $i18n.t('Add to conversation')}
 							</button>
+							{/if}
 						</div>
 					{/if}
 				</div>
@@ -1005,6 +1034,67 @@
 			border-color 150ms ease,
 			background-color 150ms ease,
 			color 150ms ease;
+	}
+
+	.selection-thread-model {
+		min-width: 0;
+		max-width: 13rem;
+		min-height: 1.875rem;
+		padding: 0.2rem 1.6rem 0.2rem 0.6rem;
+		border: 1px solid rgba(229, 231, 235, 0.9);
+		border-radius: 0.65rem;
+		background-color: transparent;
+		background-position: right 0.4rem center;
+		background-size: 1em 1em;
+		color: rgb(55, 65, 81);
+		font-size: 0.75rem;
+		text-overflow: ellipsis;
+		cursor: pointer;
+	}
+
+	.selection-thread-model:disabled {
+		opacity: 0.6;
+		cursor: default;
+	}
+
+	:global(.dark) .selection-thread-model {
+		border-color: rgba(55, 65, 81, 0.9);
+		color: rgb(229, 231, 235);
+		color-scheme: dark;
+	}
+
+	:global(.dark) .selection-thread-model option {
+		background-color: #0f172a;
+		color: #e2e8f0;
+	}
+
+	.selection-thread-again {
+		flex-shrink: 0;
+		border-radius: 0.5rem;
+		padding: 0.375rem 0.75rem;
+		font-size: 0.75rem;
+		font-weight: 500;
+		color: rgb(75, 85, 99);
+		transition: background-color 150ms ease;
+	}
+
+	.selection-thread-again:hover {
+		background: rgba(0, 0, 0, 0.05);
+	}
+
+	:global(.dark) .selection-thread-again {
+		color: rgb(209, 213, 219);
+	}
+
+	:global(.dark) .selection-thread-again:hover {
+		background: rgba(255, 255, 255, 0.06);
+	}
+
+	@media (hover: none) and (pointer: coarse) {
+		.selection-thread-model,
+		.selection-thread-again {
+			min-height: 2.375rem;
+		}
 	}
 
 	.selection-thread-send-button {

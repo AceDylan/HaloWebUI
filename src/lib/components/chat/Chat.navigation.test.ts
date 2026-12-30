@@ -80,6 +80,7 @@ const fixture = (overrides: Record<string, any> = {}) => {
 	state.chatTitle = { set: vi.fn() };
 	state.selectedAssistantScene = { set: vi.fn() };
 	state.expandedSelectionThreadId = { set: vi.fn() };
+	state.droppedSelectionThreads = new Map();
 	const noops: Record<string, any> = {};
 	const context = new Proxy(state, {
 		has: (target, key) => typeof key === 'string' && (key in target || !(key in globalThis)),

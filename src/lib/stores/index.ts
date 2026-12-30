@@ -394,6 +394,8 @@ type Settings = {
 	scrollOnBranchChange?: boolean;
 	stylizedPdfExport?: boolean;
 	showFloatingActionButtons?: boolean;
+	/** The model picked for each button over a selection, by the button's id. */
+	selectionModels?: Record<string, string>;
 	memory?: boolean;
 	floatingActionButtons?:
 		| {

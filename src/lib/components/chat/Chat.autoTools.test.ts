@@ -261,6 +261,7 @@ const createChatHarness = (overrides: Partial<ChatHarnessState> = {}) => {
 		showArtifacts: { set: vi.fn() },
 		selectedAssistantScene: { set: vi.fn() },
 		expandedSelectionThreadId: { set: vi.fn() },
+		droppedSelectionThreads: new Map(),
 		settings: { set: vi.fn() },
 		...overrides
 	};

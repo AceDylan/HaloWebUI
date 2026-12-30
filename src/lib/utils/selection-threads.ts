@@ -21,6 +21,10 @@ export type SelectionThreadAssistantTurn = {
 	content: string;
 	state: 'streaming' | 'done' | 'error' | 'interrupted';
 	usage?: Record<string, unknown>;
+	/** Why it failed, beside whatever had been written. */
+	error?: string;
+	/** Who answered (a model's selection id). */
+	model?: string;
 };
 
 export type SelectionThreadTurn = SelectionThreadUserTurn | SelectionThreadAssistantTurn;
@@ -159,16 +163,7 @@ const normalizeAnchor = (value: unknown): SelectionThreadAnchor | null => {
 	};
 };
 
-type NormalizeSelectionThreadsOptions = {
-	coerceStreamingToInterrupted?: boolean;
-};
-
-const normalizeTurn = (
-	value: unknown,
-	options: NormalizeSelectionThreadsOptions = {}
-): SelectionThreadTurn | null => {
-	const { coerceStreamingToInterrupted = false } = options;
-
+const normalizeTurn = (value: unknown): SelectionThreadTurn | null => {
 	if (!isPlainObject(value) || typeof value.id !== 'string') {
 		return null;
 	}
@@ -196,34 +191,30 @@ const normalizeTurn = (
 	}
 
 	if (value.role === 'assistant') {
-		const normalizedState =
+		// 'streaming' may still be being written on the server: whoever shows it reads on from there
+		const state =
 			value.state === 'streaming' ||
 			value.state === 'done' ||
 			value.state === 'error' ||
 			value.state === 'interrupted'
 				? value.state
 				: 'done';
-		const state =
-			coerceStreamingToInterrupted && normalizedState === 'streaming'
-				? 'interrupted'
-				: normalizedState;
 
 		return {
 			id: value.id,
 			role: 'assistant',
 			content: typeof value.content === 'string' ? value.content : '',
 			state,
-			...(isPlainObject(value.usage) ? { usage: value.usage as Record<string, unknown> } : {})
+			...(isPlainObject(value.usage) ? { usage: value.usage as Record<string, unknown> } : {}),
+			...(typeof value.error === 'string' && value.error ? { error: value.error } : {}),
+			...(typeof value.model === 'string' && value.model ? { model: value.model } : {})
 		};
 	}
 
 	return null;
 };
 
-const normalizeThread = (
-	value: unknown,
-	options: NormalizeSelectionThreadsOptions = {}
-): SelectionThread | null => {
+const normalizeThread = (value: unknown): SelectionThread | null => {
 	if (!isPlainObject(value)) {
 		return null;
 	}
@@ -241,7 +232,7 @@ const normalizeThread = (
 
 	const turns = Array.isArray(value.turns)
 		? value.turns
-				.map((turn) => normalizeTurn(turn, options))
+				.map((turn) => normalizeTurn(turn))
 				.filter((turn): turn is SelectionThreadTurn => turn !== null)
 		: [];
 
@@ -268,10 +259,7 @@ const normalizeThread = (
 	});
 };
 
-export const normalizeSelectionThreads = (
-	value: unknown,
-	options: NormalizeSelectionThreadsOptions = {}
-): PersistedSelectionThreads => {
+export const normalizeSelectionThreads = (value: unknown): PersistedSelectionThreads => {
 	if (!isPlainObject(value) || !Array.isArray(value.items)) {
 		return createEmptySelectionThreads();
 	}
@@ -280,7 +268,7 @@ export const normalizeSelectionThreads = (
 		version: SELECTION_THREADS_VERSION,
 		items: sortSelectionThreads(
 			value.items
-				.map((item) => normalizeThread(item, options))
+				.map((item) => normalizeThread(item))
 				.filter((item): item is SelectionThread => item !== null)
 		)
 	};

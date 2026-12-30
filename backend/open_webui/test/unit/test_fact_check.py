@@ -1,15 +1,10 @@
 import asyncio
 import json
-from types import SimpleNamespace
 
 import pytest
-from fastapi import FastAPI
-from fastapi.testclient import TestClient
 
 import open_webui.config  # noqa: F401
-from open_webui.routers import fact_check as router
 from open_webui.utils import fact_check as fc
-from open_webui.utils.auth import get_verified_user
 
 CLAIM = {"checkable": True, "claim": "珠峰高 8848.86 米", "search": "珠峰高度 2020 公布"}
 PAGES = {"ok": True, "sources": [
@@ -78,30 +73,3 @@ def test_nothing_found_is_unknown_but_a_failed_search_is_an_error():
         run(tools([CLAIM], {"sources": [], "failed_queries": [{"query": "a"}]}), "x")
     with pytest.raises(fc.FactCheckError):
         run(tools(["不是 JSON"]), "x")
-
-
-def client(monkeypatch, *, role="admin", search=True, allowed=True):
-    app = FastAPI()
-    app.state.config = SimpleNamespace(ENABLE_WEB_SEARCH=search, USER_PERMISSIONS={})
-    app.include_router(router.router, prefix="/fact-check")
-    app.dependency_overrides[get_verified_user] = lambda: SimpleNamespace(id="u1", role=role)
-    monkeypatch.setattr(router, "has_permission", lambda *_a: allowed)
-
-    async def fake(_request, _user):
-        return tools([CLAIM, {"verdict": "true", "summary": "对", "points": [{"text": "对", "sources": [1]}]}])
-
-    monkeypatch.setattr(router, "_tools", fake)
-    return TestClient(app)
-
-
-def test_route_needs_web_search_and_its_permission(monkeypatch):
-    body = {"quote": "珠峰高 8848.86 米"}
-    assert client(monkeypatch).post("/fact-check", json=body).json()["verdict"] == "true"
-    assert client(monkeypatch, search=False).post("/fact-check", json=body).status_code == 400
-    assert client(monkeypatch, role="user", allowed=False).post("/fact-check", json=body).status_code == 403
-    assert client(monkeypatch, role="user").post("/fact-check", json=body).status_code == 200
-    router._running.add("u1")
-    try:
-        assert client(monkeypatch).post("/fact-check", json=body).status_code == 429
-    finally:
-        router._running.clear()

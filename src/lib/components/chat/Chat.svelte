@@ -97,7 +97,8 @@
 	import {
 		createEmptySelectionThreads,
 		normalizeSelectionThreads,
-		type PersistedSelectionThreads
+		type PersistedSelectionThreads,
+		type SelectionThread
 	} from '$lib/utils/selection-threads';
 	import { refreshHermesActivitySoon } from '$lib/utils/hermes-activity';
 	import {
@@ -764,6 +765,9 @@
 	const selectionThreadsStore = writable<PersistedSelectionThreads>(selectionThreads);
 	const expandedSelectionThreadId = writable<string | null>(null);
 	let selectionThreadsPersistTimeout: ReturnType<typeof setTimeout> | null = null;
+	/** Threads deleted here. The server may have stored one this page never saved, so a save has to
+	 * name them to have them deleted there. */
+	const droppedSelectionThreads = new Map<string, SelectionThread>();
 	const composerStatePersister = createComposerStatePersister({
 		save: (id, payload) => updateChatComposerStateById(localStorage.token, id, payload as object)
 	});
@@ -2141,16 +2145,6 @@
 		selectionThreadsStore.set(selectionThreads);
 	};
 
-	const normalizeSelectionThreadsForRuntime = (nextState: PersistedSelectionThreads) =>
-		normalizeSelectionThreads(nextState, {
-			coerceStreamingToInterrupted: true
-		});
-
-	const setRuntimeSelectionThreadsState = (nextState: PersistedSelectionThreads) => {
-		selectionThreads = normalizeSelectionThreadsForRuntime(nextState);
-		selectionThreadsStore.set(selectionThreads);
-	};
-
 	const persistSelectionThreads = async () => {
 		if (selectionThreadsPersistTimeout) {
 			clearTimeout(selectionThreadsPersistTimeout);
@@ -2196,6 +2190,11 @@
 				? nextStateOrUpdater(selectionThreads)
 				: nextStateOrUpdater;
 
+		const kept = new Set(nextState.items.map((thread) => thread.id));
+		for (const thread of selectionThreads.items) {
+			if (!kept.has(thread.id)) droppedSelectionThreads.set(thread.id, thread);
+		}
+		kept.forEach((id) => droppedSelectionThreads.delete(id));
 		setSelectionThreadsState(nextState);
 
 		if (!persist) {
@@ -4248,7 +4247,8 @@
 				hermesOptions = { ...EMPTY_HERMES_RUN_OPTIONS };
 				applyComposerState(chatContent?.composer_state, { markPersisted: true });
 				composerStatePersister.markPersisted(targetChatId, buildComposerStatePayload());
-				setRuntimeSelectionThreadsState(normalizeSelectionThreads(chatContent?.selectionThreads));
+				droppedSelectionThreads.clear();
+				setSelectionThreadsState(chatContent?.selectionThreads);
 				expandedSelectionThreadId.set(null);
 
 				if (chat.assistant_id) {
@@ -6905,7 +6905,21 @@
 					pendingChatSave = pendingChatSave
 						.catch(() => undefined)
 						.then(async () => {
-							const savedChat = await updateChatById(localStorage.token, _chatId, payload, baseChat);
+							// Threads are compared with what the save before this one sent: against
+							// an older copy the server took this one's finished answer for a conflict
+							// and kept the part of it that save had written.
+							const savedThreads =
+								$chatId === _chatId && activeChatLoadToken === saveLoadToken
+									? persistedChatSnapshot?.selectionThreads
+									: baseChat?.selectionThreads;
+							const base = baseChat && {
+								...baseChat,
+								selectionThreads: {
+									version: 1,
+									items: [...(savedThreads?.items ?? []), ...droppedSelectionThreads.values()]
+								}
+							};
+							const savedChat = await updateChatById(localStorage.token, _chatId, payload, base);
 							if ($chatId !== _chatId || activeChatLoadToken !== saveLoadToken) return;
 							chat = savedChat;
 							if (savedChat?.chat?.history) {

@@ -101,7 +101,7 @@ describe('selection thread helpers', () => {
 		]);
 	});
 
-	it('converts persisted streaming turns into interrupted turns when restoring', () => {
+	it('keeps a turn still being answered when restoring', () => {
 		const restored = normalizeSelectionThreads(
 			{
 				version: 1,
@@ -132,15 +132,15 @@ describe('selection thread helpers', () => {
 						updatedAt: 2
 					}
 				]
-			},
-			{ coerceStreamingToInterrupted: true }
+			}
 		);
 
 		expect(restored.items[0]?.draft).toBe('草稿还在');
 		expect(restored.items[0]?.turns[0]).toMatchObject({
 			role: 'assistant',
 			content: '回答到一半',
-			state: 'interrupted'
+			// still being written on the server: read on from there
+			state: 'streaming'
 		});
 	});
 

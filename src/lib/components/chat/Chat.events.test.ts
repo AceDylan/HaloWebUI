@@ -80,6 +80,55 @@ const fixture = () => {
 };
 
 describe('chat socket listener', () => {
+	it('saves threads against what the save before it sent, naming the ones deleted here', async () => {
+		const { context } = fixture();
+		const threads = (...items: object[]) => ({ version: 1, items });
+		const sent: unknown[] = [];
+		const replies: (() => void)[] = [];
+		Object.assign(context, {
+			chat: null,
+			$temporaryChatEnabled: false,
+			persistedChatSnapshot: { history: { messages: {} }, selectionThreads: threads({ id: 't', at: 0 }) },
+			pendingHistorySaves: 0,
+			chatSyncRevision: 0,
+			droppedSelectionThreads: new Map(),
+			normalizeHistoryForPersistence: async (history) => ({ history, changed: false }),
+			createMessagesList: () => [],
+			buildPersistedChatData: (history, _messages, selectionThreads) => ({ history, selectionThreads }),
+			pendingChatSave: Promise.resolve(),
+			updateChatById: vi.fn((_token, _id, payload, base) => {
+				sent.push([payload.selectionThreads.items, base.selectionThreads.items]);
+				return new Promise((done) => replies.push(() => done({ chat: structuredClone(payload) })));
+			}),
+			localStorage: { token: 'test-only' },
+			currentChatPage: { set: vi.fn() },
+			$currentChatPage: 1,
+			chats: { set: vi.fn() },
+			getChatList: async () => [],
+			clearResponseAnimationControllers: vi.fn(),
+			reconcileChatHistory
+		});
+		const save = createSaveHandler(context);
+		const until = async (n: number) => {
+			while (replies.length < n) await new Promise((done) => setTimeout(done));
+		};
+		const first = save('current-chat', context.history, { selectionThreads: threads({ id: 't', at: 1 }) } as never);
+		const second = save('current-chat', context.history, { selectionThreads: threads({ id: 't', at: 2 }) } as never);
+		await until(1);
+		replies[0]();
+		await until(2);
+		context.droppedSelectionThreads.set('gone', { id: 'gone' });
+		replies[1]();
+		await Promise.all([first, second]);
+		const third = save('current-chat', context.history, { selectionThreads: threads() } as never);
+		await until(3);
+		replies[2]();
+		await third;
+		expect(sent[0]).toEqual([[{ id: 't', at: 1 }], [{ id: 't', at: 0 }]]);
+		expect(sent[1]).toEqual([[{ id: 't', at: 2 }], [{ id: 't', at: 1 }]]);
+		expect(sent[2]).toEqual([[], [{ id: 't', at: 2 }, { id: 'gone' }]]);
+	});
+
 	it('absorbs the merged save without treating unchanged local settings as a remote overwrite', async () => {
 		const { context } = fixture();
 		const local = {
@@ -103,6 +152,7 @@ describe('chat socket listener', () => {
 			pendingHistorySaves: 0,
 			chatSyncRevision: 0,
 			selectionThreads: {},
+			droppedSelectionThreads: new Map(),
 			normalizeHistoryForPersistence: async (history) => ({ history, changed: false }),
 			createMessagesList: () => [],
 			buildPersistedChatData: (history) => ({ history, params: { system: 'local preference' } }),
@@ -121,7 +171,7 @@ describe('chat socket listener', () => {
 			reconcileChatHistory
 		});
 		await createSaveHandler(context)('current-chat', local);
-		expect(context.updateChatById.mock.calls[0][3]).toEqual(baseline);
+		expect(context.updateChatById.mock.calls[0][3]).toMatchObject(baseline);
 		expect(context.history.messages.answer.content).toBe('newer server edit');
 		expect(context.persistedChatSnapshot.history).toEqual(remote);
 		expect(context.persistedChatSnapshot.params.system).toBe('local preference');

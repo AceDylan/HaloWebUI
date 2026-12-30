@@ -1486,9 +1486,10 @@ def _error_text(payload: Any) -> Optional[str]:
     return None
 
 
-async def iterate_completion(response: Any, status_code: Optional[int] = None):
+async def iterate_completion(response: Any, status_code: Optional[int] = None, *, images: bool = False):
     """Yield ("content" | "reasoning", text) and ("usage", dict) from a chat completion
-    response: an OpenAI-style SSE StreamingResponse, a JSONResponse or a plain dict."""
+    response: an OpenAI-style SSE StreamingResponse, a JSONResponse or a plain dict.
+    ``images``: also ("image", url) for each picture the stream carries."""
     if isinstance(response, dict):
         error = _error_text(response)
         if error:
@@ -1528,6 +1529,7 @@ async def iterate_completion(response: Any, status_code: Optional[int] = None):
     # reading ends: the last line, a caller that stops early, or an error.
     try:
         buffer = ""
+        pending_images: dict = {}
         async for chunk in body:
             if isinstance(chunk, (bytes, bytearray)):
                 chunk = chunk.decode("utf-8", errors="replace")
@@ -1564,8 +1566,19 @@ async def iterate_completion(response: Any, status_code: Optional[int] = None):
                     content = delta.get("content")
                     if isinstance(content, str) and content:
                         yield ("content", content)
+                    if images:
+                        for url in _streamed_images(delta, pending_images):
+                            yield ("image", url)
     finally:
         await release_upstream_stream(response, body)
+
+
+def _streamed_images(delta: dict, pending: dict) -> list[str]:
+    from open_webui.utils.middleware import _consume_stream_image_delta, _extract_stream_content_and_files
+
+    _, files = _extract_stream_content_and_files(delta)
+    whole = _consume_stream_image_delta(pending, delta.get("image"))
+    return [str(f["url"]) for f in [*files, *([whole] if whole else [])] if f.get("url")]
 
 
 # ---------------------------------------------------------------------------------------------

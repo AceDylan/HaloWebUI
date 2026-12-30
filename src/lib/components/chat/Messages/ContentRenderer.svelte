@@ -17,9 +17,10 @@
 	import FloatingButtons from '../ContentRenderer/FloatingButtons.svelte';
 	import { copyToClipboard, createMessagesList } from '$lib/utils';
 	import { isDarkMode } from '$lib/utils/dark-mode';
+	import { keepPreviewedPage } from '$lib/utils/keep-page';
 	import { toast } from 'svelte-sonner';
 	import { DropdownMenu } from 'bits-ui';
-	import { Copy, FileText, ImageDown, Image as ImageIcon, Palette } from 'lucide-svelte';
+	import { Copy, FileText, AppWindow, ImageDown, Image as ImageIcon, Palette } from 'lucide-svelte';
 	import Dropdown from '$lib/components/common/Dropdown.svelte';
 	import Tooltip from '$lib/components/common/Tooltip.svelte';
 	import EllipsisHorizontal from '$lib/components/icons/EllipsisHorizontal.svelte';
@@ -1342,6 +1343,18 @@
 									>
 										<Copy class="size-4 shrink-0" strokeWidth={1.75} />
 										<span>{$i18n.t('Copy HTML')}</span>
+									</DropdownMenu.Item>
+									<DropdownMenu.Item
+										class={INLINE_HTML_PREVIEW_MENU_ITEM_CLASS}
+										data-halo-inline-html-keep-item="true"
+										on:click={() => {
+											showInlineHtmlPreviewMenu = false;
+											if (inlineHtmlArtifactSource)
+												void keepPreviewedPage(inlineHtmlArtifactSource, $chatId, id);
+										}}
+									>
+										<AppWindow class="size-4 shrink-0" strokeWidth={1.75} />
+										<span>收藏为小网页</span>
 									</DropdownMenu.Item>
 								{/if}
 								<DropdownMenu.Item

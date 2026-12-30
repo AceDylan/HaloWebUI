@@ -584,6 +584,21 @@ async def _errors_get(request):
     return _json_response(await asyncio.to_thread(ops.recent_errors))
 
 
+async def _run_question_get(request):
+    from . import run_question
+
+    return _json_response(await asyncio.to_thread(run_question.read, request.match_info["run_id"]))
+
+
+async def _run_question_answer(request):
+    from . import run_question
+    from .gateway_ctl import _runner
+
+    data = await _body(request)
+    return _json_response(await run_question.answer(
+        request.match_info["run_id"], data.get("text"), getattr(_runner(), "adapters", {}) or {}))
+
+
 async def _extensions_get(request):
     from . import extensions
 
@@ -1022,6 +1037,8 @@ def install(app: Any, adapter: Any) -> None:
     router.add_get(base + "/gateway/errors", _wrap(adapter, _errors_get))
     router.add_get(base + "/gateway/extensions", _wrap(adapter, _extensions_get))
     router.add_post(base + "/gateway/extensions", _wrap(adapter, _extensions_post))
+    router.add_get(base + "/runs/{run_id:[0-9a-z-]{8,80}}/question", _wrap(adapter, _run_question_get))
+    router.add_post(base + "/runs/{run_id:[0-9a-z-]{8,80}}/answer", _wrap(adapter, _run_question_answer))
     router.add_get(base + "/cron/{job_id:[A-Za-z0-9_-]{1,64}}/executions", _wrap(adapter, _job_executions))
     router.add_get(base + "/memory/profile", _wrap(adapter, _memory_profile))
     router.add_post(base + "/memory/recall", _wrap(adapter, _memory_recall))

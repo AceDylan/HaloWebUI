@@ -7,6 +7,15 @@ export type FamilyNews = { id: string; title: string; items: string[] };
 
 export const FAMILY_NEWS: FamilyNews[] = [
 	{
+		id: '2026-12-30-check-pages',
+		title: '选中一句就能核实，AI 做的小网页能收藏',
+		items: [
+			'在回答里选中一句话，点「核实」，会联网查证，告诉你属实、有出入还是查不到，并附上来源。',
+			'让 AI 做的计算器、清单等网页，点网页右上角「⋯ → 收藏为小网页」就能留下来。',
+			'收藏的小网页在「文件 → 小网页」里，点开就能用，勾选和填写的内容会记住。'
+		]
+	},
+	{
 		id: '2026-12-22-drafts-prompts',
 		title: '草稿自动同步，任务模板并入提示词',
 		items: [

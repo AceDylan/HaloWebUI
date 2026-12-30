@@ -7,6 +7,7 @@
 	import Tooltip from '../../common/Tooltip.svelte';
 	import Bolt from '../../icons/Bolt.svelte';
 	import XMark from '../../icons/XMark.svelte';
+	import TaskWindowButton from '../TaskWindowButton.svelte';
 	import ActiveHermesRunsList from './ActiveHermesRunsList.svelte';
 
 	const i18n = getContext('i18n');
@@ -137,6 +138,10 @@
 					<span>打开任务收件箱（含已结束与 Telegram/QQ）</span>
 					<span aria-hidden="true">→</span>
 				</button>
+				<TaskWindowButton
+					class="mt-1 w-full rounded-lg px-2 py-1 text-left text-xs font-medium text-sky-700 transition hover:bg-gray-100 dark:text-sky-300 dark:hover:bg-gray-900"
+					onOpened={() => (showPopup = false)}
+				/>
 			</div>
 		</div>
 	</Modal>
@@ -152,6 +157,9 @@
 			>
 				收件箱
 			</button>
+			<TaskWindowButton
+				class="rounded-md px-1.5 py-0.5 text-2xs font-medium text-gray-500 transition hover:bg-gray-200/70 hover:text-gray-900 dark:text-gray-400 dark:hover:bg-gray-850 dark:hover:text-gray-100"
+			/>
 		</svelte:fragment>
 		<div
 			class="ml-3 pl-1 mt-[1px] flex flex-col border-s border-gray-100 dark:border-gray-900"

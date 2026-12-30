@@ -44,6 +44,7 @@ TEAMS_RUNNER_SETTINGS_PATH = "/v1/halo-teams/runner-settings"
 TEAMS_QUOTA_POLICY_PATH = "/v1/halo-teams/quota-policy"
 # What an older Hermes (no such route yet) says it cannot do, by route.
 _FEATURES = {
+    "/v1/halo-teams/runs": "在小窗里回答任务",
     TEAMS_WORK_CONFIG_PATH: "网页配置 /work",
     TEAMS_GATEWAY_PATH: "在网页管理消息网关",
     TEAMS_MODEL_SYNC_PATH: "从 HaloWebUI 同步模型",

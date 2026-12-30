@@ -267,6 +267,39 @@ async def get_hermes_task_inbox(
     return await get_task_inbox(request, user, days=days, ended_page=ended_page)
 
 
+@router.get("/inbox/ask")
+async def read_hermes_task_inbox_question(
+    request: Request, id: str = Query(min_length=1, max_length=160), user=Depends(get_verified_user)
+):
+    """What the task waits for, when it can be settled without opening it (置顶小窗)."""
+    from open_webui.utils import inbox_ask
+
+    try:
+        return await inbox_ask.read(request, user, id)
+    except inbox_ask.AskError as e:
+        raise HTTPException(e.status_code, e.detail)
+
+
+class TaskInboxAnswerForm(BaseModel):
+    id: str = Field(min_length=1, max_length=160)
+    text: str = Field(default="", max_length=12000)
+    choice: str = Field(default="", max_length=32)
+    ref: str = Field(default="", max_length=200)
+
+
+@router.post("/inbox/answer")
+async def answer_hermes_task_inbox_question(
+    request: Request, form_data: TaskInboxAnswerForm, user=Depends(get_verified_user)
+):
+    from open_webui.utils import inbox_ask
+
+    try:
+        return await inbox_ask.answer(
+            request, user, form_data.id, text=form_data.text, choice=form_data.choice, ref=form_data.ref)
+    except inbox_ask.AskError as e:
+        raise HTTPException(e.status_code, e.detail)
+
+
 class TaskInboxRemoveForm(BaseModel):
     id: str = Field(min_length=1, max_length=160)
     kind: Optional[str] = Field(default=None, max_length=32)

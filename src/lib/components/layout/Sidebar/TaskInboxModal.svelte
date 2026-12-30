@@ -26,6 +26,7 @@
 	} from '$lib/apis/hermes';
 	import { refreshHermesActivitySoon } from '$lib/utils/hermes-activity';
 	import Modal from '$lib/components/common/Modal.svelte';
+	import TaskWindowButton from '$lib/components/layout/TaskWindowButton.svelte';
 	import { importResultNotice } from '$lib/utils/hermes-session-link';
 	import Spinner from '$lib/components/common/Spinner.svelte';
 	import XMark from '$lib/components/icons/XMark.svelte';
@@ -381,6 +382,10 @@
 				</div>
 			</div>
 			<div class="flex shrink-0 items-center gap-1.5">
+				<TaskWindowButton
+					class="rounded-full px-2.5 py-1 text-xs font-medium text-gray-500 transition hover:bg-gray-100 hover:text-gray-900 dark:text-gray-400 dark:hover:bg-gray-850 dark:hover:text-gray-100"
+					onOpened={() => (show = false)}
+				/>
 				<button
 					type="button"
 					class="rounded-full px-2.5 py-1 text-xs font-medium text-gray-500 transition hover:bg-gray-100 hover:text-gray-900 disabled:opacity-50 dark:text-gray-400 dark:hover:bg-gray-850 dark:hover:text-gray-100"

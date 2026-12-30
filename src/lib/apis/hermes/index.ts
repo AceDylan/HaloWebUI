@@ -317,6 +317,47 @@ export const actOnTaskInboxItem = async (
 	return await res.json();
 };
 
+/** What an 「等我处理」 task waits for, when it can be settled without opening it. */
+export type TaskInboxAsk =
+	| { type: 'question'; run_id: string; runner: string; question: string; where: string }
+	| {
+			type: 'approval';
+			ref: string;
+			command: string;
+			/** The command is longer than what is sent here. */
+			cut: boolean;
+			description: string;
+			/** Unix seconds; refused by itself after that. */
+			deadline?: number | null;
+			choices: { key: string; label: string }[];
+	  }
+	| { type: 'answered' }
+	| { type: 'open' };
+
+export const getTaskInboxAsk = async (token: string, id: string): Promise<TaskInboxAsk> => {
+	const res = await fetch(`${WEBUI_API_BASE_URL}/hermes/inbox/ask?id=${encodeURIComponent(id)}`, {
+		cache: 'no-store',
+		headers: jsonHeaders(token)
+	});
+	if (res.status === 401) throw new HermesSessionExpiredError();
+	if (!res.ok) throw await detailOf(res);
+	return await res.json();
+};
+
+export const answerTaskInboxAsk = async (
+	token: string,
+	id: string,
+	answer: { text: string } | { choice: string; ref: string }
+): Promise<void> => {
+	const res = await fetch(`${WEBUI_API_BASE_URL}/hermes/inbox/answer`, {
+		method: 'POST',
+		headers: jsonHeaders(token),
+		body: JSON.stringify({ id, ...answer })
+	});
+	if (res.status === 401) throw new HermesSessionExpiredError();
+	if (!res.ok) throw await detailOf(res);
+};
+
 /**
  * Import a hermes session as a chat (id = session id, so the chat continues
  * that session). Idempotent: an already-imported session returns its chat.

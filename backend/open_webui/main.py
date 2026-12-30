@@ -107,6 +107,8 @@ from open_webui.routers import (
     assistant_library,
     terminal,
     links,
+    fact_check,
+    pages,
     live,
     tools,
     users,
@@ -1582,6 +1584,8 @@ app.include_router(mode_drafts.router, prefix="/api/v1/mode-drafts", tags=["draf
 app.include_router(answers.router, prefix="/api/v1/answers", tags=["answers"])
 app.include_router(auto.router, prefix="/api/v1/auto", tags=["auto"])
 app.include_router(links.router, prefix="/api/v1/links", tags=["links"])
+app.include_router(fact_check.router, prefix="/api/v1/fact-check", tags=["links"])
+app.include_router(pages.router, prefix="/api/v1/pages", tags=["personal"])
 app.include_router(burn.router, prefix="/api/v1/burn", tags=["burn"])
 app.include_router(remote.router, prefix="/api/v1/remote", tags=["remote"])
 app.include_router(decision_model.router, prefix="/api/v1/decision-model", tags=["decision-model"])

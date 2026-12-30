@@ -100,6 +100,6 @@ export const personal = async <T>(
 export const library = (q: string, params: Record<string, string> = {}) =>
 	personal<Library>('files?' + new URLSearchParams({ q, ...params }));
 
-export type WorkHit = { kind: 'projects' | 'prompt' | 'template' | 'chat'; id: string; title: string };
+export type WorkHit = { kind: 'projects' | 'prompt' | 'template' | 'chat' | 'pages'; id: string; title: string };
 export const searchWork = (q: string) =>
 	personal<WorkHit[]>('search?' + new URLSearchParams({ q }));

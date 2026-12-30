@@ -7,6 +7,7 @@ import { installDominoDom } from '$lib/test-support/domino-dom';
 installDominoDom('http://localhost/');
 
 const theme = vi.hoisted(() => ({ store: null as any }));
+vi.mock('$app/navigation', () => ({ goto: vi.fn() }));
 vi.mock('$lib/utils/dark-mode', async () => {
 	const { writable } = await import('svelte/store');
 	theme.store = writable(false);

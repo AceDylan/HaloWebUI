@@ -28,6 +28,7 @@
 	import { extractSvgMarkupBlocks, normalizeSvgMarkup } from './Messages/Markdown/svgMarkupTokens';
 	import {
 		buildHtmlArtifactPreview,
+		getHtmlArtifactSource,
 		HTML_PREVIEW_IMAGE_ALT_MAX_CHARS,
 		isInlineHtmlPreviewCopyMessage,
 		isInlineHtmlPreviewImageMessage,
@@ -36,6 +37,7 @@
 		type HtmlPreviewColorScheme
 	} from '$lib/utils/html-preview';
 	import { isDarkMode } from '$lib/utils/dark-mode';
+	import { keepPreviewedPage } from '$lib/utils/keep-page';
 	import {
 		captureHtmlPreviewPng,
 		downloadBlob,
@@ -64,6 +66,7 @@
 
 	let copied = false;
 	let exportingImage = false;
+	let keepingPage = false;
 	let iframeElement: HTMLIFrameElement;
 	let showPreviewImage = false;
 	let previewImageSrc = '';
@@ -259,6 +262,16 @@
 		iframeElement?.requestFullscreen();
 	};
 
+	const keepShownPage = async () => {
+		const messageId = contents[selectedContentIdx]?.messageId;
+		const message = messages.find((item) => String(item?.id) === messageId);
+		const source = getHtmlArtifactSource(message?.content);
+		if (!source || keepingPage) return;
+		keepingPage = true;
+		await keepPreviewedPage(source, $chatId, messageId);
+		keepingPage = false;
+	};
+
 	const exportPreviewPng = async () => {
 		if (exportingImage) return;
 		if (!iframeElement?.contentWindow || contents[selectedContentIdx]?.type !== 'iframe') {
@@ -424,6 +437,13 @@
 							>
 								{exportingImage ? $i18n.t('Exporting...') : $i18n.t('Export PNG')}
 							</button>
+							<button
+								class="bg-none border-none text-xs bg-gray-50 hover:bg-gray-100 dark:bg-gray-850 dark:hover:bg-gray-800 transition rounded-md px-1.5 py-0.5 disabled:cursor-wait disabled:opacity-60"
+								title="收藏为小网页，下次在「文件 → 小网页」里点开就用"
+								on:click={keepShownPage}
+								disabled={keepingPage}
+								data-halo-keep-page>收藏</button
+							>
 
 							<Tooltip content={$i18n.t('Open in full screen')}>
 								<button

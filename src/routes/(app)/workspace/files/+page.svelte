@@ -20,6 +20,7 @@
 	import { readFormDraft } from '$lib/utils/mode-form-draft';
 	import ProjectSpace from '$lib/components/workspace/ProjectSpace.svelte';
 	import WorkShelf from '$lib/components/workspace/WorkShelf.svelte';
+	import SavedPages from '$lib/components/workspace/SavedPages.svelte';
 
 	let order = 'recent',
 		missing = false;
@@ -51,7 +52,7 @@
 		sequence = 0;
 	let timer: ReturnType<typeof setTimeout>;
 	$: section = $page.url.searchParams.get('tab') || '';
-	$: tab = ['projects', 'chat'].includes(section) ? section : 'files';
+	$: tab = ['pages', 'projects', 'chat'].includes(section) ? section : 'files';
 	$: entry = $page.url.searchParams.get('entry') || '';
 	$: folder = $page.url.searchParams.get('folder') || '';
 	$: canManagePrompts =
@@ -238,7 +239,7 @@
 			<div class="min-w-0 max-w-3xl">
 				<h1 class="halo-page-title">我的文件与项目</h1>
 				<p class="halo-page-desc">
-					上传的资料、AI 生成的作品、项目设置和未发送草稿都在这里。
+					上传的资料、AI 生成的作品、收藏的小网页、项目设置和未发送草稿都在这里。
 				</p>
 			</div>
 		</header>
@@ -246,7 +247,7 @@
 			class="halo-seg halo-seg-tabs inline-flex max-w-full flex-wrap items-center"
 			aria-label="文件与项目"
 		>
-			{#each [['files', '我的文件'], ['projects', '项目空间'], ['chat', '未发送草稿']] as t}
+			{#each [['files', '我的文件'], ['pages', '小网页'], ['projects', '项目空间'], ['chat', '未发送草稿']] as t}
 				<a
 					class="flex min-w-0 items-center"
 					data-active={tab === t[0] ? '' : undefined}
@@ -257,6 +258,8 @@
 		</nav>
 		{#if section === 'template'}
 			<p role="status">正在前往提示词…</p>
+		{:else if tab === 'pages'}
+			<SavedPages pageId={$page.url.searchParams.get('page') || ''} />
 		{:else if tab === 'projects'}
 			{#key folder}<ProjectSpace />{/key}
 		{:else if tab === 'chat'}

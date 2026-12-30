@@ -13,6 +13,7 @@ const toast = vi.hoisted(() => ({
 	info: vi.fn(),
 	warning: vi.fn()
 }));
+vi.mock('$app/navigation', () => ({ goto: vi.fn() }));
 vi.mock('$lib/apis/hermes', () => api);
 vi.mock('svelte-sonner', () => ({ toast }));
 

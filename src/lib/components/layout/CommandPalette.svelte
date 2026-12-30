@@ -145,7 +145,8 @@
 					projects: '项目空间',
 					prompt: '提示词',
 					template: '提示词',
-					chat: '未发送草稿'
+					chat: '未发送草稿',
+					pages: '小网页'
 				};
 				workspaceHits.work = entries.map(({ kind, id, title }) => ({
 					id: 'work:' + kind + ':' + id,
@@ -159,7 +160,7 @@
 								: '/?usePrompt=' + encodeURIComponent(id)
 							: '/workspace/files?tab=' +
 								kind +
-								(kind === 'projects' ? '&folder=' : '&entry=') +
+								(kind === 'projects' ? '&folder=' : kind === 'pages' ? '&page=' : '&entry=') +
 								encodeURIComponent(id)
 				}));
 			} else if (source === 'files') {

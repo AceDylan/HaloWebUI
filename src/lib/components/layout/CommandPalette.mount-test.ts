@@ -28,7 +28,7 @@ vi.mock('$lib/apis/bookmarks', () => bookmarksApi);
 
 vi.mock('$lib/apis/personal',()=>({
 	searchWork: async (q: string) => q === '日程'
-		? ['projects', 'prompt', 'chat'].map(kind => ({ kind, title: '日程', id: 'a b' }))
+		? ['projects', 'prompt', 'chat', 'pages'].map(kind => ({ kind, title: '日程', id: 'a b' }))
 		: [],
 	library:async(q:string)=>({items:q==='报告'?[{id:'file123',name:'报告.pdf'}]:[]})}));
 vi.mock('$lib/apis/teams',()=>({listTeams:async()=>({teams:[]})}));
@@ -366,7 +366,8 @@ it('opens the matching project, prompt or draft with permission-aware prompt des
 	for (const [kind, expected] of [
 		['projects', '/workspace/files?tab=projects&folder=a%20b'],
 		['prompt', '/workspace/prompts/edit?id=a%20b'],
-		['chat', '/workspace/files?tab=chat&entry=a%20b']
+		['chat', '/workspace/files?tab=chat&entry=a%20b'],
+		['pages', '/workspace/files?tab=pages&page=a%20b']
 	]) {
 		stores.showCommandPalette.set(true);
 		await until(() => !!input());

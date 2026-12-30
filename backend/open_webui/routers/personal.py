@@ -183,6 +183,11 @@ def search_work(q: str = Query(min_length=1, max_length=256), user=Depends(get_v
         ).order_by(Folder.updated_at.desc(), Folder.id).limit(6)
         hits = [{"kind": "projects", "id": key, "title": name} for key, name in folders]
         hits.extend(_search_prompts(db, user.id, term.casefold()))
+        kept = db.query(ModeDraft.mode, ModeDraft.data["title"].as_string()).filter(
+            ModeDraft.user_id == user.id, ModeDraft.mode.like("page:%"),
+            func.lower(ModeDraft.data["title"].as_string()).contains(term, autoescape=True),
+        ).order_by(ModeDraft.data["at"].as_integer().desc()).limit(6)
+        hits.extend({"kind": "pages", "id": mode.split(":", 1)[1], "title": title} for mode, title in kept)
         fields = ("title", "text", "directory", "delivery")
         matches = _saved_rows(db, user.id, "chat").with_entities(
             ModeDraft.mode, ModeDraft.data["title"].as_string()

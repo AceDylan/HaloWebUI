@@ -3,11 +3,14 @@
 	import { toast } from 'svelte-sonner';
 	import { getContext, onDestroy, tick } from 'svelte';
 
+	import { checkFact, factContext, FACT_QUOTE_MAX_CHARS } from '$lib/apis/fact-check';
 	import { chatCompletion } from '$lib/apis/openai';
 	import { createOpenAITextStream } from '$lib/apis/streaming';
 	import ChatBubble from '$lib/components/icons/ChatBubble.svelte';
 	import LightBlub from '$lib/components/icons/LightBlub.svelte';
-	import { mobile, settings } from '$lib/stores';
+	import MagnifyingGlass from '$lib/components/icons/MagnifyingGlass.svelte';
+	import { config, mobile, settings, user } from '$lib/stores';
+	import { formatError } from '$lib/utils/format-error';
 	import {
 		buildSelectionThreadPrompt,
 		interruptSelectionThread,
@@ -89,7 +92,21 @@
 			prompt: `{{SELECTED_CONTENT}}\n\n\n${$i18n.t('Explain')}`
 		}
 	];
-	$: resolvedActions = (actions ?? []).length > 0 ? actions : defaultActions;
+	const VERIFY = 'verify';
+	const verifyAction: FloatingAction = {
+		id: VERIFY,
+		label: '核实',
+		icon: MagnifyingGlass,
+		prompt: '{{SELECTED_CONTENT}}\n\n\n联网核实上面这句话是否属实'
+	};
+	// Looks things up on the web: only where that is on and this user may.
+	$: canVerify =
+		Boolean($config?.features?.enable_halo_web_search ?? $config?.features?.enable_web_search) &&
+		($user?.role === 'admin' || Boolean($user?.permissions?.features?.web_search));
+	$: resolvedActions = [
+		...((actions ?? []).length > 0 ? actions : defaultActions),
+		...(canVerify ? [verifyAction] : [])
+	];
 	$: activeThread = threads.find((thread) => thread.id === activeThreadId) ?? null;
 	$: unreadThreadIds = unreadThreadIds.filter((threadId) =>
 		threads.some((thread) => thread.id === threadId)
@@ -452,9 +469,77 @@
 		}
 	};
 
+	/** 「核实」: the verdict and its sources arrive whole, as this thread's next answer. */
+	const runVerify = async (thread: SelectionThread) => {
+		if (requestControllers.has(thread.id) || getThreadBusy(thread)) return;
+		const controller = new AbortController();
+		requestControllers.set(thread.id, controller);
+		const answerId = uuidv4();
+		const finish = (content: string, state: 'done' | 'error') =>
+			updateThread(
+				thread.id,
+				(current) => ({
+					...current,
+					turns: current.turns.map((turn) =>
+						turn.id === answerId && turn.role === 'assistant' ? { ...turn, content, state } : turn
+					),
+					updatedAt: Date.now()
+				}),
+				{ immediate: true }
+			);
+		updateThread(thread.id, (current) => ({
+			...current,
+			actionId: VERIFY,
+			turns: [
+				...current.turns,
+				{
+					id: uuidv4(),
+					role: 'user',
+					displayContent: verifyAction.label,
+					requestContent: buildSelectionThreadPrompt(verifyAction.prompt, thread.quote)
+				},
+				{ id: answerId, role: 'assistant', content: '', state: 'streaming' }
+			],
+			updatedAt: Date.now()
+		}));
+		// the answer itself, without its folded reasoning and tool calls
+		const content = String(messages.at(-1)?.content ?? '').replace(
+			/<(details|think|thinking|reasoning)\b[^>]*>[\s\S]*?<\/\1>/gi,
+			''
+		);
+		const asked = messages.findLast((message) => message.role === 'user');
+		try {
+			const found = await checkFact(
+				localStorage.token,
+				{
+					quote: thread.quote,
+					context: factContext(content, thread.quote, thread.anchor.start, content.length),
+					question: String(asked?.content ?? '')
+				},
+				controller.signal
+			);
+			finish(found.content, 'done');
+			if (activeThreadId !== thread.id) markThreadUnread(thread.id);
+		} catch (error) {
+			if (!controller.signal.aborted) finish(formatError(error), 'error');
+		} finally {
+			requestControllers.delete(thread.id);
+		}
+	};
+
 	const handleAction = async (action: FloatingAction) => {
+		if (action.id === VERIFY && (pendingSelection?.quote.length ?? 0) > FACT_QUOTE_MAX_CHARS) {
+			toast.info('选得太长了，选一两句话再核实');
+			return;
+		}
 		const thread = createThreadFromSelection(action);
 		if (!thread) {
+			return;
+		}
+
+		if (action.id === VERIFY) {
+			await tick();
+			await runVerify(thread);
 			return;
 		}
 
@@ -748,7 +833,7 @@
 								{$i18n.t('Ask a follow-up question about this selection')}
 							</div>
 						{:else}
-							{#each activeThread.turns as turn (turn.id)}
+							{#each activeThread.turns as turn, index (turn.id)}
 								{#if turn.role === 'user'}
 									<div class="rounded-2xl bg-gray-100/90 dark:bg-gray-700/70 px-3 py-2 text-sm text-gray-700 dark:text-gray-100 whitespace-pre-wrap">
 										{turn.displayContent}
@@ -756,6 +841,12 @@
 								{:else}
 									<div class="rounded-2xl border border-gray-200/70 dark:border-gray-700/70 bg-white/70 dark:bg-gray-900/40 px-3 py-2 text-sm">
 										{#if turn.content.trim() === '' && turn.state === 'streaming'}
+											{@const asked = activeThread.turns[index - 1]}
+											{#if asked?.role === 'user' && asked.displayContent === verifyAction.label}
+												<p class="mb-1.5 text-xs text-gray-500 dark:text-gray-400" role="status">
+													正在联网查证，约半分钟，可以先收起
+												</p>
+											{/if}
 											<Skeleton size="sm" />
 										{:else if turn.content.trim() === '' && turn.state === 'error'}
 											<div class="text-red-600 dark:text-red-400">

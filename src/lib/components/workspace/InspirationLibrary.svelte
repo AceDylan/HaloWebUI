@@ -350,7 +350,7 @@
 			{/if}
 		{:else if loading}
 			<div class="il-grid mt-3" aria-hidden="true">
-				{#each Array(8) as _}<div class="il-tile"></div>{/each}
+				{#each [...Array(8).keys()] as slot (slot)}<div class="il-tile"></div>{/each}
 			</div>
 		{:else if failed}
 			<div class="workspace-empty-state" role="alert">
@@ -392,7 +392,7 @@
 		</div>
 	{:else}
 		<div class="il-grid mt-3" aria-hidden="true">
-			{#each Array(8) as _}<div class="il-tile"></div>{/each}
+			{#each [...Array(8).keys()] as slot (slot)}<div class="il-tile"></div>{/each}
 		</div>
 	{/if}
 </div>

@@ -76,6 +76,7 @@ from open_webui.routers import (
     retrieval,
     tasks,
     auths,
+    burn,
     channels,
     chats,
     bookmarks,
@@ -105,6 +106,7 @@ from open_webui.routers import (
     image_default_model,
     assistant_library,
     terminal,
+    links,
     live,
     tools,
     users,
@@ -1579,6 +1581,8 @@ app.include_router(personal.router, prefix="/api/v1/personal", tags=["personal"]
 app.include_router(mode_drafts.router, prefix="/api/v1/mode-drafts", tags=["drafts"])
 app.include_router(answers.router, prefix="/api/v1/answers", tags=["answers"])
 app.include_router(auto.router, prefix="/api/v1/auto", tags=["auto"])
+app.include_router(links.router, prefix="/api/v1/links", tags=["links"])
+app.include_router(burn.router, prefix="/api/v1/burn", tags=["burn"])
 app.include_router(remote.router, prefix="/api/v1/remote", tags=["remote"])
 app.include_router(decision_model.router, prefix="/api/v1/decision-model", tags=["decision-model"])
 app.include_router(

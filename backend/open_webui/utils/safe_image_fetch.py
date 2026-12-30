@@ -159,11 +159,12 @@ def fetch_url(
     trusted_origins: Iterable[str] = (),
     max_bytes: int,
     accept: Optional[Callable[[str], bool]] = None,
+    user_agent: Optional[str] = None,
 ) -> tuple[bytes, str]:
     """(body, content type) of ``url`` under the rules in the module docstring.
 
     ``max_bytes``: the body is cut off (UnsafeImageUrl) past this; ``accept(content_type)``:
-    refuse other content types."""
+    refuse other content types; ``user_agent``: sent on every hop (it is no credential)."""
     trusted = {origin for origin in (url_origin(base) for base in trusted_origins) if origin}
     current = str(url or "").strip()
     for _hop in range(MAX_REDIRECTS + 1):
@@ -172,6 +173,8 @@ def fetch_url(
             raise UnsafeImageUrl("only http(s) URLs can be fetched")
         is_trusted = origin in trusted
         send_headers = dict(headers or {}) if is_trusted else {}
+        if user_agent:
+            send_headers["User-Agent"] = user_agent
         response, pool = _request_once(current, send_headers, allow_internal=is_trusted)
         try:
             if response.status in (301, 302, 303, 307, 308):

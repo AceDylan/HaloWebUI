@@ -222,12 +222,12 @@ def list_work(user_id: str, hermes_chat_ids: set[str]) -> list[dict]:
 
 def busy_counts() -> dict:
     """Work in this process that a restart would cut short, for everyone: ordinary replies and
-    pictures drawn in a chat, 精答, 讨论台, their pictures, and image-studio generations.
+    pictures drawn in a chat, 精答, 讨论台, their pictures, image-studio generations and 链接要点.
     scripts/deploy.sh waits for these to reach zero before it switches releases (GET
     /health/busy). Hermes runs are left out: they carry on in Hermes and are picked up again
     after a restart (hermes_agent.resume_inflight_runs). Each part is counted on its own, so
     one that cannot be read leaves the others."""
-    counts = {"replies": 0, "answers": 0, "discussions": 0, "drawings": 0, "studio": 0, "live": 0}
+    counts = {"replies": 0, "answers": 0, "discussions": 0, "drawings": 0, "studio": 0, "live": 0, "digests": 0}
 
     def part(name, read):
         try:
@@ -267,10 +267,16 @@ def busy_counts() -> dict:
 
         return active_session_count()
 
+    def digests():
+        from open_webui.utils import link_digest
+
+        return link_digest.running()
+
     part("replies", replies)
     part("answers", lambda: desks("answer"))
     part("discussions", lambda: desks("discuss"))
     part("drawings", drawings)
     part("studio", studio)
     part("live", live_calls)
+    part("digests", digests)
     return {"busy": sum(counts.values()), **counts}

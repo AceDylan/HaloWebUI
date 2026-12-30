@@ -680,6 +680,19 @@ def _yield_content_chunks(content: str, stream_id: str, model_id: str):
             offset += MAX_STREAM_CHUNK_SIZE
 
 
+def _video_part(url: Optional[str]) -> dict:
+    """A ``video_url`` item as Gemini takes it: a YouTube link it opens itself, or the file inline."""
+    from open_webui.retrieval.loaders.youtube import _parse_video_id
+
+    url = str(url or "").strip()
+    found = re.match(r"data:(video/[\w.+-]+);base64,", url)
+    if found:
+        return {"inline_data": {"mime_type": found.group(1), "data": url[found.end() :]}}
+    if _parse_video_id(url):
+        return {"fileData": {"fileUri": url}}
+    return {"text": "[Video]"}
+
+
 def _is_image_generation_model(gemini_model: str) -> bool:
     image_keywords = ["image", "draw", "paint", "picture", "art", "create-preview"]
     return any(keyword in gemini_model.lower() for keyword in image_keywords)
@@ -2079,6 +2092,7 @@ async def generate_chat_completion(
 
     # Build Gemini contents
     contents = []
+    low_resolution = False
     system_instruction = None
 
     # DEBUG: Log the raw messages before conversion
@@ -2224,6 +2238,10 @@ async def generate_chat_completion(
                         )
                     else:
                         parts.append({"text": f"[Image: {image_url}]"})
+                elif item.get("type") == "video_url":
+                    video = item.get("video_url") or {}
+                    parts.append(_video_part(video.get("url")))
+                    low_resolution = low_resolution or video.get("detail") == "low"
             contents.append({"role": gemini_role, "parts": parts})
         else:
             contents.append({"role": gemini_role, "parts": [{"text": content}]})
@@ -2236,6 +2254,8 @@ async def generate_chat_completion(
 
     # Build Gemini request
     gemini_payload = {"contents": contents, "generationConfig": {}}
+    if low_resolution:  # a third of the tokens per second of video
+        gemini_payload["generationConfig"]["mediaResolution"] = "MEDIA_RESOLUTION_LOW"
 
     # Enable image output for image-capable models.
     is_image_model = _is_image_generation_model(gemini_model)

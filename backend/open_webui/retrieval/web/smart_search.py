@@ -446,6 +446,14 @@ def _read_link(command: str, url: str) -> list[SearchResult]:
     ]
 
 
+def read_link(url: str) -> SearchResult:
+    """One page's text, for a caller that has its address (链接要点)."""
+    command = os.getenv("SMART_SEARCH_CLI", "smart-search").strip()
+    if not command:
+        raise RuntimeError("SMART_SEARCH_CLI must name an executable")
+    return _read_link(command, url)[0]
+
+
 def search_smart_search(
     query: str, count: int, filter_list: list[str] | None = None
 ) -> list[SearchResult]:

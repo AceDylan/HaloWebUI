@@ -141,7 +141,15 @@ export const libraryDestinations = (
 			// members: their own 协作定时, so only where 协作 itself is open to them
 			show: admin || (!!config?.features?.enable_agent_teams && canUseHermes(config, user, models))
 		},
-		{ key:'files', href:'/workspace/files', label:'文件', title:'文件：我的文件、项目与未发送草稿', match:['/workspace/files'], show:true }
+		{ key:'files', href:'/workspace/files', label:'文件', title:'文件：我的文件、项目与未发送草稿', match:['/workspace/files'], show:true },
+		{
+			key: 'links',
+			href: '/workspace/links',
+			label: '链接',
+			title: '链接工具：读出文章和视频的要点；用一次性链接发密码、密钥（阅后即焚）',
+			match: ['/workspace/links'],
+			show: true
+		}
 	]);
 };
 

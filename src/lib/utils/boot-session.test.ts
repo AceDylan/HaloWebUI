@@ -93,7 +93,7 @@ describe('root layout session restoration', () => {
 		expect(f.reauth).toHaveBeenCalledOnce();
 		expect(f.accept).not.toHaveBeenCalled();
 	});
-	it.each(['/auth', '/s/share-id'])(
+	it.each(['/auth', '/s/share-id', '/burn/note-id'])(
 		'does not replace a public/explicit sign-in URL %s',
 		async (path) => {
 			vi.stubGlobal(

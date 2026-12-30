@@ -5,8 +5,9 @@ import logging
 from typing import Literal, Optional
 
 from fastapi import APIRouter, Depends, HTTPException, Query, Request, status
+from fastapi.responses import FileResponse
 from open_webui.constants import ERROR_MESSAGES
-from open_webui.env import SRC_LOG_LEVELS
+from open_webui.env import DATA_DIR, SRC_LOG_LEVELS
 from open_webui.internal.db import get_db
 from open_webui.models.chats import Chat
 from open_webui.models.image_studio import (
@@ -22,7 +23,8 @@ from open_webui.models.image_studio import (
     archive_ids,
     image_studio_item_size,
 )
-from open_webui.utils.auth import get_verified_user
+from open_webui.utils.auth import get_admin_user, get_verified_user
+from open_webui.utils.image_inspiration import InspirationLibrary
 from pydantic import BaseModel, Field
 
 log = logging.getLogger(__name__)
@@ -326,3 +328,89 @@ async def import_image_studio_legacy_items(
     return ImageStudioLegacyImportResult(
         accepted=accepted, uploaded=len(items), migration=migration
     )
+
+
+# --- 灵感库: pictures with their prompts to pick from, read-only for everyone and the same for all
+# (utils/image_inspiration.py). Plain functions, so the file reads stay off the event loop.
+
+INSPIRATION = InspirationLibrary(DATA_DIR)
+# A picture's address changes when the picture does (?v=), so a browser may keep it.
+INSPIRATION_CACHE = {"Cache-Control": "private, max-age=31536000, immutable"}
+
+
+class InspirationSubcategory(BaseModel):
+    name: str
+    count: int
+
+
+class InspirationCategory(InspirationSubcategory):
+    subcategories: list[InspirationSubcategory]
+
+
+class InspirationSummary(BaseModel):
+    # false: nothing has been brought onto this server yet (docs/image-inspiration.md)
+    ready: bool
+    total: int
+    categories: list[InspirationCategory]
+
+
+class InspirationItem(BaseModel):
+    id: str
+    title: str
+    category: str
+    subcategory: str
+    width: int
+    height: int
+    prompt: str
+    negative: str
+    needs_reference: bool
+    has_blanks: bool
+    thumb: str
+
+
+class InspirationPage(BaseModel):
+    items: list[InspirationItem]
+    total: int
+
+
+class InspirationHiddenForm(BaseModel):
+    hidden: bool
+
+
+@router.get("/inspiration", response_model=InspirationSummary)
+def get_inspiration_summary(user=Depends(get_verified_user)):
+    return INSPIRATION.summary()
+
+
+@router.get("/inspiration/items", response_model=InspirationPage)
+def get_inspiration_items(
+    category: str = Query(default="", max_length=60),
+    subcategory: str = Query(default="", max_length=60),
+    q: str = Query(default="", max_length=200),
+    start: int = Query(default=0, ge=0),
+    offset: int = Query(default=0, ge=0),
+    limit: int = Query(default=40, ge=1, le=100),
+    user=Depends(get_verified_user),
+):
+    """``start`` picks where the mixed order begins (换一批); keep it while paging with ``offset``."""
+    return INSPIRATION.page(
+        category=category, subcategory=subcategory, query=q, start=start, offset=offset, limit=limit
+    )
+
+
+@router.get("/inspiration/{item_id}/thumb")
+def get_inspiration_thumb(item_id: str, user=Depends(get_verified_user)):
+    path = INSPIRATION.thumb(item_id)
+    if path is None:
+        raise HTTPException(status.HTTP_404_NOT_FOUND, detail=ERROR_MESSAGES.NOT_FOUND)
+    return FileResponse(path, media_type="image/webp", headers=INSPIRATION_CACHE)
+
+
+@router.post("/inspiration/{item_id}/hidden", response_model=bool)
+def set_inspiration_hidden(
+    item_id: str, form: InspirationHiddenForm, user=Depends(get_admin_user)
+):
+    """Take one picture off the tab for every account, or put it back."""
+    if not INSPIRATION.set_hidden(item_id, form.hidden):
+        raise HTTPException(status.HTTP_404_NOT_FOUND, detail=ERROR_MESSAGES.NOT_FOUND)
+    return True

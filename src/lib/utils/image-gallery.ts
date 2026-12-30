@@ -79,10 +79,10 @@ const ratioValueOf = (text: unknown): number | null => {
 
 /**
  * Which of `ratios` a picture's recorded size is (real pixels like 1254x1254, a ratio like 9:16,
- * or 「竖版 2:3」), allowing 3% for the pixels a model rounds to; null when none is close or
- * the size says no shape (自动 / auto).
+ * or 「竖版 2:3」), allowing 3% for the pixels a model rounds to (`tolerance`); null when none is
+ * close or the size says no shape (自动 / auto).
  */
-export const closestRatio = (size: unknown, ratios: string[]): string | null => {
+export const closestRatio = (size: unknown, ratios: string[], tolerance = 0.03): string | null => {
 	const value = ratioValueOf(size);
 	if (!value) return null;
 	let best: string | null = null;
@@ -96,5 +96,5 @@ export const closestRatio = (size: unknown, ratios: string[]): string | null => 
 			bestDiff = diff;
 		}
 	}
-	return bestDiff <= 0.03 ? best : null;
+	return bestDiff <= tolerance ? best : null;
 };

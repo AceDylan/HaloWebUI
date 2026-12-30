@@ -31,6 +31,7 @@
 	import ArrowsPointingOut from '$lib/components/icons/ArrowsPointingOut.svelte';
 	import ChatBubble from '$lib/components/icons/ChatBubble.svelte';
 	import Clipboard from '$lib/components/icons/Clipboard.svelte';
+	import LightBulb from '$lib/components/icons/LightBulb.svelte';
 	import DocumentArrowDown from '$lib/components/icons/DocumentArrowDown.svelte';
 	import DocumentArrowUpSolid from '$lib/components/icons/DocumentArrowUpSolid.svelte';
 	import MagnifyingGlass from '$lib/components/icons/MagnifyingGlass.svelte';
@@ -122,6 +123,14 @@
 		type ImageStudioItemForm,
 		type ImageStudioMigrationMarker
 	} from '$lib/utils/image-studio-storage';
+	import {
+		INSPIRATION_RATIO_TOLERANCE,
+		inspirationFrame,
+		inspirationSize,
+		inspirationTags,
+		inspirationTemplate,
+		type InspirationItem
+	} from '$lib/utils/image-inspiration';
 	import { readArchives, type ImageArchive } from '$lib/utils/image-archive-outbox';
 	import { downloadImageFile, imageDownloadErrorKey } from '$lib/utils/image-download';
 	import {
@@ -149,6 +158,7 @@
 	import ImageAnnotateModal from './ImageAnnotateModal.svelte';
 	import AssetCardModal from './AssetCardModal.svelte';
 	import AssetCardPickerModal from './AssetCardPickerModal.svelte';
+	import InspirationLibrary from './InspirationLibrary.svelte';
 	import ConfirmDialog from '$lib/components/common/ConfirmDialog.svelte';
 	import {
 		ASSET_CARD_CATEGORIES,
@@ -206,7 +216,9 @@
 
 	type ViewState = 'loading' | 'ready' | 'disabled' | 'denied' | 'error';
 
-	type TabKey = 'workbench' | 'prompts' | 'assets' | 'gallery' | 'history';
+	const TAB_KEYS = ['workbench', 'prompts', 'inspiration', 'assets', 'gallery', 'history'] as const;
+	type TabKey = (typeof TAB_KEYS)[number];
+	const isTabKey = (value: unknown): value is TabKey => TAB_KEYS.includes(value as TabKey);
 
 	type ImageGenerationTemplate = ImageTemplate;
 
@@ -331,6 +343,8 @@
 	$: confirmFirst = promptFlow?.approval === 'user';
 	// a prompt put back by 再画 / 复用 is the one really sent then: drawn again as it is, unless changed
 	let restoredPrompt = '';
+	// …or one picked from the 灵感库: it made a picture as it stands, so it is sent as it is too
+	let restoredFrom: 'run' | 'inspiration' = 'run';
 	$: promptRestored = confirmFirst && !prepared && !!restoredPrompt && prompt.trim() === restoredPrompt;
 	// 生成 would enhance first: nothing enhanced (or put back) is in the box yet
 	$: promptPending = confirmFirst && !prepared && !promptRestored;
@@ -353,6 +367,9 @@
 
 	// 标签页状态
 	let activeTab: TabKey = 'workbench';
+	// 灵感库 is mounted on its first visit and then only hidden, so it keeps its place in the list
+	let inspirationOpened = false;
+	$: if (activeTab === 'inspiration') inspirationOpened = true;
 
 	// 模板相关
 	let templateName = '';
@@ -1157,6 +1174,11 @@
 				'正在出图：可以离开这页，回来接着看；出好自动进图库。',
 				'Drawing: you can leave this page and come back; the pictures go to the gallery.'
 			)
+		: promptRestored && restoredFrom === 'inspiration'
+			? trText(
+					`${compareMode ? `${compareNames} 同时` : `${selectedModelLabel || '模型'} `}按灵感库的提示词直接出图，不再增强；改了字会先增强。`,
+					`${compareMode ? compareNames : selectedModelLabel || 'The model'} draws the prompt from the library as it is; changed words are enhanced first.`
+				)
 		: promptRestored
 			? trText(
 					`${compareMode ? `${compareNames} 同时` : `${selectedModelLabel || '模型'} `}按放回来的提示词出图，这是当时发出的定稿，不再增强；改了字会先增强。`,
@@ -1715,8 +1737,8 @@
 	const loadActiveTab = () => {
 		try {
 			const raw = localStorage.getItem(WORKSPACE_IMAGE_ACTIVE_TAB_KEY);
-			if (raw) {
-				activeTab = raw as TabKey;
+			if (isTabKey(raw)) {
+				activeTab = raw;
 			}
 		} catch (error) {
 			console.warn('Failed to load active tab', error);
@@ -1777,6 +1799,7 @@
 		frameFromTemplate = false;
 		prompt = item.prompt ?? '';
 		restoredPrompt = prompt.trim();
+		restoredFrom = 'run';
 		negativePrompt = item.negativePrompt ?? '';
 		const model = findUniqueImageModelByIdentity(selectableImageModels, params.modelId || item.model).model;
 		selectedModel = model ? getModelOptionValue(model) : '';
@@ -1817,6 +1840,29 @@
 			? (selectableImageModels.find((model) => getModelOptionValue(model) === labelled[0].value) ?? null)
 			: null;
 	};
+	// The frame of a picture that exists, for the model that is going to draw: 自动 when it has none like it.
+	const takeFrameOf = (
+		size: string,
+		target: ImageGenerationModel | null | undefined,
+		tolerance?: number
+	) => {
+		if (target && (target.size_mode === 'aspect_ratio' || target.supports_resolution)) {
+			const ratios = getNativeAspectRatioOptions(target)
+				.map((option) => option.value)
+				.filter((value) => value !== 'auto');
+			selectedAspectRatioOption = closestRatio(size, ratios, tolerance) ?? 'auto';
+			return;
+		}
+		const promptShape = getBuiltinImageEngine(target) === 'openai' || isOffiagyImageModel(target);
+		const usable = IMAGE_FRAME_PRESETS.filter((preset) => preset.ratio && (preset.size || promptShape));
+		const ratio = closestRatio(
+			size,
+			usable.map((preset) => preset.ratio ?? ''),
+			tolerance
+		);
+		frame = usable.find((preset) => preset.ratio === ratio)?.id ?? 'auto';
+		customSizeInput = '';
+	};
 	const redrawGalleryImage = async (image: GalleryImage | null) => {
 		if (!image) return;
 		if (preparing || loading || compareBusy) {
@@ -1835,6 +1881,7 @@
 		frameFromTemplate = false;
 		prompt = image.prompt ?? '';
 		restoredPrompt = prompt.trim();
+		restoredFrom = 'run';
 		negativePrompt = image.negativePrompt ?? '';
 		for (const ref of referenceImages) if (ref.preview) URL.revokeObjectURL(ref.preview);
 		referenceImages = [];
@@ -1845,22 +1892,7 @@
 			selectedModelRawId = model.id ?? '';
 			selectedModelNeedsReselection = false;
 		}
-		const target = model ?? selectedModelMeta;
-		if (target && (target.size_mode === 'aspect_ratio' || target.supports_resolution)) {
-			const ratios = getNativeAspectRatioOptions(target)
-				.map((option) => option.value)
-				.filter((value) => value !== 'auto');
-			selectedAspectRatioOption = closestRatio(image.size, ratios) ?? 'auto';
-		} else {
-			const promptShape = getBuiltinImageEngine(target) === 'openai' || isOffiagyImageModel(target);
-			const usable = IMAGE_FRAME_PRESETS.filter((preset) => preset.ratio && (preset.size || promptShape));
-			const ratio = closestRatio(
-				image.size,
-				usable.map((preset) => preset.ratio ?? '')
-			);
-			frame = usable.find((preset) => preset.ratio === ratio)?.id ?? 'auto';
-			customSizeInput = '';
-		}
+		takeFrameOf(image.size, model ?? selectedModelMeta);
 		activeTab = 'workbench';
 		toast.success(
 			confirmFirst
@@ -1872,6 +1904,111 @@
 			promptTextarea.focus({ preventScroll: true });
 			promptTextarea.setSelectionRange(prompt.length, prompt.length);
 		}
+	};
+
+	/**
+	 * 灵感库 → the workbench: the picture's prompt and frame, ready for 生成. The words that were in
+	 * the box are replaced (撤回 brings them back); the user's model, 对比 and reference images stay,
+	 * since many of these prompts are meant for a picture of one's own. It is not one of the user's
+	 * templates: 存为模板 makes it one, with its title filled in.
+	 */
+	const useInspiration = async (item: InspirationItem) => {
+		if (preparing) {
+			toast.info(trText('提示词正在增强，等它好了再选。', 'The prompt is being enhanced. Pick one when it is done.'));
+			return;
+		}
+		const before = {
+			prompt,
+			restoredPrompt,
+			restoredFrom,
+			prepared,
+			negativePrompt,
+			frame,
+			frameFromTemplate,
+			customSizeInput,
+			selectedAspectRatioOption,
+			compareFrame,
+			loadedTemplateId,
+			templateName,
+			templateTags
+		};
+		prepEpoch++;
+		prepared = null;
+		prepJob = null;
+		promptFeedback = '';
+		loadedTemplateId = null;
+		frameFromTemplate = false;
+		templateName = item.title;
+		templateTags = inspirationTags(item).join(', ');
+		prompt = item.prompt;
+		restoredPrompt = prompt.trim();
+		restoredFrom = 'inspiration';
+		negativePrompt = item.negative;
+		takeFrameOf(inspirationSize(item), selectedModelMeta, INSPIRATION_RATIO_TOLERANCE);
+		compareFrame = inspirationFrame(item)?.id ?? 'auto';
+		activeTab = 'workbench';
+
+		const undo = before.prompt.trim() && before.prompt.trim() !== item.prompt.trim()
+			? {
+					action: {
+						label: trText('撤回', 'Undo'),
+						onClick: () => {
+							if (preparing) return;
+							({
+								prompt,
+								restoredPrompt,
+								restoredFrom,
+								prepared,
+								negativePrompt,
+								frame,
+								frameFromTemplate,
+								customSizeInput,
+								selectedAspectRatioOption,
+								compareFrame,
+								loadedTemplateId,
+								templateName,
+								templateTags
+							} = before);
+						}
+					}
+				}
+			: {};
+		if (item.needs_reference && !referenceImages.length) {
+			toast.info(
+				trText('已填进工作台。这条要配一张你的参考图，点「参考图」加上再生成。', 'On the workbench. This one works from a picture of yours: add it with “Reference” first.'),
+				{ duration: 8000, ...undo }
+			);
+		} else if (item.has_blanks) {
+			toast.info(
+				trText('已填进工作台。括号里的词换成你自己的内容再生成。', 'On the workbench. Replace the words in brackets before you generate.'),
+				{ duration: 8000, ...undo }
+			);
+		} else {
+			toast.success(trText('提示词和画幅已填进工作台', 'The prompt and frame are on the workbench'), undo);
+		}
+		await tick();
+		if (promptTextarea) {
+			// from the top, without the keyboard: it is there to be read, 生成 is the next step
+			promptTextarea.scrollTop = 0;
+			promptTextarea.closest('[data-image-studio-composer]')?.scrollIntoView?.({ block: 'nearest' });
+		}
+	};
+
+	const saveInspiration = async (item: InspirationItem): Promise<boolean> => {
+		const template = inspirationTemplate(item);
+		try {
+			await upsertImageStudioItems(
+				localStorage.token,
+				toImageStudioItemForms('template', [template])
+			);
+		} catch (error) {
+			console.warn('Failed to save an inspiration as a template', error);
+			toast.error($i18n.t('Failed to save template'));
+			return false;
+		}
+		savedTemplates = [template, ...savedTemplates];
+		toast.success(trText('已存到提示词管理', 'Saved to your templates'));
+		return true;
 	};
 
 	// Pictures drawn but not known to be filed; each can be filed again from its notice.
@@ -3136,13 +3273,7 @@
 	afterNavigate(({ from, to }) => {
 		if (!from || !to || from.url.pathname !== to.url.pathname) return;
 		const requested = to.url.searchParams.get('tab');
-		if (
-			requested === 'workbench' ||
-			requested === 'prompts' ||
-			requested === 'assets' ||
-			requested === 'gallery' ||
-			requested === 'history'
-		) {
+		if (isTabKey(requested)) {
 			activeTab = requested;
 			linkedImage=to.url.searchParams.get('item')??'';
 			if (requested === 'gallery' && to.url.searchParams.has('q')) {
@@ -3164,13 +3295,7 @@
 		// `/workspace/images?tab=prompts` (linked from the chat composer) wins over
 		// the remembered tab.
 		const requestedTab = new URLSearchParams(window.location.search).get('tab');
-		if (
-			requestedTab === 'workbench' ||
-			requestedTab === 'prompts' ||
-			requestedTab === 'assets' ||
-			requestedTab === 'gallery' ||
-			requestedTab === 'history'
-		) {
+		if (isTabKey(requestedTab)) {
 			activeTab = requestedTab;
 			linkedImage=new URLSearchParams(window.location.search).get('item')??'';
 			if (requestedTab === 'gallery') gallerySearchQuery = new URLSearchParams(window.location.search).get('q') ?? '';
@@ -3433,6 +3558,17 @@
 			>
 				<Sparkles className="size-4" />
 				<span>{$i18n.t('Prompt Management')}</span>
+			</button>
+			<button
+				type="button"
+				role="tab"
+				aria-selected={activeTab === 'inspiration'}
+				class="tab-button {activeTab === 'inspiration' ? 'active' : ''}"
+				data-image-tab-inspiration
+				on:click={() => (activeTab = 'inspiration')}
+			>
+				<LightBulb className="size-4" />
+				<span>{trText('灵感库', 'Inspiration')}</span>
 			</button>
 			<button
 				type="button"
@@ -5204,6 +5340,17 @@
 					</div>
 				{/if}
 			</div>
+		</div>
+	{/if}
+	{#if inspirationOpened}
+		<div class={activeTab === 'inspiration' ? '' : 'hidden'}>
+			<InspirationLibrary
+				active={activeTab === 'inspiration'}
+				admin={$user?.role === 'admin'}
+				onUse={(item) => void useInspiration(item)}
+				onSave={saveInspiration}
+				tr={trText}
+			/>
 		</div>
 	{/if}
 	{/if}

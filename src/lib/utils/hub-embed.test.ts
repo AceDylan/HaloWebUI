@@ -5,10 +5,14 @@ import { readFileSync } from 'node:fs';
 import {
 	HUB_REAUTH_GUARD_MS,
 	acceptHubBeacon,
+	acceptHubOpen,
+	acceptHubTaskWindow,
 	acceptHubTheme,
 	answerHubBeacon,
 	answerHubDesign,
 	answerHubReload,
+	askHubOpen,
+	askHubTaskWindow,
 	findHubBeacon,
 	followHubTheme,
 	hubTheme,
@@ -675,5 +679,41 @@ describe('reloading together with the Hub', () => {
 		expect(say({ source: 'hub', type: 'idle' })).toBe(false);
 		expect(say({ source: 'hub', type: 'enter' })).toBe(false);
 		expect(post).not.toHaveBeenCalled();
+	});
+});
+
+describe('置顶小窗 opened by the Hub', () => {
+	const post = vi.fn();
+	const parent = { postMessage: post };
+	const framed = { parent };
+	const from = (data: unknown, origin = HUB, source: unknown = parent) => ({ source, origin, data });
+
+	it('asks the Hub, and only when framed by one', () => {
+		expect(askHubTaskWindow(HUB, framed)).toBe(true);
+		expect(post).toHaveBeenLastCalledWith({ source: 'halowebui', type: 'task-window' }, HUB);
+		expect(askHubOpen('/c/abc', HUB, framed)).toBe(true);
+		expect(post).toHaveBeenLastCalledWith({ source: 'halowebui', type: 'open', path: '/c/abc' }, HUB);
+		expect(askHubTaskWindow(undefined, framed)).toBe(false);
+	});
+
+	it('takes the state of the window from the Hub alone', () => {
+		const open = { source: 'hub', type: 'task-window', open: true };
+		expect(acceptHubTaskWindow(from(open), HUB, framed, null)).toEqual({ open: true, error: '' });
+		expect(
+			acceptHubTaskWindow(from({ ...open, open: false, error: '不行' }), HUB, framed, null)
+		).toEqual({ open: false, error: '不行' });
+		expect(acceptHubTaskWindow(from(open, 'https://evil.example'), HUB, framed, null)).toBeNull();
+		expect(acceptHubTaskWindow(from(open, HUB, {}), HUB, framed, null)).toBeNull();
+		expect(acceptHubTaskWindow(from({ ...open, open: 1 }), HUB, framed, null)).toBeNull();
+	});
+
+	it('opens pages of this app only, and never one that sends a prompt', () => {
+		const ask = (path: unknown, ...more: [string?, unknown?]) =>
+			acceptHubOpen(from({ source: 'hub', type: 'open', path }, ...more), HUB, framed, null);
+		for (const path of ['/', '/c/abc', '/teams/t1?tab=log#x']) expect(ask(path)).toBe(path);
+		for (const path of ['//evil.example', '/\\evil.example', 'https://evil.example', '/?q=hi', '', 7])
+			expect(ask(path)).toBeNull();
+		expect(ask('/c/abc', 'https://evil.example')).toBeNull();
+		expect(ask('/c/abc', HUB, {})).toBeNull();
 	});
 });

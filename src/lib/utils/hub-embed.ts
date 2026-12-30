@@ -742,6 +742,87 @@ export const answerHubReload = (
 	return true;
 };
 
+// ---------------------------------------------------------------------------
+// 置顶小窗 opened by the Hub.
+//
+// The browser gives the always-on-top window (Document Picture-in-Picture) to a page of its own tab
+// only, never to a frame. A click in this frame counts as a click on the Hub too, so the Hub opens
+// it for us: we say `{type:'task-window'}` straight from the click (again to close it), and the Hub
+// shows our /task-window in it. It answers `{source:'hub', type:'task-window', open, error?}`, and
+// says so again whenever the window opens or closes and when this frame has (re)loaded.
+// A task picked in the window goes window -> Hub -> this frame, as `{type:'open', path}`.
+
+export const HUB_TASK_WINDOW_MESSAGE_TYPE = 'task-window';
+export const HUB_OPEN_MESSAGE_TYPE = 'open';
+export const TASK_WINDOW_PATH = '/task-window';
+
+/** Asks the Hub to open (or close) the window; call straight from the click. */
+export const askHubTaskWindow = (
+	hubOrigin: unknown,
+	win: FrameWindow = window as unknown as FrameWindow
+): boolean => postToHub({ type: HUB_TASK_WINDOW_MESSAGE_TYPE }, hubOrigin, win);
+
+/** From inside the window: have the Hub come forward and show `path` in its chat tab. */
+export const askHubOpen = (
+	path: string,
+	hubOrigin: unknown,
+	win: FrameWindow = window as unknown as FrameWindow
+): boolean => postToHub({ type: HUB_OPEN_MESSAGE_TYPE, path }, hubOrigin, win);
+
+export type HubTaskWindowState = { open: boolean; error: string };
+
+/** What the Hub says about the window, else null. */
+export const acceptHubTaskWindow = (
+	event: HubMessageEvent,
+	hubOrigin: unknown,
+	win: { parent: unknown } = window,
+	store: SessionStore | null = sessionStore()
+): HubTaskWindowState | null => {
+	const data = event.data as {
+		source?: unknown;
+		type?: unknown;
+		open?: unknown;
+		error?: unknown;
+	} | null;
+	if (
+		!data ||
+		typeof data !== 'object' ||
+		data.source !== HUB_THEME_MESSAGE_SOURCE ||
+		data.type !== HUB_TASK_WINDOW_MESSAGE_TYPE ||
+		typeof data.open !== 'boolean' ||
+		!trustedHubMessage(event, hubOrigin, win, store)
+	) {
+		return null;
+	}
+	return {
+		open: data.open,
+		error: typeof data.error === 'string' ? data.error.slice(0, 200) : ''
+	};
+};
+
+/** The page of this app the Hub asks for, else null. Never `/?q=…`: that would send its prompt. */
+export const acceptHubOpen = (
+	event: HubMessageEvent,
+	hubOrigin: unknown,
+	win: { parent: unknown } = window,
+	store: SessionStore | null = sessionStore()
+): string | null => {
+	const data = event.data as { source?: unknown; type?: unknown; path?: unknown } | null;
+	if (
+		!data ||
+		typeof data !== 'object' ||
+		data.source !== HUB_THEME_MESSAGE_SOURCE ||
+		data.type !== HUB_OPEN_MESSAGE_TYPE ||
+		typeof data.path !== 'string' ||
+		!/^\/(?![/\\])[^\\\p{Cc}]*$/u.test(data.path) ||
+		data.path.startsWith('/?') ||
+		!trustedHubMessage(event, hubOrigin, win, store)
+	) {
+		return null;
+	}
+	return data.path;
+};
+
 /** Answers the Hub's "what is at this spot?" (see hub-design). True when `event` was that question. */
 export const answerHubDesign = (
 	event: HubMessageEvent,

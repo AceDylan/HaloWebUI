@@ -116,3 +116,26 @@ it('keeps the private slot closed through a failed session check, then opens the
 	expect(get(user)?.id).toBe('alice');
 	expect(localStorage.getItem('token')).toBe('renewed');
 });
+
+it('boots 置顶小窗 in the Hub without a session check, a socket or presence: it is no tab somebody looks at', async () => {
+	const { getBackendConfig } = await import('$lib/apis');
+	const { socket } = await import('$lib/stores');
+	const { initScrollbarAutohide } = await import('$lib/utils/scrollbars');
+	socket.set(null);
+	localStorage.setItem('token', 'stored');
+	const fetch = vi.fn();
+	vi.stubGlobal('fetch', fetch);
+	const path = window.location.pathname;
+	window.location.pathname = '/task-window';
+	try {
+		const target = mount();
+		await vi.waitFor(() => expect(target.querySelector('#main-content')).toBeTruthy());
+		expect(getBackendConfig).not.toHaveBeenCalled();
+		expect(initScrollbarAutohide).not.toHaveBeenCalled();
+		expect(fetch).not.toHaveBeenCalled();
+		expect(get(socket)).toBeNull();
+		expect(localStorage.getItem('token')).toBe('stored');
+	} finally {
+		window.location.pathname = path;
+	}
+});

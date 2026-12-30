@@ -1,7 +1,12 @@
 <script lang="ts">
 	import { toast } from 'svelte-sonner';
 	import { formatError } from '$lib/utils/format-error';
-	import { taskWindowOpen, taskWindowSupport, toggleTaskWindow } from '$lib/utils/task-window';
+	import {
+		HubSilentError,
+		taskWindowOpen,
+		taskWindowSupport,
+		toggleTaskWindow
+	} from '$lib/utils/task-window';
 
 	/** Opens / closes 置顶小窗 (utils/task-window.ts); nothing where the browser has no such window. */
 	let className = '';
@@ -11,18 +16,21 @@
 	const support = taskWindowSupport();
 
 	const toggle = async () => {
-		if (support === 'embedded') {
-			toast.info('在 Hub 里打不开置顶小窗', {
-				description: '浏览器只允许单独打开的网页弹小窗。单独打开 HaloWebUI 后再点一次。',
-				action: { label: '单独打开', onClick: () => window.open(location.href, '_blank') }
-			});
-			return;
-		}
 		try {
 			await toggleTaskWindow();
 			if ($taskWindowOpen) onOpened();
 		} catch (error) {
-			toast.error(`小窗没有打开：${formatError(error)}`);
+			if (support !== 'embedded') {
+				toast.error(`小窗没有打开：${formatError(error)}`);
+				return;
+			}
+			toast.error('小窗没有打开', {
+				description:
+					error instanceof HubSilentError
+						? 'Hub 没有回应，可能还是旧版页面。刷新 Hub 后再点一次，或者单独打开 HaloWebUI。'
+						: formatError(error),
+				action: { label: '单独打开', onClick: () => window.open(location.href, '_blank') }
+			});
 		}
 	};
 </script>

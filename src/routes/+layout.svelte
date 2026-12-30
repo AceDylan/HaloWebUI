@@ -73,6 +73,7 @@
 		acceptHubTheme,
 		acceptHubEnter,
 		acceptHubBeacon,
+		acceptHubOpen,
 		answerHubBeacon,
 		answerHubDesign,
 		followHubTheme,
@@ -82,8 +83,10 @@
 		answerHubReload,
 		postPlaceToHub,
 		rememberHubOrigin,
-		requestHubReauth
+		requestHubReauth,
+		TASK_WINDOW_PATH
 	} from '$lib/utils/hub-embed';
+	import { followHubTaskWindow } from '$lib/utils/task-window';
 	import { isDarkMode } from '$lib/utils/dark-mode';
 	import NotificationToast from '$lib/components/NotificationToast.svelte';
 	import AppSidebar from '$lib/components/app/AppSidebar.svelte';
@@ -721,7 +724,18 @@
 		teardownLayout?.();
 	});
 
+	// 置顶小窗 held by the Hub (routes/task-window): always on screen beside the real page, so it must
+	// not count as a tab somebody is looking at — no socket, no presence, no session upkeep of its own.
+	const bootTaskWindow = async () => {
+		theme.set(normalizeTheme(localStorage.theme));
+		await initI18n(localStorage?.locale);
+		if (bootDisposed) return;
+		document.getElementById('splash-screen')?.remove();
+		loaded = true;
+	};
+
 	onMount(async () => {
+		if (window.location.pathname === TASK_WINDOW_PATH) return void (await bootTaskWindow());
 		initScrollbarAutohide();
 		appUpdate(); // from here on it knows when the page was last touched
 		// A notification clicked (static/sw.js focused this tab): open its chat in-app.
@@ -804,6 +818,10 @@
 			if (beaconAsk) answerHubBeacon(beaconAsk);
 			// Its "改界面" asks what is at a spot of this page (see hub-design).
 			answerHubDesign(event, $config?.hub_origin);
+			// It holds 置顶小窗 for us, and a task picked there opens here.
+			followHubTaskWindow(event);
+			const wanted = acceptHubOpen(event, $config?.hub_origin);
+			if (wanted) void goto(wanted);
 			// It reloads after its own deploy, and this frame with it: only when we are idle too.
 			answerHubReload(event, $config?.hub_origin, {
 				idle: () => appUpdate()?.idle() ?? true,

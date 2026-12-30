@@ -257,3 +257,31 @@ def test_search_is_hermes_web_search_the_chat_way(client, monkeypatch):
     app_config.ENABLE_WEB_SEARCH = False
     off = client.post("/api/v1/remote/search", json={"question": "q"}, headers=H).json()
     assert off["ok"] is False and off["error"]
+
+
+def test_a_link_digest_is_started_and_read_back(client, monkeypatch):
+    from open_webui.routers import links
+    from open_webui.utils import link_digest as digest
+
+    digest.JOBS.clear()
+
+    def start_job(user_id, tools, *, url="", body=""):
+        job = digest.JOBS["j1"] = digest.Job(id="j1", user_id=user_id, url=url, source=digest.source_of(url)[1])
+        return job
+
+    monkeypatch.setattr(links.digest, "start_job", start_job)
+    assert client.post("/api/v1/remote/link", json={"question": "你好", "key": "k0"}, headers=H).status_code == 400
+    got = client.post("/api/v1/remote/link", json={"question": "看看 https://github.com/a/b", "key": "k1"}, headers=H)
+    assert got.json() == {"kind": "link", "id": "j1"}
+    state = lambda: client.get("/api/v1/remote/link/j1", headers=H).json()  # noqa: E731
+    assert state()["status"] == "running"
+    job = digest.JOBS["j1"]
+    job.status, job.title, job.repo, job.text, job.model, job.note = "done", "a/b", "a/b", "★ 5\n\n一个网关", "GPT", "没读源码"
+    done = state()
+    assert (done["status"], done["title"], done["repo"], done["by"]) == ("done", "a/b", "a/b", "GPT")
+    assert done["text"] == "★ 5\n\n一个网关\n\n来源：https://github.com/a/b\n\n（没读源码）"
+    job.status, job.error = "error", "B 站不让服务器读取视频"
+    assert (state()["status"], state()["error"]) == ("failed", "B 站不让服务器读取视频")
+    # a restart dropped it: the chat is told, not left waiting
+    digest.JOBS.clear()
+    assert state()["status"] == "failed" and "重新发" in state()["error"]

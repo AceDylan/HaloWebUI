@@ -178,8 +178,8 @@ is the Hermes side. It adds no service, port or second task store:
   conclusion lists, `.halo/` and `.git/` stay; symbolic links are never followed; only the team's own
   directory right under the workspace root is touched. The record keeps `workspace_cleanup` (count,
   bytes, paths); the snapshot says `workspace_cleaned`.
-* **精答 / 讨论 / 自动分流 from Telegram and QQ** (`remote.py`): `/answer <问题>`, `/discuss <问题>`,
-  `/auto <问题>` start the user's own HaloWebUI run (`/api/v1/remote/*`, same key and owner header
+* **精答 / 讨论 / 自动分流 / 链接要点 from Telegram and QQ** (`remote.py`): `/answer <问题>`, `/discuss <问题>`,
+  `/auto <问题>`, `/link <链接>` start the user's own HaloWebUI run (`/api/v1/remote/*`, same key and owner header
   as the 协作台 routes; one run per chat message); the bridge loop reads it back and sends the
   result — text, its picture, the page link — to the chat (`~/.hermes/halo-teams/remote-jobs.json`
   holds what is still awaited). 自动分流 says where it went and then follows that run; a team it

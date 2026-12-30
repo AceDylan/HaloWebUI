@@ -37,6 +37,17 @@ def test_search_ranks_names_over_text_and_skips_hidden_and_links(vault):
     assert all(h["path"] != "link.md" for h in newest)
 
 
+def test_inventory_is_the_owners_note_titles(vault, monkeypatch):
+    (vault / "项目" / "HaloWebUI").mkdir()
+    (vault / "项目" / "HaloWebUI" / "精答工作台（2026-10-06）.md").write_text("内容不外带")
+    (vault / "项目" / "README.md").write_text("x")
+    admin = SimpleNamespace(role="admin")
+    assert set(vault_notes.inventory_for(admin).splitlines()) == {"运维SOP：重启网关", "项目：HaloWebUI", "项目/HaloWebUI：精答工作台"}
+    assert vault_notes.inventory_for(SimpleNamespace(role="user")) == ""
+    monkeypatch.setenv(vault_notes.MODES_ENV, "0")
+    assert vault_notes.inventory_for(admin) == ""
+
+
 def test_read_strips_frontmatter_caps_size_and_names_host_path(vault, monkeypatch):
     monkeypatch.setenv("HUB_URL", "https://hub.example:5526")
     monkeypatch.setenv("HUB_VAULT_ROOT", "/root/Documents/Obsidian Vault")

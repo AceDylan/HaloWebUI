@@ -90,6 +90,27 @@ def test_answer_from_telegram_starts_a_run_and_remembers_it(remote, monkeypatch)
     assert "已交给精答" in remote.sent[-1]["text"] and "https://halo.example/answer/chat-1" in remote.sent[-1]["text"]
 
 
+def test_link_comes_back_as_text_with_the_command_for_a_closer_look(remote, monkeypatch):
+    monkeypatch.setattr(remote.link, "remote_start", lambda *a: {"kind": "link", "id": "j1"})
+    _dispatch(remote.remote, _event("qqbot", QQ_USER, "/link https://github.com/a/b"))
+    # nothing to open: the digest has no page of its own
+    assert "已交给链接要点" in remote.sent[-1]["text"] and "🌐" not in remote.sent[-1]["text"]
+    monkeypatch.setattr(remote.link, "remote_state", lambda *a: {
+        "kind": "link", "status": "done", "title": "a/b", "by": "GPT", "text": "**它是什么**：一个网关", "repo": "a/b"})
+    remote.remote.tick()
+    said = remote.sent[-1]["text"]
+    assert "链接要点好了" in said and "一个网关" in said and "/codex https://github.com/a/b " in said and "🌐" not in said
+    assert remote.remote.jobs() == {}
+
+
+def test_a_link_that_cannot_be_read_says_why(remote, monkeypatch):
+    remote.remote.put_job({"kind": "link", "id": "j2", "owner": OWNER, "platform": "telegram", "chat_id": TG_USER,
+                           "at": time.time(), "question": "https://b23.tv/x"})
+    monkeypatch.setattr(remote.link, "remote_state", lambda *a: {"kind": "link", "status": "failed", "title": "B 站", "error": "B 站不让服务器读取视频"})
+    remote.remote.tick()
+    assert "没完成：B 站不让服务器读取视频" in remote.sent[-1]["text"] and remote.remote.jobs() == {}
+
+
 def test_a_redelivered_command_says_nothing_twice(remote, monkeypatch):
     monkeypatch.setattr(remote.link, "remote_start",
                         lambda *a: {"kind": "discuss", "id": "chat-2", "deduplicated": True})

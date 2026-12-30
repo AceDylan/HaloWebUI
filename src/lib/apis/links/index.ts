@@ -15,6 +15,8 @@ export type LinkDigestJob = {
 	/** Markdown, growing while it runs. */
 	text: string;
 	error: string;
+	/** owner/name when the link is a GitHub repository. */
+	repo?: string;
 	created_at: number;
 };
 
@@ -41,6 +43,10 @@ export const startVideoDigest = (token: string, file: File) => {
 
 export const getLinkDigest = (token: string, id: string) =>
 	request<LinkDigestJob>(token, `/${id}`);
+
+/** The article or README it was made from; "" for a video. */
+export const getLinkDigestMaterial = (token: string, id: string) =>
+	request<{ text: string }>(token, `/${id}/material`);
 
 export const cancelLinkDigest = (token: string, id: string) =>
 	request<boolean>(token, `/${id}/cancel`, { method: 'POST' });

@@ -9,6 +9,7 @@ from fastapi import APIRouter, Depends, File, HTTPException, Request, UploadFile
 from pydantic import BaseModel, Field
 
 from open_webui.utils import link_digest as digest
+from open_webui.utils import vault_notes
 from open_webui.utils.auth import get_verified_user
 
 log = logging.getLogger(__name__)
@@ -60,7 +61,7 @@ def _tools(request: Request, user) -> digest.Tools:
             if kind == "content":
                 yield part
 
-    return digest.Tools(pick=pick, ask=ask)
+    return digest.Tools(pick=pick, ask=ask, mine=lambda: vault_notes.inventory_for(user))
 
 
 def _room_for(user) -> None:
@@ -75,14 +76,19 @@ def _own(job_id: str, user) -> digest.Job:
     return job
 
 
-@router.post("/digest")
-async def start(request: Request, form: DigestForm, user=Depends(get_verified_user)):
+def open_digest(request: Request, user, text: str) -> digest.Job:
+    """Start on a pasted link or article (the page, and ``/link`` in Telegram / QQ)."""
     try:
-        url, body = digest.parse_input(form.text)
+        url, body = digest.parse_input(text)
     except digest.DigestError as e:
         raise HTTPException(400, str(e))
     _room_for(user)
-    return digest.start_job(user.id, _tools(request, user), url=url, body=body).public()
+    return digest.start_job(user.id, _tools(request, user), url=url, body=body)
+
+
+@router.post("/digest")
+async def start(request: Request, form: DigestForm, user=Depends(get_verified_user)):
+    return open_digest(request, user, form.text).public()
 
 
 @router.post("/digest/video")
@@ -115,6 +121,12 @@ async def start_video(request: Request, file: UploadFile = File(...), user=Depen
 @router.get("/digest/{job_id}")
 async def get(job_id: str, user=Depends(get_verified_user)):
     return _own(job_id, user).public()
+
+
+@router.get("/digest/{job_id}/material")
+async def material(job_id: str, user=Depends(get_verified_user)):
+    """The article (or README) a digest was made from; "" for a video. 「接着问」 takes it along."""
+    return {"text": _own(job_id, user).material}
 
 
 @router.post("/digest/{job_id}/cancel")

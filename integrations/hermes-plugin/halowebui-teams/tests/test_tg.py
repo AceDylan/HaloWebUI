@@ -1006,7 +1006,7 @@ def test_command_descriptions_fit_the_telegram_menu():
             return lambda *a, **k: None
 
     halowebui_teams.register(Ctx())
-    assert {"team", "work", "answer", "discuss", "auto"} <= set(seen)
+    assert {"team", "work", "answer", "discuss", "auto", "link"} <= set(seen)
     assert {n: d for n, d in seen.items() if len(d) > 40} == {}
 
 

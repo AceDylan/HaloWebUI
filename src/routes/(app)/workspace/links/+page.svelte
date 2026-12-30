@@ -21,7 +21,7 @@
 			<div class="min-w-0 max-w-3xl flex-1 basis-60">
 				<h1 class="halo-page-title">链接工具</h1>
 				<p class="halo-page-desc">
-					{tab === 'burn' ? '把密码、密钥发给别人，看一次就销毁。' : '贴一个链接，读出文章或视频的要点。'}
+					{tab === 'burn' ? '把密码、密钥发给别人，看一次就销毁。' : '贴一个链接，读出文章、视频或 GitHub 仓库的要点。'}
 				</p>
 			</div>
 			<nav

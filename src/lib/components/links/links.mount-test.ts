@@ -10,9 +10,14 @@ vi.mock('svelte-sonner', () => ({ toast }));
 const burn = vi.hoisted(() => ({ createBurnNote: vi.fn(), peekBurnNote: vi.fn(), discardBurnNote: vi.fn() }));
 vi.mock('$lib/apis/burn', () => burn);
 const links = vi.hoisted(() => ({
-	startLinkDigest: vi.fn(), startVideoDigest: vi.fn(), getLinkDigest: vi.fn(), cancelLinkDigest: vi.fn()
+	startLinkDigest: vi.fn(), startVideoDigest: vi.fn(), getLinkDigest: vi.fn(), cancelLinkDigest: vi.fn(),
+	getLinkDigestMaterial: vi.fn()
 }));
 vi.mock('$lib/apis/links', () => links);
+const files = vi.hoisted(() => ({ uploadFile: vi.fn() }));
+vi.mock('$lib/apis/files', () => files);
+const goto = vi.hoisted(() => vi.fn());
+vi.mock('$app/navigation', () => ({ goto }));
 const notes = vi.hoisted(() => ({ createNewNote: vi.fn() }));
 vi.mock('$lib/apis/notes', () => notes);
 vi.mock('$lib/components/teams/ReportMarkdown.svelte', async () => ({
@@ -20,6 +25,7 @@ vi.mock('$lib/components/teams/ReportMarkdown.svelte', async () => ({
 }));
 
 import { parseFragment, unseal } from '$lib/utils/burn-crypto';
+import { takeHandoff } from '$lib/utils/handoff';
 
 const until = async (check: () => boolean, ms = 8000) => {
 	const end = Date.now() + ms;
@@ -38,15 +44,17 @@ const write = async (value: string) => {
 
 let BurnComposer: typeof import('./BurnComposer.svelte').default;
 let LinkDigest: typeof import('./LinkDigest.svelte').default;
+let stores: typeof import('$lib/stores');
 let app: { $destroy: () => void } | undefined;
 beforeAll(async () => {
+	stores = await import('$lib/stores'); // reads `location`: only once the DOM is in
 	BurnComposer = (await import('./BurnComposer.svelte')).default;
 	LinkDigest = (await import('./LinkDigest.svelte')).default;
 }, 60000);
 beforeEach(() => {
 	sessionStorage.clear(); // the test DOM backs both storages with one map
 	localStorage.token = 't';
-	[...Object.values(burn), ...Object.values(links), notes.createNewNote, toast.error].forEach((f) => f.mockReset());
+	[...Object.values(burn), ...Object.values(links), notes.createNewNote, files.uploadFile, goto, toast.error].forEach((f) => f.mockReset());
 });
 afterEach(() => {
 	app?.$destroy();
@@ -122,5 +130,54 @@ describe('LinkDigest', () => {
 		await until(() => !!document.querySelector('[data-link-digest-result="error"]'));
 		expect(document.body.textContent).toContain('重新提交');
 		expect(sessionStorage.getItem('halo.linkDigest.job')).toBeFalsy();
+	});
+
+	const finished = async (extra: Record<string, unknown>) => {
+		sessionStorage.setItem('halo.linkDigest.job', 'j1');
+		links.getLinkDigest.mockResolvedValue({ ...job, status: 'done', text: '**一句话**：专注', ...extra });
+		stores.user.set({ id: 'u1', role: 'admin' } as never);
+		app = new LinkDigest({ target: document.body });
+		await until(() => !!document.querySelector('[data-link-digest-result="done"]'));
+	};
+	const handed = () => takeHandoff(sessionStorage, 'chat', { ownerId: 'u1' });
+
+	it('接着问: the points and the article go to a new chat as one file, unsent', async () => {
+		await finished({ title: '番茄钟/入门' });
+		expect(button('派 runner 细看')).toBeUndefined();
+		links.getLinkDigestMaterial.mockResolvedValue({ text: '全文在这里' });
+		files.uploadFile.mockResolvedValue({ id: 'f1' });
+		button('接着问').click();
+		await until(() => goto.mock.calls.length > 0);
+		const [, file, options] = files.uploadFile.mock.calls[0];
+		expect(file.name).toBe('番茄钟 入门.md');
+		expect(options).toEqual({ processingMode: 'full_context' });
+		const text = await file.text();
+		for (const part of ['专注', '来源：https://example.com/a', '## 原文\n\n全文在这里']) expect(text).toContain(part);
+		expect(handed()).toMatchObject({
+			send: false, text: '《番茄钟/入门》的内容在附件里。我想问：', files: [{ id: 'f1', type: 'file' }]
+		});
+	});
+
+	it('接着问 still works after a restart dropped the article, and stays put when the upload fails', async () => {
+		await finished({ title: '番茄钟' });
+		links.getLinkDigestMaterial.mockRejectedValue(Object.assign(new Error('x'), { status: 404 }));
+		files.uploadFile.mockRejectedValueOnce('磁盘满了').mockResolvedValue({ id: 'f2' });
+		button('接着问').click();
+		await until(() => toast.error.mock.calls.length > 0);
+		expect(goto).not.toHaveBeenCalled();
+		button('接着问').click();
+		await until(() => goto.mock.calls.length > 0);
+		expect(await files.uploadFile.mock.calls[1][1].text()).not.toContain('## 原文');
+	});
+
+	it('a repository can be handed to a runner, through the Hermes model', async () => {
+		stores.config.set({ hermes_agent_model_ids: ['hermes-agent'] } as never);
+		stores.models.set([{ id: 'hermes-agent', name: 'Hermes' }] as never);
+		await finished({ title: 'a/b', repo: 'a/b' });
+		button('派 runner 细看').click();
+		const entry = handed();
+		expect(entry?.text).toMatch(/^\/codex https:\/\/github\.com\/a\/b /);
+		expect(entry?.models[0]).toContain('hermes-agent');
+		expect(entry?.send).toBe(false);
 	});
 });

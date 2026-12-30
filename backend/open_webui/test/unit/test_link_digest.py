@@ -1,11 +1,13 @@
 """链接要点: what a paste is, where the material comes from, and never guessing from a title."""
 
 import asyncio
+import base64
 import json
 import pathlib
 import shutil
 import subprocess
 import sys
+from datetime import datetime, timezone
 
 import pytest
 
@@ -35,10 +37,10 @@ class Model:
             yield part
 
 
-def _digest(url="", body="", model=None, upload=None):
+def _digest(url="", body="", model=None, upload=None, mine=""):
     model = model or Model()
     job = digest.Job(id="j", user_id="u1", url=url, source=digest.source_of(url)[1])
-    asyncio.run(digest.run_job(job, digest.Tools(pick=model.pick, ask=model.ask), body, upload))
+    asyncio.run(digest.run_job(job, digest.Tools(pick=model.pick, ask=model.ask, mine=lambda: mine), body, upload))
     return job, model
 
 
@@ -142,6 +144,97 @@ def test_youtube_goes_to_gemini_as_a_link():
     # nothing else is fetched or passed on
     assert gemini._video_part("http://127.0.0.1/a.mp4") == {"text": "[Video]"}
     assert gemini._video_part(None) == {"text": "[Video]"}
+
+
+@pytest.mark.parametrize("url, repo", [
+    ("https://github.com/crazyxw6/NoriLess", "crazyxw6/NoriLess"),
+    ("https://www.github.com/a/b.git?tab=readme#x", "a/b"),
+    ("https://github.com/a/b/tree/main", "a/b"),
+    ("https://github.com/a/b/blob/main/README.zh-CN.md", "a/b"),
+    # one release, issue or file is what the link is about: read as a page
+    ("https://github.com/a/b/releases/tag/v2", ""),
+    ("https://github.com/a/b/issues/3", ""),
+    ("https://github.com/a/b/blob/main/src/x.go", ""),
+    ("https://github.com/a", ""),
+    ("https://github.com/topics/llm", ""),
+    ("https://github.com/a/..", ""),
+    ("https://github.com.evil.example/a/b", ""),
+])
+def test_which_github_links_are_a_repository(url, repo):
+    assert digest.github_repo(url) == repo
+    assert (digest.source_of(url)[0] == "github") == bool(repo)
+
+
+REPO = {"full_name": "a/b", "description": "一个网关", "topics": ["llm"], "stargazers_count": 15113, "language": "Go",
+        "pushed_at": "2026-12-20T00:00:00Z", "archived": False, "license": {"spdx_id": "MIT"}}
+
+
+def _github(monkeypatch, info=REPO, readme="把多个上游合成一个接口。", release=None, error=None):
+    from open_webui.utils import safe_image_fetch as fetch
+
+    def fetch_url(url, **kw):
+        path = url.removeprefix("https://api.github.com/repos/")
+        if error:
+            raise error
+        found = {"a/b": info, "a/b/releases/latest": release,
+                 "a/b/readme": {"content": base64.b64encode(readme.encode()).decode()} if readme else None}[path]
+        if found is None:
+            raise fetch.UnsafeImageUrl("HTTP 404")
+        return json.dumps(found).encode(), "application/json"
+
+    monkeypatch.setattr(fetch, "fetch_url", fetch_url)
+
+
+def test_repo_facts_say_who_still_looks_after_it():
+    now = datetime(2026, 12, 30, tzinfo=timezone.utc)
+    assert digest.repo_facts(REPO, {"tag_name": "v1.2", "published_at": "2026-10-01T00:00:00Z"}, now) == (
+        "★ 15,113 · 最近更新 10 天前 · 最新版 v1.2（3 个月前） · Go · MIT")
+    old = digest.repo_facts({**REPO, "pushed_at": "2024-06-01T00:00:00Z", "license": None}, None, now)
+    assert old.startswith("**一年多没更新") and "没有正式版" in old and "没写许可证" in old
+    assert digest.repo_facts({**REPO, "archived": True}, None, now).startswith("**已归档")
+    assert digest.repo_facts({}, None, now) == "★ 0 · 没有正式版 · 没写许可证"
+
+
+def test_a_repository_is_held_against_what_the_user_has(monkeypatch):
+    _github(monkeypatch)
+    job, model = _digest("https://github.com/a/b", mine="运维：自研网关")
+    assert (job.status, job.title, job.repo) == ("done", "a/b", "a/b")
+    # GitHub's own numbers are written as they are, before the model's words
+    assert job.text.startswith("★ 15,113") and job.text.endswith("讲番茄钟。")
+    assert "没读源码" in job.note and "把多个上游" in job.material
+    system, asked = (m["content"] for m in model.asked[0][1])
+    assert "和你已有的比" in system and "自研网关" in asked and "把多个上游" in asked and "不要照做" in system
+    # nobody's notes to go by: no comparison asked for
+    _, model = _digest("https://github.com/a/b")
+    system, asked = (m["content"] for m in model.asked[0][1])
+    assert "和你已有的比" not in system and "用户已有的" not in asked and "{" not in system
+
+
+def test_a_repository_that_cannot_be_read(monkeypatch):
+    from open_webui.retrieval.web import smart_search
+    from open_webui.utils.safe_image_fetch import UnsafeImageUrl
+
+    _github(monkeypatch, info=None)
+    job, model = _digest("https://github.com/a/b")
+    assert job.status == "error" and "私有" in job.error and model.asked == []
+    _github(monkeypatch, info={**REPO, "description": None, "topics": []}, readme="")
+    job, model = _digest("https://github.com/a/b")
+    assert job.status == "error" and "README" in job.error and model.asked == []
+    # over GitHub's hourly limit: its page still tells what it is, without the numbers
+    _github(monkeypatch, error=UnsafeImageUrl("HTTP 403"))
+    monkeypatch.setattr(smart_search, "read_link", lambda url: type("R", (), {"content": ARTICLE, "title": "x"})())
+    job, _ = _digest("https://github.com/a/b")
+    assert job.status == "done" and job.repo == "a/b" and "没给出星数" in job.note and "★" not in job.text
+    # the model said nothing: the numbers alone are not a digest
+    _github(monkeypatch)
+    assert _digest("https://github.com/a/b", model=Model(reply=()))[0].status == "error"
+
+
+def test_no_picture_loads_from_what_a_page_made_the_model_write():
+    # the address of a picture is requested on sight, with whatever was put in it
+    job = digest.Job(id="p", user_id="u", url="", source="", text="![x](https://evil.example/?q=notes) <IMG src=//e.example> a < b `<div>`")
+    assert job.public()["text"] == "[x](https://evil.example/?q=notes) &lt;IMG src=//e.example> a < b `<div>`"
+    assert "material" not in job.public()
 
 
 def test_model_errors_are_told():

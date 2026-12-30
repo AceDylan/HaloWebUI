@@ -3,15 +3,21 @@
 	import { onDestroy, onMount } from 'svelte';
 	import Copy from 'lucide-svelte/icons/copy';
 	import FileText from 'lucide-svelte/icons/file-text';
+	import FolderGit2 from 'lucide-svelte/icons/folder-git-2';
 	import Link2 from 'lucide-svelte/icons/link-2';
 	import ListChecks from 'lucide-svelte/icons/list-checks';
+	import MessageSquare from 'lucide-svelte/icons/message-square';
 	import NotebookPen from 'lucide-svelte/icons/notebook-pen';
+	import SearchCode from 'lucide-svelte/icons/search-code';
 	import Upload from 'lucide-svelte/icons/upload';
 	import Video from 'lucide-svelte/icons/video';
 	import { toast } from 'svelte-sonner';
+	import { goto } from '$app/navigation';
+	import { uploadFile } from '$lib/apis/files';
 	import {
 		cancelLinkDigest,
 		getLinkDigest,
+		getLinkDigestMaterial,
 		startLinkDigest,
 		startVideoDigest,
 		type LinkDigestJob
@@ -19,9 +25,14 @@
 	import { createNewNote } from '$lib/apis/notes';
 	import Spinner from '$lib/components/common/Spinner.svelte';
 	import ReportMarkdown from '$lib/components/teams/ReportMarkdown.svelte';
+	import { config, models, modelsStatus, user } from '$lib/stores';
 	import { copyToClipboard } from '$lib/utils/clipboard';
+	import { canUseHermes, knownModels } from '$lib/utils/destinations';
 	import { formatError } from '$lib/utils/format-error';
+	import { handOff, HANDOFF_PATH, type Handoff } from '$lib/utils/handoff';
+	import { hermesModelSelection } from '$lib/utils/hermes';
 	import { whileHeld } from '$lib/utils/reload-hold';
+	import { digestFile, digestQuestion, digestWithSource, repoTask } from './digest-handoff';
 
 	const JOB_KEY = 'halo.linkDigest.job'; // this tab's digest, so a reload comes back to it
 	const MAX_VIDEO_BYTES = 95 * 1024 * 1024;
@@ -32,6 +43,7 @@
 	let sending: '' | 'text' | 'video' = '';
 	let noteHref = '';
 	let savingNote = false;
+	let asking = false;
 	let fileInput: HTMLInputElement;
 	let timer: ReturnType<typeof setTimeout> | undefined;
 	let gone = false;
@@ -106,11 +118,8 @@
 		);
 	};
 
-	const withSource = (done: LinkDigestJob) =>
-		done.text.trim() + (done.url ? `\n\n来源：${done.url}` : '');
-
 	const copy = async () => {
-		if (job && (await copyToClipboard(withSource(job)))) toast.success('已复制');
+		if (job && (await copyToClipboard(digestWithSource(job)))) toast.success('已复制');
 		else toast.error('复制失败');
 	};
 
@@ -120,7 +129,7 @@
 		try {
 			const note = await createNewNote(localStorage.token, {
 				title: heading.slice(0, 80) || '链接要点',
-				content: withSource(job)
+				content: digestWithSource(job)
 			});
 			noteHref = '/workspace/notes?item=' + encodeURIComponent(note.id);
 		} catch (error) {
@@ -129,6 +138,43 @@
 			savingNote = false;
 		}
 	};
+
+	const toChat = (entry: Partial<Handoff>) => {
+		const storage = typeof sessionStorage === 'undefined' ? null : sessionStorage;
+		if (handOff(storage, { ...entry, to: 'chat', ownerId: $user?.id })) goto(HANDOFF_PATH.chat);
+		else toast.error('没能带到对话里，请复制后再问');
+	};
+
+	const askOn = async () => {
+		if (!job || asking) return;
+		const about = job;
+		asking = true;
+		try {
+			// gone after a restart: the points alone still go along
+			const { text: material } = await getLinkDigestMaterial(localStorage.token, about.id).catch(
+				(error) => {
+					if ((error as { status?: number })?.status === 404) return { text: '' };
+					throw error;
+				}
+			);
+			const file = digestFile(about, material);
+			const stored = await uploadFile(localStorage.token, file, { processingMode: 'full_context' });
+			if (!stored?.id) throw new Error('附件没有存上，请再试一次');
+			if (gone || job?.id !== about.id) return;
+			toChat({
+				text: digestQuestion(about),
+				files: [{ id: stored.id, name: file.name, type: 'file' }]
+			});
+		} catch (error) {
+			toast.error(formatError(error));
+		} finally {
+			asking = false;
+		}
+	};
+
+	$: hermesModel = canUseHermes($config, $user, knownModels($models, $modelsStatus))
+		? hermesModelSelection($models, $config?.hermes_agent_model_ids)
+		: '';
 
 	onMount(async () => {
 		let id: string | null = null;
@@ -247,6 +293,20 @@
 										: '存为笔记'}</button
 								>
 							{/if}
+							{#if job.repo && hermesModel}
+								<button
+									type="button"
+									class="workspace-chip"
+									title="带到新对话，确认后发送；开头的 /codex 可以换成别的 runner"
+									on:click={() => job?.repo && toChat({ text: repoTask(job.repo), models: [hermesModel] })}
+									><SearchCode class="size-3.5" strokeWidth={2} aria-hidden="true" />派 runner 细看</button
+								>
+							{/if}
+							<button type="button" class="workspace-chip" disabled={asking} on:click={askOn}
+								><MessageSquare class="size-3.5" strokeWidth={2} aria-hidden="true" />{asking
+									? '正在打开…'
+									: '接着问'}</button
+							>
 						</div>
 					{/if}
 				</section>
@@ -258,6 +318,10 @@
 				<li class="lk-fact">
 					<Link2 class="size-4" strokeWidth={2} aria-hidden="true" /><strong>贴链接</strong>
 					<p class="lk-note">网页文章、公众号、抖音和 YouTube。</p>
+				</li>
+				<li class="lk-fact">
+					<FolderGit2 class="size-4" strokeWidth={2} aria-hidden="true" /><strong>GitHub 仓库</strong>
+					<p class="lk-note">是干嘛的、有没有人维护、你是不是已经有了。</p>
 				</li>
 				<li class="lk-fact">
 					<FileText class="size-4" strokeWidth={2} aria-hidden="true" /><strong>贴正文</strong>

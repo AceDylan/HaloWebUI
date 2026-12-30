@@ -1,9 +1,11 @@
-"""精答、讨论台、自动分流 — and the 协作台 on QQ — from Telegram and QQ: commands, no model turn.
+"""精答、讨论台、自动分流、链接要点 — and the 协作台 on QQ — from Telegram and QQ: commands, no model turn.
 
 * ``/answer <问题>`` → 精答, ``/discuss <问题>`` → 讨论台 (at the user's usual table), ``/auto <问题>``
   → 自动分流 (HaloWebUI picks 精答 / 讨论 / 协作台). The run is the user's own HaloWebUI run, on its
   page there (``/api/v1/remote``); its result — text, picture, link — comes back to the chat when it
   is done (``tick``, from the bridge loop). The command alone: what it does and what is still going.
+* ``/link <链接>`` → 链接要点: the same way; it has no page of its own to come back to, so the text is
+  all there is. A GitHub repository's comes with the command that has a runner read its source.
 * QQ also gets ``/team`` (Telegram's is tg.py, with buttons): the plan comes back as text,
   「批准」/「取消」 are plain words, the result comes back when the lead has written it. A member's
   question (a plan's 拍板 too) and a failed task come in full, numbered; 「答 …」 answers the
@@ -35,14 +37,15 @@ from .notify import clip, plain
 from . import notice_receipts
 
 PLATFORMS = ("telegram", "qqbot")
-KINDS = ("answer", "discuss", "auto")
+KINDS = ("answer", "discuss", "auto", "link")
 # "chat": a Telegram reply going on in a HaloWebUI chat (chat_reply.py), read back by the same loop
-LABEL = {"answer": "精答", "discuss": "讨论", "auto": "自动分流", "team": "协作台", "chat": "网页对话"}
+LABEL = {"answer": "精答", "discuss": "讨论", "auto": "自动分流", "link": "链接要点", "team": "协作台", "chat": "网页对话"}
 PAGE = {"answer": "/answer", "discuss": "/discuss", "auto": "/auto", "team": "/teams"}
+PAGELESS = ("auto", "link")  # no page of the run itself to link to
 # The whole result goes to the chat (the adapters split it into several messages); only beyond
 # this — a few thousand words — is the rest left to the page.
 TEXT_MAX_CHARS = 30000
-JOB_MAX_AGE = {"answer": 3 * 3600, "discuss": 3 * 3600, "auto": 3600, "team": 2 * 86400, "chat": 2 * 3600}
+JOB_MAX_AGE = {"answer": 3 * 3600, "discuss": 3 * 3600, "auto": 3600, "link": 1800, "team": 2 * 86400, "chat": 2 * 3600}
 # a team's result: the lead writes it (and checks it, draws its picture) after the last task
 CONCLUSION_WAIT = 15 * 60
 APPROVE_WINDOW = 30 * 60
@@ -459,6 +462,7 @@ USAGE = {
     "answer": "精答：/answer 问题 —— HaloWebUI 先挑（或现写）最合适的助手，需要时上网查资料，再回答；答好了发回这里。",
     "discuss": "讨论：/discuss 问题 —— 几个模型按你平时的讨论台设置讨论，主持人整理结论后发回这里。",
     "auto": "自动分流：/auto 问题或任务 —— HaloWebUI 判断交给精答、讨论还是协作台，结果发回这里。",
+    "link": "链接要点：/link 链接 —— 读文章、公众号、抖音、YouTube 出中文要点；GitHub 仓库会说它是干嘛的、还有没有人维护、你是不是已经有了。",
 }
 
 
@@ -499,10 +503,11 @@ async def _start(source: Any, owner: str, kind: str, question: str, event: Any) 
     put_job({**_job_base(source, event), "kind": kind, "id": started["id"], "owner": owner, "question": question[:200]})
     if started.get("deduplicated"):
         return  # the command came twice: the first one is under way and was answered
-    url = _url(f"{PAGE[kind]}/{started['id']}" if kind != "auto" else "")
+    url = _url(f"{PAGE[kind]}/{started['id']}" if kind not in PAGELESS else "")
     after = {"answer": "答好了发回这里（一般一两分钟）。", "discuss": "结论写好了发回这里（一般几分钟）。",
-             "auto": "选好了会告诉你交给了谁，结果发回这里。"}[kind]
-    icon = {"answer": "🎯", "discuss": "🗣", "auto": "🔀"}[kind]
+             "auto": "选好了会告诉你交给了谁，结果发回这里。",
+             "link": "整理好了发回这里（一般半分钟内，视频久一点）。"}[kind]
+    icon = {"answer": "🎯", "discuss": "🗣", "auto": "🔀", "link": "🔗"}[kind]
     await _say(source, f"{icon} 已交给{LABEL[kind]}：{clip(question, 60)}\n{after}" + (f"\n🌐 {url}" if url else ""), event)
 
 
@@ -717,7 +722,7 @@ def tick() -> None:
                 drop_job(key, expected=job)  # the run did finish; do not send a false timeout
                 continue
             url = _job_url(job)
-            send(job, f"⏳ {LABEL[job['kind']]}「{clip(job.get('question'), 40)}」很久还没好，不再等了，结果请到网页看。"
+            send(job, f"⏳ {LABEL[job['kind']]}「{clip(job.get('question'), 40)}」很久还没好，不再等了，" + ("请重新发一次。" if job["kind"] == "link" else "结果请到网页看。")
                       + (f"\n🌐 {url}" if url else ""))
             drop_job(key)
             continue
@@ -745,7 +750,7 @@ def _job_url(job: dict) -> str:
         return link.team_url(job["id"])
     if job["kind"] == "chat":
         return _url(f"/c/{job.get('chat')}")
-    return _url(f"{PAGE[job['kind']]}/{job['id']}") if job["kind"] != "auto" else ""
+    return _url(f"{PAGE[job['kind']]}/{job['id']}") if job["kind"] not in PAGELESS else ""
 
 
 def _tick_run(key: str, job: dict) -> None:
@@ -795,6 +800,8 @@ def result_message(job: dict, state: dict) -> str:
     head = f"✅ {label}好了：**{title}**{by}"
     url = _url(state.get("url") or "")
     tail = f"\n\n🌐 网页：{url}" if url else ""
+    if state.get("repo"):
+        tail += f"\n\n要读源码细看，发：\n`/codex https://github.com/{state['repo']} 读一下源码，对我目前的服务有没有值得借鉴的`"
     body = whole(str(state.get("text") or "").strip())
     return f"{head}\n\n{body}{tail}"
 

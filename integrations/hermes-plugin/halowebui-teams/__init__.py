@@ -23,11 +23,12 @@ def register(ctx: Any) -> None:
     ctx.register_command("work", tg.command_fallback,
                          description="工作流：/work 需求，按设置自动规划、开发、审阅与发布")
     ctx.register_platform_handler("telegram", tg.install)
-    # Telegram and QQ: /answer, /discuss, /auto (and QQ's /team) — HaloWebUI runs, results back (remote.py).
+    # Telegram and QQ: /answer, /discuss, /auto, /link (and QQ's /team) — HaloWebUI runs, results back (remote.py).
     ctx.register_hook("pre_gateway_dispatch", remote.on_pre_gateway_dispatch)
     for name, description in (("answer", "精答：/answer 问题，挑最合适的助手回答"),
                               ("discuss", "讨论：/discuss 问题，几个模型讨论出结论"),
-                              ("auto", "自动分流：/auto 问题，自动交给精答/讨论/协作台")):
+                              ("auto", "自动分流：/auto 问题，自动交给精答/讨论/协作台"),
+                              ("link", "链接要点：/link 链接，读文章、视频或 GitHub 仓库")):
         ctx.register_command(name, remote.command_fallback, description=description)
     ctx.register_platform_handler("telegram", remote.install)
     ctx.register_platform_handler("qqbot", remote.install)

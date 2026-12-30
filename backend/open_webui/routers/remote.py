@@ -1,10 +1,10 @@
-"""精答, 讨论台 and 自动分流 from Telegram / QQ: Hermes asks on the user's behalf.
+"""精答, 讨论台, 自动分流 and 链接要点 from Telegram / QQ: Hermes asks on the user's behalf.
 
-The halowebui-teams Hermes plugin (its ``remote.py``) turns ``/answer``, ``/discuss`` and ``/auto``
+The halowebui-teams Hermes plugin (its ``remote.py``) turns ``/answer``, ``/discuss``, ``/auto`` and ``/link``
 in a linked Telegram or QQ chat into a run here, then reads it back until it is finished and sends
 the result to that chat. A run started this way is an ordinary 精答 / discussion / 分流 of the user
 (listed on its page, named and filed like one started in the browser); only the start and the
-read-back live here. It authenticates as the 协作台's Hermes routes do (``X-Hermes-Key`` = the key of
+read-back live here; a 链接要点 (``/link``) is kept in memory only, as on its page. It authenticates as the 协作台's Hermes routes do (``X-Hermes-Key`` = the key of
 the user's Hermes connection, ``X-Halo-Owner`` = the user). ``/search`` is Hermes' web search
 (``utils/agent_web_search.py``).
 """
@@ -26,7 +26,7 @@ from open_webui.routers.teams import _authenticated_hermes_caller
 router = APIRouter()
 log = logging.getLogger(__name__)
 
-Kind = Literal["answer", "discuss", "auto"]
+Kind = Literal["answer", "discuss", "auto", "link"]
 PAGES = {"answer": "/answer/", "discuss": "/discuss/"}
 # what the chat messages carry of the result (all of it, short of a very long one)
 TEXT_MAX_CHARS = 30000
@@ -226,6 +226,10 @@ async def start(request: Request, kind: Kind, form: StartForm, caller=Depends(_a
             from open_webui.routers import discussions
 
             run_id = await discussions.open_for_chat(request, user, question=question, context=None, origin=None)
+        elif kind == "link":
+            from open_webui.routers import links
+
+            run_id = links.open_digest(request, user, question).id
         else:
             from open_webui.routers import auto
             from open_webui.routers.teams import _clean_origin
@@ -331,11 +335,30 @@ def auto_state(route_id: str, user) -> dict:
     return {**out, "status": "running"}
 
 
+def link_state(job_id: str, user) -> dict:
+    from open_webui.utils import link_digest as digest
+
+    out = {"kind": "link", "id": job_id}
+    job = digest.get_job(job_id, user.id)
+    if job is None:  # said, not dropped as "gone": the chat is waiting for it
+        return {**out, "status": "failed", "error": "HaloWebUI 重启过，请重新发一次"}
+    shown = job.public()
+    out["title"] = job.title or job.source
+    if job.status == "done":
+        tail = [f"来源：{job.url}"] if job.url else []
+        tail += [f"（{job.note}）"] if job.note else []
+        return {**out, "status": "done", "text": "\n\n".join([shown["text"].strip(), *tail]), "by": job.model, "repo": job.repo}
+    status = {"error": "failed", "cancelled": "stopped"}.get(job.status, "running")
+    return {**out, "status": status, "error": job.error}
+
+
 @router.get("/{kind}/{run_id}")
 async def state(kind: Kind, run_id: str, caller=Depends(_authenticated_hermes_caller)):
     user, _target = caller
     if kind == "auto":
         return await asyncio.to_thread(auto_state, run_id, user)
+    if kind == "link":
+        return link_state(run_id, user)
     return await asyncio.to_thread(chat_state, kind, run_id, user)
 
 

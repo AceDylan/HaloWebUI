@@ -1,4 +1,4 @@
-import { parseModelSelectionId } from '$lib/utils/model-identity';
+import { getModelSelectionId, parseModelSelectionId } from '$lib/utils/model-identity';
 import {
 	parseRunSuggestions,
 	runCardLinks,
@@ -70,6 +70,15 @@ export const isHermesAgentModel = (
 		model.selection_id
 	].find((value) => typeof value === 'string' && value.trim() !== '');
 	return isHermesAgentModelId(upstream, hermesModelIds);
+};
+
+/** The account's Hermes model as a chat handoff names it ("" when there is none). */
+export const hermesModelSelection = (
+	models: readonly ModelIdentity[] | null | undefined,
+	hermesModelIds: readonly string[] | null | undefined
+): string => {
+	const hermes = (models ?? []).find((model) => isHermesAgentModel(model, hermesModelIds));
+	return hermes ? getModelSelectionId(hermes) : (hermesModelIds?.[0] ?? '');
 };
 
 /**

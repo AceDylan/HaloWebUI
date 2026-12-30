@@ -492,6 +492,29 @@ def notes_for(user, question: str, *, prefer_exact_title: bool = False, excerpt_
         return []
 
 
+INVENTORY_DIRS = ("项目", "系统", "运维", "运维SOP", "知识库")
+INVENTORY_CHARS = 14_000
+
+
+def inventory_for(user) -> str:
+    """What the owner already has, by the titles of their project and server notes, one line per
+    folder (「项目/HaloWebUI：精答工作台；…」) — for an admin only, as ``notes_for``. Never raises."""
+    if getattr(user, "role", None) != "admin" or not _modes_enabled():
+        return ""
+    try:
+        root = vault_dir()
+        folders: dict[str, list[str]] = {}
+        for rel, _path, _stat in _notes(root) if root else []:
+            folder, _, name = rel.rpartition("/")
+            if folder.split("/")[0] in INVENTORY_DIRS and name != "README.md":
+                title = re.sub(r"[（(]\d{4}-\d\d-\d\d[^）)]*[）)]", "", name.removesuffix(".md")).strip()
+                folders.setdefault(folder, []).append(title)
+        return "\n".join(f"{folder}：{'；'.join(titles)}" for folder, titles in folders.items())[:INVENTORY_CHARS]
+    except Exception:  # noqa: BLE001 — extra material, never a reason to fail
+        log.warning("vault: inventory failed", exc_info=True)
+        return ""
+
+
 def notes_block(notes: list[dict]) -> str:
     """The notes as prompt material (精答 / 讨论)."""
     if not notes:

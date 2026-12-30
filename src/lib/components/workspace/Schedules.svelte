@@ -43,8 +43,7 @@
 	} from '$lib/apis/teams';
 	import { config, models, user } from '$lib/stores';
 	import { handOff, HANDOFF_PATH } from '$lib/utils/handoff';
-	import { isHermesAgentModel } from '$lib/utils/hermes';
-	import { getModelSelectionId } from '$lib/utils/model-identity';
+	import { hermesModelSelection } from '$lib/utils/hermes';
 	import { changedFields, fieldNames, preflightChanges } from './schedule-edit';
 	import { scheduleOutputDraft } from './schedule-handoff';
 	import { scheduleOutcomes, teamRunState } from './schedule-outcomes';
@@ -535,12 +534,7 @@
 
 	// 「接着聊」: a new Hermes chat with this output quoted in the message box (not sent), so
 	// the person asks about it in their own words (schedule-handoff.ts).
-	$: hermesModelId = (() => {
-		const hermes = ($models ?? []).find((model) =>
-			isHermesAgentModel(model, $config?.hermes_agent_model_ids)
-		);
-		return hermes ? getModelSelectionId(hermes) : ($config?.hermes_agent_model_ids?.[0] ?? '');
-	})();
+	$: hermesModelId = hermesModelSelection($models, $config?.hermes_agent_model_ids);
 	const chatAbout = (job: HermesJob, item: HermesJobOutput) => {
 		if (!jobOwner(job)) return;
 		const stored = handOff(typeof sessionStorage === 'undefined' ? null : sessionStorage, {

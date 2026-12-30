@@ -832,10 +832,13 @@
 	const computeToolbarPosition = (rect: DOMRect, parentRect: DOMRect) => {
 		const toolbarWidth = 220;
 		const visibleBounds = getVisibleBounds();
-		const preferredTop = rect.bottom - parentRect.top + 8;
-		const fallbackTop = Math.max(0, rect.top - parentRect.top - 44);
+		// touch: clear of the selection's handles below it and of the system's own menu above it
+		const [below, above] = selectsByTouch ? [28, 100] : [8, 44];
+		const preferredTop = rect.bottom - parentRect.top + below;
+		const fallbackTop = Math.max(0, rect.top - parentRect.top - above);
 		const nextTop =
-			rect.bottom + 44 > visibleBounds.bottom && rect.top - 52 >= visibleBounds.top
+			rect.bottom + below + 36 > visibleBounds.bottom &&
+			rect.top - above - 8 >= visibleBounds.top
 				? fallbackTop
 				: preferredTop;
 		const left = Math.max(
@@ -1128,6 +1131,23 @@
 		}, 0);
 	};
 
+	// A long press selects without a mouseup, and its handles go on moving the selection.
+	let selectsByTouch = false;
+	let touchSelectionTimer: ReturnType<typeof setTimeout> | undefined;
+	const handleTouchSelectionChange = () => {
+		clearTimeout(touchSelectionTimer);
+		touchSelectionTimer = setTimeout(() => {
+			const selection = window.getSelection();
+			if (
+				selection?.rangeCount &&
+				selection.toString().trim() !== '' &&
+				contentContainerElement?.contains(selection.getRangeAt(0).commonAncestorContainer)
+			) {
+				handleSelectionWithinMessage();
+			}
+		}, 300);
+	};
+
 	const keydownHandler = (event: KeyboardEvent) => {
 		if (event.key !== 'Escape') {
 			return;
@@ -1143,6 +1163,8 @@
 
 		if (floatingButtons) {
 			document.addEventListener('mouseup', handleDocumentMouseUp);
+			selectsByTouch = window.matchMedia?.('(pointer: coarse)')?.matches ?? false;
+			if (selectsByTouch) document.addEventListener('selectionchange', handleTouchSelectionChange);
 			document.addEventListener('keydown', keydownHandler);
 			messagesContainerElement?.addEventListener('scroll', scheduleThreadLayoutSync, {
 				passive: true
@@ -1169,6 +1191,8 @@
 		}
 		if (floatingButtons) {
 			document.removeEventListener('mouseup', handleDocumentMouseUp);
+			document.removeEventListener('selectionchange', handleTouchSelectionChange);
+			clearTimeout(touchSelectionTimer);
 			document.removeEventListener('keydown', keydownHandler);
 			messagesContainerElement?.removeEventListener('scroll', scheduleThreadLayoutSync);
 			window.removeEventListener('resize', scheduleThreadLayoutSync);

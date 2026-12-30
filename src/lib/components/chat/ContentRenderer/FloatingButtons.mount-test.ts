@@ -105,3 +105,20 @@ it('is not offered without web search or its permission', async () => {
 	config.set({ features: { enable_halo_web_search: false } } as never);
 	await until(() => !verify());
 });
+
+it('opens as a sheet on the page itself on a phone, where the composer does not cover it', async () => {
+	const { mobile } = await import('$lib/stores');
+	mobile.set(true);
+	checkFact.mockResolvedValue({ verdict: 'true', content: '属实' });
+	const target = await mount();
+	verify().click();
+	await until(() => document.body.querySelector('.selection-thread-sheet'));
+	const sheet = document.body.querySelector('.selection-thread-sheet');
+	expect(sheet?.parentNode === document.body).toBe(true);
+	mobile.set(false);
+	await until(() => !document.body.querySelector('.selection-thread-sheet'));
+	expect(target.querySelector('.selection-thread-card')).toBeTruthy();
+	app?.$destroy();
+	app = null;
+	expect(document.body.querySelector('.selection-thread-card')).toBeFalsy();
+});

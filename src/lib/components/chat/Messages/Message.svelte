@@ -53,7 +53,7 @@
 <!-- pt-1/-mt-1: content-visibility clips painting to this box, and the avatar's halo
      reaches 3.5px above the message; the padding gives it room without moving anything. -->
 <div
-	class="flex flex-col justify-between px-4 sm:px-8 pt-1 -mt-1 mb-3 w-full {($settings?.widescreenMode ?? null)
+	class="halo-message flex flex-col justify-between px-4 sm:px-8 pt-1 -mt-1 mb-3 w-full {($settings?.widescreenMode ?? null)
 		? 'max-w-full'
 		: 'max-w-5xl'} mx-auto rounded-lg group"
 	style={deferOffscreenRendering
@@ -139,3 +139,11 @@
 		{/if}
 	{/if}
 </div>
+
+<style>
+	/* what opens on selected text (提问 / 解释 / 核实) reaches past a short message, and on a phone
+	   is fixed to the screen: the containment would cut it off, so it is lifted while one is open */
+	:global(.halo-message:has([data-halo-selection-float])) {
+		content-visibility: visible !important;
+	}
+</style>

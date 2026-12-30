@@ -6,6 +6,7 @@
 	import { checkFact, factContext, FACT_QUOTE_MAX_CHARS } from '$lib/apis/fact-check';
 	import { chatCompletion } from '$lib/apis/openai';
 	import { createOpenAITextStream } from '$lib/apis/streaming';
+	import { portal } from '$lib/components/chat/MessageInput/composer-panel';
 	import ChatBubble from '$lib/components/icons/ChatBubble.svelte';
 	import LightBlub from '$lib/components/icons/LightBlub.svelte';
 	import MagnifyingGlass from '$lib/components/icons/MagnifyingGlass.svelte';
@@ -92,6 +93,8 @@
 			prompt: `{{SELECTED_CONTENT}}\n\n\n${$i18n.t('Explain')}`
 		}
 	];
+	/** The phone's sheet lives on <body>: inside the message list the composer covers its lower part. */
+	const lift = (node: HTMLElement) => ($mobile ? portal(node) : undefined);
 	const VERIFY = 'verify';
 	const verifyAction: FloatingAction = {
 		id: VERIFY,
@@ -710,6 +713,7 @@
 	{#if pendingSelection && pendingSelectionPosition}
 		<div
 			class="absolute pointer-events-auto floating-panel-appear"
+			data-halo-selection-float
 			style={`top:${pendingSelectionPosition.top}px; left:${pendingSelectionPosition.left}px;`}
 			on:mousedown|stopPropagation
 			on:mouseup|stopPropagation
@@ -760,13 +764,16 @@
 	{#if activeThread}
 		{@const layout = threadLayouts[activeThread.id]}
 		{@const activeBusy = getThreadBusy(activeThread)}
+		{#key $mobile}
 		<div
+			use:lift
 			class={$mobile
-				? 'fixed inset-x-3 bottom-3 pointer-events-auto selection-thread-sheet'
+				? 'fixed inset-x-3 bottom-3 z-50 pointer-events-auto selection-thread-sheet'
 				: 'absolute pointer-events-auto floating-panel-appear'}
 			style={$mobile || !layout
 				? undefined
 				: `top:${layout.cardTop}px; left:${layout.cardLeft}px; max-width:${layout.cardMaxWidth}px; width:min(24rem, calc(100vw - 2rem));`}
+			data-halo-selection-float
 			on:mousedown|stopPropagation
 			on:mouseup|stopPropagation
 		>
@@ -906,6 +913,7 @@
 				</div>
 			</div>
 		</div>
+		{/key}
 	{/if}
 </div>
 

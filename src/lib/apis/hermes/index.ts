@@ -1115,6 +1115,10 @@ export const getHermesRouting = (token: string, opts?: { refresh?: boolean }) =>
 export const saveHermesRouting = (token: string, routing: HermesRouting, revision: string) =>
 	routingCall<HermesRoutingSnapshot>(token, 'PUT', '', { routing, revision });
 
+/** Change one auxiliary task's model and nothing else: Hermes merges a partial routing. */
+export const saveHermesAuxTask = (token: string, task: string, slot: HermesRoutingSlot) =>
+	routingCall<HermesRoutingSnapshot>(token, 'PUT', '', { routing: { auxiliary: { [task]: slot } } });
+
 export const rollbackHermesRouting = (token: string, id: string, revision: string) =>
 	routingCall<HermesRoutingSnapshot>(token, 'POST', '/rollback', { id, revision });
 

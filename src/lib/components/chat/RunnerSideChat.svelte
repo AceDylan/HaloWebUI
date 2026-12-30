@@ -1,10 +1,17 @@
 <script lang="ts">
 	import { onDestroy, onMount, tick } from 'svelte';
 
-	import { runnerSideChatThread, type RunnerSideChat } from '$lib/apis/hermes';
+	import {
+		getHermesRouting,
+		runnerSideChatThread,
+		saveHermesAuxTask,
+		type HermesRoutingSnapshot,
+		type RunnerSideChat
+	} from '$lib/apis/hermes';
 	import XMark from '$lib/components/icons/XMark.svelte';
 	import ReportMarkdown from '$lib/components/teams/ReportMarkdown.svelte';
-	import { chatId, runnerSideChat } from '$lib/stores';
+	import { chatId, runnerSideChat, user } from '$lib/stores';
+	import { isOAuthModelId, modelLabel } from '$lib/utils/hermes-routing';
 	import { backgroundRunnerLabel } from '$lib/utils/runner-stop';
 	import { listenViewport } from './MessageInput/composer-panel';
 
@@ -44,6 +51,14 @@
 	let lastRun = '';
 	let poll: ReturnType<typeof setTimeout> | null = null;
 
+	// The model that answers: 设置 → Hermes → 后台任务 → 任务旁聊, changed from here. Hermes reads it
+	// for every question, so the next one already goes to the new model.
+	const TASK = 'runner_side_chat';
+	let routing: HermesRoutingSnapshot | null = null;
+	let picked = '';
+	let switching = false;
+	let switched = false;
+
 	$: run = $runnerSideChat && $runnerSideChat.chat_id === $chatId ? $runnerSideChat : null;
 	$: mode = (
 		available >= DOCK_FROM ? 'dock' : available >= DRAWER_FROM ? 'drawer' : 'sheet'
@@ -53,6 +68,10 @@
 	$: if ((run?.run_id ?? '') !== shownFor) void show(run?.run_id ?? '');
 	$: exchanges = thread?.exchanges ?? [];
 	$: waiting = Boolean(asking) || unanswered(thread);
+	$: slot = routing?.routing.auxiliary[TASK] ?? null;
+	$: modelIds = (routing?.models ?? []).map((model) => model.id);
+	$: gatewayModels = modelIds.filter((id) => !isOAuthModelId(id));
+	$: accountModels = modelIds.filter(isOAuthModelId);
 
 	async function show(runId: string) {
 		shownFor = runId;
@@ -64,6 +83,7 @@
 		}
 		lastRun = runId;
 		problem = '';
+		void loadModels();
 		await load();
 		place();
 		await toEnd();
@@ -94,6 +114,50 @@
 		}
 	}
 
+	// Read again on every opening: 设置 or another device may have changed it. Without it (not an
+	// admin, an older Hermes) the panel has no picker and answers as before.
+	async function loadModels() {
+		switched = false;
+		if ($user?.role !== 'admin' || switching) return;
+		try {
+			const read = await getHermesRouting(localStorage.token);
+			if (!switching) adopt(read);
+		} catch (error) {
+			console.warn('side chat models:', error);
+		}
+	}
+
+	function adopt(read: HermesRoutingSnapshot) {
+		routing = read;
+		picked = read.routing.auxiliary[TASK]?.model ?? '';
+	}
+
+	async function pickModel() {
+		const before = slot;
+		if (!before || switching || picked === before.model) return;
+		switching = true;
+		switched = false;
+		problem = '';
+		try {
+			// A fallback that becomes the first choice trades places with it, so there still is one.
+			const fallback = before.fallback
+				.map((id) => (id === picked ? before.model : id))
+				.filter(Boolean);
+			adopt(
+				await saveHermesAuxTask(localStorage.token, TASK, {
+					model: picked,
+					fallback: picked ? fallback : []
+				})
+			);
+			switched = true;
+		} catch (error) {
+			picked = before.model;
+			problem = `模型没换成：${error instanceof Error ? error.message : error}`;
+		} finally {
+			switching = false;
+		}
+	}
+
 	const unanswered = (of: RunnerSideChat | null) =>
 		(of?.exchanges ?? []).some((entry) => !entry.answer && !entry.error);
 	const said = (of: RunnerSideChat | null) =>
@@ -109,10 +173,11 @@
 	async function ask(question: string) {
 		const target = run;
 		const text = question.trim();
-		if (!target || !text || waiting) return;
+		if (!target || !text || waiting || switching) return;
 		if (poll) clearTimeout(poll);
 		asking = text;
 		draft = problem = '';
+		switched = false;
 		await toEnd();
 		let failed = '';
 		try {
@@ -341,10 +406,42 @@
 				<button
 					type="submit"
 					class="workspace-primary-button side-send shrink-0 !rounded-xl !px-3 !py-1.5 text-xs"
-					disabled={waiting || !draft.trim()}
+					disabled={waiting || switching || !draft.trim()}
 					aria-label="发送旁聊问题">{waiting ? '回答中' : '发送'}</button
 				>
 			</div>
+			{#if slot}
+				<div class="mt-2 flex items-center gap-2 px-1 text-xs text-gray-500 dark:text-gray-400">
+					<label class="flex min-w-0 items-center gap-1.5">
+						<span class="shrink-0">模型</span>
+						<select
+							class="side-model"
+							bind:value={picked}
+							disabled={switching}
+							data-halo-side-model
+							on:change={pickModel}
+						>
+							<option value="">跟随主模型</option>
+							{#if slot.model && !modelIds.includes(slot.model)}
+								<option value={slot.model}>{modelLabel(slot.model)}</option>
+							{/if}
+							{#each gatewayModels as id (id)}
+								<option value={id}>{id}</option>
+							{/each}
+							{#if accountModels.length}
+								<optgroup label="已登录模型">
+									{#each accountModels as id (id)}
+										<option value={id}>{modelLabel(id)}</option>
+									{/each}
+								</optgroup>
+							{/if}
+						</select>
+					</label>
+					<span class="shrink-0" role="status"
+						>{switching ? '正在换…' : switched ? '已换，下个问题就用它' : ''}</span
+					>
+				</div>
+			{/if}
 		</form>
 	</section>
 {/if}
@@ -393,7 +490,38 @@
 	.side-send {
 		min-height: 2.125rem;
 	}
+	.side-model {
+		min-width: 0;
+		max-width: 13rem;
+		min-height: 1.875rem;
+		padding: 0.2rem 1.6rem 0.2rem 0.6rem;
+		border: 1px solid var(--surface-border-strong);
+		border-radius: 0.65rem;
+		background-color: transparent;
+		background-position: right 0.4rem center;
+		background-size: 1em 1em;
+		color: var(--color-gray-700);
+		font-size: 0.75rem;
+		text-overflow: ellipsis;
+		cursor: pointer;
+	}
+	.side-model:disabled {
+		opacity: 0.6;
+		cursor: default;
+	}
+	:global(.dark) .side-model {
+		color: var(--color-gray-200);
+		color-scheme: dark;
+	}
+	:global(.dark) .side-model option,
+	:global(.dark) .side-model optgroup {
+		background-color: #0f172a;
+		color: #e2e8f0;
+	}
 	@media (hover: none) and (pointer: coarse) {
+		.side-model {
+			min-height: 2.375rem;
+		}
 		.side-close {
 			width: 2.5rem;
 			height: 2.5rem;

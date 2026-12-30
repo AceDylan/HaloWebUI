@@ -5,7 +5,11 @@ import { installDominoDom } from '$lib/test-support/domino-dom';
 
 installDominoDom('http://localhost/c/chat-1');
 
-const api = vi.hoisted(() => ({ runnerSideChatThread: vi.fn() }));
+const api = vi.hoisted(() => ({
+	runnerSideChatThread: vi.fn(),
+	getHermesRouting: vi.fn(),
+	saveHermesAuxTask: vi.fn()
+}));
 vi.mock('$lib/apis/hermes', () => api);
 vi.mock(
 	'$lib/components/teams/ReportMarkdown.svelte',
@@ -21,6 +25,20 @@ const thread = (exchanges: object[] = [], running = true) => ({
 	exchanges
 });
 
+const routing = (model: string, fallback: string[]) => ({
+	models: ['gemini-chat', 'gpt-chat', 'auto-chat', 'openai-codex:gpt-6.2-sol'].map((id) => ({ id })),
+	routing: { auxiliary: { runner_side_chat: { model, fallback } } }
+});
+const picker = () => container.querySelector('[data-halo-side-model]') as HTMLSelectElement | null;
+// domino has no working select.value: mark the option the way a browser would.
+const pick = async (id: string) => {
+	for (const option of Array.from(picker()!.querySelectorAll('option'))) {
+		(option as HTMLOptionElement).selected = option.getAttribute('value') === id;
+	}
+	picker()!.dispatchEvent(new Event('change'));
+	await sleep();
+};
+
 let app: SvelteComponent | null = null;
 let container: HTMLElement;
 const panel = () => container.querySelector('[data-halo-side-chat]') as HTMLElement | null;
@@ -33,8 +51,9 @@ const submit = async (text: string) => {
 	await sleep();
 };
 
-const mount = async (width: number) => {
+const mount = async (width: number, role = 'admin') => {
 	const stores = await import('$lib/stores');
+	stores.user.set({ role } as never);
 	stores.chatId.set('chat-1');
 	stores.runnerSideChat.set(null);
 	container = document.createElement('div');
@@ -53,6 +72,8 @@ const mount = async (width: number) => {
 beforeEach(() => {
 	(globalThis as unknown as { localStorage: Record<string, string> }).localStorage.token = 'tok';
 	api.runnerSideChatThread.mockReset().mockResolvedValue(thread());
+	api.getHermesRouting.mockReset().mockResolvedValue(routing('gemini-chat', ['auto-chat']));
+	api.saveHermesAuxTask.mockReset();
 });
 afterEach(() => {
 	app?.$destroy();
@@ -171,5 +192,51 @@ describe('RunnerSideChat', () => {
 		await sleep();
 		expect(container.querySelectorAll('article')).toHaveLength(1);
 		expect(panel()!.textContent).toContain('快好了。');
+	});
+
+	it('changes the model that answers, before the next question goes out', async () => {
+		await mount(390);
+		expect(picker()).toBeTruthy();
+		expect(picker()!.textContent).toContain('Codex · gpt-6.2-sol');
+		let saved: (value: unknown) => void = () => {};
+		api.saveHermesAuxTask.mockReturnValueOnce(new Promise((resolve) => (saved = resolve)));
+		await pick('auto-chat');
+		// Only this task; the old first choice becomes the fallback.
+		expect(api.saveHermesAuxTask).toHaveBeenCalledWith('tok', 'runner_side_chat', {
+			model: 'auto-chat',
+			fallback: ['gemini-chat']
+		});
+		const asked = api.runnerSideChatThread.mock.calls.length;
+		await submit('现在呢？');
+		expect(api.runnerSideChatThread.mock.calls.length).toBe(asked);
+		expect(field().value).toBe('现在呢？');
+		saved(routing('auto-chat', ['gemini-chat']));
+		await sleep();
+		expect(panel()!.textContent).toContain('已换，下个问题就用它');
+		await submit('现在呢？');
+		expect(api.runnerSideChatThread).toHaveBeenLastCalledWith('tok', RUN, '现在呢？');
+	});
+
+	it('says when the model could not be changed and keeps the old one', async () => {
+		await mount(1200);
+		api.saveHermesAuxTask.mockRejectedValueOnce(new Error('连不上 Hermes'));
+		await pick('gpt-chat');
+		expect(container.querySelector('[role="alert"]')?.textContent).toContain('模型没换成：连不上 Hermes');
+		api.saveHermesAuxTask.mockResolvedValueOnce(routing('gpt-chat', ['auto-chat']));
+		await pick('gpt-chat');
+		expect(api.saveHermesAuxTask).toHaveBeenCalledTimes(2);
+	});
+
+	it('has no picker for others, or when Hermes does not list its models', async () => {
+		await mount(1200, 'user');
+		expect(api.getHermesRouting).not.toHaveBeenCalled();
+		expect(picker()).toBeFalsy();
+		app!.$destroy();
+		document.body.innerHTML = '';
+		api.getHermesRouting.mockRejectedValueOnce(new Error('501'));
+		await mount(1200);
+		expect(picker()).toBeFalsy();
+		await submit('在吗？');
+		expect(api.runnerSideChatThread).toHaveBeenLastCalledWith('tok', RUN, '在吗？');
 	});
 });

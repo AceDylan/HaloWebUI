@@ -5,13 +5,14 @@
     docker exec halowebui python -m open_webui.utils.image_inspiration_import --latest
     docker exec halowebui python -m open_webui.utils.image_inspiration_import --remove
 
-It reads the curated collection of github.com/lukaizj/prompt-gallery with git: the list and the
-small pictures that are kept, not the 1.2 GB repository. That repository is someone else's and its
-content is treated as data: nothing in it is checked out or run, only files with the expected names
-are read, and a picture has to be a WebP of a sensible size.
+It reads both collections of github.com/lukaizj/prompt-gallery with git: the author's curated one,
+and the larger one brought over from OpenNana, whose pictures are in a repository of their own. Only
+the lists and the small pictures that are kept are fetched. Those repositories are someone else's and
+their content is treated as data: nothing in them is checked out or run, only files with the expected
+names are read, and a picture has to be a WebP of a sensible size.
 
 What a family account should not run into stays out (``held_back``). ``--include-suggestive`` keeps
-everything but the author's own 性感写真.
+everything of the curated collection but the author's own 性感写真; it does not loosen the OpenNana one.
 
 Standard library and git only. Where the container cannot reach GitHub, run the file on the host:
 
@@ -49,15 +50,20 @@ SOURCE_URL = "https://github.com/lukaizj/prompt-gallery"
 # what was added since goes through the same rules, but nobody has looked at it.
 REVIEWED_COMMIT = "0a67980a7e232ffd5242803f6f6d6022cd7a696d"
 WORKS_PATH = "data/works.json"
-THUMB_PATH = re.compile(r"images/thumbs/[A-Za-z0-9][A-Za-z0-9._-]{0,80}\.webp")
+# The collection from OpenNana. Its entries went through the same rules, not through anyone's eyes.
+MEDIA_URL = "https://github.com/lukaizj/prompt-gallery-media"
+MEDIA_COMMIT = "d3233cac090759631a20fdf12b5507f7c1c16658"
+MEDIA_PAGES = "https://lukaizj.github.io/prompt-gallery-media/"  # what its entries say before the path
+OPENNANA_PART = re.compile(r"data/opennana/part-\d{1,3}\.json")
+THUMB_PATH = re.compile(r"(?:images/thumbs|t/\d{2})/[A-Za-z0-9][A-Za-z0-9._-]{0,80}\.webp")
 
 MAX_WORKS_BYTES = 200_000_000
 MAX_THUMB_BYTES = 3_000_000
 MAX_PROMPT_CHARS = 20_000
 BATCH = 500
-# About what an import takes (4,413 pictures were 228 MB) and what has to stay free after it: a
-# release copies the database first and refuses to start on a full disk (scripts/deploy.sh).
-EXPECTED_BYTES = 300_000_000
+# About what an import takes (some 20,000 pictures) and what has to stay free after it: a release
+# copies the database first and refuses to start on a full disk (scripts/deploy.sh).
+EXPECTED_BYTES = 1_100_000_000
 KEEP_FREE_BYTES = 1_500_000_000
 
 
@@ -100,6 +106,39 @@ _FIGURE = re.compile(
     re.IGNORECASE,
 )
 
+# Anyone who may be under age, in an entry that is held back as suggestive: not brought in either,
+# whatever the options say. Wider than _MINOR on purpose; a poster of a 少女 in a garden is not affected.
+_YOUNG = re.compile(
+    _MINOR.pattern
+    + r"|萝莉|少女|幼|稚|童颜|儿童|女童|小女孩|小学|(?<!大)学生|校服|水手服|(?<![\d.])[1-9]\s*岁"
+    r"|\b(?:teen\w*|child\w*|kids?|students?|school\w*|petite|(?:little|young) girls?)\b",
+    re.IGNORECASE,
+)
+
+# Photographs of people in school clothes, posed or described by their body. That the prompt says
+# "adult" does not change what the picture shows, so these do not come in under any option either.
+PHOTO_CATEGORIES = {"人像写真", "随手拍"}
+_SCHOOL_CLOTHES = re.compile(
+    _MINOR.pattern
+    + r"|校服|水手服|体操服|学生制服|学院风|制服风|少女感|(?<!大)学生|classroom|students?\b|seifuku"
+    r"|gym uniform|school uniform|sailor (?:uniform|suit|collar|outfit|dress)|umamusume",
+    re.IGNORECASE,
+)
+_POSED = re.compile(
+    _FIGURE.pattern
+    + r"|大腿|腿部|美腿|双腿|长腿|跪|过膝袜|长筒袜|白袜|黑丝|白丝|蕾丝|仰拍|短裙|超短|胸口|锁骨"
+    r"|thigh|stocking|kneel|from below|wet skin|short skirt|mini ?skirt",
+    re.IGNORECASE,
+)
+
+# Looked at in REVIEWED_COMMIT and out under any option: next to naked, or drawn very young.
+NEVER_IDS = frozenset(
+    """
+    381 729 876 883 895 923 16032 24501 36732 36740 36787 36811 36861 37676 37817 37943 37949 37960
+    37981
+    """.split()
+)
+
 # Looked at one by one in REVIEWED_COMMIT: the words are harmless, the picture is not for everyone.
 HELD_BACK_IDS = frozenset(
     """
@@ -128,7 +167,8 @@ def says(words: re.Pattern, text: str) -> bool:
     return False
 
 
-MINOR = "写到未成年人身材的"
+MINOR = "可能涉及未成年人的"
+NEVER = "看过图后不收的"
 
 
 def held_back(work: dict) -> str:
@@ -136,6 +176,15 @@ def held_back(work: dict) -> str:
     text = f"{work['title']}\n{work['prompt']}"
     if says(_MINOR, text) and says(_FIGURE, text):
         return MINOR
+    if work["category"] in PHOTO_CATEGORIES and says(_SCHOOL_CLOTHES, text) and says(_POSED, text):
+        return MINOR
+    if work["id"] in NEVER_IDS:
+        return NEVER
+    why = suggestive(work, text)
+    return MINOR if why and says(_YOUNG, text) else why
+
+
+def suggestive(work: dict, text: str) -> str:
     if work["category"] == SUGGESTIVE_CATEGORY:
         return SUGGESTIVE_CATEGORY
     if (work["category"], work["subcategory"]) in SUGGESTIVE_SUBCATEGORIES:
@@ -210,7 +259,7 @@ def read_work(raw: object) -> Optional[dict]:
         "height": raw.get("height"),
         "prompt": clean(raw.get("prompt"), MAX_PROMPT_CHARS),
         "negative": clean(raw.get("negative"), 2000),
-        "thumb_path": raw.get("thumb") if isinstance(raw.get("thumb"), str) else "",
+        "thumb_path": raw["thumb"].removeprefix(MEDIA_PAGES) if isinstance(raw.get("thumb"), str) else "",
     }
     sides = (work["width"], work["height"])
     if (
@@ -224,27 +273,33 @@ def read_work(raw: object) -> Optional[dict]:
     return work
 
 
-def select(raw_works: list, tree: dict[str, str], include_suggestive: bool) -> tuple[list[dict], Counter]:
-    """The items to store, and how many were left out for what."""
+def select(
+    collections: list[tuple[list, bool]], tree: dict[str, str]
+) -> tuple[list[dict], Counter]:
+    """The items to store, and how many were left out for what. A collection is its raw entries and
+    whether its suggestive ones are kept."""
     items: list[dict] = []
     left_out: Counter = Counter()
     ids: set[str] = set()
     pictures: set[str] = set()
-    for raw in raw_works:
+    prompts: set[str] = set()  # the same entry again, its picture only saved anew
+    for raw, include_suggestive in ((raw, keep) for raws, keep in collections for raw in raws):
         work = read_work(raw)
         if work is None or work["thumb_path"] not in tree or work["id"] in ids:
             left_out["没有提示词、缺图或字段不对"] += 1
             continue
         why = held_back(work)
-        if why and (not include_suggestive or why in (SUGGESTIVE_CATEGORY, MINOR)):
+        if why and (not include_suggestive or why in (SUGGESTIVE_CATEGORY, MINOR, NEVER)):
             left_out[why] += 1
             continue
         sha = tree[work["thumb_path"]]
-        if sha in pictures:
-            left_out["同一张图重复"] += 1
+        words = "".join(work["prompt"].split())
+        if sha in pictures or words in prompts:
+            left_out["重复的"] += 1
             continue
         ids.add(work["id"])
         pictures.add(sha)
+        prompts.add(words)
         prompt, negative = split_prompt(work["prompt"])
         items.append(
             {
@@ -319,9 +374,9 @@ class Source:
         self._git("fetch", "--quiet", "--no-tags", "--depth=1", "--filter=blob:none", "origin", ref)
         return self._git("rev-parse", "FETCH_HEAD").strip()
 
-    def tree(self, commit: str) -> dict[str, str]:
-        """path → content id of the list and the pictures (ordinary files only)."""
-        out = self._git("ls-tree", "-r", "-z", commit, "--", WORKS_PATH, "images/thumbs/")
+    def tree(self, commit: str, *paths: str) -> dict[str, str]:
+        """path → content id of what is under *paths* (ordinary files only)."""
+        out = self._git("ls-tree", "-r", "-z", commit, "--", *paths)
         files = {}
         for entry in out.split("\0"):
             info, _, path = entry.partition("\t")
@@ -329,6 +384,17 @@ class Source:
             if len(parts) == 3 and parts[0] in ("100644", "100755") and parts[1] == "blob":
                 files[path] = parts[2]
         return files
+
+    def entries(self, tree: dict[str, str], path: str) -> list:
+        """One of the lists."""
+        _, content = next(self.blobs([tree[path]], MAX_WORKS_BYTES))
+        try:
+            entries = json.loads(content or b"")
+        except ValueError:
+            entries = None
+        if not isinstance(entries, list):
+            raise ImportProblem(f"{path} 不是认得的格式。现有的灵感库没动。")
+        return entries
 
     def blobs(self, shas: list[str], limit: int) -> Iterator[tuple[str, Optional[bytes]]]:
         """Fetch these in one go and read them; None for one that is larger than *limit*. Their
@@ -412,6 +478,8 @@ def run_import(
     *,
     url: str = SOURCE_URL,
     ref: str = REVIEWED_COMMIT,
+    media_url: str = MEDIA_URL,
+    media_ref: str = MEDIA_COMMIT,
     include_suggestive: bool = False,
     say=print,
 ) -> dict:
@@ -424,35 +492,49 @@ def run_import(
         shutil.rmtree(stale, ignore_errors=True)
     work_dir = Path(tempfile.mkdtemp(prefix="import-", dir=root))
     try:
-        (work_dir / "git").mkdir()
-        source = Source(work_dir / "git", url)
+        def open_source(name: str, address: str) -> Source:
+            (work_dir / name).mkdir()
+            return Source(work_dir / name, address)
+
+        source = open_source("git", url)
         say("读取仓库目录…")
         commit = source.fetch_commit(ref)
-        tree = source.tree(commit)
+        tree = source.tree(commit, WORKS_PATH, "data/opennana/", "images/thumbs/")
         if WORKS_PATH not in tree:
             raise ImportProblem(f"仓库里没有 {WORKS_PATH}，可能改版了。现有的灵感库没动。")
-        _, content = next(source.blobs([tree[WORKS_PATH]], MAX_WORKS_BYTES))
-        try:
-            works = json.loads(content or b"")
-        except ValueError:
-            works = None
-        if not isinstance(works, list):
-            raise ImportProblem(f"{WORKS_PATH} 不是认得的格式。现有的灵感库没动。")
-        items, left_out = select(works, tree, include_suggestive)
+        collections = [(source.entries(tree, WORKS_PATH), include_suggestive)]
+        collections += [
+            (source.entries(tree, path), False)
+            for path in sorted(tree)
+            if OPENNANA_PART.fullmatch(path)
+        ]
+        sources = [(source, tree)]
+        if len(collections) > 1:
+            media = open_source("media", media_url)
+            sources.append((media, media.tree(media.fetch_commit(media_ref), "t/")))
+        items, left_out = select(collections, {**sources[-1][1], **tree})
         if not items:
             raise ImportProblem("一条能用的都没有。现有的灵感库没动。")
 
-        missing = [i["thumb"] for i in items if not library.thumb_path(root, i["thumb"]).is_file()]
         unreadable: set[str] = set()
-        for start in range(0, len(missing), BATCH):
-            say(f"下载缩略图 {start}/{len(missing)}…")
-            for sha, picture in source.blobs(missing[start : start + BATCH], MAX_THUMB_BYTES):
-                if not is_webp(picture):
-                    unreadable.add(sha)
-                    continue
-                part = work_dir / "picture"
-                part.write_bytes(picture)
-                os.replace(part, library.thumb_path(root, sha))
+        for origin, files in sources:
+            here = set(files.values())
+            missing = [
+                i["thumb"]
+                for i in items
+                if i["thumb"] in here
+                and i["thumb"] not in unreadable
+                and not library.thumb_path(root, i["thumb"]).is_file()
+            ]
+            for start in range(0, len(missing), BATCH):
+                say(f"下载缩略图 {start}/{len(missing)}…")
+                for sha, picture in origin.blobs(missing[start : start + BATCH], MAX_THUMB_BYTES):
+                    if not is_webp(picture):
+                        unreadable.add(sha)
+                        continue
+                    part = work_dir / "picture"
+                    part.write_bytes(picture)
+                    os.replace(part, library.thumb_path(root, sha))
         if unreadable:
             left_out["图片不能用"] += len(unreadable)
             items = [i for i in items if i["thumb"] not in unreadable]
@@ -481,7 +563,11 @@ def main(argv: Optional[list[str]] = None) -> int:
     action.add_argument("--check", action="store_true", help="只看空间和现状，什么都不改")
     action.add_argument("--latest", action="store_true", help="用仓库最新的内容，不用看过图的那一版")
     action.add_argument("--remove", action="store_true", help="删掉灵感库的图片和数据")
-    parser.add_argument("--include-suggestive", action="store_true", help="只去掉「性感写真」，其余都留")
+    parser.add_argument(
+        "--include-suggestive",
+        action="store_true",
+        help="精选那批只去掉「性感写真」，其余都留（OpenNana 那批不变）",
+    )
     args = parser.parse_args(argv)
 
     data_dir = Path(args.data_dir) if args.data_dir else Path(__file__).resolve().parents[2] / "data"
@@ -505,6 +591,7 @@ def main(argv: Optional[list[str]] = None) -> int:
             done = run_import(
                 data_dir,
                 ref="HEAD" if args.latest else REVIEWED_COMMIT,
+                media_ref="HEAD" if args.latest else MEDIA_COMMIT,
                 include_suggestive=args.include_suggestive,
                 say=lambda text: print(text, flush=True),
             )

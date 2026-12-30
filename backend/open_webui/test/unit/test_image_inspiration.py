@@ -108,9 +108,10 @@ def test_import_keeps_the_usable_entries_and_their_pictures(repo, data):
         work("escape", thumb="images/thumbs/../../data/works.json"),
         work("size", width="900"),
         work("same", prompt="同一张图，换了说法"),
+        work("again", prompt="一张城市海报， 编号 1"),
         "not an entry",
     ]
-    pictures = {f"{n}.webp": webp(n) for n in ("1", "2", "empty", "size", "escape")}
+    pictures = {f"{n}.webp": webp(n) for n in ("1", "2", "empty", "size", "escape", "again")}
     done = repo.run(data) if repo.commit(works, {**pictures, "same.webp": webp("1")}) else None
 
     shelf = library.InspirationLibrary(data)
@@ -119,7 +120,7 @@ def test_import_keeps_the_usable_entries_and_their_pictures(repo, data):
     assert set(items) == {"1", "2"}
     assert items["2"]["subcategory"] == "人/物"
     assert shelf.thumb("1").read_bytes() == webp("1")
-    assert done["left_out"]["同一张图重复"] == 1
+    assert done["left_out"]["重复的"] == 2
     # nothing but the library is left behind
     assert sorted(p.name for p in shelf.root.iterdir()) == ["library.db", "thumbs"]
 
@@ -148,6 +149,81 @@ def test_what_a_family_should_not_run_into_stays_out(repo, data):
     assert {i["id"] for i in shelf.page()["items"]} == {w["id"] for w in works} - {"cat"}
 
 
+def test_the_opennana_collection_comes_with_its_pictures_and_the_strict_rules(repo, data, tmp_path):
+    media = Repo(tmp_path / "media")
+    pages = importer.MEDIA_PAGES
+
+    def extra(n: str, **changes) -> dict:
+        return work(f"on-{n}", thumb=f"{pages}t/{n[-2:]}/{n}.webp", **changes)
+
+    parts = {
+        1: [extra("101"), extra("102", prompt="a woman in a red bikini")],
+        2: [
+            extra("203", category="自然风景", subcategory="山"),
+            extra("204", prompt="和精选里的是同一张图"),
+            extra("205"),  # its picture is not in the repository
+            work("on-206", thumb="https://elsewhere.example/t/06/206.webp"),
+            work("on-207", thumb=f"{pages}t/../README.md"),
+        ],
+    }
+    for name, content in {"101": webp("101"), "102": webp("102"), "203": webp("203"), "204": webp("1")}.items():
+        path = media.folder / f"t/{name[-2:]}/{name}.webp"
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_bytes(content)
+    media.commit([], {})
+    folder = repo.folder / "data/opennana"
+    folder.mkdir(parents=True)
+    for n, entries in parts.items():
+        (folder / f"part-{n}.json").write_text(json.dumps(entries, ensure_ascii=False), "utf-8")
+    (folder / "index.json").write_text('{"total": 7}', "utf-8")
+    repo.commit(
+        [work("1"), work("word", prompt="她穿着比基尼站在海边")],
+        {"1.webp": webp("1"), "word.webp": webp("word")},
+    )
+    where = {"media_url": media.folder.as_uri(), "media_ref": "HEAD"}
+
+    done = repo.run(data, **where)
+    shelf = library.InspirationLibrary(data)
+    assert {i["id"] for i in shelf.page()["items"]} == {"1", "on-101", "on-203"}
+    assert shelf.thumb("on-101").read_bytes() == webp("101")
+    assert done["left_out"] == {
+        "没有提示词、缺图或字段不对": 3, "别的分类里的性感图": 2, "重复的": 1,
+    }  # fmt: skip
+    assert sorted(p.name for p in shelf.root.iterdir()) == ["library.db", "thumbs"]
+
+    # the option is about the curated collection only
+    repo.run(data, include_suggestive=True, **where)
+    assert {i["id"] for i in shelf.page()["items"]} == {"1", "word", "on-101", "on-203"}
+
+    # its pictures out of reach: what is there stays
+    with pytest.raises(importer.ImportProblem):
+        repo.run(data, media_url=(tmp_path / "gone").as_uri(), media_ref="HEAD")
+    assert shelf.summary()["total"] == 4
+
+
+@pytest.mark.parametrize(
+    "changes",
+    [
+        {"prompt": "日本高中生，比基尼"},
+        {"prompt": "少女穿着泳装在海边"},
+        {"prompt": "a petite schoolgirl in lingerie"},
+        {"prompt": "穿校服的女孩", "category": "人像写真", "subcategory": "时尚人像"},
+        {"prompt": "明确成年的女性，水手服，跪坐在地板上", "category": "人像写真", "subcategory": "x"},
+        {"prompt": "8岁的孩子", "category": "动漫二次元", "subcategory": "动漫插画"},
+    ],
+)
+def test_suggestive_and_young_never_comes_in(repo, data, changes):
+    repo.commit([work("ok"), work("young", **changes)], {"ok.webp": webp("ok"), "young.webp": webp("y")})
+    done = repo.run(data, include_suggestive=True)
+    assert {i["id"] for i in library.InspirationLibrary(data).page()["items"]} == {"ok"}
+    assert done["left_out"] == {importer.MINOR: 1}
+
+
+def test_a_young_person_in_an_ordinary_picture_is_fine():
+    for prompt in ("少女在花园里读书", "小学生放学的插画", "穿校服的学生在操场上跑步", "成年女性穿比基尼，不要未成年人"):
+        assert importer.held_back(importer.read_work(work("1", prompt=prompt))) != importer.MINOR
+
+
 def test_a_schoolchild_described_by_their_figure_never_comes_in(repo, data):
     works = [
         work("figure", prompt="16岁的高中一年级女生，E罩杯"),
@@ -165,6 +241,14 @@ def test_entries_looked_at_and_held_back_are_well_formed():
     assert all(library.ID.fullmatch(i) for i in importer.HELD_BACK_IDS)
     entry = importer.read_work(work(next(iter(importer.HELD_BACK_IDS))))
     assert importer.held_back(entry)
+    assert all(library.ID.fullmatch(i) for i in importer.NEVER_IDS)
+    assert importer.held_back(importer.read_work(work("876"))) == importer.NEVER
+
+
+def test_what_was_looked_at_and_refused_stays_out_under_any_option(repo, data):
+    repo.commit([work("ok"), work("876")], {"ok.webp": webp("ok"), "876.webp": webp("876")})
+    done = repo.run(data, include_suggestive=True)
+    assert done["count"] == 1 and done["left_out"] == {importer.NEVER: 1}
 
 
 def test_a_prompt_is_ready_to_send():

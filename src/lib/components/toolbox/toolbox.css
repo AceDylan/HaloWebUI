@@ -1,0 +1,351 @@
+/* 工具 (/workspace/toolbox): the cards, and what the tools share. The sheet, its foot and the notes
+   are 链接工具's (components/links/links.css, .lk-*). Laid out by the room the page has. */
+
+/* ---- the cards: twelve, so rows of two, three and four all come out full ---- */
+.tb-cards {
+	display: grid;
+	grid-template-columns: repeat(2, minmax(0, 1fr));
+	gap: 0.625rem;
+	margin: 0;
+	padding: 0;
+	list-style: none;
+}
+.tb-card {
+	display: flex;
+	flex-direction: column;
+	gap: 0.625rem;
+	height: 100%;
+	padding: 0.875rem;
+	border: 1px solid var(--surface-border);
+	border-radius: 1rem;
+	background: var(--surface-overlay);
+	box-shadow: var(--shadow-sm);
+	transition:
+		border-color 0.15s,
+		background-color 0.15s,
+		transform 0.15s;
+}
+.dark .tb-card {
+	background: rgb(255 255 255 / 0.025);
+	box-shadow: inset 0 1px 0 rgb(255 255 255 / 0.035);
+}
+.tb-card > svg {
+	color: var(--lk-accent);
+}
+.tb-card strong {
+	display: block;
+	font-family: var(--font-display, inherit);
+	font-size: 0.9375rem;
+	font-weight: 600;
+	line-height: 1.4;
+}
+.tb-card:focus-visible {
+	outline: 2px solid var(--lk-accent);
+	outline-offset: 2px;
+}
+.tb-card:active {
+	transform: scale(0.985);
+}
+@media (hover: hover) {
+	.tb-card:hover {
+		border-color: color-mix(in oklab, var(--lk-accent) 45%, var(--surface-border));
+		background: color-mix(in oklab, var(--lk-accent) 4%, var(--surface-overlay));
+	}
+	.dark .tb-card:hover {
+		background: color-mix(in oklab, var(--lk-accent) 7%, transparent);
+	}
+}
+
+/* ---- a tool: what goes in, and what comes out beside it ---- */
+.tb-cols {
+	display: grid;
+	grid-template-columns: minmax(0, 1fr);
+	gap: 1rem;
+	align-items: start;
+}
+.tb-options {
+	display: flex;
+	flex-wrap: wrap;
+	align-items: flex-end;
+	gap: 0.875rem 1rem;
+}
+.tb-option {
+	display: flex;
+	flex-direction: column;
+	align-items: flex-start;
+	gap: 0.375rem;
+	min-width: 0;
+	max-width: 100%;
+}
+.tb-option.is-wide {
+	flex: 1 1 100%;
+	align-items: stretch;
+}
+.tb-option.is-grow {
+	flex: 1 1 9rem;
+	align-items: stretch;
+}
+.tb-option > :is(span, label):first-child {
+	display: flex;
+	justify-content: space-between;
+	gap: 0.5rem;
+	font-size: 0.75rem;
+	font-weight: 500;
+	color: var(--color-gray-500);
+}
+.dark .tb-option > :is(span, label):first-child {
+	color: var(--color-gray-400);
+}
+.tb-option output {
+	font-variant-numeric: tabular-nums;
+	color: var(--color-gray-700);
+}
+.dark .tb-option output {
+	color: var(--color-gray-200);
+}
+.tb-seg {
+	display: inline-flex;
+	max-width: 100%;
+	overflow-x: auto;
+	scrollbar-width: none;
+}
+.lk-sheet > .tb-seg {
+	align-self: flex-start;
+}
+.tb-seg > button {
+	flex: 0 0 auto;
+	min-height: 1.875rem;
+	white-space: nowrap;
+}
+.tb-range {
+	width: 100%;
+	height: 1.75rem;
+	margin: 0;
+	accent-color: var(--lk-accent);
+	cursor: pointer;
+}
+.tb-num {
+	width: 5.5rem;
+	font-variant-numeric: tabular-nums;
+}
+.tb-chips {
+	display: flex;
+	flex-wrap: wrap;
+	gap: 0.5rem;
+}
+
+/* ---- where files go in ---- */
+.tb-drop {
+	display: flex;
+	flex-direction: column;
+	align-items: center;
+	justify-content: center;
+	gap: 0.375rem;
+	width: 100%;
+	min-height: 11rem;
+	padding: 1.25rem;
+	border: 1px dashed var(--surface-border-strong);
+	border-radius: 0.875rem;
+	text-align: center;
+	cursor: pointer;
+	transition:
+		border-color 0.15s,
+		background-color 0.15s;
+}
+.tb-drop svg {
+	color: var(--lk-accent);
+}
+.tb-drop:is(:hover, .is-over),
+.tb-drop:focus-visible {
+	border-color: var(--lk-accent);
+	background: color-mix(in oklab, var(--lk-accent) 5%, transparent);
+	outline: none;
+}
+
+/* ---- the files, one a row ---- */
+.tb-rows {
+	display: flex;
+	flex-direction: column;
+	margin: 0;
+	padding: 0;
+	list-style: none;
+}
+.tb-row {
+	display: flex;
+	align-items: center;
+	gap: 0.75rem;
+	min-width: 0;
+	margin: 0;
+	padding: 0.625rem 0;
+}
+.tb-row + .tb-row {
+	border-top: 1px solid var(--surface-border);
+}
+.tb-row > .is-main {
+	flex: 1 1 0;
+	min-width: 0;
+}
+.tb-thumb {
+	flex: none;
+	width: 2.75rem;
+	height: 2.75rem;
+	border-radius: 0.625rem;
+	object-fit: cover;
+	background: rgb(127 127 127 / 0.12);
+}
+.tb-icon {
+	display: inline-grid;
+	place-items: center;
+	flex: none;
+	width: 2.25rem;
+	height: 2.25rem;
+	border-radius: 0.625rem;
+	color: var(--color-gray-500);
+}
+.tb-icon:hover:not(:disabled) {
+	color: var(--color-gray-900);
+	background: rgb(127 127 127 / 0.12);
+}
+.dark .tb-icon {
+	color: var(--color-gray-400);
+}
+.dark .tb-icon:hover:not(:disabled) {
+	color: var(--color-gray-50);
+}
+.tb-icon:disabled {
+	opacity: 0.3;
+}
+.tb-icon:focus-visible {
+	outline: 2px solid var(--lk-accent);
+}
+
+/* what the buttons are about, on a line of its own until there is room beside them */
+:is(.tb-cols, [data-tool-audio]) .lk-foot > .lk-note {
+	order: -1;
+	flex: 1 1 100%;
+}
+
+/* ---- a result: name on the left, value on the right ---- */
+.tb-facts {
+	display: flex;
+	flex-direction: column;
+	margin: 0;
+}
+.tb-fact {
+	display: flex;
+	flex-wrap: wrap;
+	align-items: center;
+	justify-content: space-between;
+	gap: 0.125rem 1rem;
+	min-height: 2.5rem;
+	padding: 0.375rem 0;
+}
+.tb-fact + .tb-fact {
+	border-top: 1px solid var(--surface-border);
+}
+.tb-fact dt {
+	flex: none;
+	color: var(--color-gray-500);
+}
+.dark .tb-fact dt {
+	color: var(--color-gray-400);
+}
+.tb-fact dd {
+	margin: 0;
+	min-width: 0;
+	overflow-wrap: anywhere;
+	font-variant-numeric: tabular-nums;
+	text-align: right;
+}
+.tb-fact button {
+	border-radius: 0.375rem;
+	text-align: right;
+	overflow-wrap: anywhere;
+}
+.tb-fact button:hover {
+	color: var(--lk-accent);
+}
+.tb-fact button:focus-visible {
+	outline: 2px solid var(--lk-accent);
+	outline-offset: 2px;
+}
+.tb-mono {
+	font-family: var(--font-mono);
+	font-size: 0.8125rem;
+	line-height: 1.7;
+}
+.tb-out {
+	width: 100%;
+	max-height: 60dvh;
+	margin: 0;
+	overflow: auto;
+	white-space: pre-wrap;
+	overflow-wrap: anywhere;
+	font-size: 0.9375rem;
+	line-height: 1.8;
+}
+.tb-out.tb-mono {
+	font-size: 0.8125rem;
+	line-height: 1.7;
+}
+.tb-error {
+	font-size: 0.8125rem;
+	line-height: 1.6;
+	color: var(--color-amber-700, #b45309);
+	overflow-wrap: anywhere;
+}
+.dark .tb-error {
+	color: var(--color-amber-300, #fcd34d);
+}
+.tb-view {
+	display: block;
+	max-width: 100%;
+	max-height: 60dvh;
+	margin: 0 auto;
+	border-radius: 0.625rem;
+}
+.tb-paper {
+	overflow: auto;
+	max-height: 60dvh;
+	padding: 0.75rem;
+	border-radius: 0.875rem;
+	background: rgb(127 127 127 / 0.1);
+}
+.tb-paper > .tb-view {
+	max-height: none;
+}
+
+@container (min-width: 600px) {
+	.tb-cards {
+		grid-template-columns: repeat(3, minmax(0, 1fr));
+		gap: 0.75rem;
+	}
+	.tb-card {
+		padding: 1rem;
+	}
+	.tb-cols {
+		grid-template-columns: repeat(2, minmax(0, 1fr));
+	}
+}
+@container (min-width: 900px) {
+	:is(.tb-cols, [data-tool-audio]) .lk-foot > .lk-note {
+		order: 0;
+		flex: 0 1 auto;
+	}
+	.tb-cards {
+		grid-template-columns: repeat(4, minmax(0, 1fr));
+		gap: 0.875rem;
+	}
+	.tb-cols.is-even {
+		grid-template-columns: repeat(2, minmax(0, 1fr));
+	}
+	.tb-cols:not(.is-even) {
+		grid-template-columns: minmax(0, 2fr) minmax(0, 3fr);
+	}
+}
+@media (prefers-reduced-motion: reduce) {
+	.tb-card,
+	.tb-drop {
+		transition: none;
+	}
+}

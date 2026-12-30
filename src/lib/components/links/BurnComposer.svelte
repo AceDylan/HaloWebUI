@@ -14,11 +14,13 @@
 	import { MAX_TEXT_BYTES, seal, textBytes } from '$lib/utils/burn-crypto';
 	import { copyToClipboard } from '$lib/utils/clipboard';
 	import { formatError } from '$lib/utils/format-error';
+	import { takeSecret } from '$lib/components/toolbox/shared';
 	import { createReloadHold } from '$lib/utils/reload-hold';
 
 	const CHECK_MS = 5000;
 
-	let text = '';
+	// 密码生成's 发给别人 brings one along
+	let text = takeSecret();
 	let passphrase = '';
 	let busy = false;
 	let made: { id: string; link: string; expiresAt: number; locked: boolean } | null = null;

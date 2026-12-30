@@ -7,6 +7,15 @@ export type FamilyNews = { id: string; title: string; items: string[] };
 
 export const FAMILY_NEWS: FamilyNews[] = [
 	{
+		id: '2026-12-31-toolbox',
+		title: '侧栏「链接」变成「工具」，多了 10 个小工具',
+		items: [
+			'图片：压到指定大小、把几张截图拼成长图、给证件照片加「仅供某某使用」的水印。',
+			'日常：做 Wi-Fi 二维码、算两个日期差几天要上几天班、生成密码、整理复制来的文字。',
+			'音乐：截一段歌存成 MP3，歌词和字幕互相转换。这些都在你的设备上处理，不会上传。'
+		]
+	},
+	{
 		id: '2026-12-30-check-pages',
 		title: '选中一句就能核实，AI 做的小网页能收藏',
 		items: [

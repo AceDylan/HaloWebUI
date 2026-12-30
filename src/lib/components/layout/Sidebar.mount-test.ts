@@ -445,7 +445,7 @@ describe('Sidebar entries: 新对话 + 协作, the library (workbenches first), 
 			'journal',
 			'assistants',
 			'prompts',
-			'schedules', 'files', 'links'
+			'schedules', 'files', 'toolbox'
 		]);
 		// equal columns, two rows: the workbenches, then what is kept for reuse
 		expect(row.getAttribute('style')).toContain('repeat(5, minmax(0, 1fr))');
@@ -459,7 +459,7 @@ describe('Sidebar entries: 新对话 + 协作, the library (workbenches first), 
 			Array.from(row.querySelectorAll('[data-sidebar-library-label]')).map((el) =>
 				el.textContent?.trim()
 			)
-		).toEqual(['精答', '讨论', '生图', '视频', '日志', '助手', '提示词', '定时', '文件', '链接']);
+		).toEqual(['精答', '讨论', '生图', '视频', '日志', '助手', '提示词', '定时', '文件', '工具']);
 		expect(href('files')).toBe('/workspace/files');
 		expect(sidebar.querySelector('[data-sidebar-global]')).toBeTruthy();
 
@@ -510,7 +510,7 @@ describe('Sidebar entries: 新对话 + 协作, the library (workbenches first), 
 			'journal',
 			'assistants',
 			'prompts',
-			'schedules', 'files', 'links'
+			'schedules', 'files', 'toolbox'
 		]);
 	});
 
@@ -528,7 +528,7 @@ describe('Sidebar entries: 新对话 + 协作, the library (workbenches first), 
 		expect(primaryRow.querySelector('#sidebar-new-chat-button')?.className).toContain('flex-1');
 		expect(
 			keysOf(sidebar, '[data-sidebar-library-row] [data-sidebar-library]', 'data-sidebar-library')
-		).toEqual(['answer', 'discuss', 'files', 'links']);
+		).toEqual(['answer', 'discuss', 'files', 'toolbox']);
 		// no 协作 chip either
 		expect(keysOf(sidebar, '[data-sidebar-kind-chip]', 'data-sidebar-kind-chip')).toEqual([
 			'all',
@@ -551,7 +551,7 @@ describe('Sidebar entries: 新对话 + 协作, the library (workbenches first), 
 		expect(
 			keysOf(sidebar, '[data-sidebar-library-row] [data-sidebar-library]', 'data-sidebar-library')
 		// 定时 too: a member sees their own 协作定时 there
-		).toEqual(['answer', 'discuss', 'video', 'schedules', 'files', 'links']);
+		).toEqual(['answer', 'discuss', 'video', 'schedules', 'files', 'toolbox']);
 	});
 });
 

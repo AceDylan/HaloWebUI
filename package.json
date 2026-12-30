@@ -56,6 +56,7 @@
 	"type": "module",
 	"dependencies": {
 		"@azure/msal-browser": "^4.5.0",
+		"@breezystack/lamejs": "^1.2.7",
 		"@codemirror/lang-javascript": "^6.2.2",
 		"@codemirror/lang-python": "^6.1.6",
 		"@codemirror/language-data": "^6.5.1",
@@ -94,6 +95,7 @@
 		"idb": "^7.1.1",
 		"js-sha256": "^0.10.1",
 		"jspdf": "^4.2.1",
+		"jsqr": "^1.4.0",
 		"jszip": "^3.10.1",
 		"katex": "^0.16.21",
 		"kokoro-js": "^1.1.1",

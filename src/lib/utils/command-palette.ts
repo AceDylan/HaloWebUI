@@ -3,6 +3,7 @@
 
 import { chatHref } from './chat-kind';
 import type { Destination } from './destinations';
+import { TOOLS, toolHref } from './toolbox/tools';
 
 export type PaletteItem = {
 	id: string;
@@ -95,6 +96,17 @@ export const paletteItems = ({
 			href: d.href,
 			keywords: `${d.key} ${d.title}`
 		})),
+		// each small tool by name, once something is typed
+		...(q
+			? TOOLS.map((tool) => ({
+					id: `tool:${tool.key}`,
+					section: '跳转' as const,
+					label: tool.label,
+					hint: tool.desc,
+					href: toolHref(tool.key),
+					keywords: tool.keywords
+				}))
+			: []),
 		{
 			id: 'go:inbox',
 			section: '跳转',

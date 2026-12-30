@@ -1,8 +1,8 @@
-# 链接工具（`/workspace/links`）
+# 链接要点与阅后即焚（`/workspace/toolbox?tool=digest`、`?tool=burn`）
 
-侧栏「链接」，两个标签，两个输入框。不做成一个自动识别的框：阅后即焚的内容不能交给模型。
+侧栏「工具」里的两个工具（见 `toolbox.md`），两个输入框。不做成一个自动识别的框：阅后即焚的内容不能交给模型。
 
-## 链接要点（`?tab=digest`）
+## 链接要点（`?tool=digest`）
 
 `utils/link_digest.py` + `routers/links.py`（`/api/v1/links/digest`）。任务只在进程内存里，前端轮询；重启会丢，页面会提示重新提交。`/health/busy` 计入 `digests`，部署会等它写完。
 
@@ -24,7 +24,7 @@
 - **接着问**：把要点和原文合成一个 .md 附件带到新对话，不自动发送；视频没有原文，只带要点。**派 runner 细看**（仅仓库）：把 `/codex 仓库地址 …` 填进新对话，可以改成别的 runner。
 - **Telegram / QQ**：`/link 链接`（`routers/remote.py` 的 `link`，插件 `remote.py`），结果发回原聊天。
 
-## 阅后即焚（`?tab=burn`，查看页 `/burn/<id>#<密钥>`）
+## 阅后即焚（`?tool=burn`，查看页 `/burn/<id>#<密钥>`）
 
 `src/lib/utils/burn-crypto.ts` + `utils/burn_notes.py` + `routers/burn.py`（`/api/v1/burn`）。
 

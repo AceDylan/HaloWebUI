@@ -10,9 +10,9 @@
 
 {#if mode === 'files'}
 	<svg class={className} viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><path d="M3 5h7l2 3h9v12H3zM3 11h18" stroke-linejoin="round"/></svg>
-{:else if mode === 'links'}
+{:else if mode === 'toolbox'}
 	<svg class={className} viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"
-		><path d="M10 13a5 5 0 0 0 7.5.5l3-3a5 5 0 0 0-7-7L12 5" /><path d="M14 11a5 5 0 0 0-7.5-.5l-3 3a5 5 0 0 0 7 7L12 19" /></svg
+		><path d="M16 7V5a2 2 0 0 0-2-2h-4a2 2 0 0 0-2 2v2" /><rect x="2" y="7" width="20" height="13" rx="2" /><path d="M2 13h20" /><path d="M8 11v4" /><path d="M16 11v4" /></svg
 	>
 {:else if mode === 'auto'}
 	<svg class={className} viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 12h5m0 0 5-7h6M9 12h11M9 12l5 7h6"/><circle cx="3" cy="12" r="1.5"/><path d="m18 3 2 2-2 2m0 3 2 2-2 2m0 3 2 2-2 2"/></svg>

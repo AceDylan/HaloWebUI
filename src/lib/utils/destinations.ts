@@ -143,18 +143,18 @@ export const libraryDestinations = (
 		},
 		{ key:'files', href:'/workspace/files', label:'文件', title:'文件：我的文件、小网页、项目与未发送草稿', match:['/workspace/files'], show:true },
 		{
-			key: 'links',
-			href: '/workspace/links',
-			label: '链接',
-			title: '链接工具：读出文章和视频的要点；用一次性链接发密码、密钥（阅后即焚）',
-			match: ['/workspace/links'],
+			key: 'toolbox',
+			href: '/workspace/toolbox',
+			label: '工具',
+			title: '工具：链接要点、阅后即焚、图片压缩、拼长图、二维码等十几个小工具',
+			match: ['/workspace/toolbox', '/workspace/links'],
 			show: true
 		}
 	]);
 };
 
 /**
- * Pages that are kept but have no sidebar tile (笔记 / 知识库 / 技能 / 工具 / 函数): ⌘K (the sidebar's
+ * Pages that are kept but have no sidebar tile (笔记 / 知识库 / 技能 / 助手工具 / 函数): ⌘K (the sidebar's
  * 搜索 on a phone) finds them, so they are not reachable only by typing the address. Each follows
  * the same rule its page does (workspace-access.ts).
  */
@@ -189,8 +189,8 @@ export const toolboxDestinations = (user: UserLike): Destination[] => {
 		{
 			key: 'tools',
 			href: '/workspace/tools',
-			label: '工具',
-			title: '工具：助手可以调用的自定义工具',
+			label: '助手工具',
+			title: '助手工具：助手可以调用的自定义工具',
 			match: ['/workspace/tools'],
 			show: admin || perms.tools
 		},

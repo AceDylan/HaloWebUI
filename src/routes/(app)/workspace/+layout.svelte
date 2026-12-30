@@ -38,10 +38,10 @@
 	// sidebar: each shows its own name, there is no "workspace" around them any more.
 	$: activeTab = getActiveWorkspaceTab($page.url.pathname);
 	$: personal = $page.url.pathname === '/workspace/files';
-	$: links = $page.url.pathname === '/workspace/links';
+	$: toolbox = ['/workspace/toolbox', '/workspace/links'].includes($page.url.pathname);
 	// An admin's 笔记 is the 日志 page, with its own header (routes/(app)/workspace/notes)
 	$: journal = $page.url.pathname === '/workspace/notes' && $user?.role === 'admin';
-	$: pageName = personal ? '我的文件与项目' : links ? '链接工具' : journal ? '日志' : studio
+	$: pageName = personal ? '我的文件与项目' : toolbox ? '工具' : journal ? '日志' : studio
 		? '生图工作台'
 		: videoStudio
 			? '视频工作台'
@@ -126,7 +126,7 @@
 							data-video-hero
 						/>
 					</div>
-				{:else if !personal && !links && !journal}
+				{:else if !personal && !toolbox && !journal}
 					<WorkspaceHero {activeTab} />
 				{/if}
 				<div data-halo-layer="2" class="flex-1 min-h-0">

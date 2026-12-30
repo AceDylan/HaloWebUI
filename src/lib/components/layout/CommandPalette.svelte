@@ -372,6 +372,7 @@
 		if (item.section === '收藏的回复') return 'bookmarks';
 		if (item.section === '其他端会话') return 'chat';
 		if (item.section === '用模型开新对话') return 'chat';
+		if (item.id.startsWith('tool:')) return 'toolbox';
 		const key = item.id.slice('go:'.length);
 		return key === 'new' || key === 'inbox' ? 'chat' : key;
 	};

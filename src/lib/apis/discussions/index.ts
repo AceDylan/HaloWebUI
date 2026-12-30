@@ -208,6 +208,9 @@ export type DiscussConclusion = {
 export type AskStatus = 'running' | 'concluding' | 'done' | 'stopped' | 'error' | 'interrupted';
 
 /** One question asked in a discussion and everything said about it. */
+/** The user's Hermes 画像 (`source: 'profile'`) and saved memories (设置 → 记忆), given to the models of a run. */
+export type KnownMemory = { id: string; text: string; pinned?: boolean; source?: 'profile' };
+
 export type DiscussAsk = {
 	id: string;
 	/** Each worker has its own identity even if it resumes this same ask. Absent on old records. */
@@ -253,8 +256,8 @@ export type DiscussAsk = {
 	/** 圆桌讨论: the moderator's look at round 1 — agreed, or the open points round 2 is about */
 	glance?: { status: 'running' | 'done' | 'error'; agree?: boolean; why?: string; points?: string[] } | null;
 	signoff?: DiscussSignoff | null;
-	/** the user's own saved memories (设置 → 记忆) everyone at the table was given; absent on old records */
-	memories?: { id: string; text: string; pinned?: boolean }[];
+	/** what everyone at the table was told about the user; absent on old records */
+	memories?: KnownMemory[];
 	/** 开聊前先问一句: at most two questions with options; `usual` holds until the user answers */
 	clarify?: {
 		status: 'waiting' | 'running' | 'done' | 'skipped';
@@ -361,7 +364,7 @@ export const createDiscussion = (
 		moderator: string;
 		research?: boolean;
 		local_inspect?: boolean;
-		/** false: leave the user's saved memories out this time (they are off altogether in 设置 → 记忆) */
+		/** false: leave the user's 画像 and saved memories out this time (they are off altogether in 设置 → 记忆) */
 		memory?: boolean;
 		files?: string[];
 		context?: { text: string; title?: string; chat_id?: string | null } | null;

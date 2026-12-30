@@ -225,7 +225,7 @@
 				Hermes 画像 · {profile.entries.length} 条<span class="ml-1.5 text-2xs text-gray-500">只读</span>
 			</summary>
 			<p class="mt-1 text-xs leading-5 text-gray-500 dark:text-gray-400">
-				Hermes 每周根据你在 Telegram、QQ 和这里说过的话自动整理。打开记忆后，跟其他模型聊天时也会带上（Hermes 自己本来就带）。想改哪条直接跟 Hermes 说。
+				Hermes 每周根据你在 Telegram、QQ 和这里说过的话自动整理。打开记忆后，跟其他模型聊天、精答和讨论时也会带上（Hermes 自己本来就带；精答和讨论可以单次关掉）。想改哪条直接跟 Hermes 说。
 			</p>
 			<ul class="mt-2 space-y-1.5 text-xs leading-5 text-gray-600 dark:text-gray-300">
 				{#each profile.entries as entry}

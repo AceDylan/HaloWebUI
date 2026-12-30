@@ -6,6 +6,7 @@ import pathlib
 import sys
 from contextlib import contextmanager
 from types import SimpleNamespace
+from unittest.mock import AsyncMock
 
 import pytest
 from fastapi import HTTPException
@@ -1615,6 +1616,8 @@ def test_memories_go_to_the_table_only_while_the_users_switch_is_on(env, monkeyp
 
     monkeypatch.setattr(memory_index, "memories_for_discussion",
                         lambda request, user, question: [{"id": "m1", "text": "预算紧", "pinned": True}] if memory_index.memory_on(user) else [])
+    profile = AsyncMock(return_value=["手机是折叠屏"])
+    monkeypatch.setattr("open_webui.utils.hermes_memory.profile_entries", profile)
     on = SimpleNamespace(**{**vars(USER), "settings": SimpleNamespace(ui={"memory": True})})
 
     async def asked(user, **form):
@@ -1624,13 +1627,17 @@ def test_memories_go_to_the_table_only_while_the_users_switch_is_on(env, monkeyp
         return (await api.get_discussion(detail["id"], user))["asks"][0], detail["id"]
 
     ask, chat_id = asyncio.run(asked(on))
-    assert [m["text"] for m in ask["memories"]] == ["预算紧"]
+    assert [(m["text"], m.get("source")) for m in ask["memories"]] == [("手机是折叠屏", "profile"), ("预算紧", None)]
+    # the participants and the conclusion read the 画像 too
+    assert sum("- 手机是折叠屏" in str(messages[-1]["content"]) for _, messages in env.calls) >= 3
     # a shared link does not carry them
     shared = without_memories(chats_mod.Chats.get_chat_by_id(chat_id).chat)
-    assert "预算紧" not in json.dumps([m.get("discussion_room", {}).get("memories") for m in shared["history"]["messages"].values()])
+    assert not any(m.get("discussion_room", {}).get("memories") for m in shared["history"]["messages"].values())
+    profile.reset_mock()
     assert asyncio.run(asked(on, memory=False))[0]["memories"] == []
     off = SimpleNamespace(**{**vars(USER), "settings": SimpleNamespace(ui={})})
     assert asyncio.run(asked(off))[0]["memories"] == []
+    profile.assert_not_awaited()
 
 
 def test_a_question_before_the_start_is_answered_with_one_tap(env):

@@ -13,8 +13,9 @@
 	import { WEBUI_API_BASE_URL } from '$lib/constants';
 	import { uploadErrorText, uploadFileReliably } from '$lib/utils/reliable-upload';
 	import { isVideoFile, videoContactSheet } from '$lib/utils/video-contact-sheet';
+	import MemoryToggle from '$lib/components/discuss/MemoryToggle.svelte';
 	import UploadProgress from '$lib/components/common/UploadProgress.svelte';
-	import { config, mobile, models, modelsStatus, showSidebar, user } from '$lib/stores';
+	import { config, mobile, models, modelsStatus, settings, showSidebar, user } from '$lib/stores';
 	import { CONNECTIONS_SETTINGS_HREF, noModelsMessage } from '$lib/utils/no-models';
 	import {
 		AnswerApiError,
@@ -54,6 +55,8 @@
 	$: deep = webSearchEnabled && reach === 'deep';
 	$: research = reach !== 'off';
 	let localInspect = false;
+	// the user's Hermes 画像 and saved memories go to the assistant while 设置 → 记忆 is on; off here: not this time
+	let useMemory = true;
 	let creating = false;
 	let origin: HandoffOrigin | null = null;
 	// Handed over from a chat: the conversation as background, and the way back.
@@ -74,7 +77,7 @@
 		question, background, origin,
 		files: attachments.filter((a) => a.id).map((a) => ({id:a.id!, name:a.name, type:a.image ? 'image' : 'file'})),
 		...(attachments.some(a => a.error && a.id) ? { missingFiles: attachments.filter(a => a.error && a.id).map(a => a.id!) } : {}),
-		options: { planner, research, localInspect, chosen, ...(reach === 'deep' ? { deep: true } : {}) }
+		options: { planner, research, localInspect, chosen, memory: useMemory, ...(reach === 'deep' ? { deep: true } : {}) }
 	});
 	afterUpdate(() => {
 		const draft = snapshot();
@@ -90,7 +93,7 @@
 			error:missing.includes(f.id) ? '附件已失效，请移除或补传' : undefined,
 			preview:f.type === 'image' && !missing.includes(f.id) ? WEBUI_API_BASE_URL + '/files/' + encodeURIComponent(f.id) + '/content' : undefined}));
 		const o = d.options;
-		reach = o.deep === true ? 'deep' : o.research === true ? 'auto' : 'off'; localInspect = o.localInspect === true;
+		reach = o.deep === true ? 'deep' : o.research === true ? 'auto' : 'off'; localInspect = o.localInspect === true; useMemory = o.memory !== false;
 		if (typeof o.planner === 'string' && modelById(choices,o.planner)) planner=o.planner;
 		chosen = o.chosen && typeof o.chosen.ref === 'string' ? {ref:o.chosen.ref, name:String(o.chosen.name || '')} : null;
 		restored = false;
@@ -236,6 +239,7 @@
 		const strong = defaultLead(choices);
 		planner = saved?.planner && modelById(choices, saved.planner) ? saved.planner : strong ? modelRef(strong) : '';
 		reach = saved?.research === false ? 'off' : 'auto';
+		useMemory = saved?.memory !== false;
 		const incoming = takeHandoff(typeof sessionStorage === 'undefined' ? null : sessionStorage, 'answer', { ownerId: $user?.id ?? '' });
 		if (incoming) {
 			question = incoming.text;
@@ -318,6 +322,7 @@
 			planner,
 			research: webSearchEnabled && research,
 			...(deep ? { deep: true } : {}),
+			...($settings?.memory && !useMemory && !deep ? { memory: false } : {}),
 			...(canLocalInspect && localInspect && !deep ? { local_inspect: true } : {}),
 			assistant: chosen?.ref ?? null,
 			context: background ? { text: background, title: origin?.title ?? '', chat_id: origin?.kind === 'chat' ? origin.id : null } : null
@@ -348,7 +353,7 @@
 			if (changed) { if (form.deep) reach = 'auto'; toast.info('上一条已开始，当前编辑保留在草稿中，可在历史记录中打开结果'); return; }
 			if (res.deduplicated) toast.info('这个问题刚刚已经在答了，直接打开它');
 			try {
-				localStorage.setItem(settingsKey(draftOwner), JSON.stringify({ planner, research }));
+				localStorage.setItem(settingsKey(draftOwner), JSON.stringify({ planner, research, ...(useMemory ? {} : { memory: false }) }));
 			} catch {
 				// storage unavailable: defaults next time
 			}
@@ -672,6 +677,9 @@
 								>
 							{/each}
 						</div>
+					{/if}
+					{#if $settings?.memory && !deep}
+						<MemoryToggle bind:on={useMemory} readers="回答的助手" />
 					{/if}
 					{#if canLocalInspect && !deep}
 						<button

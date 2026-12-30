@@ -42,6 +42,7 @@
 	import { trackHeight } from '$lib/components/starcore/track-height';
 	import { currentStep, reportStep, shortId, type RunTone, type TelemetryItem } from '$lib/components/starcore/run-model';
 	import ResearchPanel from '$lib/components/discuss/ResearchPanel.svelte';
+	import MemoriesPanel from '$lib/components/discuss/MemoriesPanel.svelte';
 	import VaultNotesPanel from '$lib/components/discuss/VaultNotesPanel.svelte';
 	import LocalInspectPanel from '$lib/components/discuss/LocalInspectPanel.svelte';
 	import ConclusionPicture from '$lib/components/discuss/ConclusionPicture.svelte';
@@ -725,6 +726,7 @@
 					</section>
 				{/if}
 
+				<MemoriesPanel memories={run.memories ?? []} readers="回答的助手看到了" form="新建精答时" />
 				<VaultNotesPanel notes={run.notes ?? []} />
 				<LocalInspectPanel inspect={run.localInspect} />
 				{#if deep?.confirmed}

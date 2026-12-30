@@ -30,12 +30,14 @@ from typing import Any, Awaitable, Callable, Optional
 
 from open_webui.env import GLOBAL_LOG_LEVEL, SRC_LOG_LEVELS
 from open_webui.utils.discussion_room import (
+    RECALL_TIMEOUT_SECONDS,
     Search,
     _search_with_progress,
     _short_error,
     _user_error,
     detect_lang,
     iterate_completion,
+    memory_block,
     now_ms,
     retry_wait,
     strip_think,
@@ -342,10 +344,12 @@ def new_run(
     origin: Optional[dict] = None,
     files: Optional[list[dict]] = None,
     notes: Optional[list[dict]] = None,
+    memory: bool = True,
 ) -> dict:
     """``origin``: the chat whose message became this run (派发方式「精答」, utils/mode_dispatch.py):
     ``{"chatId", "messageId"}`` — the answer goes back there when it is done. ``notes``: the
-    related notes of the user's knowledge base (utils/vault_notes.related_notes)."""
+    related notes of the user's knowledge base (utils/vault_notes.related_notes). ``memory`` False:
+    the user left their memories out of this one (``memories``, else filled by ``recall``)."""
     run = {
         "v": 1,
         "id": message_id,
@@ -372,6 +376,8 @@ def new_run(
     }
     if origin:
         run["origin"] = deepcopy(origin)
+    if not memory:
+        run["memories"] = []
     return run
 
 
@@ -463,6 +469,9 @@ def answer_messages(run: dict, browse: bool = False) -> list[dict]:
             f"Background: the user's earlier conversation{title}, which led to this question. Use it to "
             f"understand what they need; answer the question itself.\n\n{context['text']}\n\n---\nQuestion: {content}"
         )
+    known = memory_block(run.get("memories") or [])
+    if known:
+        content = f"{content}\n\n---\n{known}"
     notes = notes_block(run.get("notes") or [])
     if notes:
         content = f"{content}\n\n---\n{notes}"
@@ -525,6 +534,8 @@ class LiveAnswer:
     search: Optional[Search] = None
     # (question, background) -> {"summary": str, "sources": [...], "model": str}
     inspect: Optional[Callable[[str, str], Awaitable[dict]]] = None
+    # (question) -> memory_index.memories_for_run: what is known about the user ([] while 记忆 is off)
+    recall: Optional[Callable[[str], Awaitable[list[dict]]]] = None
     # (model id) -> whether it searches the web itself (native web search) when the plan looks things up
     can_browse: Optional[Callable[[str], Awaitable[bool]]] = None
     browse: bool = False
@@ -599,6 +610,20 @@ class LiveAnswer:
         run["assistant"] = assistant
         self.save()
         await self.send_state()
+
+    async def _recall(self):
+        """The user's 画像 and saved memories, for the assistant that answers (not the dispatcher, which
+        writes reusable assistants); without them the answer is what it was."""
+        run = self.run
+        try:
+            run["memories"] = await asyncio.wait_for(self.recall(run["question"]), RECALL_TIMEOUT_SECONDS) or []
+        except asyncio.CancelledError:
+            raise
+        except Exception as exc:
+            log.info("answer %s: memories not read: %s", self.chat_id, _user_error(exc, 120))
+            run["memories"] = []
+        if run["memories"]:
+            await self.send_state()
 
     async def _inspect(self):
         run = self.run
@@ -780,12 +805,14 @@ class LiveAnswer:
         run.pop("illustration", None)  # a new answer gets its own picture and card when asked for
         run.pop("card", None)
         flusher = asyncio.create_task(self._flush_loop())
-        inspect_task = research_task = None
+        inspect_task = research_task = recall_task = None
         try:
             try:
                 local = run.get("localInspect")
                 if isinstance(local, dict) and local.get("status") in {"waiting", "stopped", "running"}:
                     inspect_task = asyncio.create_task(self._inspect())
+                if self.recall is not None and "memories" not in run:
+                    recall_task = asyncio.create_task(self._recall())
                 if not run.get("assistant"):
                     if (
                         run.get("webAllowed") and self.search is not None
@@ -814,10 +841,12 @@ class LiveAnswer:
                         run["status"] = "inspecting"
                         await self.send_state()
                     await inspect_task
+                if recall_task is not None:
+                    await recall_task
             finally:
                 # Wait for child tasks before settling or saving the run, even when dispatch fails.
                 await asyncio.gather(*(
-                    self._cancel_task(task) for task in (self.prefetch, inspect_task, research_task) if task is not None
+                    self._cancel_task(task) for task in (self.prefetch, inspect_task, research_task, recall_task) if task is not None
                 ))
                 self.prefetch = None
             await self._answer()

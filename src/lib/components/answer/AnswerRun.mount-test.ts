@@ -217,6 +217,16 @@ describe('AnswerRun', () => {
 		expect(text(target, '[data-vault-notes-list]')).toContain('押金按月租两个月。');
 	});
 
+	it('shows what the assistant was told about the user', async () => {
+		api.getAnswer.mockResolvedValue(detail(created({ memories: [{ id: 'profile:0', text: '手机是折叠屏', source: 'profile' }] })));
+		const target = await mount();
+		await until(() => !!target.querySelector('[data-discuss-memories-toggle]'));
+		expect(text(target, '[data-discuss-memories-toggle]')).toContain('参考了你的画像');
+		(target.querySelector('[data-discuss-memories-toggle]') as HTMLButtonElement).click();
+		await until(() => text(target, '[data-discuss-memories]').includes('手机是折叠屏'));
+		expect(text(target, '[data-discuss-memories]')).toContain('回答的助手看到了');
+	});
+
 	it('shows the dispatcher at work, then the new assistant, then streams its answer', async () => {
 		api.getAnswer.mockResolvedValue(detail(routing()));
 		const target = await mount();

@@ -5,7 +5,8 @@ Who keeps what (one place per kind of knowledge):
 * 全局系统提示词 (设置 → 界面): how to answer. Written by the user, sent first.
 * Hermes 画像 (``~/.hermes/memories/USER.md``): who the owner is and how they work, rewritten
   weekly from their Telegram / QQ / HaloWebUI words. Hermes injects it itself; here it goes with
-  every direct-model chat message while 记忆 is on (``profile_entries``), never to Hermes again.
+  every direct-model chat message, 精答 and 讨论 while 记忆 is on (``profile_entries``), never to
+  Hermes again.
 * HaloWebUI 记忆 (``memory`` table): notes saved here; pinned ones go with every message, the
   rest when they match. After a change they are copied into Hindsight (``memories_changed``) so
   Hermes recalls them on Telegram and QQ as well.

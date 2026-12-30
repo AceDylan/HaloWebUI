@@ -558,19 +558,26 @@ def _one_writer_per_chat(method):
 
 
 def without_memories(payload: dict) -> dict:
-    """A chat as a shared link shows it: which of the owner's saved memories a discussion read stays
-    with the owner (utils/discussion_room.py ``ask.memories``)."""
+    """A chat as a shared link shows it: what a discussion or a 精答 knew about the owner (their 画像
+    and saved memories, ``memories`` of the record) stays with the owner."""
     history = payload.get("history") if isinstance(payload, dict) else None
     messages = (history or {}).get("messages") if isinstance(history, dict) else None
-    if not isinstance(messages, dict) or not any(
-        isinstance(m, dict) and (m.get("discussion_room") or {}).get("memories") for m in messages.values()
-    ):
+    if not isinstance(messages, dict):
         return payload
-    clean = {
-        key: {**m, "discussion_room": {k: v for k, v in m["discussion_room"].items() if k != "memories"}}
-        if isinstance(m, dict) and isinstance(m.get("discussion_room"), dict) else m
-        for key, m in messages.items()
-    }
+
+    def cleaned(message):
+        if not isinstance(message, dict):
+            return message
+        kept = {
+            key: {k: v for k, v in message[key].items() if k != "memories"}
+            for key in ("discussion_room", "answer_desk")
+            if isinstance(message.get(key), dict) and message[key].get("memories")
+        }
+        return {**message, **kept} if kept else message
+
+    clean = {key: cleaned(message) for key, message in messages.items()}
+    if all(clean[key] is messages[key] for key in messages):
+        return payload
     return {**payload, "history": {**history, "messages": clean}}
 
 

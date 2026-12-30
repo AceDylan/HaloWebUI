@@ -268,13 +268,13 @@ describe('DiscussHome', () => {
 	it('参考我的记忆 is there only while memory is on in the settings, and can be left out', async () => {
 		let target = await mount();
 		await until(() => !!target.querySelector('[data-discuss-research-toggle]'));
-		expect(target.querySelector('[data-discuss-memory-toggle]')).toBeFalsy();
+		expect(target.querySelector('[data-memory-toggle]')).toBeFalsy();
 		app.$destroy();
 		document.body.innerHTML = '';
 		stores.settings.set({ memory: true });
 		target = await mount();
-		await until(() => !!target.querySelector('[data-discuss-memory-toggle]'));
-		const chip = target.querySelector('[data-discuss-memory-toggle]') as HTMLElement;
+		await until(() => !!target.querySelector('[data-memory-toggle]'));
+		const chip = target.querySelector('[data-memory-toggle]') as HTMLElement;
 		expect(chip.getAttribute('aria-pressed')).toBe('true');
 		chip.click();
 		const box = target.querySelector('textarea') as HTMLTextAreaElement;

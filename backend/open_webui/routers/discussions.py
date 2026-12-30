@@ -69,7 +69,7 @@ class CreateForm(BaseModel):
     auto_match: bool = False
     # 主持人安排: no seats, mode or rounds from the page; the moderator chooses them for the question
     smart: bool = False
-    # the user's saved memories go to the table while their 记忆 switch is on; False: not this time
+    # the user's Hermes 画像 and saved memories go to the table while their 记忆 switch is on; False: not this time
     memory: bool = True
 
 
@@ -1181,11 +1181,11 @@ def _start(
         return planned
 
     async def recall(question: str) -> list[dict]:
-        from open_webui.utils.memory_index import memories_for_discussion
+        from open_webui.utils.memory_index import memories_for_run
 
         if setup.get("memory") is False:
             return []
-        return await asyncio.to_thread(memories_for_discussion, request, user, question)
+        return await memories_for_run(request, user, question)
 
     async def browsers(current: dict) -> set:
         from open_webui.utils.mode_chats import native_search_models

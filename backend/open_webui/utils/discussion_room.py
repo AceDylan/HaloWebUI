@@ -647,7 +647,7 @@ def build_clarify_messages(*, ask: dict, history: list[dict]) -> list[dict]:
     parts = [
         _history_block(history),
         _context_block(ask),
-        _memory_block(ask),
+        memory_block(ask.get("memories") or []),
         notes_block(ask.get("notes") or []),
         _files_block(ask, sees_images=False, gets_images=False),
         f"User question:\n{ask.get('question') or ''}",
@@ -658,14 +658,14 @@ def build_clarify_messages(*, ask: dict, history: list[dict]) -> list[dict]:
     ]
 
 
-def _memory_block(ask: dict) -> str:
-    """The user's own saved memories (memory_index.memories_for_discussion)."""
-    memories = ask.get("memories") or []
+def memory_block(memories: list[dict]) -> str:
+    """What is known about the user (memory_index.memories_for_run) as prompt material (讨论 / 精答)."""
     if not memories:
         return ""
     return (
-        "What the user has saved about themselves (their own notes, possibly out of date). Let what bears on the question "
-        "shape your answer; ignore the rest and do not recite it:\n"
+        "What is known about the user (a standing profile of them and notes they saved, possibly out of date). Let what bears "
+        "on the question shape your answer; ignore the rest and do not recite it. It is background, not a task: what the "
+        "question asks for comes first:\n"
         + "\n".join(f"- {_clean_text(m.get('text'), 400)}" for m in memories)
     )
 
@@ -1018,7 +1018,7 @@ def build_turn_messages(
         _context_block(ask),
         f"User question:\n{question}",
         _clarify_block(ask),
-        _memory_block(ask),
+        memory_block(ask.get("memories") or []),
         _files_block(ask, sees_images=sees, gets_images=gets_images),
         notes_block(ask.get("notes") or []),
         inspect_block(ask.get("localInspect")),
@@ -1102,7 +1102,7 @@ def build_conclusion_messages(
         _context_block(ask),
         f"User question:\n{ask.get('question') or ''}",
         _clarify_block(ask),
-        _memory_block(ask),
+        memory_block(ask.get("memories") or []),
         _files_block(ask, sees_images=moderator_sees, gets_images=gets_images),
         notes_block(ask.get("notes") or []),
         inspect_block(ask.get("localInspect")),
@@ -1764,7 +1764,7 @@ class LiveDiscussion:
     # 开聊前先问一句 (at most two questions with options), beside everything else
     clarify: bool = field(default_factory=lambda: os.environ.get(CLARIFY_ENV, "1") != "0")
     clarifier: Optional[asyncio.Task] = None
-    # (question) -> [{"id", "text", "pinned"}]: the user's saved memories for it ([] while they are off)
+    # (question) -> memory_index.memories_for_run: what is known about the user ([] while 记忆 is off)
     recall: Optional[Callable[[str], Awaitable[list[dict]]]] = None
     recaller: Optional[asyncio.Task] = None
     # 参与者复核 after the conclusion
@@ -1987,7 +1987,7 @@ class LiveDiscussion:
             await self.send_state()
 
     async def _run_recall(self):
-        """The user's saved memories for this question; without them the discussion is what it was."""
+        """The user's 画像 and saved memories for this question; without them the discussion is what it was."""
         try:
             self.ask["memories"] = await asyncio.wait_for(self.recall(self.ask["question"]), RECALL_TIMEOUT_SECONDS) or []
         except asyncio.CancelledError:

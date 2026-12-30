@@ -285,13 +285,17 @@ describe('DiscussRoom', () => {
 				{ id: 'q2', text: '给谁用？', options: ['自己', '老人'], usual: 0, answer: null }
 			]
 		};
-		const memories = [{ id: 'm1', text: '家里有两只猫', pinned: true }];
+		const memories = [
+			{ id: 'profile:0', text: '手机是折叠屏', source: 'profile' },
+			{ id: 'm1', text: '家里有两只猫', pinned: true }
+		];
 		api.getDiscussion.mockResolvedValue(discussion({ ...runningAsk(), clarify, memories } as unknown as ReturnType<typeof runningAsk>));
 		api.answerDiscussion.mockResolvedValue({ ok: true });
 		let target = await mount();
 		await until(() => !!target.querySelector('[data-discuss-clarify="open"]'));
 		expect(target.querySelector('[data-clarify-option="q1.1"]')!.textContent).toContain('常见');
 		// which of the user's memories everyone was given
+		expect(target.querySelector('[data-discuss-memories-toggle]')!.textContent).toContain('参考了你的画像和 1 条记忆');
 		(target.querySelector('[data-discuss-memories-toggle]') as HTMLElement).click();
 		await until(() => target.querySelector('[data-discuss-memories]')!.textContent!.includes('家里有两只猫'));
 		(target.querySelector('[data-clarify-option="q1.0"]') as HTMLElement).click();

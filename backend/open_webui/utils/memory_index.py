@@ -6,6 +6,7 @@ and deleting a memory still work there, and a search answers with the latest mem
 instead of none, so what was saved is used in later chats.
 """
 
+import asyncio
 import logging
 
 from open_webui.env import SRC_LOG_LEVELS
@@ -109,16 +110,15 @@ def _shares_a_word(question: str, text: str) -> bool:
     return bool(terms(question) & terms(text))
 
 
-# 讨论台: the pinned memories and this many related ones
+# 讨论台 / 精答: the pinned memories and this many related ones
 DISCUSS_RELATED = 4
 DISCUSS_MEMORY_CHARS = 400
 
 
 def memories_for_discussion(request, user, question: str) -> list[dict]:
-    """``[{"id", "text", "pinned"}]`` for a discussion's participants, who are models of several
-    companies: only while the user's 记忆 switch is on, only what they saved in HaloWebUI (no Hermes
-    画像), every pinned one and the few closest to the question. Without an index the closest are
-    those that share a word with it."""
+    """``[{"id", "text", "pinned"}]``: what the user saved in HaloWebUI, for a discussion or a 精答,
+    only while their 记忆 switch is on: every pinned one and the few closest to the question. Without
+    an index the closest are those that share a word with it."""
     if not memory_on(user) or not Memories.user_has_memories(user.id):
         return []
     pinned = Memories.get_pinned_memories_by_user_id(user.id)
@@ -135,6 +135,25 @@ def memories_for_discussion(request, user, question: str) -> list[dict]:
             continue
         out.append({"id": memory_id, "text": text[:DISCUSS_MEMORY_CHARS], "pinned": False})
     return [m for m in out if m["text"]]
+
+
+async def memories_for_run(request, user, question: str) -> list[dict]:
+    """What a discussion or a 精答 knows about the user while their 记忆 switch is on: the owner's
+    Hermes 画像 (``source: "profile"``, rewritten weekly; nobody else has one), then
+    ``memories_for_discussion``. In a discussion it reaches models of several companies; the user
+    chose that (2026-12-30) and can leave it out of one run."""
+    if not memory_on(user):
+        return []
+    from open_webui.utils import hermes_memory
+
+    profile, saved = await asyncio.gather(
+        hermes_memory.profile_entries(request, user),
+        asyncio.to_thread(memories_for_discussion, request, user, question),
+    )
+    return [
+        {"id": f"profile:{index}", "text": entry[:DISCUSS_MEMORY_CHARS], "pinned": False, "source": "profile"}
+        for index, entry in enumerate(profile)
+    ] + saved
 
 
 def memories_for_chat(request, user, query: str, limit: int, profile=()) -> dict:

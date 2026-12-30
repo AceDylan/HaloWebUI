@@ -9,6 +9,7 @@ import type {
 	DiscussRetry,
 	DiscussUsage,
 	DispatchOrigin,
+	KnownMemory,
 	LocalInspect,
 	ModeCard,
 	ModeIllustration,
@@ -146,6 +147,8 @@ export type AnswerRun = {
 	deep?: DeepResearch | null;
 	/** related notes of the user's knowledge base (Obsidian), read with the question */
 	notes?: VaultNote[];
+	/** what the assistant was told about the user; absent on old records and a 深度研究 */
+	memories?: KnownMemory[];
 	answer: AnswerPart;
 	startedAt: number;
 	endedAt?: number | null;
@@ -268,6 +271,8 @@ export const createAnswer = (
 		/** 深度研究: the question is a subject; its questions wait for confirmAnswer. */
 		deep?: boolean;
 		local_inspect?: boolean;
+		/** false: leave the user's 画像 and saved memories out this time (they are off altogether in 设置 → 记忆) */
+		memory?: boolean;
 		context?: { text: string; title: string; chat_id: string | null } | null;
 		client_key?: string;
 		/** 「用于精答」: this assistant answers (model:<id> / builtin:<id>). */

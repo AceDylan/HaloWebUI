@@ -37,6 +37,7 @@
 	import { clearModeDraft, setModeDraft } from '$lib/components/scifi/mode-relay';
 	import { warp } from '$lib/components/scifi/scifi';
 	import { now, timeAgo } from '$lib/components/teams/clock';
+	import MemoryToggle from './MemoryToggle.svelte';
 	import SeatAvatar from './SeatAvatar.svelte';
 	import LookBack from './LookBack.svelte';
 	import SeatPicker from './SeatPicker.svelte';
@@ -66,7 +67,7 @@
 	let moderator = '';
 	// 联网查资料: on unless the user turned it off
 	let research = true;
-	// the user's saved memories go to the table while 设置 → 记忆 is on; off here: not this time
+	// the user's Hermes 画像 and saved memories go to the table while 设置 → 记忆 is on; off here: not this time
 	let useMemory = true;
 	let localInspect = false;
 	// 主持人安排 (the default): the moderator reads the question and chooses the format, the rounds,
@@ -838,24 +839,7 @@
 							</button>
 						{/if}
 						{#if $settings?.memory}
-							<button
-								type="button"
-								class="dc-chip"
-								aria-pressed={useMemory}
-								title="把你在「设置 → 记忆」里置顶的，和跟问题相关的几条，给主持人和每个参与的模型看（它们可能来自不同公司）；讨论里会列出用了哪几条"
-								on:click={() => (useMemory = !useMemory)}
-								data-discuss-memory-toggle
-							>
-								<svg class="size-3.5" viewBox="0 0 16 16" fill="none" aria-hidden="true"
-									><path
-										d="M4 2.5h8v11L8 10.8 4 13.5z"
-										stroke="currentColor"
-										stroke-width="1.3"
-										stroke-linejoin="round"
-									/></svg
-								>
-								参考我的记忆
-							</button>
+							<MemoryToggle bind:on={useMemory} readers="主持人和每个参与的模型（它们可能来自不同公司）" />
 						{/if}
 						{#if canLocalInspect}
 							<button

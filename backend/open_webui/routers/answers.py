@@ -53,6 +53,8 @@ class CreateForm(BaseModel):
     deep: bool = False
     # admin-only: read-only local host evidence collection via Hermes before answering
     local_inspect: bool = False
+    # the user's Hermes 画像 and saved memories go with it while their 记忆 switch is on; False: not this time
+    memory: bool = True
     # the conversation it was asked from (text, title, chat_id): background for the dispatcher
     # and the assistant
     context: Optional[dict] = None
@@ -561,6 +563,11 @@ def _start(request: Request, user, chat, run: dict) -> desk.LiveAnswer:
     async def inspect(text: str, background: str):
         return await inspect_host(request, user, text, context=background, mode="answer")
 
+    async def recall(text: str) -> list[dict]:
+        from open_webui.utils.memory_index import memories_for_run
+
+        return await memories_for_run(request, user, text)
+
     async def can_browse(model_id: str) -> bool:
         from open_webui.utils.mode_chats import native_search_models
 
@@ -582,7 +589,7 @@ def _start(request: Request, user, chat, run: dict) -> desk.LiveAnswer:
     if deep_research.is_deep(run):
         live = _deep_live(request, user, chat_id, run, common)
     else:
-        live = desk.LiveAnswer(**common, search=search, inspect=inspect, can_browse=can_browse)
+        live = desk.LiveAnswer(**common, search=search, inspect=inspect, recall=recall, can_browse=can_browse)
     desk.start_live(live)
     return live
 
@@ -723,6 +730,7 @@ def _open(
     origin: Optional[dict] = None,
     files: Optional[list[dict]] = None,
     deep: bool = False,
+    memory: bool = True,
     on_created=None,
 ):
     """The run's chat (the question and the reply it streams into), written and started."""
@@ -738,6 +746,7 @@ def _open(
         origin=origin,
         files=files,
         notes=notes,
+        memory=memory,
     )
     if chosen.startswith(("model:", "builtin:")):
         run["chosen"] = chosen
@@ -844,8 +853,8 @@ async def create_answer(request: Request, form: CreateForm, user=Depends(get_ver
     if form.deep:
         _check_deep(request, user)
     inspect = bool(form.local_inspect) and may_inspect(user) and not form.deep
-    effective = digest([question, files, planner, chosen, web_allowed, inspect, context, form.deep])
-    # a 深度研究 reports on what it finds on the web; the knowledge base stays out of it
+    effective = digest([question, files, planner, chosen, web_allowed, inspect, context, form.deep, form.memory])
+    # a 深度研究 reports on what it finds on the web; the knowledge base and the memories stay out of it
     notes = [] if form.deep else await asyncio.to_thread(notes_for, user, question)
     # No await from this final check through insert/receipt, also for simultaneous clicks.
     existing = _recent.find(user.id, key, submitted, effective)
@@ -854,7 +863,7 @@ async def create_answer(request: Request, form: CreateForm, user=Depends(get_ver
     _check_capacity(user)
     chat = _open(
         request, user, question=question, notes=notes, planner=planner, web_allowed=web_allowed,
-        local_inspect=inspect, context=context, chosen=chosen, files=files, deep=form.deep,
+        local_inspect=inspect, context=context, chosen=chosen, files=files, deep=form.deep, memory=form.memory,
         on_created=_recent.on_create(user.id, key, submitted, effective),
     )
     return _detail(chat.id, user)

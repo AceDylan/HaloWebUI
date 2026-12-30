@@ -327,6 +327,34 @@ describe('AnswerHome', () => {
 		expect(JSON.parse(localStorage.getItem('halo.answer.last')!)).toEqual({ planner: 'm-claude', research: false });
 	});
 
+	it('参考我的记忆 is on while memory is on in the settings, can be left out, and is not for 深度研究', async () => {
+		let target = await mount();
+		await until(() => !!target.querySelector('[data-answer-reach]'));
+		expect(target.querySelector('[data-memory-toggle]')).toBeFalsy();
+		app.$destroy();
+		document.body.innerHTML = '';
+		stores.settings.set({ memory: true });
+		target = await mount();
+		await until(() => !!target.querySelector('[data-memory-toggle]'));
+		target.querySelector<HTMLButtonElement>('[data-ad-reach="deep"]')!.click();
+		await tick();
+		expect(target.querySelector('[data-memory-toggle]')).toBeFalsy();
+		target.querySelector<HTMLButtonElement>('[data-ad-reach="auto"]')!.click();
+		await tick();
+		const chip = target.querySelector<HTMLButtonElement>('[data-memory-toggle]')!;
+		expect(chip.getAttribute('aria-pressed')).toBe('true');
+		chip.click();
+		const input = target.querySelector<HTMLTextAreaElement>('[data-answer-input]')!;
+		input.value = '买哪个手机';
+		input.dispatchEvent(new Event('input'));
+		await tick();
+		api.createAnswer.mockResolvedValue({ id: 'mem1', run: null });
+		submit(target);
+		await until(() => nav.goto.mock.calls.length === 1);
+		expect(api.createAnswer.mock.calls[0][1].memory).toBe(false);
+		stores.settings.set({});
+	});
+
 	it('lists 深度研究 with what it read, marks one that waits, and can show only those', async () => {
 		const run = (id: string, over: Record<string, unknown> = {}) => ({
 			id, title: `问题 ${id}`, updated_at: 100, created_at: 1, folder_id: null, archived: false, running: false,

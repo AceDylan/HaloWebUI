@@ -1545,7 +1545,7 @@ def test_saved_memories_reach_everyone_at_the_table_and_nothing_waits_long_for_t
     live.recall = lambda question: asyncio.sleep(5)
     asyncio.run(asyncio.wait_for(live.run(), 3))
     assert live.ask["status"] == "done" and live.ask["memories"] == []
-    assert not any("saved about themselves" in messages[-1]["content"] for _, messages in calls)
+    assert not any("What is known about the user" in messages[-1]["content"] for _, messages in calls)
 
 
 def test_a_failure_has_its_own_hook_and_a_stop_has_none():

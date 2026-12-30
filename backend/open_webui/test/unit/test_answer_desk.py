@@ -1390,3 +1390,59 @@ def test_slow_vault_lookup_does_not_block_loop_or_admit_duplicate(env, monkeypat
         await _settle(one["id"])
 
     asyncio.run(scenario())
+
+
+# --- the user's 画像 and saved memories (LiveAnswer._recall) -----------------------------------------
+
+
+def test_the_answering_assistant_knows_the_user_while_memory_is_on(env, monkeypatch):
+    from open_webui.models.chats import without_memories
+    from open_webui.utils import hermes_memory, memory_index
+
+    async def profile(request, user):
+        return ["手机是折叠屏"]
+
+    monkeypatch.setattr(hermes_memory, "profile_entries", profile)
+    monkeypatch.setattr(memory_index, "memories_for_discussion", lambda request, user, question: [{"id": "m1", "text": "预算紧", "pinned": True}])
+    env.state["plan"] = CREATE_PLAN
+
+    async def asked(ui, **form):
+        user = SimpleNamespace(**{**vars(USER), "settings": {"ui": ui}})
+        env.calls.clear()
+        detail = await api.create_answer(env.request, api.CreateForm(question=f"买哪个手机？{ui}{form}", **form), user)
+        await _settle(detail["id"])
+        return detail["id"], (await api.get_answer(detail["id"], user))["run"]
+
+    chat_id, run = asyncio.run(asked({"memory": True}))
+    assert run["status"] == "done" and [m["text"] for m in run["memories"]] == ["手机是折叠屏", "预算紧"]
+    # the assistant that answers reads them; the dispatcher, which writes reusable assistants, does not
+    plans = [m for _, m in env.calls if _is_plan(m)]
+    answers = [m for _, m in env.calls if not _is_plan(m)]
+    assert plans and not any("折叠屏" in json.dumps(m, ensure_ascii=False) for m in plans)
+    assert answers and "- 手机是折叠屏\n- 预算紧" in answers[-1][-1]["content"]
+    # neither the chat's text nor a shared link carries them
+    chat = chats_mod.Chats.get_chat_by_id(chat_id).chat
+    assert "折叠屏" not in "".join(m.get("content") or "" for m in chat["history"]["messages"].values())
+    assert "折叠屏" in json.dumps(chat, ensure_ascii=False)
+    assert "折叠屏" not in json.dumps(without_memories(chat), ensure_ascii=False)
+
+    for ui, form in (({"memory": True}, {"memory": False}), ({}, {})):
+        _, run = asyncio.run(asked(ui, **form))
+        assert run["status"] == "done" and run["memories"] == []
+        assert not any("折叠屏" in json.dumps(m, ensure_ascii=False) for _, m in env.calls)
+
+
+def test_an_answer_does_not_wait_long_for_memories(monkeypatch):
+    monkeypatch.setattr(desk, "RECALL_TIMEOUT_SECONDS", 0.01)
+
+    async def route(run):
+        return {"action": "use", "webSearch": False}, {"id": "a", "name": "A", "saved": True, "action": "use"}
+
+    async def scenario():
+        live, _ = _live_answer(route)
+        live.recall = lambda question: asyncio.sleep(5)
+        await asyncio.wait_for(live.run_all(), 3)
+        return live.run
+
+    run = asyncio.run(scenario())
+    assert run["status"] == "done" and run["memories"] == []

@@ -47,6 +47,54 @@ it('searches reply text on this branch and reveals the message without including
 	}
 }, 30000);
 
+it('lists a background task as 提问 → 报告 and jumps to the report', async () => {
+	const Directory = (await import('./ConversationDirectory.svelte')).default;
+	const { pendingMessageReveal } = await import('$lib/stores');
+	const target = document.createElement('div');
+	document.body.appendChild(target);
+	const history = {
+		currentId: 'a',
+		messages: {
+			q: { role: 'user', content: '修一下登录页' },
+			s: { role: 'assistant', parentId: 'q', content: '已交给 codex 在后台做' },
+			n: {
+				role: 'user',
+				parentId: 's',
+				content: '[后台任务完成通知] codex 运行 r-1 已结束，状态：stopped，codex thread：t1。'
+			},
+			a: {
+				role: 'assistant',
+				parentId: 'n',
+				content: '⏹️ codex 运行 r-1 · 已停止\ncodex thread t1 · 1 轮 · 2m5s\n\n改到一半停下了'
+			}
+		}
+	};
+	const app = new Directory({ target, props: { history, chatId: 'chat' } });
+	const rows = () =>
+		Array.from(document.querySelectorAll('button'))
+			.map((el) => el.textContent!.replace(/\s+/g, ' ').trim())
+			.filter((text) => /^(提问|回复|报告) /.test(text));
+	const click = async (text: string) => {
+		Array.from(document.querySelectorAll('button'))
+			.find((el) => el.textContent?.trim() === text)!
+			.click();
+		await tick();
+	};
+	try {
+		await click('对话目录');
+		expect(rows()).toEqual(['提问 修一下登录页', '报告 ⏹️ codex 已停止 · 2 分 5 秒改到一半停下了']);
+		await click('只看提问');
+		expect(rows()).toEqual(['提问 修一下登录页']);
+		await click('目录');
+		document.querySelector('[data-directory-report]')!.closest('button')!.click();
+		expect(get(pendingMessageReveal)).toEqual({ chatId: 'chat', messageId: 'a' });
+	} finally {
+		pendingMessageReveal.set(null);
+		app.$destroy();
+		target.remove();
+	}
+}, 30000);
+
 const services = vi.hoisted(() => ({
 	kept: vi.fn(async () => [] as string[]),
 	save: vi.fn(),

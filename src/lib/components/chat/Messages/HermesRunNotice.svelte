@@ -1,15 +1,13 @@
 <script lang="ts">
 	import {
 		describeHermesInternalNotice,
-		describeHermesRunNotice,
 		describeModeNotice,
+		describeNotice,
 		describeTeamNotice,
-		reportDurationSeconds,
 		splitRunReport,
 		describeReportFigures,
 		type HermesRunNotice
 	} from '$lib/utils/hermes';
-	import { formatRunDuration } from '$lib/utils/run-activity';
 
 	// A background runner's completion notice. It stays a user message (hermes
 	// reads the run id and session from it on the next turn), but nobody typed
@@ -22,7 +20,6 @@
 
 	let open = false;
 
-	$: duration = formatRunDuration(reportDurationSeconds(report));
 	// The report's own second line (model · cost · turns · time): the page hides the
 	// runner's header under this line, so it lives in 详情.
 	$: reportDetails = describeReportFigures(splitRunReport(report, notice.runId)?.details ?? '');
@@ -32,13 +29,7 @@
 	$: mode = team ? null : describeModeNotice(notice, content);
 	// Hermes' own notice in an imported Telegram / QQ session; the reply under it is Hermes'.
 	$: internal = describeHermesInternalNotice(notice);
-	$: headline = team
-		? team.headline
-		: mode
-			? `${mode.headline} · 已送达`
-			: internal
-				? internal
-				: [describeHermesRunNotice(notice, report), duration].filter(Boolean).join(' · ');
+	$: headline = describeNotice(notice, content, report);
 </script>
 
 <div class="flex w-full flex-col items-center py-1" data-halo-hermes-run-notice>

@@ -1,6 +1,26 @@
+import { describeNotice, parseHermesRunNotice } from './hermes';
+import { getOverviewPreview } from './overview-preview';
+
 export type ExcerptSource = { chatId: string; messageId: string };
 export type Excerpt = ExcerptSource & { title: string; content: string };
-type Entry = { role: string; parentId?: string | null; content?: unknown; done?: boolean };
+type Entry = {
+	role: string;
+	parentId?: string | null;
+	content?: unknown;
+	done?: boolean;
+	hermes_notice?: unknown;
+};
+type DirectoryRow = {
+	id: string;
+	role: string;
+	body: string;
+	text: string;
+	selectable: boolean;
+	/** A background task's report: how it ended ("✅ 官方 Claude 已完成 · 21 分钟"). */
+	report?: string;
+	/** What a report says first, without its header lines and markup. */
+	preview?: string;
+};
 export type DirectoryHistory = { currentId: string | null; messages: Record<string, Entry> };
 
 export function excerptText(content: unknown, role: string): string {
@@ -27,16 +47,27 @@ export function excerptText(content: unknown, role: string): string {
 }
 
 // Walk only the current branch. Never pull in a sibling answer or an internal message.
-export function directoryRows(history: DirectoryHistory) {
+// A completion notice is stored as a user message nobody typed: it is no question of its own,
+// it names the report under it, so a chat of many rounds reads 提问 → 报告 → 提问 → 报告.
+export function directoryRows(history: DirectoryHistory): DirectoryRow[] {
 	const seen = new Set<string>();
-	const rows = [];
+	const rows: DirectoryRow[] = [];
 	let id = history.currentId;
+	let below: string | null = null;
 	while (id && !seen.has(id)) {
 		seen.add(id);
 		const message: Entry = history.messages[id];
 		if (!message) break;
 		const { role, content } = message;
-		if (role === 'user' || role === 'assistant') {
+		const notice = parseHermesRunNotice(message);
+		if (notice) {
+			const last = rows[rows.length - 1];
+			const reply = last?.id === below && last.role === 'assistant' ? last : null;
+			const raw = reply ? history.messages[reply.id].content : undefined;
+			const report = describeNotice(notice, content, raw);
+			if (reply) Object.assign(reply, { report, preview: getOverviewPreview(raw).text });
+			else rows.push({ id, role, body: '', text: report, selectable: false, report, preview: '' });
+		} else if (role === 'user' || role === 'assistant') {
 			const body = excerptText(content, role);
 			const text = body.replace(/\s+/g, ' ').trim();
 			if (text || role === 'user') {
@@ -49,6 +80,7 @@ export function directoryRows(history: DirectoryHistory) {
 				});
 			}
 		}
+		below = id;
 		id = message.parentId ?? null;
 	}
 	return rows.reverse();

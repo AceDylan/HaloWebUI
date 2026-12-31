@@ -952,6 +952,26 @@ export const describeHermesRunNotice = (notice: HermesRunNotice, report?: unknow
 };
 
 /**
+ * The line a completion notice shows as, whoever posted it: a team's conclusion, a 精答 / 讨论
+ * result, one of Hermes' own, or a runner's ("✅ 官方 Claude 已完成 · 1 分 55 秒"). `report` is the
+ * reply under it.
+ */
+export const describeNotice = (
+	notice: HermesRunNotice,
+	content: unknown,
+	report?: unknown
+): string => {
+	const team = describeTeamNotice(notice, content);
+	if (team) return team.headline;
+	const mode = describeModeNotice(notice, content);
+	if (mode) return `${mode.headline} · 已送达`;
+	const internal = describeHermesInternalNotice(notice);
+	if (internal) return internal;
+	const duration = formatRunDuration(reportDurationSeconds(report));
+	return [describeHermesRunNotice(notice, report), duration].filter(Boolean).join(' · ');
+};
+
+/**
  * The run's duration in seconds from the report under the notice, whose
  * second line reads "Claude 会话 … · 12 轮 · 27m47s"; null when absent.
  */

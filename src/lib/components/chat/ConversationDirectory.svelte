@@ -66,11 +66,12 @@
 
 	$: rows = show ? directoryRows(history) : [];
 	$: term = query.trim().replace(/\s+/g, ' ').toLowerCase();
-	$: matches = rows.flatMap(({ id, role, text, selectable }) => {
+	$: matches = rows.flatMap(({ id, role, text, selectable, report, preview }) => {
 		const kept = $chatBookmarkIds.chatId === chatId && $chatBookmarkIds.ids.has(id);
 		if (filter === 'kept' && !kept) return [];
-		if (filter === 'auto' && !term && !selecting && role !== 'user') return [];
+		if (filter === 'auto' && !term && !selecting && role !== 'user' && !report) return [];
 		if ((filter === 'user' || filter === 'assistant') && filter !== role) return [];
+		if (filter === 'user' && report) return [];
 		const index = term ? text.toLowerCase().indexOf(term) : 0;
 		if (index < 0) return [];
 		const start = Math.max(0, index - 25);
@@ -81,9 +82,13 @@
 				role,
 				kept,
 				selectable,
+				report,
 				before: (start ? '…' : '') + text.slice(start, index),
 				hit: text.slice(index, index + term.length),
-				after: text.slice(index + term.length, end) + (text.length > end ? '…' : '')
+				after:
+					report && !term
+						? (preview ?? '')
+						: text.slice(index + term.length, end) + (text.length > end ? '…' : '')
 			}
 		];
 	});
@@ -201,14 +206,17 @@
 						>
 					{/if}
 					<span class="shrink-0 pt-0.5 text-xs opacity-70"
-						>{row.role === 'user' ? '提问' : '回复'}{#if row.kept}<span
+						>{row.report ? '报告' : row.role === 'user' ? '提问' : '回复'}{#if row.kept}<span
 								class="block text-primary-700 dark:text-primary-300">收藏</span
 							>{/if}</span
 					>
-					<span class="break-all"
-						>{row.before}{#if row.hit}<mark class="rounded bg-amber-200 px-0.5 text-gray-900"
-								>{row.hit}</mark
-							>{/if}{row.after}</span
+					<span class="min-w-0 break-all" class:text-xs={row.report}
+						>{#if row.report}<span class="block text-sm" data-directory-report>{row.report}</span
+							>{/if}<span class:opacity-70={row.report}
+							>{row.before}{#if row.hit}<mark class="rounded bg-amber-200 px-0.5 text-gray-900"
+									>{row.hit}</mark
+								>{/if}{row.after}</span
+						></span
 					>
 				</button>
 			{:else}

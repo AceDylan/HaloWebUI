@@ -533,6 +533,7 @@
 					on:upload={(e) => {
 						dispatch('upload', e.detail);
 					}}
+					on:submitRelease
 					on:submit={(e) => {
 						dispatch('submit', e.detail);
 					}}

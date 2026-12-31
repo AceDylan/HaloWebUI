@@ -243,6 +243,16 @@ const RUNNER_RUN_ID_RE = /^\d{8}-\d{6}-[0-9a-f]{6,32}(?:-a\d+)*$/;
 // "/reclaude …", "/model": a typed command wins over the panel ("/root/x" is a path).
 const SLASH_COMMAND_RE = /^\s*\/[A-Za-z][\w-]*(?:\s|$)/;
 
+export const RELEASE_INSTRUCTION = '按发布流程做';
+
+// Commands such as /work and /ed have their own semantics. Only a runner command
+// with an actual task can take the same instruction as a regular Hermes message.
+export const canAppendRelease = (text: string): boolean => {
+	if (!text.trim() || text.includes(RELEASE_INSTRUCTION)) return false;
+	const command = SLASH_COMMAND_RE.exec(text);
+	return !command || (HERMES_RUNNERS.has(command[0].trim().slice(1)) && !!text.slice(command[0].length).trim());
+};
+
 export const normalizeHermesRunOptions = (value: unknown): HermesRunOptions => {
 	const record = value && typeof value === 'object' ? (value as Record<string, unknown>) : {};
 	const text = (key: string) =>

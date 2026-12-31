@@ -5,6 +5,8 @@
 	import ModePicker from './MessageInput/ModePicker.svelte';
 	import {
 		EMPTY_HERMES_RUN_OPTIONS,
+		RELEASE_INSTRUCTION,
+		canAppendRelease,
 		dispatchForModel,
 		dispatchLabel,
 		hermesQuickReplies,
@@ -309,6 +311,24 @@
 	// Attachments cannot go into a running task: with files the button queues
 	// the message for after the reply, and says so.
 	$: steerNow = steerable && files.length === 0 && !hasActiveImageGenerationReference;
+	// Keep authorization out of the editor and all local/cloud drafts. It belongs
+	// to one exact text and destination, and is consumed even if sending fails.
+	let releaseFor: { text: string; target: string } | null = null;
+	$: releaseTarget = showHermesOptions && selectedModelIds.length === 1 && selectedModelIds[0] &&
+		!atSelectedModel && !imageGenerationEnabled && !isResponding && !steerNow &&
+		!awaitingApproval && !isModeDispatch(hermesOptions.dispatch) && canAppendRelease(prompt)
+		? JSON.stringify([$chatId, history?.currentId, selectedModelIds[0], hermesOptions.dispatch, hermesContinuation?.runId])
+		: '';
+	$: if (releaseFor && (releaseFor.text !== prompt || releaseFor.target !== releaseTarget)) {
+		releaseFor = null;
+	}
+
+	function submitDraft() {
+		const release = releaseFor && releaseFor.text === prompt && releaseFor.target === releaseTarget;
+		releaseFor = null;
+		dispatch(release ? 'submitRelease' : 'submit', prompt);
+	}
+
 	// One-tap replies under a runner's report (按推荐做 / 继续): only for an empty composer left on
 	// "直接", so what is sent is the button's text and it goes back to that run.
 	$: reportRun =
@@ -1517,7 +1537,7 @@
 							on:submit|preventDefault={() => {
 								if (!hasSubmittableContent) return;
 								// check if selectedModels support image input
-								dispatch('submit', prompt);
+								submitDraft();
 							}}
 						>
 							<div
@@ -1685,11 +1705,32 @@
 									<div class="px-4 pt-2 text-xs text-sky-700 dark:text-sky-300">
 										协作 · {plannedGoal.startsWith('【仅分析】')?'仅分析，不发布':plannedGoal.startsWith('【手动发布】')?'完成后等待手动发布':'项目改动默认自动发布，可在目标开头写【手动发布】或【仅分析】'}
 									</div>
-								{:else if prompt && (hermesOptions.dispatch || hermesContinuation) && !steerNow}
-									<div class="px-4 pt-2 text-xs text-sky-700 dark:text-sky-300">
-										{#if /^\s*\/[a-z][\w-]*(\s|$)/i.test(prompt)}本次按输入的命令执行
-										{:else if hermesOptions.dispatch}本次 · {dispatchLabel(hermesOptions.dispatch)}
-										{:else if hermesContinuation}接着上次 · {hermesContinuation.runner}{/if}
+								{:else if releaseTarget || (prompt && (hermesOptions.dispatch || hermesContinuation) && !steerNow)}
+									<div class="flex flex-wrap items-center gap-x-2 px-3 pt-1 text-xs">
+										{#if hermesOptions.dispatch || hermesContinuation}
+											<span class="text-sky-700 dark:text-sky-300">
+												{#if /^\s*\/[a-z][\w-]*(\s|$)/i.test(prompt)}本次按输入的命令执行
+												{:else if hermesOptions.dispatch}本次 · {dispatchLabel(hermesOptions.dispatch)}
+												{:else if hermesContinuation}接着上次 · {hermesContinuation.runner}{/if}
+											</span>
+										{/if}
+										{#if releaseTarget}
+											<button
+												type="button"
+												data-halo-release
+												aria-pressed={!!releaseFor}
+												aria-label="仅本条发送时追加「{RELEASE_INSTRUCTION}」"
+												class="ml-auto inline-flex min-h-9 items-center gap-1.5 rounded-full px-3 font-medium [@media(pointer:coarse)]:min-h-10 {releaseFor
+													? 'bg-amber-100 text-amber-900 dark:bg-amber-400/20 dark:text-amber-200'
+													: 'bg-gray-500/5 text-gray-600 hover:bg-gray-500/10 dark:text-gray-300'}"
+												on:click={() => (releaseFor = releaseFor ? null : { text: prompt, target: releaseTarget })}
+											>
+												<span aria-hidden="true" class="inline-flex h-4 w-7 items-center rounded-full p-0.5 {releaseFor ? 'justify-end bg-amber-600' : 'bg-gray-400'}">
+													<span class="size-3 rounded-full bg-white"></span>
+												</span>
+												{releaseFor ? '本条追加「按发布流程做」' : RELEASE_INSTRUCTION}
+											</button>
+										{/if}
 									</div>
 								{:else if reportRun}
 									<HermesQuickReplies
@@ -1826,7 +1867,7 @@
 															if (enterPressed) {
 																e.preventDefault();
 																if (hasSubmittableContent) {
-																	dispatch('submit', prompt);
+																	submitDraft();
 																}
 															}
 														}
@@ -2000,7 +2041,7 @@
 
 																// Submit the prompt when Enter key is pressed
 																if (hasSubmittableContent && enterPressed) {
-																	dispatch('submit', prompt);
+																	submitDraft();
 																}
 													}
 												}
@@ -2464,7 +2505,7 @@
 																? $i18n.t('Steer the running task')
 																: $i18n.t('Queue message')}
 															on:click={() => {
-																dispatch('submit', prompt);
+																submitDraft();
 															}}
 														>
 															{#if steerNow}
@@ -2553,11 +2594,11 @@
 													<SendMenu
 														showThinkingOptions={true}
 														onSend={() => {
-															dispatch('submit', prompt);
+															submitDraft();
 														}}
 														onSendWithThinking={(effort) => {
 															reasoningEffort = effort;
-															dispatch('submit', prompt);
+															submitDraft();
 														}}
 														onSendToNewChat={() => {
 															createMessagePair(prompt);

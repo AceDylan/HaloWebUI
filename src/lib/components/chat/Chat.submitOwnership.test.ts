@@ -2,13 +2,14 @@ import { readFileSync } from 'node:fs';
 import { parse, preprocess } from 'svelte/compiler';
 import { vitePreprocess } from '@sveltejs/vite-plugin-svelte';
 import { beforeAll, describe, expect, it, vi } from 'vitest';
+import { RELEASE_INSTRUCTION } from '$lib/utils/hermes';
 import { hasUploadingFiles } from '$lib/utils/send-after-upload';
 
 // Actual composer submit + queue drain, with the upload clock and send boundary replaced.
 type Decl = { id: { name?: string }; init: { start: number; end: number } };
 type Attachment = { id: string; status: string; type: string };
 type Queued = { id: string; chatId: string; prompt: string; files: Attachment[]; state?: string };
-type Invoke = (text: string) => Promise<void>;
+type Invoke = (text: string, options?: { release: boolean }) => Promise<void>;
 let install: (context: object, name: string) => Invoke;
 beforeAll(async () => {
 	const filename = 'src/lib/components/chat/Chat.svelte';
@@ -26,6 +27,7 @@ function fixture() {
 	const a = { id: 'A', status: 'uploading', type: 'file' };
 	const b = { id: 'B', status: 'uploading', type: 'file' };
 	const s = {
+		RELEASE_INSTRUCTION,
 		prompt: 'first',
 		files: [a],
 		$chatId: 'chat',
@@ -84,6 +86,32 @@ function fixture() {
 }
 
 describe('composer submission owns the draft it observed', () => {
+	it('appends the release instruction to the actual turn and still consumes the original draft', async () => {
+		const { s } = fixture();
+		s.files = [];
+		s.prompt = '修复导航\n\n保留样式';
+		await s.submitPrompt('修复导航\n保留样式', { release: true });
+		expect(s.history.messages.turn).toMatchObject({ content: '修复导航\n保留样式\n按发布流程做' });
+		expect(s.sendPrompt.mock.calls[0][1]).toBe('修复导航\n保留样式\n按发布流程做');
+		expect(s.prompt).toBe('');
+		expect(s.cloudDraft.clear).toHaveBeenCalledOnce();
+	});
+
+	it.each(['edit', 'busy', 'report'])('cancels release when the upload is overtaken by %s', async (change) => {
+		const { s, a, poll } = fixture();
+		const sent = s.submitPrompt('first', { release: true });
+		if (change === 'edit') s.prompt = 'second';
+		if (change === 'busy') s.taskIds = ['new-task'];
+		if (change === 'report') Object.assign(s.history, { currentId: 'new-report' });
+		a.status = 'uploaded';
+		poll();
+		await sent;
+		expect(s.sendPrompt).not.toHaveBeenCalled();
+		expect(s.messageQueue).toEqual([]);
+		expect(s.prompt).toBe(change === 'edit' ? 'second' : 'first');
+		expect(s.toast.warning).toHaveBeenCalledWith(expect.stringContaining('重新确认'));
+	});
+
 	it('sends only the original upload, never waits for B or consumes the next draft', async () => {
 		const { s, a, b, poll } = fixture();
 		const sent = s.submitPrompt('first');

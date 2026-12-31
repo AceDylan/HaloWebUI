@@ -207,6 +207,65 @@ describe('MessageInput focus, submit and stop interactions', () => {
 		expect(submitted).toEqual(['请总结本季度数据', '请总结本季度数据']);
 	});
 
+	it('arms release only for one explicit send, never writes the instruction into the draft', async () => {
+		const { root, submitted } = await mountInput({ showHermesOptions: true, prompt: '修复导航' });
+		const release = vi.fn();
+		app!.$on('submitRelease', (event) => release(event.detail));
+		const toggle = root.querySelector<HTMLButtonElement>('[data-halo-release]')!;
+		const textarea = root.querySelector<HTMLTextAreaElement>('#chat-input')!;
+		const send = () => root.querySelector('form')!.dispatchEvent(
+			new Event('submit', { bubbles: true, cancelable: true })
+		);
+		expect(toggle.getAttribute('aria-pressed')).toBe('false');
+		toggle.click();
+		await sleep(10);
+		expect(toggle.getAttribute('aria-pressed')).toBe('true');
+		expect(textarea.value).toBe('修复导航');
+		expect(release).not.toHaveBeenCalled();
+		toggle.click();
+		send();
+		expect(submitted).toEqual(['修复导航']);
+		toggle.click();
+		textarea.dispatchEvent(Object.assign(new Event('keydown', { bubbles: true, cancelable: true }), {
+			key: 'Enter'
+		}));
+		await sleep(20);
+		expect(release).toHaveBeenCalledWith('修复导航');
+		expect(toggle.getAttribute('aria-pressed')).toBe('false');
+		send();
+		expect(submitted).toEqual(['修复导航', '修复导航']);
+		toggle.click();
+		send();
+		expect(release).toHaveBeenCalledTimes(2);
+	});
+
+	it('clears authorization on edit or destination change and hides it for ineligible messages', async () => {
+		const { root } = await mountInput({ showHermesOptions: true, prompt: '修复导航' });
+		const toggle = () => root.querySelector<HTMLButtonElement>('[data-halo-release]');
+		for (const props of [{ prompt: '换个需求' }, { hermesOptions: { dispatch: 'codex' } }, null]) {
+			toggle()!.click();
+			await sleep(10);
+			expect(toggle()!.getAttribute('aria-pressed')).toBe('true');
+			if (props) app!.$set(props);
+			else stores.chatId.set('chat-2');
+			await sleep(10);
+			expect(toggle()!.getAttribute('aria-pressed')).toBe('false');
+		}
+		for (const prompt of ['', '  ', '不要按发布流程做', '/ed', '/work 修复', '/codex']) {
+			app!.$set({ prompt });
+			await sleep(10);
+			expect(toggle()).toBeFalsy();
+		}
+		app!.$set({ prompt: '/codex 修复导航' });
+		await sleep(10);
+		expect(toggle()).toBeTruthy();
+		for (const props of [{ taskIds: ['busy'] }, { hermesOptions: { dispatch: 'team' } }, { showHermesOptions: false }]) {
+			app!.$set({ prompt: '修复', taskIds: null, hermesOptions: { dispatch: '' }, ...props });
+			await sleep(10);
+			expect(toggle()).toBeFalsy();
+		}
+	});
+
 	it('renders an explicit type="button" stop control while responding, stops without submitting draft text, and keeps the draft', async () => {
 		const { root, submitted, stopResponse } = await mountInput({
 			prompt: '草稿内容不能被连带发出',

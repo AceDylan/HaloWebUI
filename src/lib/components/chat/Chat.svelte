@@ -259,6 +259,7 @@
 	import {
 		EMPTY_HERMES_RUN_OPTIONS,
 		NEW_CHAT_HERMES_RUN_OPTIONS,
+		RELEASE_INSTRUCTION,
 		dispatchForModel,
 		findHermesContinuation,
 		hermesDispatchToRestore,
@@ -5545,15 +5546,25 @@
 		toast
 	});
 
+	const submitRelease = (event: CustomEvent<string>) => {
+		const text = event.detail;
+		if (text !== prompt || !showHermesOptions) return;
+		void submitPrompt(($settings?.richTextInput ?? true) ? text.replaceAll('\n\n', '\n') : text, {
+			release: true
+		});
+	};
+
 	const submitPrompt = async (
 		userPrompt,
 		{
+			release = false,
 			referenceFiles: referenceFilesOverride = null,
 			hermesOptions: hermesOptionsOverride = undefined,
 			queuedFiles = null,
 			queuedRoute = null,
 			onAdmitted = undefined
 		}: {
+			release?: boolean;
 			referenceFiles?: any[] | null;
 			// Taken when the message was queued.
 			hermesOptions?: HermesRunOptions | null;
@@ -5569,6 +5580,7 @@
 		const chat = $chatId, owner = $user?.id, visit = activeChatLoadToken;
 		const sameVisit = () => chat === $chatId && owner === $user?.id && visit === activeChatLoadToken;
 		const draft = prompt, textRevision = composerTextRevision;
+		const releaseParent = release ? history.currentId : null;
 		const belongsToDraft = userPrompt === draft ||
 			(($settings?.richTextInput ?? true) && userPrompt === draft.replaceAll('\n\n', '\n'));
 		const capturedReferences = (referenceFilesOverride ?? activeImageGenerationReferenceFiles)
@@ -5695,6 +5707,13 @@
 
 		const hasPendingTask = Array.isArray(taskIds) && taskIds.length > 0;
 		const hasRunningResponse = messages.length !== 0 && messages.at(-1).done != true;
+		// A report may have landed while attachments were uploading. Never turn
+		// an authorized send into guidance, a queued message or a different follow-up.
+		if (release && (hasPendingTask || hasRunningResponse || history.currentId !== releaseParent ||
+			!belongsToDraft || textRevision !== composerTextRevision || draft !== prompt)) {
+			toast.warning('对话或输入已变化，消息未发送。请重新确认发布授权。');
+			return;
+		}
 		if (hasPendingTask || hasRunningResponse) {
 			if (onAdmitted) return; // A drained item cannot be steered or queued a second time.
 			// The composer offered "steer" (a hermes run is executing): send the
@@ -5757,6 +5776,7 @@
 			toast.warning(buildIgnoredFailedFilesMessage(failedFiles, $i18n.t.bind($i18n)));
 		}
 
+		if (release) userPrompt = userPrompt.trimEnd() + '\n' + RELEASE_INSTRUCTION;
 		const _files = validFiles.map((file) => normalizeInputFileForMessage(file));
 		// vault_note: an Obsidian note picked with # (its text rides along like a document)
 		chatFiles.push(
@@ -5826,7 +5846,7 @@
 		try {
 			await sendPrompt(history, userPrompt, userMessageId, { newChat: true, referenceFiles, ...(queuedRoute ? { queuedRoute } : {}) });
 		} catch (error) {
-			await recoverFromFailedSend(error, userMessageId, userPrompt, validFiles);
+			await recoverFromFailedSend(error, userMessageId, release ? draft : userPrompt, validFiles);
 		}
 	};
 
@@ -7227,6 +7247,7 @@
 										await uploadGoogleDriveFile(data);
 									}
 								}}
+								on:submitRelease={submitRelease}
 								on:submit={async (e) => {
 									if (e.detail || files.length > 0 || activeImageGenerationReferenceFiles.length > 0) {
 										await tick();
@@ -7323,6 +7344,7 @@
 										await uploadYoutubeTranscription(data);
 									}
 								}}
+								on:submitRelease={submitRelease}
 								on:submit={async (e) => {
 									if (e.detail || files.length > 0) {
 										await tick();

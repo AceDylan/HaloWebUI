@@ -2,7 +2,6 @@
 	import { onDestroy, onMount, getContext, createEventDispatcher, tick } from 'svelte';
 	import type { Writable } from 'svelte/store';
 	import type { i18n as I18n } from 'i18next';
-	import { marked } from 'marked';
 	const i18n = getContext<Writable<I18n>>('i18n');
 	const dispatch = createEventDispatcher();
 
@@ -25,7 +24,7 @@
 	import SvgPanZoom from '../common/SVGPanZoom.svelte';
 	import ArrowLeft from '../icons/ArrowLeft.svelte';
 	import { toast } from 'svelte-sonner';
-	import { extractSvgMarkupBlocks, normalizeSvgMarkup } from './Messages/Markdown/svgMarkupTokens';
+	import { normalizeSvgMarkup } from './Messages/Markdown/svgMarkupTokens';
 	import {
 		buildHtmlArtifactPreview,
 		getHtmlArtifactSource,
@@ -36,6 +35,7 @@
 		HTML_PREVIEW_SANDBOX,
 		type HtmlPreviewColorScheme
 	} from '$lib/utils/html-preview';
+	import { extractSvgPreviews } from '$lib/utils/artifact-previews';
 	import { isDarkMode } from '$lib/utils/dark-mode';
 	import { keepPreviewedPage } from '$lib/utils/keep-page';
 	import {
@@ -75,41 +75,6 @@
 	let refreshTimer: ReturnType<typeof setTimeout> | null = null;
 	const messageContentsCache = new Map<string, CachedMessageContents>();
 
-	/** Strip thinking/reasoning blocks from content before code extraction */
-	const stripThinkingBlocks = (text: string): string => {
-		return text.replace(/<(think|thinking|reasoning)\b[^>]*>[\s\S]*?<\/\1>/gi, '');
-	};
-
-	const extractSvgContents = (content: string, messageId: string): PreviewContent[] => {
-		const previews: PreviewContent[] = [];
-		const seen = new Set<string>();
-		const appendSvg = (markup: string) => {
-			const normalizedContent = normalizeSvgMarkup(markup);
-			if (!normalizedContent || seen.has(normalizedContent)) return;
-			seen.add(normalizedContent);
-			previews.push({ type: 'svg', content: normalizedContent, messageId });
-		};
-
-		const tokens = marked.lexer(content);
-		marked.walkTokens(tokens, (token: any) => {
-			if (token?.type !== 'code') return;
-			const language = String(token.lang ?? '')
-				.trim()
-				.toLowerCase()
-				.split(/\s+/, 1)[0];
-			const code = String(token.text ?? '');
-			if (language === 'svg' || (language === 'xml' && code.includes('<svg'))) {
-				appendSvg(code);
-			}
-		});
-
-		for (const markup of extractSvgMarkupBlocks(content)) {
-			appendSvg(markup);
-		}
-
-		return previews;
-	};
-
 	// Same-origin uploads cannot load inside the sandboxed frame; swap them for
 	// data: URLs once fetched, both in the cache and in the visible list.
 	const inlinePreviewImages = (messageId: string, source: string, htmlPreview: string) => {
@@ -143,7 +108,9 @@
 				inlinePreviewImages(messageId, source, htmlPreview);
 			}
 		}
-		previews.push(...extractSvgContents(stripThinkingBlocks(source), messageId));
+		for (const content of extractSvgPreviews(source)) {
+			previews.push({ type: 'svg', content, messageId });
+		}
 
 		messageContentsCache.set(messageId, { source, colorScheme, previews });
 		return previews;

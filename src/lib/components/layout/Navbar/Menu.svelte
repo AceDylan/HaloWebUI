@@ -9,6 +9,7 @@
 		mobile,
 		temporaryChatEnabled
 	} from '$lib/stores';
+	import { checkChatPreview } from '$lib/utils/artifact-previews';
 	import { flyAndScale } from '$lib/utils/transitions';
 
 	import Dropdown from '$lib/components/common/Dropdown.svelte';
@@ -130,6 +131,7 @@
 				class="flex gap-2 items-center px-3 py-2 text-sm  cursor-pointer hover:bg-gray-50 dark:hover:bg-gray-800 rounded-md"
 				id="chat-overview-button"
 				on:click={async () => {
+					if (!checkChatPreview(chat?.chat?.history)) return;
 					await showOverview.set(false);
 					await showArtifacts.set(true);
 					await showControls.set(true);

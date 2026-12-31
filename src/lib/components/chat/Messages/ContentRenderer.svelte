@@ -1,5 +1,5 @@
 <script lang="ts">
-	import { createEventDispatcher, getContext, onDestroy, onMount, tick } from 'svelte';
+	import { createEventDispatcher, getContext, onDestroy, onMount, setContext, tick } from 'svelte';
 	import { writable, type Writable } from 'svelte/store';
 
 	import Markdown from './Markdown.svelte';
@@ -71,6 +71,7 @@
 		htmlPreviewExportErrorMessage,
 		HtmlPreviewExportTimeoutError
 	} from '$lib/utils/html-preview-export';
+	import { ANSWER_SOURCE_CONTEXT } from '$lib/utils/artifact-previews';
 	import { openNoteInHub } from '$lib/utils/hub-embed';
 	import {
 		createEmptySelectionThreads,
@@ -142,6 +143,9 @@
 
 	export let onSourceClick = () => {};
 	export let onTaskClick = () => {};
+
+	// what the preview panel reads for this answer, for its code blocks' 「打开预览」
+	setContext(ANSWER_SOURCE_CONTEXT, () => String(history?.messages?.[id]?.content ?? content ?? ''));
 
 	export let onAddMessages: (payload: AddMessagesPayload) => void = () => {};
 	export let headings: any[] = [];
@@ -1259,7 +1263,8 @@
 						autoOpenKey !== lastAutoOpenedArtifactKey &&
 						((($settings?.detectArtifacts ?? true) &&
 							isHtmlArtifact &&
-							!inlineHtmlArtifactPreview) ||
+							!inlineHtmlArtifactPreview &&
+							getHtmlArtifactSource(normalizedContent) !== null) ||
 							(shouldAutoOpenSvgPreview && isSvgCode))
 					) {
 						lastAutoOpenedArtifactKey = autoOpenKey;

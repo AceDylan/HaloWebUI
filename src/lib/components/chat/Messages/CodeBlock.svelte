@@ -46,6 +46,7 @@
 		hasPyodideConsent,
 		usesRemotePyodideRuntime
 	} from '$lib/utils/browser-ai-assets';
+	import { ANSWER_SOURCE_CONTEXT, checkAnswerPreview } from '$lib/utils/artifact-previews';
 	import { getLanguageIcon } from '$lib/utils/language-icons';
 	import {
 		getCodePreviewEventKey,
@@ -58,6 +59,7 @@
 	} from '$lib/utils/lobehub-chat-appearance';
 
 	const i18n = getContext<Writable<i18nType>>('i18n');
+	const answerSource = getContext<(() => string) | undefined>(ANSWER_SOURCE_CONTEXT);
 
 	type ExecutionFile = {
 		type: string;
@@ -157,7 +159,7 @@
 	};
 
 	const openIframePreview = () => {
-		if (!messageId) return;
+		if (!messageId || (answerSource && !checkAnswerPreview(answerSource()))) return;
 
 		artifactAutoOpenDismissedMessageId.set(null);
 		artifactPreviewTarget.set({

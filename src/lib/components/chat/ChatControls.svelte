@@ -237,6 +237,13 @@
 			return;
 		}
 
+		// Closed again while the pane was being rebuilt: widening it now would leave an
+		// empty strip beside the chat.
+		if (!$showControls) {
+			ignoreNextPaneCollapse = false;
+			return;
+		}
+
 		const targetSize = getDesktopPaneTargetSize(mode, currentSize);
 
 		if (targetSize > 0) {

@@ -142,4 +142,36 @@ describe('ContentRenderer', () => {
 		expect(boldItems()).toEqual(streamed);
 		expect(target.querySelectorAll('li strong code')).toHaveLength(5);
 	});
+
+	it('says why several HTML blocks have no preview, and opens no panel for them', async () => {
+		const { get, writable } = await import('svelte/store');
+		const { toast } = await import('svelte-sonner');
+		const { chatId, settings, showArtifacts, showControls } = await import('$lib/stores');
+		settings.set({} as Parameters<typeof settings.set>[0]);
+		chatId.set('chat-1');
+
+		target = document.createElement('div');
+		document.body.appendChild(target);
+		app = new ContentRenderer({
+			target,
+			props: {
+				id: 'message-3',
+				content: '```html\n<h1>一</h1>\n```\n\n```html\n<h1>二</h1>\n```',
+				sources: [],
+				streaming: false,
+				isLastMessage: true
+			},
+			context: new Map<string, unknown>([['i18n', writable({ t: (key: string) => key })]])
+		});
+		await sleep(80);
+		expect(get(showArtifacts)).toBe(false);
+
+		const button = (Array.from(target.querySelectorAll('button')) as HTMLButtonElement[]).find(
+			(b) => b.title === 'Open preview' || b.textContent?.includes('Open preview')
+		);
+		button!.click();
+		expect(vi.mocked(toast.info).mock.calls.at(-1)?.[0]).toContain('多段 HTML');
+		expect(get(showArtifacts)).toBe(false);
+		expect(get(showControls)).toBe(false);
+	});
 });

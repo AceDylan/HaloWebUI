@@ -623,7 +623,7 @@ export const isHtmlArtifactSourceToken = (token: unknown): boolean => {
 	return /^(?:<!doctype\s+html\b|<html\b)/i.test(raw);
 };
 
-const stripThinkingBlocks = (value: string) =>
+export const stripThinkingBlocks = (value: string) =>
 	value.replace(/<(think|thinking|reasoning)\b[^>]*>[\s\S]*?<\/\1>/gi, '');
 
 type ArtifactParts = {
@@ -700,6 +700,23 @@ const ARTIFACT_DARK_STYLE =
 const buildArtifactStyles = (colorScheme: HtmlPreviewColorScheme) =>
 	colorScheme === 'dark' ? `${ARTIFACT_LIGHT_STYLE}${ARTIFACT_DARK_STYLE}` : ARTIFACT_LIGHT_STYLE;
 
+export type HtmlPreviewProblem = 'no-html' | 'several-html' | 'separate-code';
+
+// A response is previewable only when it contains exactly one HTML source.
+// Separate CSS/JS fences and multiple HTML sources are ambiguous executable
+// artifacts and must remain inert Markdown instead of being merged here.
+const findPreviewProblem = (parts: ArtifactParts): HtmlPreviewProblem | null => {
+	if (parts.html.length === 0) return 'no-html';
+	if (parts.html.length > 1) return 'several-html';
+	return parts.css.length > 0 || parts.javascript.length > 0 ? 'separate-code' : null;
+};
+
+/** Why an answer has no HTML preview; null when it has one. */
+export const getHtmlPreviewProblem = (content: unknown): HtmlPreviewProblem | null =>
+	typeof content === 'string' && content.trim()
+		? findPreviewProblem(collectArtifactParts(content))
+		: 'no-html';
+
 export const buildHtmlArtifactPreview = (
 	content: unknown,
 	options: {
@@ -714,10 +731,7 @@ export const buildHtmlArtifactPreview = (
 	}
 
 	const parts = collectArtifactParts(content);
-	// A response is previewable only when it contains exactly one HTML source.
-	// Separate CSS/JS fences and multiple HTML sources are ambiguous executable
-	// artifacts and must remain inert Markdown instead of being merged here.
-	if (parts.html.length !== 1 || parts.css.length !== 0 || parts.javascript.length !== 0) {
+	if (findPreviewProblem(parts)) {
 		return null;
 	}
 
@@ -1125,7 +1139,7 @@ const resolveHtmlArtifactSource = (content: unknown): HtmlArtifactSourceLocation
 		return null;
 	}
 	const parts = collectArtifactParts(content);
-	if (parts.html.length !== 1 || parts.css.length !== 0 || parts.javascript.length !== 0) {
+	if (findPreviewProblem(parts)) {
 		return null;
 	}
 	const raws = parts.htmlRaws[0] ?? [];

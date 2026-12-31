@@ -52,12 +52,15 @@
 
 <!-- pt-1/-mt-1: content-visibility clips painting to this box, and the avatar's halo
      reaches 3.5px above the message; the padding gives it room without moving anything. -->
+<!-- The initial scroll needs the real height of the newest reply. For older messages,
+     remember the measured height when the selection overlay closes and containment
+     resumes. Falling back to 900px there clamps scrollTop inside a long reply. -->
 <div
 	class="halo-message flex flex-col justify-between px-4 sm:px-8 pt-1 -mt-1 mb-3 w-full {($settings?.widescreenMode ?? null)
 		? 'max-w-full'
 		: 'max-w-5xl'} mx-auto rounded-lg group"
-	style={deferOffscreenRendering
-		? 'content-visibility: auto; contain-intrinsic-size: 0 900px;'
+	style={deferOffscreenRendering && messageId !== history.currentId
+		? 'content-visibility: auto; contain-intrinsic-size: 0 auto 900px;'
 		: ''}
 >
 	{#if history.messages[messageId]}

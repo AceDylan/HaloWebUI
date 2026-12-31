@@ -326,3 +326,45 @@ describe('opening a chat from another mode', () => {
 		expect(state.cloudDraft.clear).not.toHaveBeenCalled();
 	});
 });
+
+describe('message viewport resizing', () => {
+	it('keeps the end visible when a banner appears, without moving a reader or a selection', () => {
+		let resize: () => void;
+		const disconnect = vi.fn();
+		const node = {
+			clientHeight: 600,
+			clientWidth: 711,
+			scrollHeight: 1800,
+			scrollTop: 1200,
+			contains: (anchor: unknown) => anchor === node
+		};
+		const { state, build } = fixture({
+			userHasScrolled: false,
+			overviewNavigationInFlight: false,
+			window: { getSelection: () => null },
+			ResizeObserver: class {
+				constructor(callback: () => void) {
+					resize = callback;
+				}
+				observe() {}
+				disconnect = disconnect;
+			}
+		});
+		const action = build('keepBottomOnResize')(node);
+		const measure = (height: number) => {
+			node.clientHeight = height;
+			resize();
+			return node.scrollTop;
+		};
+
+		expect(measure(600)).toBe(1200);
+		expect(measure(520)).toBe(1280);
+		node.scrollTop = 1000;
+		expect(measure(440)).toBe(1000);
+		node.scrollTop = 1360;
+		state.window.getSelection = () => ({ isCollapsed: false, anchorNode: node });
+		expect(measure(360)).toBe(1360);
+		action.destroy();
+		expect(disconnect).toHaveBeenCalledOnce();
+	});
+});

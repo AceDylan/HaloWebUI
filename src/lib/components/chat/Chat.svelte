@@ -4606,6 +4606,33 @@
 		}
 	};
 
+	// A late runner banner or a taller composer can shrink the viewport without
+	// scrolling it. Follow only if the old viewport ended at the last pixel.
+	const keepBottomOnResize = (node: HTMLElement) => {
+		let previousHeight = 0;
+		let previousWidth = 0;
+		const observer = new ResizeObserver(() => {
+			const { clientHeight, clientWidth } = node;
+			if (
+				clientHeight > 0 &&
+				clientHeight < previousHeight &&
+				clientWidth === previousWidth &&
+				!userHasScrolled &&
+				!overviewNavigationInFlight &&
+				node.scrollHeight - node.scrollTop <= previousHeight + 1
+			) {
+				const selection = window.getSelection();
+				if (!selection || selection.isCollapsed || !node.contains(selection.anchorNode)) {
+					node.scrollTop = node.scrollHeight - clientHeight;
+				}
+			}
+			previousHeight = clientHeight;
+			previousWidth = clientWidth;
+		});
+		observer.observe(node);
+		return { destroy: () => observer.disconnect() };
+	};
+
 	const handleMessagesScroll = () => {
 		if (!messagesContainerElement || isAutoScrolling) {
 			return;
@@ -7068,6 +7095,7 @@
 							class=" pb-2.5 flex flex-col justify-between w-full flex-auto overflow-auto h-0 max-w-full z-10 scrollbar-hidden"
 							id="messages-container"
 							bind:this={messagesContainerElement}
+							use:keepBottomOnResize
 							on:wheel|passive={handleMessageOutlineWheel}
 							on:touchmove|passive={handleMessageOutlineTouchMove}
 							on:pointerdown={handleMessageOutlinePointerDown}

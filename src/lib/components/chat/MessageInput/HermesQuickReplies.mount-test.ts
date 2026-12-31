@@ -61,6 +61,33 @@ describe('HermesQuickReplies', () => {
 		expect(target.querySelector('[data-halo-quick-replies]')).toBeFalsy();
 	});
 
+	it('says what 换 X 接手 does instead of reading its command out, and sends the command', async () => {
+		const { default: QuickReplies } = await import('./HermesQuickReplies.svelte');
+		const target = document.createElement('div');
+		document.body.appendChild(target);
+		const onSend = vi.fn();
+		const hint = '换 offiagy 接着做，带上你的原话、已有的结果和日志';
+		app = new QuickReplies({
+			target,
+			props: {
+				replies: [
+					{ label: '继续', text: '继续' },
+					{ label: '换 offiagy 接手', text: '/offiagy 接手 run-1', hint }
+				],
+				runner: 'codex',
+				runId: 'run-1',
+				onSend
+			}
+		});
+		await tick();
+		const [resume, handoff] = Array.from(target.querySelectorAll('button')) as HTMLButtonElement[];
+		expect(resume.getAttribute('aria-label')).toBe('发送「继续」');
+		expect(handoff.getAttribute('aria-label')).toBe(hint);
+		expect(handoff.getAttribute('title')).toBe(hint);
+		handoff.click();
+		expect(onSend).toHaveBeenCalledWith('/offiagy 接手 run-1', false);
+	});
+
 	it('lets a send that stopped short be tried again after a while', async () => {
 		vi.useFakeTimers();
 		try {

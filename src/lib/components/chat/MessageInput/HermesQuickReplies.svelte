@@ -176,8 +176,10 @@
 					<button
 						type="button"
 						class="{reply.release ? 'quick-reply-release' : ''} workspace-chip quick-reply max-w-full"
-						title="发送「{reply.text}」{reply.release ? '：等于同意按发布流程发布' : ''}"
-						aria-label="发送「{reply.text}」{reply.release ? '（同意发布）' : ''}"
+						title={reply.hint ??
+							`发送「${reply.text}」${reply.release ? '：等于同意按发布流程发布' : ''}`}
+						aria-label={reply.hint ??
+							`发送「${reply.text}」${reply.release ? '（同意发布）' : ''}`}
 						data-release={reply.release ? '' : undefined}
 						disabled={sending || (suggestions.length > 0 && chosen.length === 0 && !reply.all)}
 						aria-busy={sending}

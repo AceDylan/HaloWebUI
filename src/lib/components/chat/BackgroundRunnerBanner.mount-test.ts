@@ -15,6 +15,14 @@ const toast = vi.hoisted(() => ({
 }));
 vi.mock('$lib/apis/hermes', () => api);
 vi.mock('svelte-sonner', () => ({ toast }));
+// The menu's rows without the headless library: always open, a click on the row's text.
+vi.mock('bits-ui', async () => {
+	const { default: PassThrough } = await import('$lib/test-support/PassThrough.svelte');
+	const { default: MenuItem } = await import('$lib/test-support/ClickableSlot.svelte');
+	return {
+		DropdownMenu: { Root: PassThrough, Trigger: PassThrough, Content: PassThrough, Item: MenuItem }
+	};
+});
 
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
 const RUN = {
@@ -110,6 +118,30 @@ describe('BackgroundRunnerBanner', () => {
 		window.removeEventListener('chat:set-input', listen);
 		expect(sent).toEqual([{ prompt: '/reclaude 改 ', before: true }]);
 		// Composing the command stops nothing; hermes stops the round when it is sent.
+		expect(api.stopHermesBackgroundRunner).not.toHaveBeenCalled();
+	});
+
+	it('offers the other runners to take over, and only fills the input with the one picked', async () => {
+		const stores = await mount();
+		const offered = () =>
+			Array.from(
+				target.querySelectorAll('[data-halo-background-runner-handoff-to]') as HTMLElement[]
+			);
+		const names = () => offered().map((el) => el.textContent?.trim());
+		expect(names()).toEqual(['官方 Claude', 'offiagy', 'codex']);
+		stores.hermesBackgroundRuns.set([{ ...RUN, agent: 'codex' }]);
+		await sleep(10);
+		expect(names()).toEqual(['官方 Claude', 'offiagy']);
+		const trigger = target.querySelector('[data-halo-background-runner-handoff]') as HTMLElement;
+		expect(trigger.getAttribute('aria-label')).toBe('换人接手 codex 的任务');
+
+		const sent: unknown[] = [];
+		const listen = (event: Event) => sent.push((event as CustomEvent).detail);
+		window.addEventListener('chat:set-input', listen);
+		(offered()[1].parentElement as HTMLElement).click();
+		window.removeEventListener('chat:set-input', listen);
+		expect(sent).toEqual([{ prompt: `/offiagy 接手 ${RUN.run_id} `, before: true }]);
+		// The run goes on until the message is sent.
 		expect(api.stopHermesBackgroundRunner).not.toHaveBeenCalled();
 	});
 

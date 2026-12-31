@@ -335,9 +335,10 @@ export const findHermesContinuation = (history: ChatHistoryLike): HermesContinua
 /**
  * A one-tap reply under a runner's report ("按推荐做", "继续"): `text` is sent as typed, so it goes
  * back to the run like any message left on "直接". `release`: the text also says 按发布流程做,
- * which is the go-ahead to publish, so the button's own label says 发布 too.
+ * which is the go-ahead to publish, so the button's own label says 发布 too. `hint`: what the
+ * button does, where its text is a command that does not say it.
  */
-export type HermesQuickReply = { label: string; text: string; release?: boolean };
+export type HermesQuickReply = { label: string; text: string; release?: boolean; hint?: string };
 
 // Does the report recommend or leave something, however loosely put? That makes it worth another
 // model's opinion, and no more: 按推荐做 goes by the suggestion list alone, because reports that are
@@ -416,8 +417,8 @@ export const hermesQuestions = (
  * carries the digest itself (the session copy: notice line, a note, then the digest) counts too.
  *
  * - question, or success whose report has a suggestion list: 按推荐做 / 按推荐做并发布;
- * - max_turns, stopped and failures (error, timeout, …): 继续 — unless the report says it
- *   resumes by itself once the quota resets;
+ * - max_turns, stopped and failures (error, timeout, …): 继续, or 换 X 接手;
+ * - a report that says it resumes by itself once the quota resets: 换 X 接手 only;
  * - a codex review (审计通过 / 发现问题 …) and anything else: none.
  */
 export const hermesQuickReplies = (
@@ -441,11 +442,17 @@ export const hermesQuickReplies = (
 		];
 	}
 	if (!status || status === 'quota_blocked') return [];
-	if (SCHEDULED_RESUME_RE.test(head(reportText)) || SCHEDULED_RESUME_RE.test(head(noticeDigest))) {
-		return [];
-	}
+	const waits = [reportText, noticeDigest].some((text) => SCHEDULED_RESUME_RE.test(head(text)));
+	// Another runner takes the task over, as under the same report on Telegram (Hermes
+	// gateway/runner_buttons.py, _choice_buttons).
+	const handoffs = hermesHandoffRunners(continuation.runner).map((runner) => ({
+		label: `换 ${dispatchLabel(runner)} 接手`,
+		text: hermesHandoffText(runner, continuation.runId),
+		hint: `${waits ? '不等额度重置，' : ''}换 ${dispatchLabel(runner)} 接着做，带上你的原话、已有的结果和日志`
+	}));
+	if (waits) return handoffs;
 	// max_turns / stopped, and any other ending (error, timeout, …): taken up again with 继续.
-	return [{ label: '继续', text: '继续' }];
+	return [{ label: '继续', text: '继续' }, ...handoffs];
 };
 
 // A report that was itself a second opinion, or put several together, and the run it was about:
@@ -468,13 +475,23 @@ const REVIEWERS = ['officlaude', 'codex', 'offiagy'];
 const SUMMARIZER = 'officlaude';
 const SUMMED_UP = 4;
 
-/** Who can carry out picked suggestions in place of `runner` (Hermes runner_dispatch.py, HANDOFF_RUNNERS). */
+/** Who can take a task over from `runner` (Hermes runner_dispatch.py, HANDOFF_RUNNERS). */
 export const hermesHandoffRunners = (runner: string): string[] =>
 	['officlaude', 'offiagy', 'codex'].filter((other) => other !== runner);
 
-/** Sends `text` about the run to another runner, which takes it over. */
-export const hermesHandoffText = (runner: string, runId: string, text: string): string =>
-	`/${runner} 接手 ${runId} ${text}`;
+/** Hands the run to another runner, with `text` as what to do or mind; a run still going is stopped first. */
+export const hermesHandoffText = (runner: string, runId: string, text = ''): string =>
+	`/${runner} 接手 ${runId} ${text}`.trimEnd();
+
+// What the banner of a running task puts in front of the draft: "/codex 补充", "/codex 改",
+// "/offiagy 接手 <run id>".
+const RUN_COMMAND_RE = new RegExp(
+	`^\\s*/(?:${[...HERMES_RUNNERS].join('|')})\\s+(?:补充|改|接手(?:\\s+\\d{8}-\\d{6}-[0-9a-f]{6,32}(?:-a\\d+)*)?)(?=\\s|$)\\s*`
+);
+
+/** `command` in front of the draft, in place of such a command already there; the draft's words stay. */
+export const withRunCommand = (command: string, draft: string): string =>
+	`${command.trimEnd()} ${draft.replace(RUN_COMMAND_RE, '').trimStart()}`;
 
 /** The run a second opinion in reply `id` was about; `summary`: it put several together. */
 const reviewIn = (history: ChatHistoryLike, id = history?.currentId) => {

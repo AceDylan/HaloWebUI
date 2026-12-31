@@ -23,6 +23,7 @@ import {
 	findHermesContinuation,
 	hermesHandoffRunners,
 	hermesHandoffText,
+	withRunCommand,
 	hermesQuickReplies,
 	hermesSuggestions,
 	hermesQuestions,
@@ -762,14 +763,25 @@ describe('接着上次: a follow-up goes back to the run whose report ends the c
 		}
 		// It asked: both, whatever the wording.
 		expect(replies(withReport('❓ 等你决定\n\nQUESTION: 用 A 还是 B？', 'question'))).toEqual(recommend);
-		// Ran out of turns, stopped, failed, timed out: 继续.
+		// Ran out of turns, stopped, failed, timed out: 继续, or another runner takes it over.
+		const handoffs = ['officlaude', 'offiagy', 'codex'].map((to) => `/${to} 接手 ${runId}`);
 		for (const status of ['max_turns', 'stopped', 'error', 'timeout']) {
-			expect(replies(withReport('⏸ 没跑完，建议继续', status))).toEqual(['继续']);
+			expect(replies(withReport('⏸ 没跑完，建议继续', status))).toEqual(['继续', ...handoffs]);
 		}
-		// Parked until the quota resets: it goes on by itself.
+		// Never from a runner to itself.
+		expect(replies(withReport('⏸ 没跑完', 'error', 'codex'))).toEqual(['继续', ...handoffs.slice(0, 2)]);
+		// Parked until the quota resets: it goes on by itself, unless somebody else is to do it now.
+		const parked = withReport('⏳ reclaude 运行 x · 额度用完，暂停中，约 21:00 自动接着跑（不用管）', 'error');
+		expect(replies(parked)).toEqual(handoffs);
+		const [first] = hermesQuickReplies(findHermesContinuation(parked), parked);
+		expect(first.label).toBe('换 官方 Claude 接手');
+		expect(first.hint).toContain('不等额度重置');
+		expect(first.release).toBeUndefined();
+		// Sent as typed: a command, so it does not go back to the old run as a follow-up.
 		expect(
-			replies(withReport('⏳ reclaude 运行 x · 额度用完，暂停中，约 21:00 自动接着跑（不用管）', 'error'))
-		).toEqual([]);
+			hermesOptionsForMessage(EMPTY_HERMES_RUN_OPTIONS, findHermesContinuation(parked), first.text)
+				.continue_run
+		).toBeUndefined();
 		// A codex review: a verdict, not a plan to carry out — even with 建议 in it.
 		for (const verdict of ['审计通过', '审计发现问题', '审计受阻（环境阻断）']) {
 			expect(
@@ -795,6 +807,23 @@ describe('接着上次: a follow-up goes back to the run whose report ends the c
 		stored.messages.report.content = '建议部署';
 		expect(replies(stored)).toEqual([]);
 		expect(replies({ ...withReport('建议部署'), currentId: 'launch' })).toEqual([]);
+	});
+
+	it('puts the command of a running task in front of the draft, one at a time', () => {
+		const handoff = `/offiagy 接手 ${runId} `;
+		expect(withRunCommand(handoff, '')).toBe(handoff);
+		expect(withRunCommand('/codex 补充 ', '先别动首页')).toBe('/codex 补充 先别动首页');
+		// Another button, or the same again: the command is replaced, the words stay.
+		expect(withRunCommand(handoff, '/codex 补充 先别动首页')).toBe(`${handoff}先别动首页`);
+		expect(withRunCommand(`/officlaude 接手 ${runId}-a1 `, `${handoff}先别动首页`)).toBe(
+			`/officlaude 接手 ${runId}-a1 先别动首页`
+		);
+		expect(withRunCommand('/codex 改 ', '/codex 改')).toBe('/codex 改 ');
+		// Anything else the draft starts with is the user's own.
+		expect(withRunCommand('/codex 改 ', '/codex 改一下标题')).toBe('/codex 改 /codex 改一下标题');
+		expect(withRunCommand('/codex 改 ', '第一行\n/codex 补充 引用')).toBe(
+			'/codex 改 第一行\n/codex 补充 引用'
+		);
 	});
 
 	it('finds the suggestion list in the report, or in the digest its notice carries', () => {

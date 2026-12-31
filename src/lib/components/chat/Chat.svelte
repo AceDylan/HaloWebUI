@@ -275,6 +275,7 @@
 		isPortableModeDispatch,
 		modeOptionsForMessage,
 		modeOptionsForRequest,
+		withRunCommand,
 		type HermesApprovalRequest,
 		type HermesRunOptions
 	} from '$lib/utils/hermes';
@@ -3243,7 +3244,7 @@
 			return;
 		}
 
-		prompt = event.detail.before ? `${text}${prompt.replace(text, '').trimStart()}` : text;
+		prompt = event.detail.before ? withRunCommand(text, prompt) : text;
 		await tick();
 
 		const chatInput = document.getElementById('chat-input');

@@ -1,9 +1,13 @@
 <script lang="ts">
+	import { DropdownMenu } from 'bits-ui';
 	import { onDestroy, onMount } from 'svelte';
 
+	import Dropdown from '$lib/components/common/Dropdown.svelte';
 	import { chatId, hermesBackgroundRuns, runnerSideChat } from '$lib/stores';
+	import { hermesHandoffRunners, hermesHandoffText } from '$lib/utils/hermes';
 	import { describeBackgroundRun, runnerModelLabel } from '$lib/utils/run-activity';
 	import { backgroundRunnerLabel as runnerLabel, createRunStopper } from '$lib/utils/runner-stop';
+	import { flyAndScale } from '$lib/utils/transitions';
 
 	// A reclaude / codex / agy runner this chat launched is still working: say
 	// where it is, from its own progress reports, so nobody has to spend a
@@ -21,10 +25,14 @@
 	// round (gateway/runner_followups.py), so the run need not be stopped to say it.
 	// "改": hermes stops this round and goes on at once in the same session with the new
 	// requirement (gateway/runner_dispatch.py redirect_target), instead of 停止 then 继续.
-	const compose = (agent: string, word: '补充' | '改') =>
+	// "换人接手": hermes stops this run and starts the picked runner on its task, with the user's
+	// words, its result and its log (gateway/runner_dispatch.py handoff_source).
+	// All three only fill the input: nothing happens to the run until the message is sent.
+	const compose = (command: string) =>
 		window.dispatchEvent(
-			new CustomEvent('chat:set-input', { detail: { prompt: `/${agent} ${word} `, before: true } })
+			new CustomEvent('chat:set-input', { detail: { prompt: `${command} `, before: true } })
 		);
+	let choosing: Record<string, boolean> = {};
 
 	// "旁聊": questions about the run that it does not notice, beside the chat.
 	const ask = ({ run_id, agent, chat_id }: { run_id: string; agent: string; chat_id: string }) =>
@@ -98,7 +106,7 @@
 				</div>
 			{/if}
 		</div>
-		<div class="runner-actions flex shrink-0 items-center gap-1">
+		<div class="runner-actions flex min-w-0 flex-wrap items-center justify-end gap-1">
 			<button
 				type="button"
 				class="halo-runner__stop shrink-0 rounded-full px-3 py-1 text-xs font-medium transition max-sm:px-3.5 max-sm:py-2"
@@ -116,7 +124,7 @@
 				data-halo-background-runner-add={run.run_id}
 				title="补充要求，这一轮跑完自动接着做，不用停"
 				aria-label={`给 ${runnerLabel(run.agent)} 补充要求`}
-				on:click={() => compose(run.agent, '补充')}
+				on:click={() => compose(`/${run.agent} 补充`)}
 			>
 				补充
 			</button>
@@ -126,10 +134,48 @@
 				data-halo-background-runner-redirect={run.run_id}
 				title="马上改方向：停下这一轮，在同一个会话里按新要求接着做，已经做过的不丢"
 				aria-label={`让 ${runnerLabel(run.agent)} 马上按新要求改`}
-				on:click={() => compose(run.agent, '改')}
+				on:click={() => compose(`/${run.agent} 改`)}
 			>
 				马上改
 			</button>
+			<Dropdown bind:show={choosing[run.run_id]} side="top" align="end">
+				<button
+					type="button"
+					class="halo-runner__stop shrink-0 rounded-full px-3 py-1 text-xs font-medium transition max-sm:px-3.5 max-sm:py-2"
+					data-halo-background-runner-handoff={run.run_id}
+					title="换一个 runner 接着做：带上你的原话、已有的结果和日志"
+					aria-label={`换人接手 ${runnerLabel(run.agent)} 的任务`}
+					aria-haspopup="menu"
+					aria-expanded={Boolean(choosing[run.run_id])}
+				>
+					换人<span class="max-sm:hidden">接手</span>
+				</button>
+
+				<div slot="content">
+					<DropdownMenu.Content
+						class="z-50 w-56 max-w-[calc(100vw-1.5rem)] rounded-2xl border border-gray-300/30 bg-white px-1.5 py-1.5 shadow-lg dark:border-gray-700/50 dark:bg-gray-850 dark:text-white"
+						sideOffset={8}
+						side="top"
+						align="end"
+						transition={flyAndScale}
+					>
+						<div class="px-3 pt-1.5 pb-1 text-2xs text-gray-500 dark:text-gray-400">
+							选好后填进输入框，发送才会停下 {runnerLabel(run.agent)} 并换人
+						</div>
+						{#each hermesHandoffRunners(run.agent) as runner (runner)}
+							<DropdownMenu.Item
+								class="flex min-h-10 cursor-pointer items-center rounded-xl px-3 py-2 text-sm hover:bg-gray-50 data-[highlighted]:bg-gray-50 dark:hover:bg-gray-800 dark:data-[highlighted]:bg-gray-800"
+								on:click={() => {
+									choosing[run.run_id] = false;
+									compose(hermesHandoffText(runner, run.run_id));
+								}}
+							>
+								<span data-halo-background-runner-handoff-to={runner}>{runnerLabel(runner)}</span>
+							</DropdownMenu.Item>
+						{/each}
+					</DropdownMenu.Content>
+				</div>
+			</Dropdown>
 			<button
 				type="button"
 				class="halo-runner__stop shrink-0 rounded-full px-3 py-1 text-xs font-medium transition max-sm:px-3.5 max-sm:py-2 disabled:opacity-60"

@@ -29,6 +29,7 @@ import {
 	hermesReviewReplies,
 	hermesReportLinks,
 	reportHasNextStep,
+	reportProposes,
 	hermesDispatchToRestore,
 	hermesOptionsForMessage,
 	hermesOptionsForReply,
@@ -743,7 +744,7 @@ describe('接着上次: a follow-up goes back to the run whose report ends the c
 		};
 		const recommend = ['按你推荐的做', '按你推荐的做，按发布流程做'];
 		// Done, and the report leaves a next step: both; the publishing one says so on its label.
-		expect(replies(withReport('✅ reclaude 运行 x · 已完成\n\n改好了。还没部署，建议按发布流程上线。'))).toEqual(
+		expect(replies(withReport('✅ reclaude 运行 x · 已完成\n\n改好了。已推送，待部署。'))).toEqual(
 			recommend
 		);
 		const offered = hermesQuickReplies(
@@ -755,6 +756,18 @@ describe('接着上次: a follow-up goes back to the run whose report ends the c
 		expect(offered[1].label).toContain('发布');
 		// Done with nothing left: none.
 		expect(replies(withReport('✅ reclaude 运行 x · 已完成\n\n全部完成，已上线。'))).toEqual([]);
+		// Nor when it only uses the words (a real report, 2026-12-31).
+		expect(
+			replies(
+				withReport(
+					'✅ officlaude 运行 x · 已完成\n\n标签总开关已上线。\n\n- **改动**：标题、自动分组和追问建议不受影响。\n\nRESULT:\n- **清理**：工作区干净，建议 #303 已标为做完。\n- **剩余**：\n  - 没有数据库迁移，没有已知风险。'
+				)
+			)
+		).toEqual([]);
+		// A suggestion list is something to pick up, whatever the rest says.
+		expect(
+			replies(withReport('全部完成，已上线。\n\n建议清单：\n- [ ] 1. 加监控：掉线时提醒'))
+		).toEqual(recommend);
 		// It asked: both, whatever the wording.
 		expect(replies(withReport('❓ 等你决定\n\nQUESTION: 用 A 还是 B？', 'question'))).toEqual(recommend);
 		// Ran out of turns, stopped, failed, timed out: 继续.
@@ -772,7 +785,7 @@ describe('接着上次: a follow-up goes back to the run whose report ends the c
 			).toEqual([]);
 		}
 		// codex doing work (not a review) recommends like any runner.
-		expect(replies(withReport('✅ codex 运行 x · 已完成\n\n下一步：部署', 'success', 'codex'))).toEqual(
+		expect(replies(withReport('✅ codex 运行 x · 已完成\n\n已推送，待部署', 'success', 'codex'))).toEqual(
 			recommend
 		);
 		// The session copy: the digest rides on the notice after its own lines.
@@ -825,18 +838,31 @@ describe('接着上次: a follow-up goes back to the run whose report ends the c
 		expect(count(done)).toBe(0);
 	});
 
-	// Same cases as Hermes gateway/runner_buttons.py (has_next_step): both sides keep one rule, so a
+	// Same cases as Hermes tests/gateway/test_runner_buttons.py: both sides keep one rule, so a
 	// change here goes there too.
-	it('offers 按推荐做 only when the report leaves something to pick up', () => {
+	it('tells what waits for the person from words a finished report also uses', () => {
 		for (const text of [
-			'建议先修侧栏搜索',
 			'这次没有改任何配置。要我改第 1 条的话，回一句就行',
-			'- **剩余**：QQ 端还没适配',
 			'已提交，未推送',
 			'如果同意就回「做」，我按这个顺序改',
-			'- **待你决定**：听完告诉我选哪个'
+			'- **待你决定**：听完告诉我选哪个',
+			'- **需要你决定**：密钥要不要换'
 		]) {
 			expect(reportHasNextStep(text), text).toBe(true);
+			expect(reportProposes(text), text).toBe(true);
+		}
+		// Worth another model's opinion, but nothing to carry out.
+		for (const text of [
+			'建议先修侧栏搜索',
+			'- **剩余**：QQ 端还没适配',
+			'- **改动**：标题、自动分组和追问建议不受影响。',
+			'- **清理**：工作区干净，建议 #303 已标为做完。',
+			'- **剩余**：\n  - 没有数据库迁移，没有已知风险。',
+			'- **线上不受影响**：这次没有改代码',
+			'- 刷新后「草稿」页签会跳回「写日志」，已修好'
+		]) {
+			expect(reportHasNextStep(text), text).toBe(false);
+			expect(reportProposes(text), text).toBe(true);
 		}
 		for (const text of [
 			'都做完并上线了',
@@ -846,10 +872,13 @@ describe('接着上次: a follow-up goes back to the run whose report ends the c
 			'- **剩余风险**：真机没看过',
 			'- **剩余**：无',
 			'没有遗留问题，也没有其他建议',
+			'可以放行，没有需要你拍板的问题',
+			'会自动接着跑，不需要你来做什么',
 			'**官方 Claude 额度**：5 小时 剩余 **84%**',
 			'全部完成。\n\n**Obsidian 归档（项目/HaloWebUI）**\n建议以后定期复查'
 		]) {
 			expect(reportHasNextStep(text), text).toBe(false);
+			expect(reportProposes(text), text).toBe(false);
 		}
 	});
 

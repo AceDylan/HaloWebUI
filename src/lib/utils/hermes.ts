@@ -329,29 +329,41 @@ export const findHermesContinuation = (history: ChatHistoryLike): HermesContinua
  */
 export type HermesQuickReply = { label: string; text: string; release?: boolean };
 
-// Does the report leave something for the person to pick up (a recommendation, work not done, a
-// choice for them)? Same rule as Hermes gateway/runner_buttons.py (has_next_step) — keep the
-// three patterns and the steps below identical on both sides:
+// What a report says, line by line. Same rules as Hermes gateway/runner_buttons.py (has_next_step,
+// proposes) — keep the patterns and the steps below identical on both sides:
 // 1. drop everything from "**Obsidian 归档" on (the receipt the runner appends);
 // 2. line by line, skip lines matching FOOT (quota / usage / links footers);
-// 3. remove PAST matches (advice already followed, "剩余：无", quoted or `code` text), then any
-//    PEND match left in the line means a next step.
+// 3. remove PAST matches (advice already followed, "剩余：无", quoted or `code` text), then match
+//    what is left of the line.
 const REPORT_FOOT_RE = /额度|quota|用量|🌐|https?:\/\//i;
-const REPORT_PEND_RE =
-	/可以考虑|下一步|还没做|还没有做|未部署|未推送|没部署|没推送|待部署|待推送|要做的话|想做的话|回一句|回「|如果同意|待你决定|需要你(?:决定|拍板|来做)|尚未修改|(?:这次|本次)没(?:有)?改(?:代码|任何)|(?:剩余|剩下|遗留)(?:的)?(?:工作|事项|任务|问题|步骤|\s*[:：*])|推荐|建议/;
+// Something waits for the person's go-ahead, in so many words.
+const REPORT_OPEN_RE =
+	/还没做|还没有做|未部署|未推送|没部署|没推送|待部署|待推送|要做的话|想做的话|回一句|如果同意|待你决定|需要你(?:决定|拍板|来做)|尚未修改/;
+// Looser words, which reports that are done use too ("追问建议不受影响").
+const REPORT_LOOSE_RE =
+	/可以考虑|下一步|回「|(?:这次|本次)没(?:有)?改(?:代码|任何)|(?:剩余|剩下|遗留)(?:的)?(?:工作|事项|任务|问题|步骤|\s*[:：*])|推荐|建议/;
 const REPORT_PAST_RE =
-	/(?:上次|上一轮|上轮|之前|此前|原先|原来)[^，。；]{0,12}(?:建议|推荐)|(?:建议|推荐)(?:已|都已|均已)|按(?:你|我|上次)?(?:的)?(?:推荐|建议)|(?:剩余|剩下|遗留|风险)[^，。；]{0,6}[:：]?\**\s*(?:无|没有)|(?:没有|无|不再|没)[^，。；]{0,8}(?:建议|推荐|剩余|遗留|下一步)|「[^」]*(?:推荐|建议|下一步)[^」]*」|`[^`]*`/g;
+	/(?:上次|上一轮|上轮|之前|此前|原先|原来)[^，。；]{0,12}(?:建议|推荐)|(?:建议|推荐)(?:已|都已|均已)|按(?:你|我|上次)?(?:的)?(?:推荐|建议)|(?:剩余|剩下|遗留|风险)[^，。；]{0,6}[:：]?\**\s*(?:无|没有)|(?:没有|无|不再|没)[^，。；]{0,8}(?:建议|推荐|剩余|遗留|下一步|需要你)|不需要你|「[^」]*(?:推荐|建议|下一步)[^」]*」|`[^`]*`/g;
 // The line breaks Python's str.splitlines() splits on, so both sides see the same lines.
 // eslint-disable-next-line no-control-regex -- \x1c-\x1e are separators to splitlines() too
 const LINE_BREAK_RE = /\r\n|[\n\r\v\f\x1c\x1d\x1e\x85\u2028\u2029]/;
 
-export const reportHasNextStep = (text: string): boolean =>
+const reportSays = (text: string, ...patterns: RegExp[]): boolean =>
 	text
 		.split('**Obsidian 归档')[0]
 		.split(LINE_BREAK_RE)
-		.some(
-			(line) => !REPORT_FOOT_RE.test(line) && REPORT_PEND_RE.test(line.replace(REPORT_PAST_RE, ''))
-		);
+		.some((line) => {
+			if (REPORT_FOOT_RE.test(line)) return false;
+			const left = line.replace(REPORT_PAST_RE, '');
+			return patterns.some((pattern) => pattern.test(left));
+		});
+
+/** Something in the report waits for the person's go-ahead (its suggestion list aside). */
+export const reportHasNextStep = (text: string): boolean => reportSays(text, REPORT_OPEN_RE);
+
+/** The report recommends or leaves something, however loosely put: worth a second opinion. */
+export const reportProposes = (text: string): boolean =>
+	reportSays(text, REPORT_OPEN_RE, REPORT_LOOSE_RE);
 
 // A report's own first lines, which name the run and how it ended.
 const head = (text: string) => text.trimStart().split('\n', 2).join('\n');
@@ -403,7 +415,8 @@ export const hermesQuestions = (
  * findHermesContinuation on the same history). The report is the reply's text; a notice that
  * carries the digest itself (the session copy: notice line, a note, then the digest) counts too.
  *
- * - question, or success whose report recommends or leaves something: 按推荐做 / 按推荐做并发布;
+ * - question, or success whose report has a suggestion list or says something waits for the
+ *   person: 按推荐做 / 按推荐做并发布;
  * - max_turns, stopped and failures (error, timeout, …): 继续 — unless the report says it
  *   resumes by itself once the quota resets;
  * - a codex review (审计通过 / 发现问题 …) and anything else: none.
@@ -422,7 +435,12 @@ export const hermesQuickReplies = (
 		) {
 			return [];
 		}
-		if (status === 'success' && !reportHasNextStep(reportText) && !reportHasNextStep(noticeDigest)) {
+		if (
+			status === 'success' &&
+			!hermesSuggestions(continuation, history).length &&
+			!reportHasNextStep(reportText) &&
+			!reportHasNextStep(noticeDigest)
+		) {
 			return [];
 		}
 		return [
@@ -539,7 +557,7 @@ export const hermesReviewReplies = (
 	const worth = (text: string) =>
 		parseRunSuggestions(text).length > 0 ||
 		/^\s*(?:\*\*)?(?:RESULT|QUESTION)[:：]/m.test(text) ||
-		reportHasNextStep(text);
+		reportProposes(text);
 	if (texts.some((text) => CODEX_AUDIT_RE.test(head(text))) || !texts.some(worth)) return [];
 	const own = RUNNER_MODEL[continuation.runner];
 	const others = REVIEWERS.filter((runner) => RUNNER_MODEL[runner] !== own);

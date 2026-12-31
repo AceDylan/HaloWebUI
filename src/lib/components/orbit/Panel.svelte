@@ -85,11 +85,14 @@
 	dialog {
 		margin: auto;
 		padding: 0;
-		border: 1px solid rgba(148, 163, 184, 0.2);
-		border-radius: 24px;
-		background: linear-gradient(165deg, #0f172a 0%, #090e1c 58%, #070b16 100%);
+		border: 1px solid rgba(125, 211, 252, 0.22);
+		border-radius: 26px;
+		background:
+			radial-gradient(ellipse 85% 42% at 50% -12%, rgba(56, 189, 248, 0.17), transparent 64%),
+			radial-gradient(ellipse 62% 38% at 96% 4%, rgba(129, 140, 248, 0.14), transparent 62%),
+			linear-gradient(170deg, #0b1328 0%, #070d1c 54%, #050814 100%);
 		color: #f1f5f9;
-		width: min(780px, 96vw);
+		width: min(820px, 96vw);
 		max-width: 96vw;
 		max-height: 92dvh;
 		overflow: auto;
@@ -99,13 +102,14 @@
 		font-size: 14px;
 		line-height: 1.5;
 		box-shadow:
-			0 28px 80px -12px rgba(2, 6, 23, 0.82),
-			inset 0 1px 0 rgba(255, 255, 255, 0.08);
+			0 36px 100px -16px rgba(2, 6, 23, 0.92),
+			0 0 0 1px rgba(56, 189, 248, 0.1),
+			inset 0 1px 0 rgba(255, 255, 255, 0.14);
 		color-scheme: dark;
 	}
 	dialog::backdrop {
-		background: rgba(2, 6, 23, 0.72);
-		backdrop-filter: blur(6px);
+		background: rgba(2, 6, 23, 0.78);
+		backdrop-filter: blur(8px);
 	}
 	.orbit-shell {
 		min-width: 0;
@@ -113,49 +117,56 @@
 	header {
 		position: sticky;
 		top: 0;
-		z-index: 4;
+		z-index: 6;
 		display: flex;
 		align-items: center;
 		justify-content: space-between;
 		gap: 12px;
-		padding: 13px 16px;
-		border-bottom: 1px solid rgba(148, 163, 184, 0.14);
-		background: rgba(11, 17, 32, 0.88);
-		backdrop-filter: blur(12px);
+		padding: 13px 18px;
+		border-bottom: 1px solid rgba(148, 163, 184, 0.16);
+		background: linear-gradient(180deg, rgba(10, 17, 36, 0.92), rgba(8, 13, 28, 0.86));
+		backdrop-filter: blur(14px);
 	}
 	.brand {
 		display: flex;
 		align-items: center;
-		gap: 10px;
+		gap: 11px;
 		min-width: 0;
 	}
 	.emblem {
 		display: grid;
 		place-items: center;
-		width: 34px;
-		height: 34px;
-		border-radius: 11px;
-		background: linear-gradient(135deg, rgba(56, 189, 248, 0.24), rgba(129, 140, 248, 0.22));
-		border: 1px solid rgba(125, 211, 252, 0.28);
-		color: #7dd3fc;
+		width: 36px;
+		height: 36px;
+		border-radius: 12px;
+		background: linear-gradient(135deg, rgba(56, 189, 248, 0.28), rgba(129, 140, 248, 0.26));
+		border: 1px solid rgba(125, 211, 252, 0.4);
+		color: #bae6fd;
+		box-shadow:
+			0 0 20px rgba(56, 189, 248, 0.26),
+			inset 0 1px 0 rgba(255, 255, 255, 0.22);
 	}
 	.emblem svg {
-		width: 19px;
-		height: 19px;
+		width: 20px;
+		height: 20px;
 	}
 	.brand strong {
 		display: block;
 		font-size: 16.5px;
-		font-weight: 680;
+		font-weight: 700;
 		letter-spacing: -0.01em;
 		line-height: 1.25;
-		color: #f8fafc;
+		background: linear-gradient(95deg, #ffffff 0%, #dbeafe 65%, #93c5fd 100%);
+		-webkit-background-clip: text;
+		background-clip: text;
+		color: transparent;
 	}
 	.brand small {
 		display: block;
-		font-size: 10.5px;
-		letter-spacing: 0.12em;
-		color: #94a3b8;
+		font-size: 10px;
+		letter-spacing: 0.18em;
+		color: #7dd3fc;
+		opacity: 0.82;
 	}
 	.close-btn {
 		display: grid;
@@ -163,16 +174,16 @@
 		width: 36px;
 		height: 36px;
 		padding: 0;
-		border: 1px solid rgba(148, 163, 184, 0.18);
-		border-radius: 11px;
-		background: rgba(30, 41, 59, 0.55);
+		border: 1px solid rgba(148, 163, 184, 0.22);
+		border-radius: 12px;
+		background: rgba(15, 23, 42, 0.65);
 		color: #cbd5e1;
 		cursor: pointer;
 		transition: background-color 0.15s ease, color 0.15s ease, border-color 0.15s ease;
 	}
 	.close-btn:hover {
-		background: rgba(51, 65, 85, 0.78);
-		border-color: rgba(148, 163, 184, 0.36);
+		background: rgba(30, 41, 59, 0.9);
+		border-color: rgba(125, 211, 252, 0.45);
 		color: #fff;
 	}
 	.close-btn svg {
@@ -180,7 +191,7 @@
 		height: 16px;
 	}
 	.orbit-body {
-		padding: 14px 16px 18px;
+		padding: 15px 18px 20px;
 		min-width: 0;
 	}
 	dialog :global(small) {
@@ -188,20 +199,23 @@
 		color: #94a3b8;
 	}
 	dialog :global(.orbit-card) {
-		padding: 13px 14px;
-		border: 1px solid rgba(148, 163, 184, 0.14);
-		border-radius: 16px;
-		background: rgba(30, 41, 59, 0.42);
+		position: relative;
+		padding: 14px 15px;
+		border: 1px solid rgba(148, 163, 184, 0.16);
+		border-radius: 17px;
+		background: linear-gradient(160deg, rgba(22, 33, 58, 0.64), rgba(11, 18, 35, 0.72));
+		box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.06);
 		min-width: 0;
 	}
 	dialog :global(.orbit-pill) {
 		display: inline-flex;
 		align-items: center;
 		gap: 5px;
-		padding: 4px 10px;
-		border: 1px solid rgba(148, 163, 184, 0.18);
+		padding: 4px 11px;
+		border: 1px solid rgba(148, 163, 184, 0.22);
 		border-radius: 999px;
-		background: rgba(15, 23, 42, 0.72);
+		background: rgba(8, 14, 30, 0.76);
+		backdrop-filter: blur(8px);
 		color: #e2e8f0;
 		font-size: 11.5px;
 		font-variant-numeric: tabular-nums;
@@ -211,9 +225,10 @@
 		color: #94a3b8;
 	}
 	dialog :global(.orbit-pill.is-gold) {
-		border-color: rgba(251, 191, 36, 0.38);
-		background: rgba(120, 53, 15, 0.35);
-		color: #fde68a;
+		border-color: rgba(251, 191, 36, 0.48);
+		background: linear-gradient(135deg, rgba(146, 64, 14, 0.48), rgba(120, 53, 15, 0.34));
+		color: #fef08a;
+		box-shadow: 0 0 16px rgba(251, 191, 36, 0.18);
 	}
 	@media (hover: none) and (pointer: coarse) {
 		.close-btn {

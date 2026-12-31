@@ -157,93 +157,117 @@
 <svelte:window on:keydown={handleKey} on:pointerdown={(e) => (clicked = controlOf(e))} />
 
 <div class="fish-stage" class:is-nibble={phase === 'nibble'} class:is-bite={phase === 'bite'}>
-	<svg viewBox="0 0 520 198" role="img" aria-label="星海钓场">
-		<defs>
-			<linearGradient id="fsSky" x1="0" y1="0" x2="0" y2="1">
-				<stop offset="0" stop-color="#070d1d" />
-				<stop offset="1" stop-color="#152b4f" />
-			</linearGradient>
-			<linearGradient id="fsSea" x1="0" y1="0" x2="0" y2="1">
-				<stop offset="0" stop-color="#134e6f" />
-				<stop offset="0.45" stop-color="#0c2d4d" />
-				<stop offset="1" stop-color="#061428" />
-			</linearGradient>
-			<radialGradient id="fsMoon">
-				<stop offset="0" stop-color="#bae6fd" stop-opacity=".38" />
-				<stop offset="1" stop-color="#bae6fd" stop-opacity="0" />
-			</radialGradient>
-			<radialGradient id="fsGlow">
-				<stop offset="0" stop-color="#fde047" stop-opacity=".75" />
-				<stop offset="1" stop-color="#fde047" stop-opacity="0" />
-			</radialGradient>
-		</defs>
+	<img
+		class="fish-bg"
+		src="/static/orbit/fishing-bg.webp"
+		alt=""
+		decoding="async"
+		draggable="false"
+	/>
+	<div class="fish-vignette" aria-hidden="true"></div>
 
-		<!-- Sky + moon -->
-		<rect width="520" height="72" fill="url(#fsSky)" />
-		{#each Array.from(Array(30).keys()) as i}
-			<circle
-				cx={(i * 107 + 19) % 512}
-				cy={(i * i * 13 + 7) % 62}
-				r={i % 5 === 0 ? 1.25 : 0.65}
-				fill="#e0f2fe"
-				opacity={i % 3 === 0 ? 0.8 : 0.35}
-			/>
-		{/each}
-		<circle cx="92" cy="36" r="34" fill="url(#fsMoon)" />
-		<circle cx="92" cy="36" r="11" fill="#e0f2fe" opacity=".92" />
-
-		<!-- Water body -->
-		<path d="M0 72 Q130 66 260 72 T520 70 V198 H0 Z" fill="url(#fsSea)" />
-		<path d="M0 72 Q130 66 260 72 T520 70" fill="none" stroke="#67e8f9" stroke-width="1.4" opacity=".45" />
-		<path d="M44 96h64M188 112h82M354 98h56M116 148h90M310 164h72" stroke="#bae6fd" stroke-width="1" stroke-linecap="round" opacity=".15" />
-
-		<!-- Star rod + line -->
-		<path d="M520 120 Q442 64 360 32" fill="none" stroke="#94a3b8" stroke-width="3" stroke-linecap="round" />
-		<path d="M520 120 Q442 64 360 32" fill="none" stroke="#38bdf8" stroke-width="1.1" opacity=".6" />
-		<path
-			d={phase === 'idle' ? 'M360 32 Q315 58 264 72' : 'M360 32 Q305 56 260 76'}
-			fill="none"
-			stroke="#cbd5e1"
-			stroke-width="1"
-			stroke-dasharray={phase === 'idle' ? '3 3' : 'none'}
-			opacity=".65"
-		/>
-
-		<!-- Bobber + ripples -->
-		<g transform={phase === 'bite' ? 'translate(260 80)' : phase === 'nibble' ? 'translate(260 76)' : 'translate(260 72)'}>
-			{#if phase === 'bite'}
-				<circle r="28" fill="url(#fsGlow)" />
-				<ellipse cy="4" rx="28" ry="6.5" fill="none" stroke="#fde047" stroke-width="1.8" opacity=".9" />
-				<ellipse cy="4" rx="42" ry="9.5" fill="none" stroke="#67e8f9" stroke-width="1.2" opacity=".55" />
-			{:else if phase === 'nibble'}
-				<ellipse cy="4" rx="20" ry="4.8" fill="none" stroke="#67e8f9" stroke-width="1.4" opacity=".75" />
-			{:else}
-				<ellipse cy="4" rx="14" ry="3.2" fill="none" stroke="#bae6fd" stroke-width="1" opacity=".35" />
-			{/if}
-			<circle r="6.2" fill={phase === 'bite' ? '#fde047' : '#f43f5e'} stroke="#fff" stroke-width="1.4" />
-			<circle cx="-1.8" cy="-1.8" r="1.8" fill="#fff" opacity=".75" />
-		</g>
-	</svg>
-
-	<!-- Discovered fish gently arranged in the underwater layer -->
+	<!-- Discovered cosmic creatures gliding translucently in the bioluminescent depths -->
 	<div class="fish-swim" aria-hidden="true">
 		{#each unlockedList.slice(0, 8) as sp, i}
 			<span
 				class="fish-swimmer"
-				style:left={`${7 + ((i * 23 + (i % 2) * 9) % 78)}%`}
-				style:top={`${46 + ((i * 19) % 40)}%`}
+				style:left={`${8 + ((i * 23 + (i % 2) * 9) % 76)}%`}
+				style:top={`${50 + ((i * 15) % 34)}%`}
 			>
 				<OrbitArt kind="fish" id={sp.id} />
 			</span>
 		{/each}
 	</div>
 
+	<!-- Interactive holographic rod, starlight line & bobber aligned to the water horizon -->
+	<svg class="fish-overlay" viewBox="0 0 520 260" role="img" aria-label="星海钓场">
+		<defs>
+			<radialGradient id="fsGlow">
+				<stop offset="0" stop-color="#fde047" stop-opacity=".9" />
+				<stop offset=".45" stop-color="#f59e0b" stop-opacity=".42" />
+				<stop offset="1" stop-color="#fde047" stop-opacity="0" />
+			</radialGradient>
+			<radialGradient id="fsCyan">
+				<stop offset="0" stop-color="#67e8f9" stop-opacity=".55" />
+				<stop offset="1" stop-color="#38bdf8" stop-opacity="0" />
+			</radialGradient>
+			<linearGradient id="fsRod" x1="1" y1="1" x2="0" y2="0">
+				<stop offset="0" stop-color="#334155" />
+				<stop offset=".55" stop-color="#94a3b8" />
+				<stop offset="1" stop-color="#67e8f9" />
+			</linearGradient>
+		</defs>
+
+		<!-- Star rod + luminous energy core -->
+		<path
+			d="M524 168 Q442 94 356 54"
+			fill="none"
+			stroke="url(#fsRod)"
+			stroke-width="3.6"
+			stroke-linecap="round"
+		/>
+		<path
+			d="M524 168 Q442 94 356 54"
+			fill="none"
+			stroke="#bae6fd"
+			stroke-width="1.1"
+			opacity=".75"
+		/>
+		<circle cx="356" cy="54" r="3" fill="#67e8f9" />
+
+		<!-- Starlight line -->
+		<path
+			d={phase === 'idle'
+				? 'M356 54 Q312 86 260 112'
+				: phase === 'bite'
+					? 'M356 54 L260 120'
+					: 'M356 54 Q306 84 260 115'}
+			fill="none"
+			stroke={phase === 'bite' ? '#fef08a' : '#bae6fd'}
+			stroke-width={phase === 'bite' ? '1.6' : '1.1'}
+			stroke-dasharray={phase === 'idle' ? '4 4' : 'none'}
+			opacity={phase === 'bite' ? '.95' : '.75'}
+		/>
+
+		<!-- Bobber + concentric holographic ripples on water horizon -->
+		<g
+			transform={phase === 'bite'
+				? 'translate(260 120)'
+				: phase === 'nibble'
+					? 'translate(260 116)'
+					: 'translate(260 112)'}
+		>
+			{#if phase === 'bite'}
+				<circle r="44" fill="url(#fsGlow)" />
+				<ellipse cy="4" rx="34" ry="8" fill="none" stroke="#fde047" stroke-width="2" opacity=".95" />
+				<ellipse cy="4" rx="54" ry="13" fill="none" stroke="#67e8f9" stroke-width="1.4" opacity=".68" />
+				<ellipse cy="4" rx="74" ry="18" fill="none" stroke="#fde047" stroke-width=".9" opacity=".36" />
+			{:else if phase === 'nibble'}
+				<circle r="24" fill="url(#fsCyan)" />
+				<ellipse cy="4" rx="24" ry="6" fill="none" stroke="#67e8f9" stroke-width="1.6" opacity=".88" />
+				<ellipse cy="4" rx="40" ry="10" fill="none" stroke="#bae6fd" stroke-width="1" opacity=".42" />
+			{:else}
+				<circle r="16" fill="url(#fsCyan)" opacity=".65" />
+				<ellipse cy="4" rx="18" ry="4.5" fill="none" stroke="#bae6fd" stroke-width="1.1" opacity=".48" />
+			{/if}
+			<circle
+				r="7"
+				fill={phase === 'bite' ? '#fde047' : '#fb7185'}
+				stroke="#ffffff"
+				stroke-width="1.6"
+			/>
+			<circle cx="-2.1" cy="-2.1" r="2" fill="#ffffff" opacity=".85" />
+		</g>
+	</svg>
+
 	<div class="fish-hud-top">
 		<span class="orbit-pill">
 			<strong>{rod.name}</strong>
 			<em>Lv.{rod.tier}</em>
 		</span>
-		{#if streak >= 2}
+		{#if phase === 'bite'}
+			<span class="orbit-pill is-gold">⚡ 咬钩了！立即起竿</span>
+		{:else if streak >= 2}
 			<span class="orbit-pill is-gold">完美连击 ×{streak}</span>
 		{/if}
 	</div>
@@ -280,7 +304,7 @@
 </div>
 
 {#if lastCatch}
-	<div class="catch-card" style:--sp-c={lastCatch.sp.color}>
+	<div class="catch-card is-{lastCatch.sp.rarity}" style:--sp-c={lastCatch.sp.color}>
 		<div class="catch-icon"><OrbitArt kind="fish" id={lastCatch.sp.id} /></div>
 		<div class="catch-body">
 			<div class="catch-head">
@@ -334,7 +358,7 @@
 </div>
 
 {#if inspected && (!lastCatch || lastCatch.sp.id !== inspected.id)}
-	<div class="catch-card is-compact" style:--sp-c={inspected.color}>
+	<div class="catch-card is-compact is-{inspected.rarity}" style:--sp-c={inspected.color}>
 		<div class="catch-icon"><OrbitArt kind="fish" id={inspected.id} /></div>
 		<div class="catch-body">
 			<div class="catch-head">
@@ -350,41 +374,79 @@
 <style>
 	.fish-stage {
 		position: relative;
+		aspect-ratio: 16 / 9;
 		overflow: hidden;
-		border: 1px solid rgba(148, 163, 184, 0.18);
-		border-radius: 18px;
-		background: #071226;
+		border: 1px solid rgba(103, 232, 249, 0.28);
+		border-radius: 20px;
+		background: #061024;
+		box-shadow:
+			0 18px 42px -18px rgba(2, 6, 23, 0.9),
+			0 0 0 1px rgba(56, 189, 248, 0.08);
 		transition: border-color 0.2s ease, box-shadow 0.2s ease;
 	}
+	@media (min-width: 600px) {
+		.fish-stage {
+			aspect-ratio: 16 / 8;
+		}
+	}
 	.fish-stage.is-nibble {
-		border-color: rgba(103, 232, 249, 0.45);
+		border-color: rgba(103, 232, 249, 0.72);
+		box-shadow:
+			0 0 0 1px rgba(103, 232, 249, 0.28),
+			0 14px 36px -14px rgba(56, 189, 248, 0.45);
 	}
 	.fish-stage.is-bite {
-		border-color: rgba(253, 224, 71, 0.85);
-		box-shadow: 0 0 0 1px rgba(253, 224, 71, 0.28), inset 0 0 42px rgba(253, 224, 71, 0.16);
+		border-color: rgba(253, 224, 71, 0.92);
+		box-shadow:
+			0 0 0 2px rgba(253, 224, 71, 0.35),
+			0 0 36px -4px rgba(250, 204, 21, 0.45);
 	}
-	.fish-stage svg {
+	.fish-bg {
+		position: absolute;
+		inset: 0;
+		width: 100%;
+		height: 100%;
+		object-fit: cover;
+		display: block;
+	}
+	.fish-vignette {
+		position: absolute;
+		inset: 0;
+		pointer-events: none;
+		background: linear-gradient(
+			180deg,
+			rgba(5, 10, 24, 0.34) 0%,
+			rgba(5, 10, 24, 0) 28%,
+			rgba(5, 10, 24, 0.08) 72%,
+			rgba(4, 10, 22, 0.65) 100%
+		);
+	}
+	.fish-overlay {
+		position: relative;
+		z-index: 2;
 		display: block;
 		width: 100%;
-		height: auto;
+		height: 100%;
 	}
 	.fish-swim {
 		position: absolute;
 		inset: 0;
+		z-index: 1;
 		pointer-events: none;
 	}
 	.fish-swimmer {
 		position: absolute;
-		width: 34px;
-		height: 34px;
-		opacity: 0.78;
-		filter: drop-shadow(0 4px 8px rgba(3, 10, 26, 0.55));
+		width: 48px;
+		height: 48px;
+		opacity: 0.92;
+		filter: drop-shadow(0 4px 10px rgba(3, 10, 26, 0.55));
 	}
 	.fish-hud-top {
 		position: absolute;
-		top: 10px;
-		left: 10px;
-		right: 10px;
+		top: 11px;
+		left: 12px;
+		right: 12px;
+		z-index: 3;
 		display: flex;
 		justify-content: space-between;
 		align-items: center;
@@ -396,20 +458,22 @@
 		left: 0;
 		right: 0;
 		bottom: 0;
-		height: 5px;
-		background: rgba(15, 23, 42, 0.65);
+		z-index: 4;
+		height: 6px;
+		background: rgba(8, 15, 32, 0.72);
 	}
 	.bite-fill {
 		height: 100%;
-		background: linear-gradient(90deg, #38bdf8, #fde047);
+		background: linear-gradient(90deg, #38bdf8, #fde047 65%, #fb923c);
+		box-shadow: 0 0 14px rgba(253, 224, 71, 0.85);
 		transition: width 45ms linear;
 	}
 	.fish-controls {
 		display: flex;
 		flex-wrap: wrap;
 		align-items: center;
-		gap: 12px;
-		margin: 12px 0;
+		gap: 13px;
+		margin: 13px 0;
 	}
 	.fish-status {
 		min-width: 0;
@@ -418,54 +482,73 @@
 		gap: 2px;
 	}
 	.fish-status strong {
-		font-size: 14px;
+		font-size: 14.5px;
 		color: #f8fafc;
 	}
 	.orbit-btn-primary {
-		min-width: 112px;
+		min-width: 118px;
 		min-height: 44px;
-		padding: 0 20px;
-		border: 1px solid rgba(56, 189, 248, 0.45);
+		padding: 0 22px;
+		border: 1px solid rgba(125, 211, 252, 0.55);
 		border-radius: 14px;
-		background: linear-gradient(135deg, #0284c7, #2563eb);
+		background: linear-gradient(135deg, #0284c7, #3b82f6 55%, #6366f1);
 		color: #fff;
-		font-weight: 650;
+		font-weight: 680;
 		font-size: 14px;
+		letter-spacing: 0.02em;
 		cursor: pointer;
+		box-shadow:
+			0 8px 24px -8px rgba(56, 189, 248, 0.65),
+			inset 0 1px 0 rgba(255, 255, 255, 0.25);
 		transition: transform 0.12s ease, box-shadow 0.15s ease, opacity 0.15s ease;
+	}
+	.orbit-btn-primary:hover:not(:disabled) {
+		box-shadow:
+			0 10px 28px -6px rgba(56, 189, 248, 0.8),
+			inset 0 1px 0 rgba(255, 255, 255, 0.32);
 	}
 	.orbit-btn-primary.is-bite {
 		border-color: #fef08a;
-		background: linear-gradient(135deg, #f59e0b, #eab308);
-		color: #0f172a;
-		box-shadow: 0 0 22px rgba(250, 204, 21, 0.45);
+		background: linear-gradient(135deg, #f59e0b, #fde047);
+		color: #090e1c;
+		box-shadow: 0 0 28px rgba(250, 204, 21, 0.62);
 	}
 	.orbit-btn-primary:disabled {
-		opacity: 0.6;
+		opacity: 0.58;
 		cursor: default;
+		box-shadow: none;
 	}
 	.catch-card {
+		position: relative;
+		overflow: hidden;
 		display: flex;
 		align-items: center;
-		gap: 14px;
-		padding: 13px 14px;
-		margin: 10px 0 14px;
-		border: 1px solid color-mix(in srgb, var(--sp-c, #38bdf8) 42%, rgba(148, 163, 184, 0.2));
-		border-radius: 16px;
-		background: linear-gradient(
-			135deg,
-			color-mix(in srgb, var(--sp-c, #38bdf8) 12%, rgba(15, 23, 42, 0.85)),
-			rgba(15, 23, 42, 0.72)
-		);
+		gap: 15px;
+		padding: 14px 16px;
+		margin: 12px 0 15px;
+		border: 1px solid color-mix(in srgb, var(--sp-c, #38bdf8) 58%, rgba(255, 255, 255, 0.16));
+		border-radius: 18px;
+		background:
+			radial-gradient(circle at 12% 50%, color-mix(in srgb, var(--sp-c, #38bdf8) 22%, transparent), transparent 52%),
+			linear-gradient(155deg, rgba(18, 30, 56, 0.88), rgba(8, 14, 30, 0.94));
+		box-shadow: 0 14px 32px -16px color-mix(in srgb, var(--sp-c, #38bdf8) 75%, transparent);
+	}
+	.catch-card::before {
+		content: '';
+		position: absolute;
+		inset: 0 0 auto;
+		height: 2px;
+		background: linear-gradient(90deg, var(--sp-c, #38bdf8), transparent 78%);
 	}
 	.catch-icon {
 		flex: none;
-		width: 54px;
-		height: 54px;
-		padding: 4px;
-		border-radius: 14px;
-		background: rgba(15, 23, 42, 0.65);
-		border: 1px solid rgba(148, 163, 184, 0.16);
+		width: 72px;
+		height: 72px;
+		border-radius: 16px;
+		overflow: hidden;
+		background: #071024;
+		border: 1.5px solid color-mix(in srgb, var(--sp-c, #38bdf8) 72%, rgba(255, 255, 255, 0.25));
+		box-shadow: 0 8px 22px -6px color-mix(in srgb, var(--sp-c, #38bdf8) 65%, transparent);
 	}
 	.catch-body {
 		min-width: 0;
@@ -476,7 +559,7 @@
 	.catch-body p {
 		margin: 0;
 		font-size: 13px;
-		color: #cbd5e1;
+		color: #e2e8f0;
 	}
 	.catch-head {
 		display: flex;
@@ -485,39 +568,46 @@
 		gap: 6px;
 	}
 	.catch-head strong {
-		font-size: 15px;
-		color: #f8fafc;
+		font-size: 15.5px;
+		font-weight: 700;
+		color: #ffffff;
 	}
 	.rarity-tag {
-		padding: 1px 7px;
+		padding: 2px 8px;
 		border-radius: 999px;
 		font-size: 11px;
-		font-weight: 600;
-		background: rgba(148, 163, 184, 0.16);
+		font-weight: 640;
+		background: rgba(148, 163, 184, 0.18);
 		color: #cbd5e1;
 	}
 	.rarity-tag.is-rare {
-		background: rgba(56, 189, 248, 0.18);
-		color: #7dd3fc;
+		background: rgba(56, 189, 248, 0.22);
+		border: 1px solid rgba(56, 189, 248, 0.35);
+		color: #bae6fd;
 	}
 	.rarity-tag.is-epic {
-		background: rgba(129, 140, 248, 0.22);
-		color: #c7d2fe;
+		background: rgba(129, 140, 248, 0.26);
+		border: 1px solid rgba(129, 140, 248, 0.42);
+		color: #e0e7ff;
 	}
 	.rarity-tag.is-curio {
-		background: rgba(52, 211, 153, 0.18);
-		color: #6ee7b7;
+		background: rgba(52, 211, 153, 0.22);
+		border: 1px solid rgba(52, 211, 153, 0.38);
+		color: #a7f3d0;
 	}
 	.rarity-tag.is-legendary {
-		background: rgba(251, 146, 60, 0.24);
-		color: #fed7aa;
+		background: linear-gradient(135deg, rgba(251, 146, 60, 0.34), rgba(250, 204, 21, 0.22));
+		border: 1px solid rgba(251, 191, 36, 0.55);
+		color: #fef08a;
 	}
 	.rarity-tag.is-perfect {
-		background: rgba(250, 204, 21, 0.22);
+		background: rgba(250, 204, 21, 0.24);
+		border: 1px solid rgba(250, 204, 21, 0.45);
 		color: #fef08a;
 	}
 	.rarity-tag.is-new {
-		background: rgba(45, 212, 191, 0.22);
+		background: rgba(45, 212, 191, 0.24);
+		border: 1px solid rgba(45, 212, 191, 0.45);
 		color: #99f6e4;
 	}
 	.tank-head {
@@ -526,13 +616,13 @@
 		align-items: center;
 		justify-content: space-between;
 		gap: 8px;
-		margin: 14px 0 10px;
+		margin: 15px 0 10px;
 	}
 	.tank-head h3 {
 		margin: 0;
 		font-size: 14.5px;
-		font-weight: 650;
-		color: #f1f5f9;
+		font-weight: 680;
+		color: #f8fafc;
 	}
 	.tank-grid {
 		display: grid;
@@ -545,49 +635,67 @@
 		}
 	}
 	.tank-slot {
+		position: relative;
+		overflow: hidden;
 		display: flex;
 		align-items: center;
-		gap: 9px;
+		gap: 10px;
 		min-width: 0;
-		min-height: 54px;
+		min-height: 62px;
 		padding: 8px 10px;
 		border: 1px solid rgba(148, 163, 184, 0.14);
-		border-radius: 13px;
-		background: rgba(30, 41, 59, 0.45);
+		border-radius: 14px;
+		background: linear-gradient(155deg, rgba(19, 30, 54, 0.62), rgba(9, 15, 30, 0.78));
 		color: #e2e8f0;
 		text-align: left;
 		cursor: pointer;
-		transition: border-color 0.15s ease, background-color 0.15s ease;
+		transition: border-color 0.15s ease, background-color 0.15s ease, box-shadow 0.15s ease;
+	}
+	.tank-slot.is-found {
+		border-color: color-mix(in srgb, var(--sp-c, #38bdf8) 32%, rgba(148, 163, 184, 0.18));
+		background:
+			radial-gradient(circle at 14% 50%, color-mix(in srgb, var(--sp-c, #38bdf8) 14%, transparent), transparent 56%),
+			linear-gradient(155deg, rgba(20, 32, 58, 0.76), rgba(10, 16, 33, 0.86));
 	}
 	.tank-slot:not(:disabled):hover {
-		border-color: color-mix(in srgb, var(--sp-c, #38bdf8) 55%, rgba(148, 163, 184, 0.3));
-		background: rgba(30, 41, 59, 0.72);
+		border-color: color-mix(in srgb, var(--sp-c, #38bdf8) 68%, rgba(255, 255, 255, 0.2));
+		box-shadow: 0 10px 24px -14px color-mix(in srgb, var(--sp-c, #38bdf8) 70%, transparent);
 	}
 	.tank-slot.is-selected {
 		border-color: var(--sp-c, #38bdf8);
-		background: color-mix(in srgb, var(--sp-c, #38bdf8) 12%, rgba(30, 41, 59, 0.78));
+		box-shadow:
+			0 0 0 1px color-mix(in srgb, var(--sp-c, #38bdf8) 38%, transparent),
+			0 10px 26px -12px color-mix(in srgb, var(--sp-c, #38bdf8) 72%, transparent);
 	}
 	.tank-slot:disabled {
-		opacity: 0.56;
+		opacity: 0.54;
 		cursor: default;
 	}
 	.tank-art {
 		flex: none;
-		width: 34px;
-		height: 34px;
+		width: 44px;
+		height: 44px;
+		border-radius: 11px;
+		overflow: hidden;
+		background: #071024;
+		border: 1px solid color-mix(in srgb, var(--sp-c, #38bdf8) 45%, rgba(148, 163, 184, 0.2));
 	}
 	.tank-art.is-locked {
-		filter: brightness(0) invert(0.32);
-		opacity: 0.5;
+		border-color: rgba(148, 163, 184, 0.16);
+		background: radial-gradient(circle at 50% 50%, rgba(30, 41, 59, 0.55), rgba(7, 16, 36, 0.92));
+	}
+	.tank-art.is-locked :global(img) {
+		filter: brightness(0) invert(0.45);
+		opacity: 0.52;
 	}
 	.tank-info {
 		min-width: 0;
 		display: grid;
-		gap: 1px;
+		gap: 2px;
 	}
 	.tank-info strong {
 		font-size: 12.5px;
-		font-weight: 600;
+		font-weight: 640;
 		overflow: hidden;
 		text-overflow: ellipsis;
 		white-space: nowrap;

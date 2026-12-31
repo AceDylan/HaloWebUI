@@ -27,6 +27,7 @@
 	const key = 'orbit.v1.' + owner;
 	const metaKey = 'orbit.v2.' + owner + '.meta';
 	const tankKeyV2 = 'orbit.v2.' + owner + '.tank';
+	const shipArt = ['ship-0', 'ship-1', 'ship-1', 'ship-3', 'ship-4'];
 
 	let book: Logbook = {};
 	let meta: FlightMetaMap = {};
@@ -157,6 +158,7 @@
 	$: explored = Math.floor(total / 12);
 	$: nextWorldRatio = (total % 12) / 12;
 	$: coopDays = jointDays(book);
+	$: hullSrc = `/static/orbit/${shipArt[level] || 'ship-3'}.webp`;
 	const port = (n: number) => `${worlds[n % worlds.length]}星港 ${String(n + 1).padStart(3, '0')}`;
 
 	function formatTime(ts: number): string {
@@ -217,132 +219,31 @@
 
 	{#if tab === '舰队'}
 		<div class="space">
-			<svg viewBox="0 0 520 176" role="img" aria-label={`${hulls[level]} 正在航行`}>
-				<defs>
-					<radialGradient id="spNebula" cx="76%" cy="42%" r="58%">
-						<stop offset="0" stop-color="#4338ca" stop-opacity=".42" />
-						<stop offset=".55" stop-color="#1e293b" stop-opacity=".22" />
-						<stop offset="1" stop-color="#070d1d" stop-opacity="0" />
-					</radialGradient>
-					<radialGradient id="spPlanet">
-						<stop offset="0" stop-color={`hsl(${(planet * 67 + 188) % 360} 75% 74%)`} />
-						<stop offset=".68" stop-color={`hsl(${(planet * 67 + 188) % 360} 62% 52%)`} />
-						<stop offset="1" stop-color={`hsl(${(planet * 67 + 206) % 360} 58% 26%)`} />
-					</radialGradient>
-					<linearGradient id="spHull" x1="0" y1="0" x2="1" y2="1">
-						<stop offset="0" stop-color="#f1f5f9" />
-						<stop offset="1" stop-color="#94a3b8" />
-					</linearGradient>
-					<linearGradient id="spFlame" x1="1" y1="0" x2="0" y2="0">
-						<stop offset="0" stop-color="#67e8f9" />
-						<stop offset=".55" stop-color="#38bdf8" stop-opacity=".75" />
-						<stop offset="1" stop-color="#38bdf8" stop-opacity="0" />
-					</linearGradient>
-				</defs>
-
-				<rect width="520" height="176" fill="url(#spNebula)" />
-
-				<!-- Subtle constellation lines -->
-				<path
-					d="M36 32L86 52L134 28M308 26L348 48L322 86"
-					fill="none"
-					stroke="#93c5fd"
-					stroke-width=".7"
-					opacity=".22"
+			<div class="space-viewport">
+				<img
+					class="space-art"
+					src={hullSrc}
+					alt={`${hulls[level]} 正在航行`}
+					decoding="async"
+					draggable="false"
 				/>
+				<div class="space-vignette" aria-hidden="true"></div>
+				<div class="space-reticle" aria-hidden="true">
+					<i class="tl"></i><i class="tr"></i><i class="bl"></i><i class="br"></i>
+				</div>
+				<div class="space-top-hud">
+					<div class="bridge-crew-pills" aria-hidden="true">
+						{#each crew as c, i}
+							<span class="bridge-dot-pill" class:is-live={active.has(i)} style:--crew-c={c.color}>
+								<i></i>
+								{c.name}
+							</span>
+						{/each}
+					</div>
+					<span class="sector-chip">SECTOR {String(planet + 1).padStart(3, '0')}</span>
+				</div>
+			</div>
 
-				<!-- Seeded starfield -->
-				{#each Array.from(Array(60).keys()) as i}
-					<circle
-						cx={(i * 131 + 17) % 512}
-						cy={(i * i * 19 + 11) % 168}
-						r={i % 6 === 0 ? 1.45 : i % 3 === 0 ? 0.9 : 0.55}
-						fill={i % 7 === 0 ? '#fde68a' : '#dbeafe'}
-						opacity={i % 4 === 0 ? 0.85 : 0.42}
-					/>
-				{/each}
-
-				<!-- Destination ringed planet -->
-				<g transform="translate(422 76) rotate(-18)">
-					<circle r="54" fill={`hsl(${(planet * 67 + 188) % 360} 70% 60%)`} opacity=".14" />
-					<path
-						d="M-74 0A74 13 0 0 1 74 0"
-						fill="none"
-						stroke="#fde68a"
-						stroke-width="2.6"
-						opacity=".38"
-					/>
-					<circle r="41" fill="url(#spPlanet)" />
-					<path d="M-38 -8Q0 8 38 -10" fill="none" stroke="#ffffff" stroke-width="2" opacity=".18" />
-					<path
-						d="M-74 0A74 13 0 0 0 74 0"
-						fill="none"
-						stroke="#fde68a"
-						stroke-width="3.2"
-						opacity=".85"
-					/>
-				</g>
-
-				<!-- Starship: mathematically bounded within x:[32..295], y:[22..154] for ALL levels 0..4 -->
-				<g transform="translate(194 90) scale(0.84) rotate(-7)">
-					{#if level >= 3}
-						<ellipse
-							cx="4"
-							cy="0"
-							rx="112"
-							ry="54"
-							fill="none"
-							stroke="#38bdf8"
-							stroke-width="1.2"
-							stroke-dasharray="8 6"
-							opacity=".28"
-						/>
-					{/if}
-
-					<!-- Modular wing & engine pods that expand cleanly with ship level -->
-					{#each Array.from(Array(level + 1).keys()) as i}
-						<g
-							transform={`translate(${-i * 11} ${(i % 2 ? 1 : -1) * (18 + i * 6.5)})`}
-						>
-							<path
-								d="M-54 0L-78 -11H-12L20 0L-12 11H-78Z"
-								fill={i % 2 ? '#60a5fa' : '#4f46e5'}
-								opacity=".88"
-							/>
-							<path d="M-76 -4.5L-124 0L-76 4.5Z" fill="url(#spFlame)" />
-						</g>
-					{/each}
-
-					<!-- Main engine thruster -->
-					<path d="M-74 -9L-136 0L-74 9Z" fill="url(#spFlame)" opacity=".95" />
-
-					<!-- Fuselage -->
-					<path
-						d="M-74 -16L-14 -21L48 -17L98 0L48 17L-14 21L-74 16Z"
-						fill="url(#spHull)"
-					/>
-					<path d="M-74 0H98L48 17L-14 21L-74 16Z" fill="#64748b" opacity=".55" />
-					<path d="M20 -13L46 -11L74 0H20Z" fill="#0ea5e9" opacity=".88" />
-					<path d="M26 -10L46 -8.5L62 -2H26Z" fill="#bae6fd" opacity=".55" />
-
-					<!-- Three live crew viewport pods -->
-					{#each Array.from(crew.keys()) as i}
-						<g transform={`translate(${-48 + i * 24} 0)`}>
-							{#if active.has(i)}
-								<circle r="10.5" fill={crew[i].color} opacity=".28" />
-							{/if}
-							<circle
-								r="6.5"
-								fill={active.has(i) ? '#34d399' : crew[i].accent}
-								stroke="#1e293b"
-								stroke-width="2.4"
-							/>
-						</g>
-					{/each}
-				</g>
-			</svg>
-
-			<!-- Seamless HUD footer: zero overlap on every screen size -->
 			<div class="space-hud">
 				<div class="space-hud-left">
 					<span class="hull-tag">Lv.{level + 1}</span>
@@ -368,27 +269,25 @@
 			</div>
 		</div>
 
-		<!-- Telemetry metrics strip -->
 		<div class="metric-strip">
-			<div class="metric-tile">
+			<div class="metric-tile" style:--tile-c="#38bdf8">
 				<span>累计远航</span>
 				<b>{total} 次</b>
 			</div>
-			<div class="metric-tile">
+			<div class="metric-tile" style:--tile-c="#fbbf24">
 				<span>星舰合金</span>
 				<b>{(total * 3).toLocaleString('en-US')}</b>
 			</div>
-			<div class="metric-tile">
+			<div class="metric-tile" style:--tile-c="#a78bfa">
 				<span>已探星港</span>
 				<b>{explored + 1} 座</b>
 			</div>
-			<div class="metric-tile">
+			<div class="metric-tile" style:--tile-c="#34d399">
 				<span>联合协作</span>
 				<b>{coopDays} 天</b>
 			</div>
 		</div>
 
-		<!-- Hull + next-star dual progress -->
 		<div class="orbit-card prog-card">
 			<div class="prog-item">
 				<div class="prog-head">
@@ -408,7 +307,6 @@
 			</div>
 		</div>
 
-		<!-- Crew deck -->
 		<div class="crew-grid">
 			{#each crew as c, i}
 				{@const n = counts[i]}
@@ -417,7 +315,9 @@
 					type="button"
 					class="pilot"
 					class:is-selected={selectedCrew === i}
+					class:is-live={active.has(i)}
 					style:--crew-c={c.color}
+					style:--crew-a={c.accent}
 					on:click={() => speak(i)}
 				>
 					<div class="pilot-top">
@@ -433,21 +333,23 @@
 					</div>
 					<div class="pilot-xp">
 						<div class="orbit-bar is-slim">
-							<i style:width={`${(prog.ratio * 100).toFixed(1)}%`} style:background={c.color}></i>
+							<i
+								style:width={`${(prog.ratio * 100).toFixed(1)}%`}
+								style:background={`linear-gradient(90deg, ${c.color}, ${c.accent})`}
+							></i>
 						</div>
 						<small>{n} 次远航 · {c.gear[prog.gearIndex]}</small>
 					</div>
 					{#if prog.medal}
-						<span class="medal-chip">{prog.medal}</span>
+						<span class="medal-chip" class:is-legend={prog.medal === '传奇舰官'}>{prog.medal}</span>
 					{/if}
 				</button>
 			{/each}
 		</div>
 
-		<!-- Ship radio -->
-		<div class="orbit-card radio-card">
+		<div class="orbit-card radio-card" style:--crew-c={crew[selectedCrew]?.color || '#38bdf8'}>
 			<div class="radio-head">
-				<span>舰内广播</span>
+				<span class="radio-label"><i></i>舰内广播</span>
 				<span class="orbit-pill" class:is-gold={active.size >= 2}>
 					{active.size >= 2 ? '联合探索执勤中' : active.size === 1 ? '单舰执勤中' : '静默巡航'}
 				</span>
@@ -455,7 +357,6 @@
 			<p aria-live="polite">{talking}</p>
 		</div>
 	{:else}
-		<!-- Real Voyage Logbook Tab -->
 		<div class="log-head">
 			<div>
 				<h3>航海日志</h3>
@@ -471,7 +372,7 @@
 				{#each entries.slice(0, 20) as row (row.id)}
 					{@const member = crew[row.who] || crew[0]}
 					<div class="log-item" style:--crew-c={member.color}>
-						<span class="log-dot" aria-hidden="true"></span>
+						<span class="log-avatar" aria-hidden="true"><OrbitArt kind="crew" id={row.who} /></span>
 						<div class="log-main">
 							<div class="log-top">
 								<b>{member.name}</b>
@@ -501,15 +402,16 @@
 		align-items: center;
 		justify-content: space-between;
 		gap: 8px;
-		margin-bottom: 12px;
+		margin-bottom: 13px;
 	}
 	.orbit-tabs {
 		display: inline-flex;
 		gap: 4px;
 		padding: 4px;
-		border: 1px solid rgba(148, 163, 184, 0.16);
+		border: 1px solid rgba(125, 211, 252, 0.16);
 		border-radius: 14px;
-		background: rgba(15, 23, 42, 0.65);
+		background: rgba(7, 13, 28, 0.78);
+		box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.05);
 	}
 	.orbit-tab {
 		position: relative;
@@ -517,47 +419,51 @@
 		align-items: center;
 		gap: 6px;
 		min-height: 36px;
-		padding: 0 13px;
+		padding: 0 14px;
 		border: 0;
 		border-radius: 10px;
 		background: transparent;
 		color: #94a3b8;
 		font-size: 13px;
-		font-weight: 560;
+		font-weight: 580;
 		cursor: pointer;
-		transition: background-color 0.15s ease, color 0.15s ease;
+		transition: background-color 0.15s ease, color 0.15s ease, box-shadow 0.15s ease;
 	}
 	.orbit-tab:hover {
-		color: #f1f5f9;
+		color: #f8fafc;
 	}
 	.orbit-tab[aria-pressed='true'] {
-		background: rgba(56, 189, 248, 0.18);
-		color: #e0f2fe;
-		box-shadow: inset 0 0 0 1px rgba(56, 189, 248, 0.32);
+		background: linear-gradient(135deg, rgba(56, 189, 248, 0.26), rgba(99, 102, 241, 0.22));
+		color: #f0f9ff;
+		box-shadow:
+			inset 0 0 0 1px rgba(125, 211, 252, 0.42),
+			0 0 18px -4px rgba(56, 189, 248, 0.35);
 	}
 	.bite-dot {
 		width: 7px;
 		height: 7px;
 		border-radius: 50%;
 		background: #fde047;
-		box-shadow: 0 0 8px #fde047;
+		box-shadow: 0 0 10px #fde047;
 	}
 	.orbit-sync-btn {
 		display: inline-flex;
 		align-items: center;
 		gap: 6px;
 		min-height: 36px;
-		padding: 0 12px;
-		border: 1px solid rgba(148, 163, 184, 0.2);
+		padding: 0 13px;
+		border: 1px solid rgba(125, 211, 252, 0.22);
 		border-radius: 11px;
-		background: rgba(30, 41, 59, 0.6);
-		color: #cbd5e1;
+		background: linear-gradient(155deg, rgba(22, 34, 62, 0.72), rgba(11, 18, 36, 0.8));
+		color: #dbeafe;
 		font-size: 12.5px;
-		font-weight: 560;
+		font-weight: 580;
 		cursor: pointer;
+		transition: border-color 0.15s ease, box-shadow 0.15s ease, color 0.15s ease;
 	}
 	.orbit-sync-btn:hover:not(:disabled) {
-		border-color: rgba(148, 163, 184, 0.38);
+		border-color: rgba(125, 211, 252, 0.5);
+		box-shadow: 0 0 18px -6px rgba(56, 189, 248, 0.45);
 		color: #fff;
 	}
 	.orbit-sync-btn svg {
@@ -575,27 +481,149 @@
 	.orbit-alert {
 		margin: 0 0 10px;
 		padding: 9px 12px;
-		border: 1px solid rgba(148, 163, 184, 0.18);
+		border: 1px solid rgba(148, 163, 184, 0.2);
 		border-radius: 12px;
-		background: rgba(30, 41, 59, 0.55);
+		background: rgba(15, 23, 42, 0.68);
 		font-size: 12.5px;
 		color: #cbd5e1;
 	}
 	.orbit-alert.is-warn {
-		border-color: rgba(251, 191, 36, 0.35);
-		background: rgba(120, 53, 15, 0.22);
+		border-color: rgba(251, 191, 36, 0.4);
+		background: rgba(120, 53, 15, 0.26);
 		color: #fde68a;
 	}
 	.space {
 		overflow: hidden;
-		border: 1px solid rgba(148, 163, 184, 0.18);
-		border-radius: 18px;
-		background: radial-gradient(ellipse at 78% 36%, #232a52, #070d1d 70%);
+		border: 1px solid rgba(125, 211, 252, 0.26);
+		border-radius: 20px;
+		background: #050a18;
+		box-shadow:
+			0 18px 42px -18px rgba(2, 6, 23, 0.9),
+			0 0 0 1px rgba(56, 189, 248, 0.08);
 	}
-	.space svg {
-		display: block;
+	.space-viewport {
+		position: relative;
+		aspect-ratio: 16 / 9;
+		overflow: hidden;
+		background: #050a18;
+	}
+	@media (min-width: 600px) {
+		.space-viewport {
+			aspect-ratio: 16 / 7.8;
+		}
+	}
+	.space-art {
+		position: absolute;
+		inset: 0;
 		width: 100%;
-		height: auto;
+		height: 100%;
+		object-fit: cover;
+		object-position: center 46%;
+		display: block;
+	}
+	.space-vignette {
+		position: absolute;
+		inset: 0;
+		pointer-events: none;
+		background:
+			linear-gradient(180deg, rgba(5, 10, 24, 0.46) 0%, rgba(5, 10, 24, 0) 28%, rgba(5, 10, 24, 0.08) 72%, rgba(5, 10, 24, 0.88) 100%),
+			radial-gradient(circle at 50% 45%, transparent 56%, rgba(4, 8, 20, 0.42) 100%);
+	}
+	.space-reticle {
+		position: absolute;
+		inset: 10px;
+		pointer-events: none;
+	}
+	.space-reticle i {
+		position: absolute;
+		width: 14px;
+		height: 14px;
+		border-color: rgba(125, 211, 252, 0.45);
+		border-style: solid;
+		border-width: 0;
+	}
+	.space-reticle .tl {
+		top: 0;
+		left: 0;
+		border-top-width: 1.5px;
+		border-left-width: 1.5px;
+		border-top-left-radius: 5px;
+	}
+	.space-reticle .tr {
+		top: 0;
+		right: 0;
+		border-top-width: 1.5px;
+		border-right-width: 1.5px;
+		border-top-right-radius: 5px;
+	}
+	.space-reticle .bl {
+		bottom: 0;
+		left: 0;
+		border-bottom-width: 1.5px;
+		border-left-width: 1.5px;
+		border-bottom-left-radius: 5px;
+	}
+	.space-reticle .br {
+		bottom: 0;
+		right: 0;
+		border-bottom-width: 1.5px;
+		border-right-width: 1.5px;
+		border-bottom-right-radius: 5px;
+	}
+	.space-top-hud {
+		position: absolute;
+		inset: 12px 14px auto;
+		display: flex;
+		align-items: center;
+		justify-content: space-between;
+		gap: 8px;
+		pointer-events: none;
+	}
+	.bridge-crew-pills {
+		display: inline-flex;
+		flex-wrap: wrap;
+		gap: 5px;
+	}
+	.bridge-dot-pill {
+		display: inline-flex;
+		align-items: center;
+		gap: 5px;
+		padding: 3px 9px;
+		border-radius: 999px;
+		border: 1px solid rgba(148, 163, 184, 0.22);
+		background: rgba(6, 12, 28, 0.64);
+		backdrop-filter: blur(8px);
+		font-size: 11px;
+		font-weight: 560;
+		color: #cbd5e1;
+	}
+	.bridge-dot-pill i {
+		width: 6px;
+		height: 6px;
+		border-radius: 50%;
+		background: var(--crew-c);
+		opacity: 0.55;
+	}
+	.bridge-dot-pill.is-live {
+		border-color: color-mix(in srgb, var(--crew-c) 65%, rgba(255, 255, 255, 0.2));
+		color: #f8fafc;
+	}
+	.bridge-dot-pill.is-live i {
+		background: #34d399;
+		opacity: 1;
+		box-shadow: 0 0 8px #34d399;
+	}
+	.sector-chip {
+		padding: 3px 9px;
+		border-radius: 999px;
+		border: 1px solid rgba(125, 211, 252, 0.26);
+		background: rgba(6, 12, 28, 0.64);
+		backdrop-filter: blur(8px);
+		font-size: 10.5px;
+		font-weight: 640;
+		letter-spacing: 0.12em;
+		color: #bae6fd;
+		font-variant-numeric: tabular-nums;
 	}
 	.space-hud {
 		display: flex;
@@ -603,41 +631,45 @@
 		align-items: center;
 		justify-content: space-between;
 		gap: 8px 12px;
-		padding: 10px 14px;
-		border-top: 1px solid rgba(148, 163, 184, 0.12);
-		background: rgba(7, 13, 29, 0.72);
+		padding: 11px 15px;
+		border-top: 1px solid rgba(125, 211, 252, 0.16);
+		background: linear-gradient(180deg, rgba(8, 15, 34, 0.96), rgba(6, 11, 24, 0.98));
 		font-size: 12.5px;
 	}
 	.space-hud-left {
 		display: flex;
 		align-items: center;
-		gap: 8px;
+		gap: 9px;
 		min-width: 0;
 	}
 	.space-hud-left b {
-		color: #f1f5f9;
-		font-weight: 640;
+		color: #f8fafc;
+		font-size: 13.5px;
+		font-weight: 680;
 		font-variant-numeric: tabular-nums;
 	}
 	.hull-tag {
-		padding: 2px 7px;
+		padding: 2px 9px;
 		border-radius: 999px;
-		background: rgba(56, 189, 248, 0.18);
-		color: #7dd3fc;
+		background: linear-gradient(135deg, rgba(56, 189, 248, 0.28), rgba(129, 140, 248, 0.26));
+		border: 1px solid rgba(125, 211, 252, 0.42);
+		color: #e0f2fe;
 		font-size: 11px;
-		font-weight: 650;
+		font-weight: 700;
 		font-variant-numeric: tabular-nums;
+		box-shadow: 0 0 12px rgba(56, 189, 248, 0.22);
 	}
 	.space-hud-right {
 		display: flex;
 		align-items: center;
-		gap: 6px;
+		gap: 7px;
 		margin-left: auto;
 	}
 	.port-label {
-		color: #cbd5e1;
+		color: #e2e8f0;
 		font-variant-numeric: tabular-nums;
 		font-size: 12px;
+		font-weight: 560;
 	}
 	.step-btn {
 		display: inline-flex;
@@ -646,22 +678,27 @@
 		width: 30px;
 		height: 30px;
 		padding: 0;
-		border: 1px solid rgba(148, 163, 184, 0.22);
+		border: 1px solid rgba(125, 211, 252, 0.24);
 		border-radius: 9px;
-		background: rgba(30, 41, 59, 0.6);
-		color: #e2e8f0;
+		background: rgba(15, 23, 42, 0.78);
+		color: #e0f2fe;
 		font-size: 15px;
 		cursor: pointer;
+		transition: border-color 0.15s ease, background-color 0.15s ease;
+	}
+	.step-btn:hover:not(:disabled) {
+		border-color: rgba(125, 211, 252, 0.55);
+		background: rgba(30, 41, 59, 0.9);
 	}
 	.step-btn:disabled {
-		opacity: 0.35;
+		opacity: 0.32;
 		cursor: default;
 	}
 	.metric-strip {
 		display: grid;
 		grid-template-columns: repeat(2, minmax(0, 1fr));
-		gap: 8px;
-		margin: 12px 0;
+		gap: 9px;
+		margin: 13px 0;
 	}
 	@media (min-width: 600px) {
 		.metric-strip {
@@ -669,10 +706,23 @@
 		}
 	}
 	.metric-tile {
-		padding: 10px 12px;
-		border: 1px solid rgba(148, 163, 184, 0.13);
-		border-radius: 14px;
-		background: rgba(30, 41, 59, 0.42);
+		position: relative;
+		overflow: hidden;
+		padding: 11px 13px;
+		border: 1px solid color-mix(in srgb, var(--tile-c) 24%, rgba(148, 163, 184, 0.14));
+		border-radius: 15px;
+		background:
+			radial-gradient(circle at 90% 0%, color-mix(in srgb, var(--tile-c) 14%, transparent), transparent 64%),
+			linear-gradient(160deg, rgba(20, 31, 56, 0.72), rgba(10, 17, 34, 0.78));
+		box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.06);
+	}
+	.metric-tile::before {
+		content: '';
+		position: absolute;
+		inset: 0 0 auto;
+		height: 2px;
+		background: linear-gradient(90deg, var(--tile-c), transparent 85%);
+		opacity: 0.75;
 	}
 	.metric-tile span {
 		display: block;
@@ -681,20 +731,20 @@
 	}
 	.metric-tile b {
 		display: block;
-		margin-top: 2px;
-		font-size: 16px;
-		font-weight: 680;
+		margin-top: 3px;
+		font-size: 17px;
+		font-weight: 720;
 		color: #f8fafc;
 		font-variant-numeric: tabular-nums;
 	}
 	.prog-card {
 		display: grid;
-		gap: 10px;
-		margin-bottom: 12px;
+		gap: 11px;
+		margin-bottom: 13px;
 	}
 	.prog-item {
 		display: grid;
-		gap: 5px;
+		gap: 6px;
 	}
 	.prog-head {
 		display: flex;
@@ -706,14 +756,15 @@
 	}
 	.prog-head b {
 		color: #e0f2fe;
-		font-weight: 600;
+		font-weight: 640;
 		font-variant-numeric: tabular-nums;
 	}
 	.orbit-bar {
 		height: 7px;
 		overflow: hidden;
 		border-radius: 999px;
-		background: rgba(148, 163, 184, 0.16);
+		background: rgba(15, 23, 42, 0.9);
+		box-shadow: inset 0 1px 2px rgba(0, 0, 0, 0.6);
 	}
 	.orbit-bar.is-slim {
 		height: 5px;
@@ -722,17 +773,19 @@
 		display: block;
 		height: 100%;
 		border-radius: inherit;
-		background: linear-gradient(90deg, #38bdf8, #818cf8);
+		background: linear-gradient(90deg, #0ea5e9, #38bdf8 55%, #a5b4fc);
+		box-shadow: 0 0 12px rgba(56, 189, 248, 0.55);
 		transition: width 0.25s ease;
 	}
 	.orbit-bar.is-teal i {
-		background: linear-gradient(90deg, #2dd4bf, #38bdf8);
+		background: linear-gradient(90deg, #10b981, #2dd4bf 55%, #67e8f9);
+		box-shadow: 0 0 12px rgba(45, 212, 191, 0.5);
 	}
 	.crew-grid {
 		display: grid;
 		grid-template-columns: minmax(0, 1fr);
-		gap: 9px;
-		margin-bottom: 12px;
+		gap: 10px;
+		margin-bottom: 13px;
 	}
 	@media (min-width: 600px) {
 		.crew-grid {
@@ -740,34 +793,55 @@
 		}
 	}
 	.pilot {
+		position: relative;
+		overflow: hidden;
 		display: grid;
-		gap: 9px;
-		padding: 12px;
-		border: 1px solid rgba(148, 163, 184, 0.15);
-		border-radius: 16px;
-		background: rgba(30, 41, 59, 0.45);
+		gap: 10px;
+		padding: 13px;
+		border: 1px solid color-mix(in srgb, var(--crew-c) 24%, rgba(148, 163, 184, 0.16));
+		border-radius: 18px;
+		background:
+			radial-gradient(circle at 18% 12%, color-mix(in srgb, var(--crew-c) 15%, transparent), transparent 62%),
+			linear-gradient(160deg, rgba(20, 31, 56, 0.7), rgba(10, 16, 33, 0.84));
 		color: inherit;
 		text-align: left;
 		cursor: pointer;
-		transition: border-color 0.15s ease, background-color 0.15s ease;
+		transition: border-color 0.16s ease, box-shadow 0.16s ease, transform 0.14s ease;
 	}
 	.pilot:hover {
-		border-color: color-mix(in srgb, var(--crew-c) 55%, rgba(148, 163, 184, 0.3));
-		background: rgba(30, 41, 59, 0.7);
+		border-color: color-mix(in srgb, var(--crew-c) 62%, rgba(255, 255, 255, 0.2));
+		box-shadow: 0 12px 28px -14px color-mix(in srgb, var(--crew-c) 60%, transparent);
 	}
 	.pilot.is-selected {
 		border-color: var(--crew-c);
-		background: color-mix(in srgb, var(--crew-c) 11%, rgba(30, 41, 59, 0.78));
+		background:
+			radial-gradient(circle at 20% 8%, color-mix(in srgb, var(--crew-c) 24%, transparent), transparent 66%),
+			linear-gradient(160deg, rgba(24, 36, 66, 0.88), rgba(11, 18, 36, 0.92));
+		box-shadow:
+			0 0 0 1px color-mix(in srgb, var(--crew-c) 35%, transparent),
+			0 14px 32px -14px color-mix(in srgb, var(--crew-c) 68%, transparent);
+	}
+	.pilot.is-selected::before {
+		content: '';
+		position: absolute;
+		inset: 0 0 auto;
+		height: 2px;
+		background: linear-gradient(90deg, var(--crew-c), var(--crew-a));
 	}
 	.pilot-top {
 		display: flex;
 		align-items: center;
-		gap: 10px;
+		gap: 11px;
 	}
 	.pilot-avatar {
 		flex: none;
-		width: 42px;
-		height: 42px;
+		width: 54px;
+		height: 54px;
+		border-radius: 15px;
+		overflow: hidden;
+		border: 1.5px solid color-mix(in srgb, var(--crew-c) 65%, rgba(255, 255, 255, 0.25));
+		box-shadow: 0 6px 18px -6px color-mix(in srgb, var(--crew-c) 65%, transparent);
+		background: #071024;
 	}
 	.pilot-id {
 		min-width: 0;
@@ -779,16 +853,18 @@
 		gap: 6px;
 	}
 	.pilot-name-row b {
-		font-size: 14px;
+		font-size: 14.5px;
+		font-weight: 700;
 		color: #f8fafc;
 	}
 	.lv-chip {
-		padding: 1px 6px;
+		padding: 1px 7px;
 		border-radius: 999px;
-		background: rgba(148, 163, 184, 0.16);
-		color: #e2e8f0;
+		background: color-mix(in srgb, var(--crew-c) 18%, rgba(15, 23, 42, 0.85));
+		border: 1px solid color-mix(in srgb, var(--crew-c) 40%, transparent);
+		color: var(--crew-a);
 		font-size: 11px;
-		font-weight: 620;
+		font-weight: 660;
 		font-variant-numeric: tabular-nums;
 	}
 	.pilot-id small {
@@ -806,7 +882,7 @@
 	}
 	.duty-dot.is-live {
 		background: #34d399;
-		box-shadow: 0 0 8px #34d399;
+		box-shadow: 0 0 10px #34d399;
 	}
 	.pilot-xp {
 		display: grid;
@@ -819,16 +895,27 @@
 	}
 	.medal-chip {
 		justify-self: start;
-		padding: 2px 8px;
+		padding: 2px 9px;
 		border-radius: 999px;
-		background: color-mix(in srgb, var(--crew-c) 18%, transparent);
-		color: #f8fafc;
+		border: 1px solid color-mix(in srgb, var(--crew-c) 42%, transparent);
+		background: color-mix(in srgb, var(--crew-c) 18%, rgba(15, 23, 42, 0.65));
+		color: var(--crew-a);
 		font-size: 11px;
-		font-weight: 600;
+		font-weight: 640;
+	}
+	.medal-chip.is-legend {
+		border-color: rgba(251, 191, 36, 0.55);
+		background: linear-gradient(135deg, rgba(245, 158, 11, 0.28), rgba(217, 119, 6, 0.16));
+		color: #fef08a;
+		box-shadow: 0 0 14px -4px rgba(251, 191, 36, 0.45);
 	}
 	.radio-card {
 		display: grid;
-		gap: 6px;
+		gap: 7px;
+		border-color: color-mix(in srgb, var(--crew-c) 32%, rgba(148, 163, 184, 0.16));
+		background:
+			radial-gradient(circle at 4% 50%, color-mix(in srgb, var(--crew-c) 14%, transparent), transparent 48%),
+			linear-gradient(160deg, rgba(18, 28, 52, 0.72), rgba(9, 15, 30, 0.85));
 	}
 	.radio-head {
 		display: flex;
@@ -838,10 +925,24 @@
 		font-size: 12px;
 		color: #94a3b8;
 	}
+	.radio-label {
+		display: inline-flex;
+		align-items: center;
+		gap: 6px;
+		font-weight: 600;
+		color: #cbd5e1;
+	}
+	.radio-label i {
+		width: 7px;
+		height: 7px;
+		border-radius: 50%;
+		background: var(--crew-c);
+		box-shadow: 0 0 8px var(--crew-c);
+	}
 	.radio-card p {
 		margin: 0;
 		font-size: 13.5px;
-		color: #f1f5f9;
+		color: #f8fafc;
 	}
 	.log-head {
 		display: flex;
@@ -849,7 +950,7 @@
 		align-items: center;
 		justify-content: space-between;
 		gap: 8px;
-		margin-bottom: 10px;
+		margin-bottom: 11px;
 	}
 	.log-head h3 {
 		margin: 0;
@@ -867,19 +968,21 @@
 	}
 	.log-item {
 		display: flex;
-		gap: 10px;
+		align-items: flex-start;
+		gap: 11px;
 		padding: 11px 13px;
-		border: 1px solid rgba(148, 163, 184, 0.13);
-		border-radius: 14px;
-		background: rgba(30, 41, 59, 0.42);
+		border: 1px solid color-mix(in srgb, var(--crew-c) 22%, rgba(148, 163, 184, 0.14));
+		border-radius: 15px;
+		background: linear-gradient(155deg, rgba(20, 31, 56, 0.65), rgba(10, 16, 33, 0.78));
 	}
-	.log-dot {
+	.log-avatar {
 		flex: none;
-		width: 8px;
-		height: 8px;
-		margin-top: 6px;
-		border-radius: 50%;
-		background: var(--crew-c);
+		width: 34px;
+		height: 34px;
+		border-radius: 10px;
+		overflow: hidden;
+		border: 1px solid color-mix(in srgb, var(--crew-c) 55%, transparent);
+		background: #071024;
 	}
 	.log-main {
 		min-width: 0;
@@ -898,12 +1001,13 @@
 		color: #f8fafc;
 	}
 	.log-proj {
-		padding: 1px 7px;
+		padding: 1px 8px;
 		border-radius: 999px;
-		background: rgba(56, 189, 248, 0.15);
+		background: rgba(56, 189, 248, 0.16);
+		border: 1px solid rgba(56, 189, 248, 0.28);
 		color: #bae6fd;
 		font-size: 11px;
-		font-weight: 560;
+		font-weight: 580;
 	}
 	.log-time {
 		margin-left: auto;

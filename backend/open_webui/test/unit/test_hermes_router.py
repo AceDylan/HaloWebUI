@@ -23,6 +23,7 @@ def test_hermes_router_exposes_every_endpoint():
     assert ("POST", "/webhook-test") in routes
     assert ("POST", "/chats/{chat_id}/read") in routes
     assert ("GET", "/quotas") in routes
+    assert ("GET", "/voyages") in routes
 
 
 def test_runner_stats_requires_admin_and_validates_the_window(monkeypatch):
@@ -51,6 +52,28 @@ def test_runner_stats_requires_admin_and_validates_the_window(monkeypatch):
         assert client.get("/runner-stats?days=0").status_code == 422
         assert client.get("/runner-stats?days=91").status_code == 422
         assert calls == [7]
+
+
+def test_voyages_are_for_the_admin(monkeypatch):
+    from types import SimpleNamespace
+
+    from fastapi import FastAPI
+    from fastapi.testclient import TestClient
+    from open_webui.utils.auth import get_current_user
+
+    app = FastAPI()
+    app.include_router(hermes_router.router)
+    account = SimpleNamespace(id="u1", role="user")
+    app.dependency_overrides[get_current_user] = lambda: account
+
+    async def voyages(request, user):
+        return {"voyages": [], "running": [], "live": True}
+
+    monkeypatch.setattr(hermes_router.hermes_jobs, "voyages", voyages)
+    with TestClient(app) as client:
+        assert client.get("/voyages").status_code == 401
+        account.role = "admin"
+        assert client.get("/voyages").json() == {"voyages": [], "running": [], "live": True}
 
 
 def test_official_quotas_requires_admin_and_maps_errors(monkeypatch):

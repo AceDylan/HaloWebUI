@@ -29,6 +29,7 @@
 		isRecord: boolean;
 	} | null = null;
 	let inspectedId = '';
+	let castButton: HTMLButtonElement;
 
 	let mainTimer: ReturnType<typeof setTimeout> | undefined;
 	let nibbleTimer: ReturnType<typeof setTimeout> | undefined;
@@ -126,10 +127,17 @@
 		statusText = `${perfect ? '完美起竿' : '收竿成功'} · 捕获「${sp.name}」${cm} cm`;
 	}
 
+	const CONTROLS = 'button, a, input, textarea, select';
+	const controlOf = (e: Event) => (e.target as Element | null)?.closest?.(CONTROLS) ?? null;
+	// The control clicked last keeps the focus, but Space after a click still means the rod. One
+	// reached with Tab gets its Space.
+	let clicked: Element | null = null;
+
 	function handleKey(e: KeyboardEvent) {
+		if (e.code === 'Tab') clicked = null;
 		if (e.code === 'Space' && !e.repeat) {
-			const tag = (e.target as HTMLElement | null)?.tagName;
-			if (tag === 'INPUT' || tag === 'TEXTAREA') return;
+			const control = controlOf(e);
+			if (control && control !== castButton && control !== clicked) return;
 			e.preventDefault();
 			if (phase === 'idle') startCast();
 			else if (phase === 'bite') reelIn();
@@ -146,7 +154,7 @@
 					: '静候咬钩…';
 </script>
 
-<svelte:window on:keydown={handleKey} />
+<svelte:window on:keydown={handleKey} on:pointerdown={(e) => (clicked = controlOf(e))} />
 
 <div class="fish-stage" class:is-nibble={phase === 'nibble'} class:is-bite={phase === 'bite'}>
 	<svg viewBox="0 0 520 198" role="img" aria-label="星海钓场">
@@ -248,8 +256,11 @@
 </div>
 
 <div class="fish-controls">
+	<!-- svelte-ignore a11y-autofocus -->
 	<button
+		bind:this={castButton}
 		type="button"
+		autofocus
 		class="orbit-btn-primary"
 		class:is-bite={phase === 'bite'}
 		disabled={phase === 'waiting' || phase === 'nibble'}

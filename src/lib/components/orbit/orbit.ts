@@ -1,4 +1,4 @@
-import type { RunnerRun } from '$lib/apis/hermes';
+import type { RunnerVoyage } from '$lib/apis/hermes';
 
 export interface CrewMember {
 	name: string;
@@ -70,75 +70,26 @@ export interface FlightMeta {
 
 export type FlightMetaMap = Record<string, FlightMeta>;
 
-type Flight = Pick<RunnerRun, 'run_id' | 'agent' | 'status' | 'parent_run' | 'started_at'> &
-	Partial<Pick<RunnerRun, 'project' | 'title' | 'duration_s' | 'tool_calls'>>;
-
-function rootRunId(runId: string, links: Map<string, string>): string {
-	let id = runId;
-	const seen = new Set<string>();
-	while (links.get(id) && !seen.has(id)) {
-		seen.add(id);
-		id = links.get(id)!;
-	}
-	return id;
-}
-
-export function settle(old: Logbook, runs: Flight[]): Logbook {
-	const book: Logbook = { ...old };
-	const links = new Map(runs.map((r) => [r.run_id, r.parent_run]));
-	for (const r of runs.slice().sort((a, b) => a.started_at - b.started_at)) {
-		const who = pilot(r.agent);
-		if (who < 0 || r.status !== 'success') continue;
-		const id = rootRunId(r.run_id, links);
-		if (!Object.prototype.hasOwnProperty.call(book, id)) {
-			book[id] = [who, r.started_at];
-		}
-	}
-	return book;
-}
-
-export function collectMeta(oldMeta: FlightMetaMap, runs: Flight[]): FlightMetaMap {
-	const next: FlightMetaMap = { ...oldMeta };
-	const links = new Map(runs.map((r) => [r.run_id, r.parent_run]));
-	const titlesByRoot = new Map<string, string>();
-	const projectsByRoot = new Map<string, string>();
-
-	for (const r of runs.slice().sort((a, b) => a.started_at - b.started_at)) {
-		const root = rootRunId(r.run_id, links);
-		if (r.title?.trim() && !titlesByRoot.has(root)) {
-			titlesByRoot.set(root, r.title.trim().slice(0, 72));
-		}
-		if (r.project?.trim() && !projectsByRoot.has(root)) {
-			projectsByRoot.set(root, r.project.trim().slice(0, 32));
-		}
-	}
-
-	for (const r of runs.slice().sort((a, b) => a.started_at - b.started_at)) {
-		const who = pilot(r.agent);
-		if (who < 0 || r.status !== 'success') continue;
-		const id = rootRunId(r.run_id, links);
-		const prev = next[id];
-		if (!prev) {
-			next[id] = {
+/** The server's voyages as the log and what is told of the latest ones. */
+export function readVoyages(voyages: RunnerVoyage[]): { book: Logbook; meta: FlightMetaMap } {
+	const book: Logbook = {};
+	const meta: FlightMetaMap = {};
+	for (const v of voyages) {
+		const who = pilot(v.agent);
+		if (who < 0) continue;
+		book[v.id] = [who, v.at];
+		if (v.title || v.project || v.duration_s || v.tool_calls) {
+			meta[v.id] = {
 				who,
-				at: r.started_at,
-				project: projectsByRoot.get(id) || r.project?.trim().slice(0, 32) || '',
-				title: titlesByRoot.get(id) || r.title?.trim().slice(0, 72) || '',
-				duration_s: typeof r.duration_s === 'number' && Number.isFinite(r.duration_s) ? r.duration_s : null,
-				tool_calls: typeof r.tool_calls === 'number' && Number.isFinite(r.tool_calls) ? r.tool_calls : null
-			};
-		} else if (!prev.title && (titlesByRoot.get(id) || r.title)) {
-			next[id] = {
-				...prev,
-				project: prev.project || projectsByRoot.get(id) || r.project?.trim().slice(0, 32) || '',
-				title: titlesByRoot.get(id) || r.title?.trim().slice(0, 72) || ''
+				at: v.at,
+				project: v.project ?? '',
+				title: v.title ?? '',
+				duration_s: v.duration_s ?? null,
+				tool_calls: v.tool_calls ?? null
 			};
 		}
 	}
-
-	// Keep most recent 120 metadata rows so localStorage stays compact.
-	const entries = Object.entries(next).sort((a, b) => b[1].at - a[1].at);
-	return Object.fromEntries(entries.slice(0, 120));
+	return { book, meta };
 }
 
 export interface CrewProgress {
@@ -470,6 +421,14 @@ export function rollCatch(
 	const rawFactor = perfect ? 0.35 + rand() * 0.65 : rand();
 	const cm = Number((minCm + (maxCm - minCm) * rawFactor).toFixed(1));
 	return { index, cm };
+}
+
+/** Days in a row up to today: a streak whose last day is before yesterday is over. */
+export function streakOn(today: string, raw: unknown): number {
+	const { last, count } = (raw ?? {}) as { last?: unknown; count?: unknown };
+	if (typeof last !== 'string' || typeof count !== 'number' || !(count > 0)) return 0;
+	const days = (Date.parse(today) - Date.parse(last)) / 86400000;
+	return days === 0 || days === 1 ? Math.floor(count) : 0;
 }
 
 export function shuffle<T>(source: T[], rand = Math.random): T[] {

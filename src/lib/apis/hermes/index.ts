@@ -971,6 +971,28 @@ export const getRunnerStats = async (token: string, days = 30) =>
 		return res.json();
 	})) as { days: number; runs: RunnerRun[]; quota?: RunnerQuota; quotas?: RunnerQuota[] };
 
+/** One voyage of the 星际舰队: the first success of a task and its continuations. */
+export type RunnerVoyage = {
+	id: string;
+	agent: string;
+	at: number;
+	/** only the latest voyages carry these */
+	project?: string;
+	title?: string;
+	duration_s?: number;
+	tool_calls?: number;
+};
+
+/** The fleet's log as the server keeps it: the same on every device, and it outlives the runs.
+ * `live` is false when Hermes could not be asked for what has finished since. */
+export const getRunnerVoyages = async (token: string) =>
+	(await fetch(`${WEBUI_API_BASE_URL}/hermes/voyages`, { headers: jsonHeaders(token) }).then(
+		async (res) => {
+			if (!res.ok) throw await detailOf(res);
+			return res.json();
+		}
+	)) as { voyages: RunnerVoyage[]; running: string[]; live: boolean };
+
 // ---- Hermes 模型路由 (main model, fallback chain, sub-agents, auxiliary, media; admin only) ----
 
 export type HermesRoutingModel = {

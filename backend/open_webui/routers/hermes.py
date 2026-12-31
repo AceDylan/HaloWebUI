@@ -854,6 +854,12 @@ async def hermes_runner_stats(
         raise _job_error(e)
 
 
+@router.get("/voyages")
+async def hermes_voyages(request: Request, user=Depends(get_admin_user)):
+    """星际舰队的航程：存在服务器上，每台设备看到的一样，Hermes 清掉旧任务后也还在。"""
+    return await hermes_jobs.voyages(request, user)
+
+
 def _require_quota_credentials(
     request: Request, auth_token: Optional[HTTPAuthorizationCredentials] = Depends(bearer_security)
 ):

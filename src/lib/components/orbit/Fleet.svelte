@@ -1,12 +1,11 @@
 <script lang="ts">
 	import { onMount } from 'svelte';
-	import { getRunnerStats } from '$lib/apis/hermes';
+	import { getRunnerVoyages } from '$lib/apis/hermes';
 	import { hermesBackgroundRuns, user } from '$lib/stores';
 	import {
 		crew,
 		pilot,
-		settle,
-		collectMeta,
+		readVoyages,
 		crewProgress,
 		jointDays,
 		formatDuration,
@@ -56,16 +55,19 @@
 		loading = true;
 		error = '';
 		try {
-			const { runs } = await getRunnerStats(localStorage.token, 90);
+			const answer = await getRunnerVoyages(localStorage.token);
 			if (owner !== $user?.id) return;
-			book = settle(book, runs);
-			meta = collectMeta(meta, runs);
-			running = runs.filter((r) => r.status === 'running').map((r) => pilot(r.agent));
-			planet = Math.floor(Object.keys(book).length / 12);
-			save(key + '.log', book);
-			save(metaKey, meta);
+			running = answer.running.map(pilot);
+			if (!answer.live) error = '未连上任务记录，先显示已存下的航程。';
+			// Nothing to show yet and Hermes away: what this browser saw last is better.
+			if (answer.live || answer.voyages.length) {
+				({ book, meta } = readVoyages(answer.voyages));
+				planet = Math.floor(Object.keys(book).length / 12);
+				save(key + '.log', book);
+				save(metaKey, meta);
+			}
 		} catch {
-			error = '未连上任务记录，保留上次已收录航程。';
+			error = '未连上服务器，先显示这台设备上次看到的航程。';
 		} finally {
 			loading = false;
 		}
@@ -457,7 +459,7 @@
 		<div class="log-head">
 			<div>
 				<h3>航海日志</h3>
-				<small>按任务链首次成功计 1 次远航 · 同步近 90 天可见记录并归档至当前浏览器</small>
+				<small>按任务链首次成功计 1 次远航 · 存在服务器上，换设备也一样</small>
 			</div>
 			<span class="orbit-pill"><strong>{total}</strong> 条航程</span>
 		</div>

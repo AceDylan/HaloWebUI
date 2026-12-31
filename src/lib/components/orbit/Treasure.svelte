@@ -1,7 +1,11 @@
 <script lang="ts">
 	import { onDestroy } from 'svelte';
-	import type { GalleryImage } from '$lib/utils/image-studio-storage';
-	import { shuffle, cropFocus } from './orbit';
+	import {
+		fallbackToOriginal,
+		imageThumbUrl,
+		type GalleryImage
+	} from '$lib/utils/image-studio-storage';
+	import { shuffle, cropFocus, streakOn } from './orbit';
 
 	export let images: GalleryImage[] = [];
 	export let owner: string | undefined;
@@ -21,12 +25,20 @@
 	const todayKey = new Date().toLocaleDateString('sv-SE');
 	const storeKey = `treasure.${owner}.${todayKey}`;
 	const streakKey = `treasure.streak.${owner}`;
+	// Today's questions as dealt first: which pictures the gallery has loaded by now, or is
+	// filtered to, must not change them.
+	const dealsKey = `treasure.deals.${owner}`;
+	const DEALS_MAX_CHARS = 100_000; // pictures kept as data: URLs would fill the storage
+
+	type Card = Pick<GalleryImage, 'id' | 'url' | 'prompt'>;
+	type Deal = { choices: Card[]; target: number; tiles: number[]; focus: { x: number; y: number } };
+	let deals: Record<number, Deal> = {};
 
 	let mode = 0;
 	let isDaily = true;
 	let tiles: number[] = [];
-	let choices: GalleryImage[] = [];
-	let target: GalleryImage;
+	let choices: Card[] = [];
+	let target: Card;
 	let first = -1;
 	let second = -1;
 	let matched: number[] = [];
@@ -55,41 +67,78 @@
 		stopClock();
 	});
 
-	try {
-		const data = JSON.parse(localStorage.getItem(storeKey) || '[]');
-		if (Array.isArray(data)) wins = data;
-		const st = JSON.parse(localStorage.getItem(streakKey) || '{}');
-		if (st && typeof st.count === 'number') streakDays = st.count;
-	} catch {
-		wins = [];
+	function read<T>(key: string): T | null {
+		try {
+			return JSON.parse(localStorage.getItem(key) || 'null') as T | null;
+		} catch {
+			return null;
+		}
+	}
+
+	const savedWins = read<number[]>(storeKey);
+	if (Array.isArray(savedWins)) wins = savedWins;
+	streakDays = streakOn(todayKey, read(streakKey));
+	const savedDeals = read<{ day?: string; deals?: Record<number, Deal> }>(dealsKey);
+	if (savedDeals?.day === todayKey && savedDeals.deals) deals = savedDeals.deals;
+
+	function saveDeals() {
+		try {
+			const text = JSON.stringify({ day: todayKey, deals });
+			if (text.length <= DEALS_MAX_CHARS) localStorage.setItem(dealsKey, text);
+		} catch {
+			// Full storage: the questions stay the same until the game is closed.
+		}
 	}
 
 	function recordDailyStreak() {
+		const raw = read<{ last?: string }>(streakKey);
+		streakDays = streakOn(todayKey, raw) + (raw?.last === todayKey ? 0 : 1);
 		try {
-			const raw = JSON.parse(localStorage.getItem(streakKey) || '{}');
-			const last = typeof raw?.last === 'string' ? raw.last : '';
-			const count = typeof raw?.count === 'number' ? raw.count : 0;
-			if (last === todayKey) {
-				streakDays = Math.max(1, count);
-				return;
-			}
-			const yest = new Date(Date.now() - 86400000).toLocaleDateString('sv-SE');
-			const nextCount = last === yest ? count + 1 : 1;
-			streakDays = nextCount;
-			localStorage.setItem(streakKey, JSON.stringify({ last: todayKey, count: nextCount }));
+			localStorage.setItem(streakKey, JSON.stringify({ last: todayKey, count: streakDays }));
 		} catch {
 			// Ignore storage quota errors
 		}
 	}
 
+	/** A picture that cannot be had: the thumbnail gives way to the original first. A question
+	 * that lost its picture is dealt anew the next time. */
+	function imageFailed(event: Event, original: string) {
+		if ((event.currentTarget as HTMLImageElement).getAttribute('src') !== original) {
+			fallbackToOriginal(event, original);
+			return;
+		}
+		broken = true;
+		if (isDaily && deals[mode]) {
+			delete deals[mode];
+			saveDeals();
+		}
+	}
+
+	function newDeal(m: number, dayHash: number, daily: boolean): Deal {
+		let seed = Math.abs(Math.sin(dayHash) * 10000) % 1;
+		const rand = daily ? () => (seed = (seed * 9301 + 49297) % 1) : Math.random;
+		const picked = shuffle(m === 3 ? prompts : pool, rand)
+			.slice(0, wanted(m))
+			.map(({ id, url, prompt }) => ({ id, url, prompt }));
+		const answer = Math.floor(rand() * picked.length);
+		const ids = m === 1 ? Array.from({ length: 9 }, (_, i) => i) : picked.map((_, i) => i);
+		let order = shuffle(m === 2 ? [...ids, ...ids] : ids, rand);
+		if (m === 1 && order.every((v, i) => v === i)) order = [...order.slice(1), order[0]];
+		return {
+			choices: picked,
+			target: answer,
+			tiles: order,
+			focus: cropFocus(daily ? dayHash : Math.random() * 9999)
+		};
+	}
+
+	/** Pictures a round of this mode takes when the gallery has enough. */
+	const wanted = (m: number) => (m === 1 ? 1 : m === 2 ? 6 : 4);
+
 	function deal(m: number, daily = false) {
 		clearTimeout(waitTimer);
 		stopClock();
 		isDaily = daily;
-		const dayHash = Array.from(todayKey).reduce((acc, ch) => acc * 31 + ch.charCodeAt(0), m + 7);
-		let seed = Math.abs(Math.sin(dayHash) * 10000) % 1;
-		const rand = daily ? () => (seed = (seed * 9301 + 49297) % 1) : Math.random;
-
 		mode = m;
 		moves = 0;
 		misses = 0;
@@ -103,18 +152,18 @@
 		result = '';
 		hint = '';
 
-		const source = m === 3 ? prompts : pool;
-		const pairCap = Math.min(6, source.length);
-		const want = m === 2 ? pairCap : 4;
-		choices = shuffle(source, rand).slice(0, want);
-		target = choices[Math.floor(rand() * choices.length)];
-		focus = cropFocus(daily ? dayHash : Math.random() * 9999);
-
-		const ids = m === 1 ? Array.from({ length: 9 }, (_, i) => i) : choices.map((_, i) => i);
-		tiles = shuffle(m === 2 ? [...ids, ...ids] : ids, rand);
-		if (m === 1 && tiles.every((v, i) => v === i)) {
-			tiles = [...tiles.slice(1), tiles[0]];
+		const dayHash = Array.from(todayKey).reduce((acc, ch) => acc * 31 + ch.charCodeAt(0), m + 7);
+		let round = daily ? deals[m] : undefined;
+		if (!round) {
+			round = newDeal(m, dayHash, daily);
+			// A gallery with too few pictures yet gets its full question once it has them.
+			if (daily && round.choices.length === wanted(m)) {
+				deals[m] = round;
+				saveDeals();
+			}
 		}
+		({ choices, tiles, focus } = round);
+		target = choices[round.target];
 
 		if (choices.length >= (m === 1 ? 1 : 2)) {
 			clockTimer = setInterval(() => {
@@ -125,12 +174,12 @@
 
 	function win() {
 		stopClock();
-		result = `寻宝成功 · ${moves} 步 · ${formatClock(seconds)}`;
+		result = `${isDaily ? '寻宝成功' : '加赛通关'} · ${moves} 步 · ${formatClock(seconds)}`;
 		hint = '';
-		if (!wins.includes(mode)) {
-			wins = [...wins, mode];
-			recordDailyStreak();
-		}
+		// Only today's question earns the seal and the streak.
+		if (!isDaily || wins.includes(mode)) return;
+		wins = [...wins, mode];
+		recordDailyStreak();
 		try {
 			localStorage.setItem(storeKey, JSON.stringify(wins));
 		} catch {
@@ -278,7 +327,7 @@
 							style:top={`${-Math.floor(id / 3) * 100}%`}
 							src={target.url}
 							alt=""
-							on:error={() => (broken = true)}
+							on:error={(e) => imageFailed(e, target.url)}
 						/>
 						{#if !result && id === i}<i class="piece-ok" aria-hidden="true"></i>{/if}
 					</button>
@@ -327,9 +376,9 @@
 						</span>
 						<span class="card-face card-front">
 							<img
-								src={choices[id].url}
+								src={imageThumbUrl(choices[id].url)}
 								alt="翻开的作品"
-								on:error={() => (broken = true)}
+								on:error={(e) => imageFailed(e, choices[id].url)}
 							/>
 						</span>
 					</span>
@@ -344,7 +393,7 @@
 					alt="题图"
 					style:transform={mode === 0 ? `scale(${zoomScale})` : 'scale(1)'}
 					style:transform-origin={`${focus.x}% ${focus.y}%`}
-					on:error={() => (broken = true)}
+					on:error={(e) => imageFailed(e, target.url)}
 				/>
 				{#if mode === 0 && !result}
 					<span class="zoom-tag">{zoomScale.toFixed(1)}× 局部</span>
@@ -366,9 +415,9 @@
 					>
 						{#if mode === 0}
 							<img
-								src={c.url}
+								src={imageThumbUrl(c.url)}
 								alt={`选项 ${i + 1}`}
-								on:error={() => (broken = true)}
+								on:error={(e) => imageFailed(e, c.url)}
 							/>
 						{:else}
 							<span class="choice-key">{String.fromCharCode(65 + i)}</span>

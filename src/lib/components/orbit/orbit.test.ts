@@ -1,7 +1,7 @@
 import { expect, it } from 'vitest';
 import {
-	settle,
-	collectMeta,
+	readVoyages,
+	streakOn,
 	crewProgress,
 	jointDays,
 	formatDuration,
@@ -14,37 +14,33 @@ import {
 	cropFocus
 } from './orbit';
 
-it('counts first success once across continuation and aggregates real metadata', () => {
-	const run = {
-		run_id: 'one',
-		parent_run: '',
-		status: 'success',
-		started_at: 1700000000,
-		agent: 'officlaude',
-		project: 'HaloWebUI',
-		title: '优化星际舰队视觉',
-		duration_s: 125,
-		tool_calls: 9
-	};
-	const rows = [
-		{ ...run, run_id: 'two', parent_run: 'one', started_at: 1700000050, agent: 'codex', title: '' },
-		run,
-		{ ...run, run_id: 'three', status: 'error' }
-	];
-	const book = settle(settle({}, rows), rows);
-	expect(book).toEqual({ one: [0, 1700000000] });
-	expect(settle({}, [rows[0]])).toEqual({ one: [1, 1700000050] });
-
-	const meta = collectMeta({}, rows);
-	expect(meta.one).toMatchObject({
-		who: 0,
-		project: 'HaloWebUI',
-		title: '优化星际舰队视觉',
-		duration_s: 125,
-		tool_calls: 9
-	});
+it('reads the voyages the server keeps into the log and what is told of them', () => {
+	const { book, meta } = readVoyages([
+		{
+			id: 'one',
+			agent: 'officlaude',
+			at: 1700000000,
+			project: 'HaloWebUI',
+			title: '优化星际舰队视觉',
+			duration_s: 125,
+			tool_calls: 9
+		},
+		{ id: 'old', agent: 'codex', at: 1690000000 },
+		{ id: 'stranger', agent: 'someone', at: 1690000000 }
+	]);
+	expect(book).toEqual({ one: [0, 1700000000], old: [1, 1690000000] });
+	expect(Object.keys(meta)).toEqual(['one']);
+	expect(meta.one).toMatchObject({ who: 0, project: 'HaloWebUI', duration_s: 125, tool_calls: 9 });
 	expect(formatDuration(125)).toBe('2m 5s');
 	expect(jointDays({ a: [0, 1700000000], b: [1, 1700000300] })).toBe(1);
+});
+
+it('ends a streak that skipped a day, across a new year too', () => {
+	expect(streakOn('2027-01-01', { last: '2027-01-01', count: 3 })).toBe(3);
+	expect(streakOn('2027-01-01', { last: '2026-12-31', count: 3 })).toBe(3);
+	expect(streakOn('2027-01-01', { last: '2026-12-30', count: 3 })).toBe(0);
+	for (const raw of [null, {}, { last: 'x', count: 3 }, { last: '2027-01-01', count: '3' }])
+		expect(streakOn('2027-01-01', raw)).toBe(0);
 });
 
 it('computes crew levels, gear tiers, and medals cleanly', () => {

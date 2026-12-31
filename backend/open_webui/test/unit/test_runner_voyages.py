@@ -1,0 +1,100 @@
+"""The star fleet's voyage log on the server (utils/runner_voyages.py)."""
+
+import asyncio
+import json
+
+import pytest
+
+from open_webui.utils import hermes_jobs, runner_voyages
+from open_webui.utils.hermes_sessions import HermesSessionsError
+
+NOW = 1_798_720_000
+
+
+@pytest.fixture(autouse=True)
+def data_dir(tmp_path, monkeypatch):
+    monkeypatch.setattr(runner_voyages, "DATA_DIR", tmp_path)
+    monkeypatch.setattr(runner_voyages.time, "time", lambda: NOW)
+    return tmp_path
+
+
+def run(run_id, parent="", at=NOW, status="success", agent="officlaude", **more):
+    return {"run_id": run_id, "parent_run": parent, "started_at": at, "status": status, "agent": agent, **more}
+
+
+def ids():
+    return [v["id"] for v in runner_voyages.listing()]
+
+
+def test_a_chain_is_one_voyage_and_belongs_to_its_first_success():
+    runner_voyages.record([
+        run("c", "b", NOW + 2, agent="codex"),
+        run("a", at=NOW, status="error", title="修舰桥", project="HaloWebUI"),
+        run("b", "a", NOW + 1, agent="offiagy", title="继续", duration_s=9.5, tool_calls=3),
+        run("failed", at=NOW, status="error"),
+        run("bad", at=float("nan")),
+    ], full=True)
+    assert runner_voyages.listing() == [{
+        "id": "a", "agent": "offiagy", "at": NOW + 1, "duration_s": 9.5, "tool_calls": 3,
+        "project": "HaloWebUI", "title": "修舰桥"}]
+
+
+def test_voyages_outlive_the_runs_and_a_chain_that_lost_its_middle_is_not_counted_again():
+    a, b, c = run("a", at=NOW), run("b", "a", NOW + 1), run("c", "b", NOW + 2)
+    runner_voyages.record([a, b, c, run("old", at=NOW - 9)], full=True)
+    runner_voyages.record([c], full=True)  # Hermes deleted the rest
+    runner_voyages.record([c, run("d", "c", NOW + 3)], full=False)
+    assert ids() == ["a", "old"]
+
+
+def test_a_short_list_leaves_a_run_with_an_unknown_predecessor_for_a_full_one():
+    late = run("b", "a", NOW)
+    runner_voyages.record([late, run("alone")], full=False)
+    assert ids() == ["alone"]
+    runner_voyages.record([run("a", at=NOW - 5), late, run("alone")], full=True)
+    assert sorted(ids()) == ["a", "alone"]
+
+
+def test_only_the_latest_voyages_keep_their_details(monkeypatch, data_dir):
+    monkeypatch.setattr(runner_voyages, "DETAILED", 1)
+    runner_voyages.record([run("a", at=NOW, title="旧"), run("b", at=NOW + 1, title="新")], full=True)
+    assert [v.get("title") for v in runner_voyages.listing()] == ["新", None]
+    assert "旧" not in (data_dir / runner_voyages.FILE).read_text(encoding="utf-8")
+
+
+def test_an_unreadable_log_is_kept_aside_and_nothing_new_writes_nothing(data_dir):
+    path = data_dir / runner_voyages.FILE
+    path.write_text("{", encoding="utf-8")
+    runner_voyages.record([run("a")], full=True)
+    assert ids() == ["a"]
+    assert (data_dir / f"{runner_voyages.FILE}.bad-{NOW}").read_text(encoding="utf-8") == "{"
+    path.write_text(json.dumps(json.loads(path.read_text(encoding="utf-8")), indent=1), encoding="utf-8")
+    before = path.read_text(encoding="utf-8")
+    runner_voyages.record([run("a")], full=True)
+    assert path.read_text(encoding="utf-8") == before
+
+
+def test_remember_never_fails_the_page_that_asked(monkeypatch):
+    def broken(*_args):
+        raise OSError("disk full")
+
+    monkeypatch.setattr(runner_voyages, "_save", broken)
+    asyncio.run(runner_voyages.remember([run("a")], full=True))
+
+
+def test_the_page_gets_the_log_with_or_without_hermes(monkeypatch):
+    async def stats(request, user, days):
+        rows = [run("a"), run("b", status="running", agent="codex")]
+        await runner_voyages.remember(rows, full=True)
+        return {"days": days, "runs": rows}
+
+    monkeypatch.setattr(hermes_jobs, "runner_stats", stats)
+    out = asyncio.run(hermes_jobs.voyages(None, None))
+    assert [v["id"] for v in out["voyages"]] == ["a"] and out["running"] == ["codex"] and out["live"]
+
+    async def down(request, user, days):
+        raise HermesSessionsError(502, "连不上 Hermes")
+
+    monkeypatch.setattr(hermes_jobs, "runner_stats", down)
+    out = asyncio.run(hermes_jobs.voyages(None, None))
+    assert [v["id"] for v in out["voyages"]] == ["a"] and out["running"] == [] and out["live"] is False

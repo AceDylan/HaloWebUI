@@ -1,4 +1,5 @@
 <script lang="ts">
+	import { launch } from '$lib/components/orbit/launch';
 	import { DropdownMenu } from 'bits-ui';
 	import { onDestroy, onMount } from 'svelte';
 
@@ -88,6 +89,7 @@
 			<div class="mt-0.5 break-words text-xs text-gray-700 dark:text-gray-200" data-runner-model>
 				{runnerModelLabel(run)}
 			</div>
+			<button class="mt-1 text-xs text-teal-600 dark:text-teal-300" on:click={() => launch('钓鱼')}>🎣 星际钓鱼</button>
 			{#if quiet}
 				<div
 					class="mt-0.5 text-2xs text-amber-700 dark:text-amber-300"

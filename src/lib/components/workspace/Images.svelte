@@ -1,4 +1,5 @@
 <script lang="ts">
+	import { launch } from '$lib/components/orbit/launch';
 	import type { i18n as I18n } from 'i18next';
 	import SubmitShortcutHint from '$lib/components/common/SubmitShortcutHint.svelte';
 	import type { Readable } from 'svelte/store';
@@ -4962,6 +4963,7 @@
 		</div>
 	{:else if activeTab === 'gallery'}
 		<!-- 图库标签页 -->
+			<button class="mb-2 rounded-xl border px-4 py-2 text-sm" on:click={() => launch('寻宝', sortedGalleryImages)}>✦ 图库寻宝</button>
 		<div class="space-y-4">
 			<div class="workspace-section">
 				<div class="flex items-center justify-between mb-4">

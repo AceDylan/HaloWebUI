@@ -1,4 +1,5 @@
 <script lang="ts">
+	import { launch } from '$lib/components/orbit/launch';
 	import { runnerModelLabel } from '$lib/utils/run-activity';
 	import StatusChip from '$lib/components/teams/StatusChip.svelte';
 	import { inboxChipStatus } from '$lib/utils/status-chip-map';
@@ -10,6 +11,7 @@
 	import relativeTime from 'dayjs/plugin/relativeTime';
 
 	import {
+		user,
 		hermesBackgroundRuns,
 		mobile,
 		showHermesSessions,
@@ -377,6 +379,9 @@
 		<div class="flex items-center justify-between px-5 pt-4 pb-2 dark:text-gray-200">
 			<div class="min-w-0">
 				<div class="text-base font-semibold text-gray-900 dark:text-gray-100">任务收件箱</div>
+				{#if $user?.role === 'admin'}
+					<button class="rounded-lg px-2 py-1 text-xs text-teal-600 dark:text-teal-300" on:click={() => { show = false; launch('舰队'); }}>✦ 星际舰队</button>
+				{/if}
 				<div class="text-xs text-gray-500 dark:text-gray-400">
 					汇总最近 {days} 天网页各工作台与 Telegram / QQ 的待处理、进行中与已结束任务
 				</div>

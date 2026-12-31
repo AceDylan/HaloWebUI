@@ -95,7 +95,7 @@ from open_webui.utils.hermes_sessions import (
     stop_background_runner,
     validate_session_id,
 )
-from open_webui.utils import hermes_admin, hermes_jobs, hermes_model_sync, hermes_routing
+from open_webui.utils import hermes_admin, hermes_jobs, hermes_model_sync, hermes_routing, orbit_state
 from open_webui.utils.task_inbox import (
     MAX_ENDED_PAGES,
     DEFAULT_DAYS as INBOX_DEFAULT_DAYS,
@@ -858,6 +858,27 @@ async def hermes_runner_stats(
 async def hermes_voyages(request: Request, user=Depends(get_admin_user)):
     """星际舰队的航程：存在服务器上，每台设备看到的一样，Hermes 清掉旧任务后也还在。"""
     return await hermes_jobs.voyages(request, user)
+
+
+class OrbitStateForm(BaseModel):
+    model_config = ConfigDict(extra="ignore")
+    tank: Optional[dict] = None
+    fishing: Optional[dict] = None
+    fleet: Optional[dict] = None
+    treasure: Optional[dict] = None
+
+
+@router.get("/orbit-state")
+async def get_orbit_state(user=Depends(get_verified_user)):
+    """Halo Orbit（舰桥装扮、钓鱼鱼缸与寻宝进度）的跨设备存档。"""
+    return {"state": await asyncio.to_thread(orbit_state.get_user_state, user.id)}
+
+
+@router.put("/orbit-state")
+async def put_orbit_state(form_data: OrbitStateForm, user=Depends(get_verified_user)):
+    """单调合并保存当前用户的 Halo Orbit 跨设备存档。"""
+    payload = form_data.model_dump(exclude_none=True)
+    return {"state": await asyncio.to_thread(orbit_state.update_user_state, user.id, payload)}
 
 
 def _require_quota_credentials(

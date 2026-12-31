@@ -1,11 +1,25 @@
 <script lang="ts">
-	import { onDestroy } from 'svelte';
+	import { onDestroy, onMount } from 'svelte';
+	import {
+		getOrbitState,
+		saveOrbitState,
+		type OrbitTreasureBest,
+		type OrbitTreasureState
+	} from '$lib/apis/hermes';
 	import {
 		fallbackToOriginal,
 		imageThumbUrl,
 		type GalleryImage
 	} from '$lib/utils/image-studio-storage';
-	import { shuffle, cropFocus, streakOn } from './orbit';
+	import {
+		cropFocus,
+		emptyOrbitState,
+		isBetterRecord,
+		localDayKey,
+		mergeOrbitState,
+		shuffle,
+		streakOn
+	} from './orbit';
 
 	export let images: GalleryImage[] = [];
 	export let owner: string | undefined;
@@ -22,9 +36,9 @@
 		...new Map(pool.filter((i) => i.prompt?.trim()).map((i) => [i.prompt.trim(), i])).values()
 	];
 
-	const todayKey = new Date().toLocaleDateString('sv-SE');
-	const storeKey = `treasure.${owner}.${todayKey}`;
+	const dayStoreKey = (day: string) => `treasure.${owner}.${day}`;
 	const streakKey = `treasure.streak.${owner}`;
+	const metaKeyV2 = `treasure.v2.${owner}.meta`;
 	// Today's questions as dealt first: which pictures the gallery has loaded by now, or is
 	// filtered to, must not change them.
 	const dealsKey = `treasure.deals.${owner}`;
@@ -34,6 +48,8 @@
 	type Deal = { choices: Card[]; target: number; tiles: number[]; focus: { x: number; y: number } };
 	let deals: Record<number, Deal> = {};
 
+	let activeDay = localDayKey();
+	let treasureState: OrbitTreasureState = emptyOrbitState().treasure;
 	let mode = 0;
 	let isDaily = true;
 	let tiles: number[] = [];
@@ -47,6 +63,8 @@
 	let seconds = 0;
 	let result = '';
 	let hint = '';
+	let newRecord = false;
+	let summaryOpen = true;
 	let wins: number[] = [];
 	let streakDays = 0;
 	let broken = false;
@@ -56,6 +74,7 @@
 
 	let waitTimer: ReturnType<typeof setTimeout> | undefined;
 	let clockTimer: ReturnType<typeof setInterval> | undefined;
+	let dayTimer: ReturnType<typeof setInterval> | undefined;
 
 	function stopClock() {
 		clearInterval(clockTimer);
@@ -65,6 +84,7 @@
 	onDestroy(() => {
 		clearTimeout(waitTimer);
 		stopClock();
+		clearInterval(dayTimer);
 	});
 
 	function read<T>(key: string): T | null {
@@ -75,28 +95,116 @@
 		}
 	}
 
-	const savedWins = read<number[]>(storeKey);
-	if (Array.isArray(savedWins)) wins = savedWins;
-	streakDays = streakOn(todayKey, read(streakKey));
-	const savedDeals = read<{ day?: string; deals?: Record<number, Deal> }>(dealsKey);
-	if (savedDeals?.day === todayKey && savedDeals.deals) deals = savedDeals.deals;
+	function loadLocalTreasure(day: string): OrbitTreasureState {
+		let state = emptyOrbitState().treasure;
+		const savedMeta = read<Partial<OrbitTreasureState>>(metaKeyV2);
+		if (savedMeta && typeof savedMeta === 'object') {
+			state = mergeOrbitState({ treasure: state }, { treasure: savedMeta as OrbitTreasureState }).treasure;
+		}
+		const legacyWins = read<number[]>(dayStoreKey(day));
+		if (Array.isArray(legacyWins) && legacyWins.length) {
+			state = mergeOrbitState(
+				{ treasure: state },
+				{ treasure: { ...emptyOrbitState().treasure, days: { [day]: legacyWins } } }
+			).treasure;
+		}
+		const legacyStreak = read<{ last?: string; count?: number }>(streakKey);
+		if (legacyStreak && typeof legacyStreak.last === 'string' && typeof legacyStreak.count === 'number') {
+			state = mergeOrbitState(
+				{ treasure: state },
+				{
+					treasure: {
+						...emptyOrbitState().treasure,
+						streak: { last: legacyStreak.last, count: legacyStreak.count }
+					}
+				}
+			).treasure;
+		}
+		return state;
+	}
 
-	function saveDeals() {
+	function applyTreasureState(state: OrbitTreasureState) {
+		treasureState = state;
+		wins = [...(state.days[activeDay] || [])];
+		streakDays = streakOn(activeDay, state.streak);
+	}
+
+	function saveLocalTreasure(state: OrbitTreasureState) {
 		try {
-			const text = JSON.stringify({ day: todayKey, deals });
-			if (text.length <= DEALS_MAX_CHARS) localStorage.setItem(dealsKey, text);
+			localStorage.setItem(metaKeyV2, JSON.stringify(state));
+			const todayWins = state.days[activeDay] || [];
+			if (todayWins.length) localStorage.setItem(dayStoreKey(activeDay), JSON.stringify(todayWins));
+			if (state.streak.last && state.streak.count > 0) {
+				localStorage.setItem(streakKey, JSON.stringify(state.streak));
+			}
 		} catch {
-			// Full storage: the questions stay the same until the game is closed.
+			hint = '今日印章仅本次有效';
 		}
 	}
 
-	function recordDailyStreak() {
-		const raw = read<{ last?: string }>(streakKey);
-		streakDays = streakOn(todayKey, raw) + (raw?.last === todayKey ? 0 : 1);
+	function pushTreasureToServer(state: OrbitTreasureState) {
+		const token = localStorage.token;
+		if (!token || typeof saveOrbitState !== 'function') return;
+		saveOrbitState(token, { treasure: state })
+			.then((remote) => {
+				const merged = mergeOrbitState({ treasure: treasureState }, { treasure: remote.treasure }).treasure;
+				applyTreasureState(merged);
+				saveLocalTreasure(merged);
+			})
+			.catch(() => {
+				// Offline: localStorage already has the latest state.
+			});
+	}
+
+	function loadDealsFor(day: string) {
+		const savedDeals = read<{ day?: string; deals?: Record<number, Deal> }>(dealsKey);
+		deals = savedDeals?.day === day && savedDeals.deals ? savedDeals.deals : {};
+	}
+
+	/** Keep day-bound progress aligned if the dialog stays open across midnight. */
+	function syncDayIfNeeded(): boolean {
+		const nowDay = localDayKey();
+		if (nowDay === activeDay) return false;
+		activeDay = nowDay;
+		const local = loadLocalTreasure(activeDay);
+		const merged = mergeOrbitState({ treasure: treasureState }, { treasure: local }).treasure;
+		applyTreasureState(merged);
+		loadDealsFor(activeDay);
+		return true;
+	}
+
+	applyTreasureState(loadLocalTreasure(activeDay));
+	loadDealsFor(activeDay);
+
+	onMount(() => {
+		dayTimer = setInterval(() => {
+			syncDayIfNeeded();
+		}, 30_000);
+
+		const token = localStorage.token;
+		if (!token || typeof getOrbitState !== 'function') return;
+		getOrbitState(token)
+			.then((remote) => {
+				syncDayIfNeeded();
+				const before = treasureState;
+				const merged = mergeOrbitState({ treasure: remote.treasure }, { treasure: before }).treasure;
+				applyTreasureState(merged);
+				saveLocalTreasure(merged);
+				if (JSON.stringify(remote.treasure) !== JSON.stringify(merged)) {
+					pushTreasureToServer(merged);
+				}
+			})
+			.catch(() => {
+				// Offline fallback stays active.
+			});
+	});
+
+	function saveDeals() {
 		try {
-			localStorage.setItem(streakKey, JSON.stringify({ last: todayKey, count: streakDays }));
+			const text = JSON.stringify({ day: activeDay, deals });
+			if (text.length <= DEALS_MAX_CHARS) localStorage.setItem(dealsKey, text);
 		} catch {
-			// Ignore storage quota errors
+			// Full storage: the questions stay the same until the game is closed.
 		}
 	}
 
@@ -136,6 +244,7 @@
 	const wanted = (m: number) => (m === 1 ? 1 : m === 2 ? 6 : 4);
 
 	function deal(m: number, daily = false) {
+		syncDayIfNeeded();
 		clearTimeout(waitTimer);
 		stopClock();
 		isDaily = daily;
@@ -151,8 +260,9 @@
 		copied = false;
 		result = '';
 		hint = '';
+		newRecord = false;
 
-		const dayHash = Array.from(todayKey).reduce((acc, ch) => acc * 31 + ch.charCodeAt(0), m + 7);
+		const dayHash = Array.from(activeDay).reduce((acc, ch) => acc * 31 + ch.charCodeAt(0), m + 7);
 		let round = daily ? deals[m] : undefined;
 		if (!round) {
 			round = newDeal(m, dayHash, daily);
@@ -174,16 +284,48 @@
 
 	function win() {
 		stopClock();
+		syncDayIfNeeded();
+
+		const candidate: OrbitTreasureBest = { moves: Math.max(1, moves), seconds };
+		const modeKey = String(mode);
+		const prevBest = treasureState.best[modeKey];
+		newRecord = isBetterRecord(candidate, prevBest);
+		const nextBest = newRecord
+			? { ...treasureState.best, [modeKey]: candidate }
+			: treasureState.best;
+
 		result = `${isDaily ? '寻宝成功' : '加赛通关'} · ${moves} 步 · ${formatClock(seconds)}`;
 		hint = '';
+
+		let nextDays = treasureState.days;
+		let nextStreak = treasureState.streak;
+		let nextClears = treasureState.clears;
+		let changed = newRecord;
+
 		// Only today's question earns the seal and the streak.
-		if (!isDaily || wins.includes(mode)) return;
-		wins = [...wins, mode];
-		recordDailyStreak();
-		try {
-			localStorage.setItem(storeKey, JSON.stringify(wins));
-		} catch {
-			hint = '今日印章仅本次有效';
+		if (isDaily && !wins.includes(mode)) {
+			const nextWins = [...wins, mode].sort((a, b) => a - b);
+			nextDays = { ...treasureState.days, [activeDay]: nextWins };
+			const nextCount =
+				streakOn(activeDay, treasureState.streak) + (treasureState.streak.last === activeDay ? 0 : 1);
+			nextStreak = { last: activeDay, count: nextCount };
+			if (nextWins.length === 4 && wins.length < 4) {
+				nextClears = Math.max(treasureState.clears + 1, 1);
+				summaryOpen = true;
+			}
+			changed = true;
+		}
+
+		if (changed) {
+			const nextState: OrbitTreasureState = {
+				days: nextDays,
+				streak: nextStreak,
+				best: nextBest,
+				clears: nextClears
+			};
+			applyTreasureState(nextState);
+			saveLocalTreasure(nextState);
+			pushTreasureToServer(nextState);
 		}
 	}
 
@@ -248,9 +390,12 @@
 	$: zoomScale = result ? 1 : Math.max(1.75, 3.4 - misses * 0.75);
 	$: solvedPieces = mode === 1 ? tiles.filter((v, idx) => v === idx).length : 0;
 	$: enoughImages = choices.length >= (mode === 1 ? 1 : 2);
+	$: currentBest = treasureState.best[String(mode)];
 
 	deal(0, true);
 </script>
+
+<svelte:window on:focus={() => syncDayIfNeeded()} />
 
 <div class="tr-head">
 	<div class="tr-seals">
@@ -270,9 +415,46 @@
 			<span>{moves} 步</span>
 			<span>{formatClock(seconds)}</span>
 			{#if mode === 1}<span>已归位 {solvedPieces}/9</span>{/if}
+			{#if currentBest}
+				<span class="tr-best">最佳 {currentBest.moves} 步 · {formatClock(currentBest.seconds)}</span>
+			{/if}
 		</div>
 	{/if}
 </div>
+
+{#if wins.length === 4}
+	<div class="orbit-card clear-card">
+		<div class="clear-head">
+			<div>
+				<strong>✦ 今日寻宝全通</strong>
+				<small>
+					4/4 印章已集齐
+					{#if streakDays > 0} · 连胜 {streakDays} 天{/if}
+					{#if treasureState.clears > 0} · 累计全通 {treasureState.clears} 天{/if}
+				</small>
+			</div>
+			<button
+				type="button"
+				class="tr-ghost-btn is-sm"
+				aria-expanded={summaryOpen}
+				on:click={() => (summaryOpen = !summaryOpen)}
+			>
+				{summaryOpen ? '收起战绩' : '查看战绩'}
+			</button>
+		</div>
+		{#if summaryOpen}
+			<div class="clear-grid">
+				{#each modes as m}
+					{@const b = treasureState.best[String(m.id)]}
+					<div class="clear-tile">
+						<span>{m.label}</span>
+						<b>{b ? `${b.moves} 步 · ${formatClock(b.seconds)}` : '今日已通'}</b>
+					</div>
+				{/each}
+			</div>
+		{/if}
+	</div>
+{/if}
 
 <nav class="tr-tabs" aria-label="图库寻宝玩法">
 	{#each modes as m}
@@ -455,7 +637,10 @@
 			<button type="button" class="tr-ghost-btn" on:click={() => deal(mode, true)}>回到今日题</button>
 		{/if}
 	</div>
-	<strong class="tr-feedback" class:is-win={!!result} aria-live="polite">{result || hint}</strong>
+	<div class="tr-feedback-wrap">
+		{#if newRecord && result}<span class="record-pill">新纪录</span>{/if}
+		<strong class="tr-feedback" class:is-win={!!result} aria-live="polite">{result || hint}</strong>
+	</div>
 </div>
 
 <style>
@@ -493,13 +678,66 @@
 	}
 	.tr-stats {
 		display: inline-flex;
-		gap: 10px;
+		flex-wrap: wrap;
+		gap: 6px 10px;
 		padding: 5px 11px;
 		border-radius: 999px;
 		background: rgba(10, 17, 36, 0.78);
 		border: 1px solid rgba(125, 211, 252, 0.2);
 		font-size: 12px;
 		color: #e0f2fe;
+		font-variant-numeric: tabular-nums;
+	}
+	.tr-best {
+		color: #fde68a;
+	}
+	.clear-card {
+		display: grid;
+		gap: 10px;
+		margin-bottom: 12px;
+		border-color: rgba(251, 191, 36, 0.46);
+		background:
+			radial-gradient(circle at 10% 0%, rgba(251, 191, 36, 0.2), transparent 56%),
+			linear-gradient(155deg, rgba(36, 28, 16, 0.74), rgba(14, 18, 34, 0.88));
+		box-shadow: 0 12px 28px -16px rgba(251, 191, 36, 0.55);
+	}
+	.clear-head {
+		display: flex;
+		flex-wrap: wrap;
+		align-items: center;
+		justify-content: space-between;
+		gap: 8px;
+	}
+	.clear-head strong {
+		display: block;
+		font-size: 14px;
+		color: #fef08a;
+	}
+	.clear-grid {
+		display: grid;
+		grid-template-columns: repeat(2, minmax(0, 1fr));
+		gap: 7px;
+	}
+	@media (min-width: 600px) {
+		.clear-grid {
+			grid-template-columns: repeat(4, minmax(0, 1fr));
+		}
+	}
+	.clear-tile {
+		padding: 7px 10px;
+		border-radius: 11px;
+		border: 1px solid rgba(251, 191, 36, 0.22);
+		background: rgba(8, 14, 28, 0.65);
+		display: grid;
+		gap: 2px;
+	}
+	.clear-tile span {
+		font-size: 11px;
+		color: #94a3b8;
+	}
+	.clear-tile b {
+		font-size: 12px;
+		color: #f8fafc;
 		font-variant-numeric: tabular-nums;
 	}
 	.tr-tabs {
@@ -955,6 +1193,20 @@
 		min-height: 28px;
 		padding: 0 10px;
 		font-size: 11.5px;
+	}
+	.tr-feedback-wrap {
+		display: inline-flex;
+		align-items: center;
+		gap: 7px;
+	}
+	.record-pill {
+		padding: 2px 8px;
+		border-radius: 999px;
+		border: 1px solid rgba(251, 191, 36, 0.55);
+		background: rgba(245, 158, 11, 0.24);
+		color: #fef08a;
+		font-size: 11px;
+		font-weight: 660;
 	}
 	.tr-feedback {
 		font-size: 13px;

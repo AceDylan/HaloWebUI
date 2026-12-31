@@ -1,239 +1,508 @@
 <script lang="ts">
-	import { onMount, createEventDispatcher } from 'svelte';
+	import { createEventDispatcher, onDestroy, onMount } from 'svelte';
+	import { goto } from '$app/navigation';
+	import { getRunnerVoyages, type RunnerVoyage } from '$lib/apis/hermes';
 	import { user } from '$lib/stores';
 	import type { GalleryImage } from '$lib/utils/image-studio-storage';
-	import Fleet from './Fleet.svelte';
+	import { artUrl } from './art';
+	import { alloyOf, fleetOf } from './orbit';
+	import { change, closeSave, coinsOf, openSave, prefer, save, saveSynced } from './save';
+	import { closeSound, play, setMuted } from './sfx';
+	import { holdClose, placeNames, type Place } from './ui';
+	import TaskStrip from './TaskStrip.svelte';
+	import Port from './Port.svelte';
+	import Voyage from './Voyage.svelte';
+	import Fishing from './Fishing.svelte';
 	import Treasure from './Treasure.svelte';
 
+	export let place: Place = 'port';
 	export let images: GalleryImage[] = [];
-	export let tab: string;
+	export let onUse: ((image: GalleryImage) => void) | undefined = undefined;
+
+	const dispatch = createEventDispatcher();
+	const owner = $user?.id ?? '';
+	const voyagesKey = `port.voyages.${owner}`;
 
 	let box: HTMLDialogElement;
-	const close = createEventDispatcher();
-	const owner = $user?.id;
+	let ready = false;
+	// what was known last time, so that levels and alloy do not start from nothing
+	let voyages: RunnerVoyage[] = remembered();
+	let offline = false;
 
-	$: if (box && owner !== $user?.id) box.close();
+	$: if (box && owner !== ($user?.id ?? '')) box.close();
+	$: fleet = fleetOf(voyages);
+	$: coins = coinsOf($save);
+	$: alloy = alloyOf(fleet, $save);
+	$: muted = $save.pref.mute === true;
+	$: setMuted(muted);
+
+	function remembered(): RunnerVoyage[] {
+		try {
+			const kept = JSON.parse(localStorage.getItem(voyagesKey) || '[]');
+			return Array.isArray(kept) && $user?.role === 'admin' ? kept : [];
+		} catch {
+			return [];
+		}
+	}
+	const CRATE_DETAILS = 20;
+	function remember() {
+		const slim = voyages.map((v, i) => (i < CRATE_DETAILS ? v : { id: v.id, agent: v.agent, at: v.at }));
+		try {
+			localStorage.setItem(voyagesKey, JSON.stringify(slim));
+		} catch {
+			// Full storage: it is asked for again next time.
+		}
+	}
+
+	async function loadVoyages() {
+		if ($user?.role !== 'admin') return;
+		try {
+			const answer = await getRunnerVoyages(localStorage.token);
+			offline = !answer.live;
+			if (answer.live || answer.voyages.length) voyages = answer.voyages;
+			remember();
+		} catch {
+			offline = true;
+		}
+	}
 
 	onMount(() => {
 		box.showModal();
+		void openSave(owner).finally(() => (ready = true));
+		void loadVoyages();
 		return () => box?.close();
 	});
+	onDestroy(() => {
+		holdClose.set(null);
+		closeSave();
+		closeSound();
+	});
 
-	function onBackdropClick(e: MouseEvent) {
-		if (e.target === box) box.close();
+	function leave() {
+		if ($holdClose) $holdClose();
+		else box.close();
+	}
+	function go(to: Place) {
+		if ($holdClose) return $holdClose();
+		play('tap');
+		place = to;
+	}
+	function openChat(chatId: string) {
+		holdClose.set(null);
+		box.close();
+		if (chatId) void goto(`/c/${chatId}`);
+	}
+	function use(image: GalleryImage) {
+		box.close();
+		onUse?.(image);
 	}
 </script>
 
 <!-- svelte-ignore a11y-click-events-have-key-events a11y-no-noninteractive-element-interactions -->
 <dialog
 	bind:this={box}
-	aria-label={tab === '寻宝' ? '图库寻宝' : '星际舰队'}
-	on:click={onBackdropClick}
-	on:close={() => close('close')}
+	class="port"
+	aria-label={placeNames[place]}
+	on:click={(e) => e.target === box && leave()}
+	on:cancel={(e) => {
+		if (!$holdClose) return;
+		e.preventDefault();
+		$holdClose();
+	}}
+	on:close={() => dispatch('close')}
 >
-	<div class="orbit-shell">
+	<div class="shell">
 		<header>
-			<div class="brand">
-				<span class="emblem" aria-hidden="true">
-					<svg viewBox="0 0 24 24">
-						<circle cx="12" cy="12" r="4.2" fill="currentColor" />
-						<ellipse
-							cx="12"
-							cy="12"
-							rx="10"
-							ry="4.2"
-							transform="rotate(-24 12 12)"
-							fill="none"
-							stroke="currentColor"
-							stroke-width="1.6"
-						/>
-					</svg>
-				</span>
-				<div>
-					<strong>{tab === '寻宝' ? '图库寻宝' : '星际舰队'}</strong>
-					<small>HALO ORBIT</small>
-				</div>
-			</div>
+			{#if place !== 'port'}
+				<button type="button" class="g-round" aria-label="回星港" on:click={() => go('port')}>
+					<svg viewBox="0 0 20 20" aria-hidden="true"><path d="M12.5 4.5 7 10l5.500 5.500" /></svg>
+				</button>
+			{/if}
+			<h2>{placeNames[place]}</h2>
+			<span class="g-money" title="星币：玩游戏、开补给箱得到"><img src={artUrl('icon-coin')} alt="星币" />{coins.toLocaleString('en-US')}</span>
+			{#if $user?.role === 'admin'}
+				<span class="g-money is-alloy" title="合金：AI 每做完一件真任务得 3 块"><img src={artUrl('icon-alloy')} alt="合金" />{alloy.toLocaleString('en-US')}</span>
+			{/if}
 			<button
 				type="button"
-				class="close-btn"
-				on:click={() => box.close()}
-				aria-label="关闭游戏"
+				class="g-round"
+				aria-pressed={!muted}
+				aria-label={muted ? '打开声音' : '关掉声音'}
+				on:click={() => change((s) => prefer(s, 'mute', !muted))}
 			>
 				<svg viewBox="0 0 20 20" aria-hidden="true">
-					<path
-						d="M5.5 5.5l9 9M14.5 5.5l-9 9"
-						stroke="currentColor"
-						stroke-width="1.7"
-						stroke-linecap="round"
-					/>
+					<path d="M3 8v4h3l4 3.500v-11L6 8Z" />
+					{#if muted}<path d="m13 8 4 4m0-4-4 4" />{:else}<path d="M13 7.500a3.500 3.500 0 0 1 0 5M15 5.500a6.400 6.400 0 0 1 0 9" />{/if}
 				</svg>
 			</button>
+			<button type="button" class="g-round" aria-label="关闭游戏" on:click={leave}>
+				<svg viewBox="0 0 20 20" aria-hidden="true"><path d="m5.500 5.500 9 9m0-9-9 9" /></svg>
+			</button>
 		</header>
-
-		<div class="orbit-body">
-			{#if tab === '寻宝'}
-				<Treasure {images} {owner} />
+		<TaskStrip onOpen={openChat} onFinished={loadVoyages} quiet={place !== 'port'} />
+		{#if ready && (offline || !$saveSynced)}
+			<p class="g-note">{!$saveSynced ? '没连上服务器，进度先记在这台设备上，连上后自动合并。' : '没连上任务记录，补给箱和合金按上次看到的算。'}</p>
+		{/if}
+		<!-- svelte-ignore a11y-autofocus -->
+		<main tabindex="-1" autofocus>
+			{#if !ready}
+				<div class="g-wait"><img src={artUrl('icon-chest')} alt="" /><span>正在靠岸…</span></div>
+			{:else if place === 'port'}
+				<Port {voyages} {fleet} {go} />
+			{:else if place === 'voyage'}
+				<Voyage {fleet} {alloy} />
+			{:else if place === 'fishing'}
+				<Fishing />
 			{:else}
-				<Fleet {tab} {owner} />
+				<Treasure {images} {use} canReturn={!!onUse} />
 			{/if}
-		</div>
+		</main>
 	</div>
 </dialog>
 
 <style>
 	dialog {
-		margin: auto;
+		--ink: #2a1440;
+		--soft: #6f5a85;
+		--cream: #fff1d9;
+		--paper: #fffdf8;
+		--gold: #ffc83d;
+		--coral: #ff7d5c;
+		--mint: #46d39a;
+		--sky: #55bdff;
+		--grape: #9a7bf0;
+		width: 100vw;
+		height: 100dvh;
+		max-width: none;
+		max-height: none;
+		margin: 0;
 		padding: 0;
-		border: 1px solid rgba(125, 211, 252, 0.22);
-		border-radius: 26px;
-		background:
-			radial-gradient(ellipse 85% 42% at 50% -12%, rgba(56, 189, 248, 0.17), transparent 64%),
-			radial-gradient(ellipse 62% 38% at 96% 4%, rgba(129, 140, 248, 0.14), transparent 62%),
-			linear-gradient(170deg, #0b1328 0%, #070d1c 54%, #050814 100%);
-		color: #f1f5f9;
-		width: min(820px, 96vw);
-		max-width: 96vw;
-		max-height: 92dvh;
-		overflow: auto;
-		overscroll-behavior: contain;
-		font-family: 'Inter', -apple-system, BlinkMacSystemFont, 'SF Pro Text', 'PingFang SC',
-			'Microsoft YaHei', sans-serif;
+		border: 0;
+		overflow: hidden;
+		background: linear-gradient(180deg, #bfe6ff 0%, #d8d0ff 55%, #ffdcea 100%);
+		color: var(--ink);
+		font-family: 'Inter', system-ui, -apple-system, 'PingFang SC', 'Microsoft YaHei', sans-serif;
 		font-size: 14px;
 		line-height: 1.5;
-		box-shadow:
-			0 36px 100px -16px rgba(2, 6, 23, 0.92),
-			0 0 0 1px rgba(56, 189, 248, 0.1),
-			inset 0 1px 0 rgba(255, 255, 255, 0.14);
-		color-scheme: dark;
+		color-scheme: light;
+		overscroll-behavior: contain;
+		user-select: none;
+		-webkit-tap-highlight-color: transparent;
+	}
+	@media (min-width: 900px) and (min-height: 620px) {
+		dialog {
+			width: min(980px, 94vw);
+			height: min(780px, 92dvh);
+			margin: auto;
+			border: 4px solid var(--ink);
+			border-radius: 28px;
+			box-shadow: 0 10px 0 rgba(42, 20, 64, 0.5);
+		}
 	}
 	dialog::backdrop {
-		background: rgba(2, 6, 23, 0.78);
-		backdrop-filter: blur(8px);
+		background: rgba(30, 14, 52, 0.72);
 	}
-	.orbit-shell {
+	.shell {
+		display: flex;
+		flex-direction: column;
+		height: 100%;
 		min-width: 0;
 	}
 	header {
-		position: sticky;
-		top: 0;
-		z-index: 6;
 		display: flex;
 		align-items: center;
-		justify-content: space-between;
-		gap: 12px;
-		padding: 13px 18px;
-		border-bottom: 1px solid rgba(148, 163, 184, 0.16);
-		background: linear-gradient(180deg, rgba(10, 17, 36, 0.92), rgba(8, 13, 28, 0.86));
-		backdrop-filter: blur(14px);
+		gap: 8px;
+		padding: 9px 12px;
+		border-bottom: 3px solid var(--ink);
+		background: var(--cream);
 	}
-	.brand {
-		display: flex;
-		align-items: center;
-		gap: 11px;
+	h2 {
+		flex: 1;
 		min-width: 0;
+		margin: 0;
+		overflow: hidden;
+		font-size: 18px;
+		font-weight: 900;
+		letter-spacing: 0.02em;
+		white-space: nowrap;
 	}
-	.emblem {
+	main {
+		position: relative;
+		display: flex;
+		flex: 1;
+		flex-direction: column;
+		min-height: 0;
+		overflow: hidden;
+		outline: none;
+	}
+	/* what scrolls inside a place; sheets lie beside it, so they cover what is on screen */
+	dialog :global(.g-roll) {
+		flex: 1;
+		min-height: 0;
+		overflow: auto;
+		overscroll-behavior: contain;
+	}
+
+	/* The parts every game of the port is built from. */
+	dialog :global(.g-round) {
 		display: grid;
-		place-items: center;
-		width: 36px;
-		height: 36px;
-		border-radius: 12px;
-		background: linear-gradient(135deg, rgba(56, 189, 248, 0.28), rgba(129, 140, 248, 0.26));
-		border: 1px solid rgba(125, 211, 252, 0.4);
-		color: #bae6fd;
-		box-shadow:
-			0 0 20px rgba(56, 189, 248, 0.26),
-			inset 0 1px 0 rgba(255, 255, 255, 0.22);
-	}
-	.emblem svg {
-		width: 20px;
-		height: 20px;
-	}
-	.brand strong {
-		display: block;
-		font-size: 16.5px;
-		font-weight: 700;
-		letter-spacing: -0.01em;
-		line-height: 1.25;
-		background: linear-gradient(95deg, #ffffff 0%, #dbeafe 65%, #93c5fd 100%);
-		-webkit-background-clip: text;
-		background-clip: text;
-		color: transparent;
-	}
-	.brand small {
-		display: block;
-		font-size: 10px;
-		letter-spacing: 0.18em;
-		color: #7dd3fc;
-		opacity: 0.82;
-	}
-	.close-btn {
-		display: grid;
+		flex: none;
 		place-items: center;
 		width: 36px;
 		height: 36px;
 		padding: 0;
-		border: 1px solid rgba(148, 163, 184, 0.22);
-		border-radius: 12px;
-		background: rgba(15, 23, 42, 0.65);
-		color: #cbd5e1;
+		border: 3px solid var(--ink);
+		border-radius: 50%;
+		background: var(--paper);
+		color: var(--ink);
 		cursor: pointer;
-		transition: background-color 0.15s ease, color 0.15s ease, border-color 0.15s ease;
 	}
-	.close-btn:hover {
-		background: rgba(30, 41, 59, 0.9);
-		border-color: rgba(125, 211, 252, 0.45);
-		color: #fff;
+	dialog :global(.g-round svg) {
+		width: 18px;
+		height: 18px;
+		fill: none;
+		stroke: currentColor;
+		stroke-width: 2.6;
+		stroke-linecap: round;
+		stroke-linejoin: round;
 	}
-	.close-btn svg {
-		width: 16px;
-		height: 16px;
+	dialog :global(.g-x) {
+		width: 32px;
+		height: 32px;
+		border: 0;
+		background: none;
+		color: var(--ink);
+		font-size: 22px;
+		font-weight: 800;
+		line-height: 1;
+		cursor: pointer;
 	}
-	.orbit-body {
-		padding: 15px 18px 20px;
-		min-width: 0;
-	}
-	dialog :global(small) {
-		font-size: 12px;
-		color: #94a3b8;
-	}
-	dialog :global(.orbit-card) {
-		position: relative;
-		padding: 14px 15px;
-		border: 1px solid rgba(148, 163, 184, 0.16);
-		border-radius: 17px;
-		background: linear-gradient(160deg, rgba(22, 33, 58, 0.64), rgba(11, 18, 35, 0.72));
-		box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.06);
-		min-width: 0;
-	}
-	dialog :global(.orbit-pill) {
+	dialog :global(.g-money) {
 		display: inline-flex;
+		flex: none;
 		align-items: center;
-		gap: 5px;
-		padding: 4px 11px;
-		border: 1px solid rgba(148, 163, 184, 0.22);
+		gap: 4px;
+		height: 32px;
+		padding: 0 10px 0 4px;
+		border: 3px solid var(--ink);
 		border-radius: 999px;
-		background: rgba(8, 14, 30, 0.76);
-		backdrop-filter: blur(8px);
-		color: #e2e8f0;
-		font-size: 11.5px;
+		background: #fff6cf;
+		font-size: 13px;
+		font-weight: 900;
 		font-variant-numeric: tabular-nums;
 	}
-	dialog :global(.orbit-pill em) {
-		font-style: normal;
-		color: #94a3b8;
+	dialog :global(.g-money.is-alloy) {
+		background: #d6f6f0;
 	}
-	dialog :global(.orbit-pill.is-gold) {
-		border-color: rgba(251, 191, 36, 0.48);
-		background: linear-gradient(135deg, rgba(146, 64, 14, 0.48), rgba(120, 53, 15, 0.34));
-		color: #fef08a;
-		box-shadow: 0 0 16px rgba(251, 191, 36, 0.18);
+	dialog :global(.g-money img) {
+		width: 22px;
+		height: 22px;
 	}
-	@media (hover: none) and (pointer: coarse) {
-		.close-btn {
-			width: 40px;
-			height: 40px;
+	dialog :global(.g-btn) {
+		display: inline-flex;
+		align-items: center;
+		justify-content: center;
+		gap: 6px;
+		min-height: 46px;
+		padding: 6px 20px;
+		border: 3px solid var(--ink);
+		border-radius: 16px;
+		background: var(--paper);
+		box-shadow: 0 5px 0 var(--ink);
+		color: var(--ink);
+		font-size: 16px;
+		font-weight: 900;
+		cursor: pointer;
+		transition: transform 0.06s, box-shadow 0.06s;
+	}
+	dialog :global(.g-btn:active:not(:disabled)) {
+		transform: translateY(4px);
+		box-shadow: 0 1px 0 var(--ink);
+	}
+	dialog :global(.g-btn:disabled) {
+		background: #e6dfee;
+		color: #9486a6;
+		cursor: not-allowed;
+	}
+	dialog :global(.g-btn img) {
+		width: 24px;
+		height: 24px;
+	}
+	dialog :global(.g-btn.is-small) {
+		min-height: 36px;
+		padding: 3px 13px;
+		border-radius: 12px;
+		box-shadow: 0 3px 0 var(--ink);
+		font-size: 13px;
+	}
+	dialog :global(.g-btn.is-small img) {
+		width: 18px;
+		height: 18px;
+	}
+	dialog :global(.g-btn.is-gold:not(:disabled)) {
+		background: var(--gold);
+	}
+	dialog :global(.g-btn.is-coral:not(:disabled)) {
+		background: var(--coral);
+	}
+	dialog :global(.g-btn.is-mint:not(:disabled)) {
+		background: var(--mint);
+	}
+	dialog :global(.g-btn.is-sky:not(:disabled)) {
+		background: var(--sky);
+	}
+	dialog :global(.g-card) {
+		min-width: 0;
+		padding: 12px;
+		border: 3px solid var(--ink);
+		border-radius: 20px;
+		background: var(--paper);
+		box-shadow: 0 5px 0 rgba(42, 20, 64, 0.28);
+	}
+	dialog :global(.g-tag) {
+		display: inline-flex;
+		align-items: center;
+		gap: 3px;
+		padding: 0 8px;
+		border: 2px solid var(--ink);
+		border-radius: 999px;
+		background: #ece4ff;
+		font-size: 11.5px;
+		font-weight: 800;
+		white-space: nowrap;
+	}
+	dialog :global(.g-bar) {
+		height: 12px;
+		overflow: hidden;
+		border: 2px solid var(--ink);
+		border-radius: 999px;
+		background: #e8ddf2;
+	}
+	dialog :global(.g-bar i) {
+		display: block;
+		height: 100%;
+		border-radius: 999px;
+		background: var(--mint);
+		transform-origin: 0 50%;
+	}
+	dialog :global(.g-tabs) {
+		display: flex;
+		gap: 6px;
+		padding: 10px 12px 0;
+	}
+	dialog :global(.g-tabs button) {
+		position: relative;
+		flex: 1;
+		min-height: 38px;
+		padding: 0 8px;
+		border: 3px solid var(--ink);
+		border-radius: 14px;
+		background: #e9e0fb;
+		color: var(--ink);
+		font-size: 14px;
+		font-weight: 850;
+		cursor: pointer;
+	}
+	dialog :global(.g-tabs button[aria-pressed='true']) {
+		background: var(--gold);
+	}
+	dialog :global(.g-tabs button i) {
+		position: absolute;
+		top: -5px;
+		right: -3px;
+		width: 14px;
+		height: 14px;
+		border: 2px solid var(--ink);
+		border-radius: 50%;
+		background: var(--coral);
+	}
+	dialog :global(.g-note) {
+		margin: 0;
+		padding: 6px 14px;
+		background: #ffe9a8;
+		font-size: 12.5px;
+		font-weight: 700;
+	}
+	dialog :global(.g-wait) {
+		display: flex;
+		flex-direction: column;
+		align-items: center;
+		justify-content: center;
+		gap: 8px;
+		height: 100%;
+		min-height: 240px;
+		font-weight: 800;
+	}
+	dialog :global(.g-wait img) {
+		width: 90px;
+	}
+	dialog :global(.g-veil) {
+		position: absolute;
+		inset: 0;
+		z-index: 20;
+		display: grid;
+		padding: 14px;
+		overflow: auto;
+		background: rgba(36, 16, 62, 0.66);
+	}
+	dialog :global(.g-sheet) {
+		width: min(460px, 100%);
+		margin: auto;
+		padding: 18px 16px 16px;
+		border: 4px solid var(--ink);
+		border-radius: 26px;
+		background: var(--cream);
+		box-shadow: 0 7px 0 rgba(20, 6, 40, 0.6);
+		text-align: center;
+		animation: g-pop 0.26s cubic-bezier(0.2, 1.5, 0.4, 1);
+	}
+	dialog :global(.g-sheet h3) {
+		margin: 0 0 4px;
+		font-size: 22px;
+		font-weight: 900;
+	}
+	dialog :global(.g-sheet p) {
+		margin: 4px 0;
+	}
+	dialog :global(.g-acts) {
+		display: flex;
+		flex-wrap: wrap;
+		justify-content: center;
+		gap: 10px;
+		margin-top: 14px;
+	}
+	dialog :global(small) {
+		color: var(--soft);
+		font-size: 12px;
+		font-weight: 600;
+	}
+	dialog :global(button:focus-visible) {
+		outline: 3px solid #2f7bff;
+		outline-offset: 2px;
+	}
+	@keyframes -global-g-pop {
+		from {
+			opacity: 0;
+			transform: scale(0.8);
+		}
+	}
+	@media (max-width: 420px) {
+		header {
+			gap: 5px;
+			padding: 8px;
+		}
+		h2 {
+			font-size: 16px;
+		}
+		dialog :global(.g-money) {
+			height: 30px;
+			padding-right: 7px;
+			font-size: 12px;
+		}
+	}
+	@media (prefers-reduced-motion: reduce) {
+		dialog :global(.g-sheet) {
+			animation: none;
 		}
 	}
 </style>

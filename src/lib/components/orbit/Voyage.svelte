@@ -1,0 +1,450 @@
+<script lang="ts">
+	import { artUrl } from './art';
+	import { crew, flightBonus, pilotLevel, type Fleet } from './orbit';
+	import { dayKey, hash, seeded, shuffle } from './rand';
+	import { add, addToday, atLeast, buy, change, earn, num, prefer, save, today } from './save';
+	import { play } from './sfx';
+	import { clockText } from './ui';
+	import Fly from './Fly.svelte';
+	import {
+		bosses,
+		chapters,
+		chipOf,
+		ENDLESS_AFTER,
+		moduleCost,
+		modules,
+		mutators,
+		pilots,
+		TRAIN_MAX,
+		trainCost,
+		weapons,
+		type Module,
+		type MutatorId,
+		type Weapon
+	} from './voyage-data';
+	import type { Mode, Run, Setup } from './voyage-engine';
+
+	export let fleet: Fleet;
+	export let alloy: number;
+
+	let tab: 'map' | 'hangar' = 'map';
+	let flight: Setup | null = null;
+	let flightNo = 0;
+
+	const day = dayKey();
+	const twist: MutatorId[] = shuffle(mutators, seeded(hash(`twist.${day}`))).slice(0, 2).map((m) => m.id);
+
+	$: pilot = Math.min(2, Math.max(0, Number($save.pref.pilot ?? 0)));
+	$: stars = chapters.map((_, i) => num($save, `star.${i}`));
+	$: open = Math.min(chapters.length - 1, stars.filter((n) => n > 0).length);
+	let chosen = -1;
+	$: at = chosen < 0 ? open : Math.min(chosen, open);
+	$: chapter = chapters[at];
+	$: endlessOpen = stars.filter((n) => n > 0).length >= ENDLESS_AFTER;
+	$: bonus = flightBonus(fleet, pilot);
+	$: levels = fleet.tasks.map(pilotLevel);
+	$: cleared = stars.filter((n) => n > 0).length;
+	$: affordable = modules.some((m) => {
+		const n = num($save, `mod.${m.id}`);
+		return n < m.max && alloy >= moduleCost(m, n);
+	});
+
+	function fly(mode: Mode) {
+		const seed = mode === 'daily' ? hash(`daily.${day}`) : (Date.now() ^ (Math.random() * 1e9)) >>> 0;
+		flight = {
+			mode,
+			chapter: at,
+			seed,
+			pilot,
+			pilotLevel: levels[pilot],
+			modules: Object.fromEntries(modules.map((m) => [m.id, num($save, `mod.${m.id}`)])),
+			training: Object.fromEntries(weapons.map((w) => [w.id, num($save, `train.${w.id}`)])),
+			arsenal: weapons.filter((w) => cleared >= w.after).map((w) => w.id),
+			mutators: mode === 'daily' ? twist : []
+		};
+		flightNo++;
+		play('ult');
+	}
+
+	function onEnd(e: CustomEvent<{ won: boolean; stars: number; coins: number; score: number; run: Run }>) {
+		const { won, stars: got, coins, score, run } = e.detail;
+		change((s) => {
+			earn(s, coins);
+			add(s, 'fly.n');
+			add(s, 'fly.kills', run.kills);
+			addToday(s, 'run');
+			addToday(s, 'kill', run.kills);
+			if (run.bossKills) {
+				add(s, 'fly.bosses', run.bossKills);
+				addToday(s, 'boss', run.bossKills);
+			}
+			if (run.setup.mode === 'chapter' && won) atLeast(s, `star.${run.setup.chapter}`, got);
+			if (run.setup.mode === 'endless') {
+				atLeast(s, 'endless.time', Math.floor(run.t));
+				atLeast(s, 'endless.score', score);
+			}
+			if (run.setup.mode === 'daily') {
+				addToday(s, 'daily');
+				const best = s.day[day]?.['daily.score'] ?? 0;
+				if (score > best) s.day[day] = { ...s.day[day], 'daily.score': score };
+				atLeast(s, 'daily.best', score);
+			}
+		});
+	}
+
+	function upgrade(m: Module) {
+		const n = num($save, `mod.${m.id}`);
+		const price = moduleCost(m, n);
+		if (n >= m.max || alloy < price) return play('no');
+		change((s) => {
+			add(s, 'alloy.out', price);
+			atLeast(s, `mod.${m.id}`, n + 1);
+		});
+		play('level');
+	}
+	function train(w: Weapon) {
+		const n = num($save, `train.${w.id}`);
+		if (n >= TRAIN_MAX || !buy(trainCost(n), (s) => atLeast(s, `train.${w.id}`, n + 1))) return play('no');
+		play('level');
+	}
+	const choosePilot = (i: number) => {
+		play('tap', 1 + i * 0.12);
+		change((s) => prefer(s, 'pilot', i));
+	};
+</script>
+
+{#if flight}
+	{#key flightNo}
+		<Fly setup={flight} {bonus} on:end={onEnd} on:again={() => flight && fly(flight.mode)} on:leave={() => (flight = null)} />
+	{/key}
+{:else}
+	<div class="menu" style:--sky={`url(${artUrl(`space-${tab === 'map' ? chapter.sky : 2}`)})`}>
+		<div class="g-tabs">
+			<button type="button" aria-pressed={tab === 'map'} on:click={() => (tab = 'map')}>出航</button>
+			<button type="button" aria-pressed={tab === 'hangar'} on:click={() => (tab = 'hangar')}>机库{#if affordable}<i aria-label="有能升级的"></i>{/if}</button>
+		</div>
+		{#if tab === 'map'}
+			<div class="grid">
+				<section class="pilots" aria-label="选驾驶员">
+					{#each crew as c, i}
+						<button type="button" class:is-on={pilot === i} aria-pressed={pilot === i} style:--tint={c.tint} on:click={() => choosePilot(i)}>
+							<img class="girl" src={artUrl(`pilot-${i}`)} alt="" />
+							<img class="boat" src={artUrl(`ship-${i}`)} alt="" />
+							<b>{c.name}</b><span class="g-tag">Lv.{levels[i]}</span>
+						</button>
+					{/each}
+				</section>
+				<section class="g-card brief">
+					<p><b>大招「{pilots[pilot].ult}」</b>{pilots[pilot].ultNote}</p>
+					<p><img src={artUrl(`icon-${pilots[pilot].weapon}`)} alt="" />开局带「{weapons.find((w) => w.id === pilots[pilot].weapon)?.name}」，{pilots[pilot].trait}</p>
+					<small>
+						等级来自 {crew[pilot].name} 真做完的 {fleet.tasks[pilot]} 件任务，伤害 +{Math.round(levels[pilot] * 1.5)}%{#if bonus > 0}；出勤加成让星币 +{Math.round(bonus * 100)}%{/if}
+					</small>
+				</section>
+
+				<section class="g-card">
+					<ol class="path">
+						{#each chapters as c, i}
+							<li>
+								<button type="button" class:is-on={at === i} disabled={i > open} aria-label={`第 ${i + 1} 关 ${c.name}`} aria-pressed={at === i} style:--bg={`url(${artUrl(`space-${c.sky}`)})`} on:click={() => { chosen = i; play('tap'); }}>
+									{i > open ? '?' : i + 1}
+								</button>
+								<span aria-hidden="true">{#each [1, 2, 3] as n}<i class:is-on={stars[i] >= n}>★</i>{/each}</span>
+							</li>
+						{/each}
+					</ol>
+					<div class="go">
+						<img src={artUrl(`boss-${chapter.boss}`)} alt="" />
+						<div>
+							<h3>第 {at + 1} 关 · {chapter.name}</h3>
+							<small>首领：{bosses[chapter.boss].name}。{bosses[chapter.boss].line}</small>
+						</div>
+						<button type="button" class="g-btn is-coral" on:click={() => fly('chapter')}>起飞</button>
+					</div>
+				</section>
+
+				<section class="more">
+					<div class="g-card">
+						<h3>每日异变</h3>
+						{#each twist as id}
+							{@const m = mutators.find((one) => one.id === id)}
+							<p><span class="g-tag">{m?.name}</span> {m?.note}</p>
+						{/each}
+						<small>今天最高 {today($save, 'daily.score').toLocaleString('en-US')} · 历史最高 {num($save, 'daily.best').toLocaleString('en-US')}</small>
+						<button type="button" class="g-btn is-small is-sky" on:click={() => fly('daily')}>挑战</button>
+					</div>
+					<div class="g-card">
+						<h3>无尽深空</h3>
+						<p>每两分钟一个首领，看你能撑多久。</p>
+						<small>{endlessOpen ? `最久 ${clockText(num($save, 'endless.time'))} · 最高 ${num($save, 'endless.score').toLocaleString('en-US')}` : `通过第 ${ENDLESS_AFTER} 关后开放`}</small>
+						<button type="button" class="g-btn is-small is-sky" disabled={!endlessOpen} on:click={() => fly('endless')}>出发</button>
+					</div>
+				</section>
+			</div>
+		{:else}
+			<div class="grid">
+				<section class="g-card">
+					<div class="cap"><h3>舰体改装</h3><small>用合金，AI 每做完一件真任务得 3 块</small></div>
+					<div class="mods">
+						{#each modules as m}
+							{@const n = num($save, `mod.${m.id}`)}
+							{@const price = moduleCost(m, n)}
+							<div class="mod">
+								<img src={artUrl(`icon-${m.icon}`)} alt="" />
+								<div><b>{m.name}</b> <span class="g-tag">{n} / {m.max}</span><small>{m.effect(n)}{#if n < m.max && n > 0} → {m.effect(n + 1)}{/if}</small></div>
+								{#if n >= m.max}<span class="full">满级</span>{:else}
+									<button type="button" class="g-btn is-small is-mint" disabled={alloy < price} aria-label={`升级${m.name}，${price} 合金`} on:click={() => upgrade(m)}>
+										<img src={artUrl('icon-alloy')} alt="" />{price}
+									</button>
+								{/if}
+							</div>
+						{/each}
+					</div>
+				</section>
+				<section class="g-card">
+					<div class="cap"><h3>武器训练</h3><small>用星币，每级伤害 +8%</small></div>
+					<div class="mods">
+						{#each weapons as w}
+							{@const n = num($save, `train.${w.id}`)}
+							{@const locked = cleared < w.after}
+							<div class="mod" class:is-locked={locked}>
+								<img src={artUrl(`icon-${w.id}`)} alt="" />
+								<div>
+									<b>{w.name}</b> <span class="g-tag">{n} / {TRAIN_MAX}</span>
+									<small>{locked ? `通过第 ${w.after} 关后会在升级里出现` : `${w.note}。满级 + ${chipOf(w.with).name} = ${w.evolved}`}</small>
+								</div>
+								{#if locked}<span class="full">未解锁</span>{:else if n >= TRAIN_MAX}<span class="full">满级</span>{:else}
+									<button type="button" class="g-btn is-small is-gold" aria-label={`训练${w.name}，${trainCost(n)} 星币`} on:click={() => train(w)}>
+										<img src={artUrl('icon-coin')} alt="" />{trainCost(n)}
+									</button>
+								{/if}
+							</div>
+						{/each}
+					</div>
+				</section>
+				<p class="log">飞过 {num($save, 'fly.n')} 次 · 击落 {num($save, 'fly.kills').toLocaleString('en-US')} 只 · 打赢首领 {num($save, 'fly.bosses')} 个</p>
+			</div>
+		{/if}
+	</div>
+{/if}
+
+<style>
+	.menu {
+		flex: 1;
+		min-height: 0;
+		overflow: auto;
+		overscroll-behavior: contain;
+		background: var(--sky) center / 620px;
+	}
+	.grid {
+		display: grid;
+		gap: 12px;
+		padding: 12px;
+	}
+	.pilots {
+		display: grid;
+		grid-template-columns: repeat(3, 1fr);
+		gap: 10px;
+	}
+	.pilots button {
+		position: relative;
+		display: flex;
+		flex-wrap: wrap;
+		align-content: flex-end;
+		align-items: center;
+		justify-content: center;
+		gap: 2px 6px;
+		height: 178px;
+		padding: 0 4px 8px;
+		overflow: hidden;
+		border: 3px solid var(--ink);
+		border-radius: 20px;
+		background: linear-gradient(180deg, var(--tint), #fffdf8);
+		color: var(--ink);
+		cursor: pointer;
+		opacity: 0.72;
+	}
+	.pilots button.is-on {
+		border-width: 5px;
+		box-shadow: 0 5px 0 var(--ink);
+		opacity: 1;
+	}
+	.girl {
+		position: absolute;
+		top: 8px;
+		left: 50%;
+		height: 132px;
+		transform: translateX(-50%);
+	}
+	.boat {
+		position: absolute;
+		right: 4px;
+		bottom: 34px;
+		width: 40px;
+		transform: rotate(18deg);
+	}
+	.pilots b {
+		position: relative;
+		font-size: 15px;
+		font-weight: 900;
+	}
+	.pilots .g-tag {
+		position: relative;
+		background: #fff;
+	}
+	@media (max-width: 599px) {
+		.pilots button {
+			height: 186px;
+		}
+		.girl {
+			height: 118px;
+		}
+		.boat {
+			display: none;
+		}
+	}
+	.brief p {
+		display: flex;
+		flex-wrap: wrap;
+		align-items: center;
+		gap: 2px 6px;
+		margin: 0 0 4px;
+	}
+	.brief img {
+		width: 26px;
+	}
+	.path {
+		display: grid;
+		grid-template-columns: repeat(6, 1fr);
+		gap: 8px;
+		margin: 0;
+		padding: 0;
+		list-style: none;
+		text-align: center;
+	}
+	.path button {
+		width: min(100%, 56px);
+		aspect-ratio: 1;
+		border: 3px solid var(--ink);
+		border-radius: 50%;
+		background: var(--bg) center / 160px;
+		color: #fff;
+		font-size: 18px;
+		font-weight: 900;
+		text-shadow: 0 2px 0 var(--ink), 1px 0 0 var(--ink), -1px 0 0 var(--ink);
+		cursor: pointer;
+	}
+	.path button:disabled {
+		filter: grayscale(0.8) brightness(0.75);
+		font-size: 14px;
+		cursor: not-allowed;
+	}
+	.path button.is-on {
+		outline: 4px solid var(--gold);
+	}
+	.path span {
+		display: block;
+		font-size: 12px;
+		line-height: 1.2;
+	}
+	.path i {
+		color: #d5c9e2;
+		font-style: normal;
+	}
+	.path i.is-on {
+		color: #f2a51a;
+	}
+	.go {
+		display: flex;
+		align-items: center;
+		gap: 12px;
+		margin-top: 10px;
+		padding-top: 10px;
+		border-top: 3px dashed #cdbfe0;
+	}
+	.go img {
+		width: 78px;
+	}
+	.go div {
+		flex: 1;
+		min-width: 0;
+	}
+	h3 {
+		margin: 0;
+		font-size: 16px;
+		font-weight: 900;
+	}
+	.more {
+		display: grid;
+		grid-template-columns: repeat(auto-fit, minmax(240px, 1fr));
+		gap: 12px;
+	}
+	.more p {
+		margin: 5px 0;
+	}
+	.more .g-card {
+		display: flex;
+		flex-direction: column;
+		align-items: flex-start;
+	}
+	.more .g-btn {
+		margin: auto 0 4px auto;
+	}
+	.cap {
+		display: flex;
+		flex-wrap: wrap;
+		align-items: baseline;
+		gap: 0 10px;
+		margin-bottom: 6px;
+	}
+	.mods {
+		display: grid;
+		grid-template-columns: repeat(auto-fit, minmax(min(300px, 100%), 1fr));
+		gap: 10px 18px;
+	}
+	.mod {
+		display: flex;
+		align-items: center;
+		gap: 10px;
+		min-width: 0;
+	}
+	.mod.is-locked {
+		opacity: 0.6;
+	}
+	.mod > img {
+		width: 46px;
+	}
+	.mod > div {
+		flex: 1;
+		min-width: 0;
+	}
+	.mod small {
+		display: block;
+		line-height: 1.35;
+	}
+	.mod b {
+		font-weight: 900;
+	}
+	.full {
+		font-weight: 900;
+	}
+	.log {
+		margin: 0;
+		color: #fff;
+		font-weight: 800;
+		text-align: center;
+		text-shadow: 0 1px 0 var(--ink);
+	}
+	@media (max-width: 420px) {
+		.path {
+			grid-template-columns: repeat(4, 1fr);
+		}
+		.go {
+			flex-wrap: wrap;
+		}
+		.go .g-btn {
+			width: 100%;
+			margin-bottom: 4px;
+		}
+	}
+</style>

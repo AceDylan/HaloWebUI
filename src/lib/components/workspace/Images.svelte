@@ -4974,7 +4974,7 @@
 							type="button"
 							class="inline-flex min-h-8 items-center gap-1.5 rounded-xl border border-sky-500/25 bg-sky-500/10 px-3 py-1.5 text-xs font-medium text-sky-700 transition hover:bg-sky-500/20 dark:border-sky-400/25 dark:bg-sky-400/10 dark:text-sky-300 dark:hover:bg-sky-400/20"
 							data-halo-open-treasure
-							on:click={() => launch('寻宝', sortedGalleryImages)}
+							on:click={() => launch('treasure', sortedGalleryImages, redrawGalleryImage)}
 						>
 							<svg class="size-3.5" viewBox="0 0 16 16" fill="currentColor" aria-hidden="true">
 								<path d="M8 1.5l1.7 3.8 3.8 1.7-3.8 1.7L8 12.5 6.3 8.7 2.5 7l3.8-1.7Z" />

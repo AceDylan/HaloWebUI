@@ -388,17 +388,17 @@
 					<button
 						type="button"
 						class="inline-flex items-center gap-1 rounded-full border border-sky-500/25 bg-sky-500/10 px-2.5 py-1 text-xs font-medium text-sky-700 transition hover:bg-sky-500/20 dark:border-sky-400/25 dark:bg-sky-400/10 dark:text-sky-300 dark:hover:bg-sky-400/20"
-						data-halo-open-fleet
+						data-halo-open-port
 						on:click={() => {
 							show = false;
-							launch('舰队');
+							launch('port');
 						}}
 					>
 						<svg class="size-3.5" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true">
 							<circle cx="12" cy="12" r="3.5" fill="currentColor" stroke="none" />
 							<ellipse cx="12" cy="12" rx="9.5" ry="4" transform="rotate(-24 12 12)" />
 						</svg>
-						<span>星际舰队</span>
+						<span>星港</span>
 					</button>
 				{/if}
 				<TaskWindowButton

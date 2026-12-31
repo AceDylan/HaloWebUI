@@ -1,1108 +1,869 @@
 <script lang="ts">
-	import { onDestroy } from 'svelte';
-	import type { OrbitFishingState } from '$lib/apis/hermes';
+	import { onDestroy, onMount } from 'svelte';
+	import { artUrl, fitCanvas } from './art';
+	import FishTank from './FishTank.svelte';
 	import {
+		baits,
+		caughtOf,
+		gradeOf,
+		hourNames,
+		hourOf,
+		openZones,
+		orderDone,
+		ordersOf,
+		payOf,
+		rarities,
 		species,
-		fishingZones,
-		rodFor,
-		rollCatch,
-		PITY_GUARANTEE,
-		SONAR_PACK_COST,
-		SONAR_PACK_SIZE,
-		type AquariumMap,
-		type FishingZoneId,
-		type Species
-	} from './orbit';
-	import OrbitArt from './OrbitArt.svelte';
+		tackle,
+		TACKLE_MAX,
+		weatherOf,
+		weathers,
+		ZONE_COINS,
+		zones,
+		type Bait,
+		type Order,
+		type Species,
+		type Swimmer
+	} from './fishing-data';
+	import { aimCamera, cameraFor, drawFishing, loadFishing, type Camera, type FishingArt } from './fishing-draw';
+	import { back, openPond, press, release, tick, type Phase, type Pond } from './fishing-engine';
+	import { crew } from './orbit';
+	import { dayKey } from './rand';
+	import { add, addToday, atLeast, buy, change, coinsOf, earn, num, own, prefer, save, stockOf, today } from './save';
+	import { buzz, play } from './sfx';
 
-	export let tank: AquariumMap = {};
-	export let active = true;
-	export let exploredPorts = 1;
-	export let canSpendAlloy = false;
-	export let availableAlloy = 0;
-	export let fishing: OrbitFishingState = {
-		missStreak: 0,
-		zone: 'all',
-		sonarBought: 0,
-		sonarUsed: 0,
-		sonarOn: false
-	};
-	export let onSaveTank: (next: AquariumMap) => void = () => {};
-	export let onUpdateFishing: (next: OrbitFishingState) => void = () => {};
-	export let onBuySonar: () => void = () => {};
-	export let onBiteChange: (biting: boolean) => void = () => {};
 
-	type Phase = 'idle' | 'waiting' | 'nibble' | 'bite' | 'tug';
+	type Sheet = '' | 'zone' | 'order' | 'shop' | 'tank' | 'album';
+	interface Catch {
+		one: Swimmer;
+		coins: number;
+		stars: number;
+		fresh: boolean;
+		record: boolean;
+		perfect: boolean;
+		chest: { coins: number; candy: number } | null;
+	}
 
-	const TUG_DURATION_MS = 4500;
+	const pilot = Math.max(0, Math.min(2, Number($save.pref.pilot ?? 2)));
+	const day = dayKey();
 
+	let canvas: HTMLCanvasElement;
+	let sheet: Sheet = '';
+	let pond: Pond | null = null;
+	let art: FishingArt | null = null;
 	let phase: Phase = 'idle';
-	let biteStart = 0;
-	let biteLimit = 3000;
-	let remainRatio = 1;
-	let tugTension = 0;
-	let tugRemainRatio = 1;
-	let tugStart = 0;
-	let pendingCatch: {
-		sp: Species;
-		cm: number;
-		perfect: boolean;
-		pityTriggered: boolean;
-		usedSonar: boolean;
-	} | null = null;
-	let streak = 0;
-	let statusText = '抛竿入海，浮标亮起金色光环时立即收竿';
-	let lastCatch: {
-		sp: Species;
-		cm: number;
-		perfect: boolean;
-		isNew: boolean;
-		isRecord: boolean;
-		pityTriggered: boolean;
-		tugMaster: boolean;
-	} | null = null;
-	let inspectedId = '';
-	let castButton: HTMLButtonElement;
+	let held = false;
+	let combo = 0;
+	let big: Catch | null = null;
+	let small: Catch | null = null;
+	let smallLeft = 0;
+	let tip = '';
+	let tipLeft = 0;
+	let looked: Species | null = null;
+	let now = new Date();
+	let frame = 0;
 
-	let mainTimer: ReturnType<typeof setTimeout> | undefined;
-	let nibbleTimer: ReturnType<typeof setTimeout> | undefined;
-	let tickTimer: ReturnType<typeof setInterval> | undefined;
-
-	function clearAll() {
-		clearTimeout(mainTimer);
-		clearTimeout(nibbleTimer);
-		clearInterval(tickTimer);
-		onBiteChange(false);
+	$: open = openZones($save);
+	$: zone = open[Number($save.pref.zone ?? 0)] ? Number($save.pref.zone ?? 0) : 0;
+	$: hour = hourOf(now);
+	$: weather = weatherOf(now);
+	$: bait = baitNow($save.pref.bait as Bait);
+	$: gear = { rod: num($save, 'rod'), reel: num($save, 'reel') };
+	$: found = caughtOf($save).length;
+	$: orders = ordersOf(day, open.filter(Boolean).length);
+	$: delivered = orders.map((_, i) => today($save, `order.${i}`) > 0);
+	$: ordersReady = orders.some((o, i) => orderDone($save, o) && !delivered[i]);
+	$: coins = coinsOf($save);
+	$: void setScene(zone);
+	$: if (pond) {
+		pond.scene.hour = hour;
+		pond.scene.weather = weather;
+		pond.scene.bait = bait;
+		pond.gear = gear;
 	}
 
-	onDestroy(clearAll);
+	function baitNow(wanted: Bait): Bait {
+		return wanted !== 'worm' && baits[wanted] && stockOf($save, wanted) > 0 ? wanted : 'worm';
+	}
+	const useBait = (id: Bait) => {
+		if (id !== 'worm' && stockOf($save, id) < 1) {
+			sheet = 'shop';
+			return;
+		}
+		change((s) => prefer(s, 'bait', id));
+		play('tap');
+	};
 
-	$: unlockedList = species.filter((s) => (tank[s.id]?.count || 0) > 0);
-	$: unlockedCount = unlockedList.length;
-	$: totalCaught = Object.values(tank).reduce((sum, row) => sum + row.count, 0);
-	$: rod = rodFor(unlockedCount);
-	$: inspected = species.find((s) => s.id === inspectedId && (tank[s.id]?.count || 0) > 0) || null;
-	$: sonarLeft = Math.max(0, (fishing.sonarBought || 0) - (fishing.sonarUsed || 0));
-	$: sonarReady = fishing.sonarOn && sonarLeft > 0;
-	$: activeZone =
-		fishingZones.find((z) => z.id === fishing.zone && exploredPorts >= z.minPorts) ||
-		fishingZones[0];
-	$: pityNextGuaranteed =
-		unlockedCount < species.length && (fishing.missStreak || 0) >= PITY_GUARANTEE - 1;
-
-	function selectZone(zoneId: FishingZoneId) {
-		const target = fishingZones.find((z) => z.id === zoneId);
-		if (!target || exploredPorts < target.minPorts) return;
-		onUpdateFishing({ ...fishing, zone: zoneId });
+	async function setScene(to: number) {
+		pond = null;
+		art = null;
+		const got = await loadFishing(to, pilot);
+		if (to !== zone) return;
+		art = got;
+		pond = openPond({ zone: to, hour, weather, bait }, gear);
 	}
 
-	function toggleSonar() {
-		if (sonarLeft <= 0) return;
-		onUpdateFishing({ ...fishing, sonarOn: !fishing.sonarOn });
+	function say(text: string) {
+		tip = text;
+		tipLeft = 1.9;
 	}
 
-	function finalizeCatch(
-		sp: Species,
-		cm: number,
-		perfect: boolean,
-		pityTriggered: boolean,
-		usedSonar: boolean,
-		tugMaster: boolean
-	) {
-		const prev = tank[sp.id];
-		const isNew = !prev;
-		const finalCm = tugMaster
-			? Number(Math.min(sp.sizeRange[1], cm * 1.15).toFixed(1))
-			: cm;
-		const isRecord = !!prev && finalCm > prev.bestCm;
-		const nextTank: AquariumMap = {
-			...tank,
-			[sp.id]: {
-				count: (prev?.count || 0) + 1,
-				bestCm: prev ? Math.max(prev.bestCm, finalCm) : finalCm,
-				firstAt: prev?.firstAt || Math.floor(Date.now() / 1000)
-			}
-		};
-		const nextUnlockedCount = species.filter((s) => (nextTank[s.id]?.count || 0) > 0).length;
-		const nextMissStreak =
-			isNew || nextUnlockedCount >= species.length
-				? 0
-				: Math.min(PITY_GUARANTEE, (fishing.missStreak || 0) + 1);
-		const nextSonarUsed = usedSonar ? (fishing.sonarUsed || 0) + 1 : fishing.sonarUsed || 0;
-		const nextSonarLeft = Math.max(0, (fishing.sonarBought || 0) - nextSonarUsed);
-
-		tank = nextTank;
-		onSaveTank(nextTank);
-		onUpdateFishing({
-			...fishing,
-			missStreak: nextMissStreak,
-			sonarUsed: nextSonarUsed,
-			sonarOn: fishing.sonarOn && nextSonarLeft > 0
+	function land(one: Swimmer, perfect: boolean, chest: boolean) {
+		const id = one.species.id;
+		const fresh = !num($save, `fish.${id}`);
+		const record = !fresh && one.cm > num($save, `cm.${id}`);
+		const stars = gradeOf(one.size);
+		combo++;
+		const coins = payOf(one, perfect, combo) + (fresh ? rarities[one.species.rarity].pay * 2 : 0);
+		const box = chest ? { coins: 60 + Math.round(Math.random() * 90) + one.species.zone * 30, candy: Math.random() < 0.25 ? 1 : 0 } : null;
+		change((s) => {
+			add(s, `fish.${id}`);
+			atLeast(s, `cm.${id}`, one.cm);
+			if (one.shiny) add(s, `shiny.${id}`);
+			atLeast(s, 'fish.combo', combo);
+			addToday(s, 'fish');
+			addToday(s, `f.${id}`);
+			addToday(s, `z.${one.species.zone}`);
+			if (one.species.rarity > 0) addToday(s, 'rare');
+			if (stars >= 3) addToday(s, 'gold');
+			if (!num(s, 'tank.at')) atLeast(s, 'tank.at', Math.floor(Date.now() / 1000));
+			earn(s, coins + (box?.coins ?? 0));
+			if (box) add(s, 'candy.in', box.candy);
 		});
-		lastCatch = {
-			sp,
-			cm: finalCm,
-			perfect,
-			isNew,
-			isRecord,
-			pityTriggered,
-			tugMaster
+		const got: Catch = { one, coins, stars, fresh, record, perfect, chest: box };
+		if (fresh || one.shiny || one.species.rarity > 1 || stars === 4 || box) {
+			big = got;
+			play('win');
+			buzz([40, 40, 80]);
+		} else {
+			small = got;
+			smallLeft = 2.6;
+			play('coin');
+			buzz(30);
+		}
+	}
+
+	function down(e: PointerEvent) {
+		if (!pond || big || sheet) return;
+		canvas.setPointerCapture?.(e.pointerId);
+		push();
+	}
+	function push() {
+		if (!pond || held) return;
+		held = true;
+		const was = pond.phase;
+		press(pond);
+		if (was === 'idle') play('tap');
+	}
+	function up() {
+		if (!held) return;
+		held = false;
+		if (!pond) return;
+		if (pond.phase === 'charge' && bait !== 'worm') change((s) => add(s, `${bait}.out`));
+		release(pond);
+	}
+	function onKey(e: KeyboardEvent) {
+		if (e.code !== 'Space' || sheet || e.target instanceof HTMLButtonElement) return;
+		e.preventDefault();
+		if (e.repeat) return;
+		if (big) big = null;
+		else push();
+	}
+
+	function hear() {
+		if (!pond) return;
+		for (const sound of pond.sounds) {
+			play(sound);
+			if (sound === 'bite') buzz([50, 30, 70]);
+			else if (sound === 'nibble') buzz(12);
+		}
+		pond.sounds.length = 0;
+		const out = pond.out;
+		if (!out) return;
+		pond.out = null;
+		if (out.kind === 'caught') return land(out.one, out.perfect, out.chest);
+		if (out.kind === 'empty') return;
+		if (out.kind === 'lost') {
+			combo = 0;
+			say(`${out.one.species.rarity > 1 ? '好可惜，是条大的' : '脱钩了'}，再来`);
+			play('lose');
+		} else say(out.kind === 'early' ? '太早了，等它把浮漂拖下去' : '慢了一点，它跑了');
+	}
+
+	onMount(() => {
+		const ctx = canvas.getContext('2d', { alpha: false });
+		const cam: Camera = { x: 0, k: 1 };
+		let last = performance.now();
+		let reelAt = 0;
+		const loop = (t: number) => {
+			frame = requestAnimationFrame(loop);
+			const dt = Math.min(0.05, (t - last) / 1000);
+			last = t;
+			tipLeft = Math.max(0, tipLeft - dt);
+			smallLeft = Math.max(0, smallLeft - dt);
+			if (!ctx || !pond || !art) return;
+			if (!sheet && !big) tick(pond, dt, held);
+			hear();
+			if (pond.phase !== phase) phase = pond.phase;
+			if (phase === 'fight' && held && t - reelAt > 130) {
+				reelAt = t;
+				play('reel');
+			}
+			const size = fitCanvas(canvas, 1.75);
+			if (cam.k === 1) cam.k = cameraFor(size.w, size.h);
+			aimCamera(cam, pond, size.w, size.h, dt);
+			drawFishing(ctx, pond, art, cam, size.w, size.h, size.dpr, t / 1000);
 		};
-		inspectedId = sp.id;
-		statusText = `${tugMaster ? '大物擒获' : perfect ? '完美起竿' : '收竿成功'} · 捕获「${sp.name}」${finalCm} cm`;
+		frame = requestAnimationFrame(loop);
+		const clock = setInterval(() => (now = new Date()), 30_000);
+		return () => clearInterval(clock);
+	});
+	onDestroy(() => cancelAnimationFrame(frame));
+
+	function show(next: Sheet) {
+		if (pond && pond.phase !== 'fight') back(pond);
+		held = false;
+		looked = null;
+		sheet = next;
+		play('tap');
 	}
-
-	function beginTug(info: NonNullable<typeof pendingCatch>) {
-		clearAll();
-		phase = 'tug';
-		pendingCatch = info;
-		tugTension = 38;
-		tugRemainRatio = 1;
-		tugStart = Date.now();
-		statusText = `⚡ 发现${info.sp.rarityLabel}大物！快连点收线或狂按空格！`;
-
-		tickTimer = setInterval(() => {
-			if (phase !== 'tug' || !pendingCatch) return;
-			const elapsed = Date.now() - tugStart;
-			tugRemainRatio = Math.max(0, 1 - elapsed / TUG_DURATION_MS);
-			tugTension = Math.max(0, tugTension - 0.55);
-			if (elapsed >= TUG_DURATION_MS) {
-				const cur = pendingCatch;
-				const survived = tugTension >= 40;
-				clearAll();
-				phase = 'idle';
-				pendingCatch = null;
-				if (survived) {
-					finalizeCatch(cur.sp, cur.cm, cur.perfect, cur.pityTriggered, cur.usedSonar, false);
-				} else {
-					streak = 0;
-					statusText = `${cur.sp.rarityLabel}大物挣脱了星光鱼线，下次连点收线即可稳住`;
-				}
-			}
-		}, 50);
+	function goZone(i: number) {
+		if (!open[i]) return play('no');
+		change((s) => prefer(s, 'zone', i));
+		play('snap');
+		sheet = '';
 	}
-
-	function pullTug() {
-		if (phase !== 'tug' || !pendingCatch) return;
-		tugTension = Math.min(100, tugTension + 22);
-		if (tugTension >= 100) {
-			const cur = pendingCatch;
-			clearAll();
-			phase = 'idle';
-			pendingCatch = null;
-			finalizeCatch(cur.sp, cur.cm, cur.perfect, cur.pityTriggered, cur.usedSonar, true);
-		}
-	}
-
-	function startCast() {
-		if (phase === 'waiting' || phase === 'nibble') return;
-		if (phase === 'bite') {
-			reelIn();
-			return;
-		}
-		if (phase === 'tug') {
-			pullTug();
-			return;
-		}
-		clearAll();
-		phase = 'waiting';
-		statusText = '浮标落入星海，静候水下动静…';
-		const waitMs = 1100 + Math.random() * 2400;
-		const warnAt = Math.max(450, waitMs - 550);
-		nibbleTimer = setTimeout(() => {
-			if (phase === 'waiting') {
-				phase = 'nibble';
-				statusText = '水面泛起涟漪，准备收竿…';
-			}
-		}, warnAt);
-		mainTimer = setTimeout(() => {
-			phase = 'bite';
-			biteStart = Date.now();
-			biteLimit = rod.windowMs;
-			remainRatio = 1;
-			onBiteChange(true);
-			statusText = '咬钩了！立即收竿！';
-			tickTimer = setInterval(() => {
-				const elapsed = Date.now() - biteStart;
-				remainRatio = Math.max(0, 1 - elapsed / biteLimit);
-				if (elapsed >= biteLimit) {
-					clearAll();
-					phase = 'idle';
-					streak = 0;
-					statusText = '星海生物钻进了星云，再抛一竿试试';
-				}
-			}, 45);
-			mainTimer = setTimeout(() => {
-				if (phase === 'bite') {
-					clearAll();
-					phase = 'idle';
-					streak = 0;
-					statusText = '星海生物钻进了星云，再抛一竿试试';
-				}
-			}, biteLimit + 40);
-		}, waitMs);
-	}
-
-	function reelIn() {
-		if (phase !== 'bite') return;
-		const elapsed = Date.now() - biteStart;
-		clearAll();
-		phase = 'idle';
-		if (elapsed > biteLimit) {
-			streak = 0;
-			statusText = '慢了一拍，鱼脱钩了';
-			return;
-		}
-		const perfect = elapsed <= rod.perfectMs;
-		streak = perfect ? streak + 1 : 0;
-		const useSonar = sonarReady;
-		const { index, cm, pityTriggered, tug } = rollCatch(Math.random, perfect, rod.tier, {
-			tank,
-			missStreak: fishing.missStreak,
-			zone: activeZone.id,
-			sonar: useSonar
+	function deliver(o: Order, i: number) {
+		if (delivered[i] || !orderDone($save, o)) return;
+		change((s) => {
+			addToday(s, `order.${i}`);
+			addToday(s, 'order');
+			earn(s, o.coins);
+			if (o.extra) add(s, `${o.extra}.in`);
 		});
-		const sp = species[index];
-		if (tug) {
-			beginTug({ sp, cm, perfect, pityTriggered, usedSonar: useSonar });
-			return;
-		}
-		finalizeCatch(sp, cm, perfect, pityTriggered, useSonar, false);
+		play('coin');
+		buzz(30);
 	}
-
-	const CONTROLS = 'button, a, input, textarea, select';
-	const controlOf = (e: Event) => (e.target as Element | null)?.closest?.(CONTROLS) ?? null;
-	// The control clicked last keeps the focus, but Space after a click still means the rod. One
-	// reached with Tab gets its Space.
-	let clicked: Element | null = null;
-
-	function handleKey(e: KeyboardEvent) {
-		if (!active) return;
-		if (e.code === 'Tab') clicked = null;
-		if (e.code === 'Space' && !e.repeat) {
-			const control = controlOf(e);
-			if (control && control !== castButton && control !== clicked) return;
-			e.preventDefault();
-			if (phase === 'idle') startCast();
-			else if (phase === 'bite') reelIn();
-			else if (phase === 'tug') pullTug();
-		}
+	const levelOf = (id: 'rod' | 'reel') => num($save, id);
+	function upgrade(id: 'rod' | 'reel') {
+		const lv = levelOf(id);
+		if (lv >= TACKLE_MAX) return;
+		play(buy(tackle[id].costs[lv], (s) => atLeast(s, id, lv + 1)) ? 'level' : 'no');
 	}
-
-	$: actionLabel =
-		phase === 'idle'
-			? '抛竿'
-			: phase === 'bite'
-				? '收竿'
-				: phase === 'tug'
-					? `收线 ${Math.round(tugTension)}%`
-					: phase === 'nibble'
-						? '蓄力中…'
-						: '静候咬钩…';
+	function stock(id: 'shrimp' | 'candy') {
+		play(buy(baits[id].price, (s) => add(s, `${id}.in`)) ? 'coin' : 'no');
+	}
+	const zoneFull = (i: number) => species.every((s) => s.zone !== i || num($save, `fish.${s.id}`) > 0);
+	function claimZone(i: number) {
+		if (!zoneFull(i) || $save.own.includes(`zone.${i}`)) return;
+		change((s) => {
+			own(s, `zone.${i}`);
+			earn(s, ZONE_COINS[i]);
+			add(s, 'candy.in', 3);
+		});
+		play('win');
+	}
+	const whenText = (s: Species) =>
+		[s.hour && hourNames[s.hour], s.weather && weathers[s.weather].name].filter(Boolean).join('、') || '随时';
+	const labels: Record<Phase, string> = { idle: '抛竿', charge: '松手', fly: '抛竿', wait: '收回', bite: '提竿！', fight: '按住收线' };
+	const hints: Partial<Record<Phase, string>> = {
+		idle: '按住蓄力，松手抛竿',
+		charge: '蓄得越满，抛得越远',
+		wait: '别急，等浮漂沉下去',
+		bite: '就是现在，点！',
+		fight: '按住上升，松开下降，让绿框罩住鱼'
+	};
 </script>
 
-<svelte:window
-	on:keydown={handleKey}
-	on:pointerdown={(e) => {
-		if (active) clicked = controlOf(e);
-	}}
-/>
+<svelte:window on:keydown={onKey} on:keyup={(e) => e.code === 'Space' && up()} on:blur={up} />
 
-<div class="zone-bar" role="group" aria-label="星海钓场海域">
-	{#each fishingZones as z}
-		{@const unlocked = exploredPorts >= z.minPorts}
-		<button
-			type="button"
-			class="zone-chip"
-			class:is-locked={!unlocked}
-			aria-pressed={activeZone.id === z.id}
-			disabled={!unlocked}
-			style:--zone-c={z.accent}
-			title={unlocked ? z.note : `舰队探索 ${z.minPorts} 座星港后解锁`}
-			on:click={() => selectZone(z.id)}
-		>
-			<b>{z.name}</b>
-			<small>{unlocked ? (z.id === 'all' ? '均衡' : '已解锁') : `需 ${z.minPorts} 港`}</small>
+<div class="pond">
+	<canvas bind:this={canvas} on:pointerdown={down} on:pointerup={up} on:pointercancel={up}></canvas>
+	{#if !pond}<div class="g-wait load"><img src={artUrl('icon-rod')} alt="" /><span>整理鱼线…</span></div>{/if}
+
+	<div class="top">
+		<button type="button" class="chip" on:click={() => show('zone')}>
+			<b>{zones[zone].name}</b><small>{hourNames[hour]} · {weathers[weather].name}</small>
 		</button>
-	{/each}
-</div>
-
-<div
-	class="fish-stage"
-	class:is-nibble={phase === 'nibble'}
-	class:is-bite={phase === 'bite'}
-	class:is-tug={phase === 'tug'}
-	style:--zone-c={activeZone.accent}
->
-	<img
-		class="fish-bg"
-		src="/static/orbit/fishing-bg.webp"
-		alt=""
-		decoding="async"
-		draggable="false"
-	/>
-	<div class="fish-vignette" aria-hidden="true"></div>
-
-	<!-- Discovered cosmic creatures gliding translucently in the bioluminescent depths -->
-	<div class="fish-swim" aria-hidden="true">
-		{#each unlockedList.slice(0, 8) as sp, i}
-			<span
-				class="fish-swimmer"
-				style:left={`${8 + ((i * 23 + (i % 2) * 9) % 76)}%`}
-				style:top={`${50 + ((i * 15) % 34)}%`}
-			>
-				<OrbitArt kind="fish" id={sp.id} />
-			</span>
-		{/each}
+		{#if combo > 1}<span class="chip is-combo">连钓 {combo}</span>{/if}
 	</div>
 
-	<!-- Interactive holographic rod, starlight line & bobber aligned to the water horizon -->
-	<svg class="fish-overlay" viewBox="0 0 520 260" role="img" aria-label="星海钓场">
-		<defs>
-			<radialGradient id="fsGlow">
-				<stop offset="0" stop-color="#fde047" stop-opacity=".9" />
-				<stop offset=".45" stop-color="#f59e0b" stop-opacity=".42" />
-				<stop offset="1" stop-color="#fde047" stop-opacity="0" />
-			</radialGradient>
-			<radialGradient id="fsCyan">
-				<stop offset="0" stop-color="#67e8f9" stop-opacity=".55" />
-				<stop offset="1" stop-color="#38bdf8" stop-opacity="0" />
-			</radialGradient>
-			<linearGradient id="fsRod" x1="1" y1="1" x2="0" y2="0">
-				<stop offset="0" stop-color="#334155" />
-				<stop offset=".55" stop-color="#94a3b8" />
-				<stop offset="1" stop-color="#67e8f9" />
-			</linearGradient>
-		</defs>
-
-		<!-- Star rod + luminous energy core -->
-		<path
-			d="M524 168 Q442 94 356 54"
-			fill="none"
-			stroke="url(#fsRod)"
-			stroke-width="3.6"
-			stroke-linecap="round"
-		/>
-		<path
-			d="M524 168 Q442 94 356 54"
-			fill="none"
-			stroke="#bae6fd"
-			stroke-width="1.1"
-			opacity=".75"
-		/>
-		<circle cx="356" cy="54" r="3" fill="#67e8f9" />
-
-		<!-- Starlight line -->
-		<path
-			d={phase === 'idle'
-				? 'M356 54 Q312 86 260 112'
-				: phase === 'bite' || phase === 'tug'
-					? 'M356 54 L260 120'
-					: 'M356 54 Q306 84 260 115'}
-			fill="none"
-			stroke={phase === 'bite' || phase === 'tug' ? '#fef08a' : '#bae6fd'}
-			stroke-width={phase === 'bite' || phase === 'tug' ? '1.8' : '1.1'}
-			stroke-dasharray={phase === 'idle' ? '4 4' : 'none'}
-			opacity={phase === 'bite' || phase === 'tug' ? '.95' : '.75'}
-		/>
-
-		<!-- Bobber + concentric holographic ripples on water horizon -->
-		<g
-			transform={phase === 'bite' || phase === 'tug'
-				? 'translate(260 120)'
-				: phase === 'nibble'
-					? 'translate(260 116)'
-					: 'translate(260 112)'}
-		>
-			{#if phase === 'bite' || phase === 'tug'}
-				<circle r="44" fill="url(#fsGlow)" />
-				<ellipse cy="4" rx="34" ry="8" fill="none" stroke="#fde047" stroke-width="2" opacity=".95" />
-				<ellipse cy="4" rx="54" ry="13" fill="none" stroke="#67e8f9" stroke-width="1.4" opacity=".68" />
-				<ellipse cy="4" rx="74" ry="18" fill="none" stroke="#fde047" stroke-width=".9" opacity=".36" />
-			{:else if phase === 'nibble'}
-				<circle r="24" fill="url(#fsCyan)" />
-				<ellipse cy="4" rx="24" ry="6" fill="none" stroke="#67e8f9" stroke-width="1.6" opacity=".88" />
-				<ellipse cy="4" rx="40" ry="10" fill="none" stroke="#bae6fd" stroke-width="1" opacity=".42" />
-			{:else}
-				<circle r="16" fill="url(#fsCyan)" opacity=".65" />
-				<ellipse cy="4" rx="18" ry="4.5" fill="none" stroke="#bae6fd" stroke-width="1.1" opacity=".48" />
-			{/if}
-			<circle
-				r="7"
-				fill={phase === 'bite' || phase === 'tug' ? '#fde047' : '#fb7185'}
-				stroke="#ffffff"
-				stroke-width="1.6"
-			/>
-			<circle cx="-2.1" cy="-2.1" r="2" fill="#ffffff" opacity=".85" />
-		</g>
-	</svg>
-
-	<div class="fish-hud-top">
-		<div class="fish-hud-left">
-			<span class="orbit-pill">
-				<strong>{rod.name}</strong>
-				<em>Lv.{rod.tier}</em>
+	{#if small && smallLeft > 0 && !big}
+		<div class="toast" role="status">
+			<img src={artUrl(`fish-${small.one.species.id}`)} alt="" />
+			<span>
+				<b>{small.one.species.name}</b>
+				<small>{small.one.cm} 厘米 {'★'.repeat(small.stars)}{small.record ? ' · 新纪录' : ''}{small.perfect ? ' · 完美收线' : ''}</small>
 			</span>
-			{#if unlockedCount < species.length}
-				<span class="orbit-pill" class:is-gold={pityNextGuaranteed}>
-					{pityNextGuaranteed
-						? '下一竿必出新物种'
-						: `保底 ${fishing.missStreak || 0}/${PITY_GUARANTEE}`}
-				</span>
-			{/if}
+			<b class="pay">+{small.coins}</b>
 		</div>
-		{#if phase === 'tug'}
-			<span class="orbit-pill is-gold">⚡ 大物拉扯 · 连点收线！</span>
-		{:else if phase === 'bite'}
-			<span class="orbit-pill is-gold">⚡ 咬钩了！立即起竿</span>
-		{:else if streak >= 2}
-			<span class="orbit-pill is-gold">完美连击 ×{streak}</span>
-		{/if}
-	</div>
-
-	{#if phase === 'tug'}
-		<div class="tug-hud" role="status" aria-live="polite">
-			<div class="tug-row">
-				<span>收线进度 {Math.round(tugTension)}%</span>
-				<small>剩余 {(tugRemainRatio * (TUG_DURATION_MS / 1000)).toFixed(1)}s</small>
-			</div>
-			<div class="tug-bar">
-				<div class="tug-fill" style:width={`${tugTension.toFixed(1)}%`}></div>
-			</div>
-		</div>
-	{:else if phase === 'bite'}
-		<div class="bite-meter" aria-hidden="true">
-			<div class="bite-fill" style:width={`${(remainRatio * 100).toFixed(1)}%`}></div>
-		</div>
+	{:else if tipLeft > 0}
+		<div class="toast is-tip" role="status">{tip}</div>
 	{/if}
-</div>
 
-<div class="fish-controls">
-	<!-- svelte-ignore a11y-autofocus -->
-	<button
-		bind:this={castButton}
-		type="button"
-		autofocus={active}
-		class="orbit-btn-primary"
-		class:is-bite={phase === 'bite' || phase === 'tug'}
-		disabled={phase === 'waiting' || phase === 'nibble'}
-		aria-pressed={phase === 'bite' || phase === 'tug'}
-		on:click={startCast}
-	>
-		{actionLabel}
-	</button>
-	<div class="fish-status">
-		<strong aria-live="polite">{statusText}</strong>
-		<small>
-			{activeZone.name} · {activeZone.note}
-			{#if rod.nextUnlock}
-				· 再解锁 {rod.nextUnlock - unlockedCount} 种升级钓竿
-			{/if}
-		</small>
-	</div>
-</div>
+	{#if hints[phase] && !sheet && !big}<p class="hint" class:is-bite={phase === 'bite'}>{hints[phase]}</p>{/if}
 
-<div class="sonar-bar">
-	<button
-		type="button"
-		class="sonar-toggle"
-		class:is-on={sonarReady}
-		disabled={sonarLeft <= 0}
-		aria-pressed={sonarReady}
-		on:click={toggleSonar}
-	>
-		<span class="sonar-dot" aria-hidden="true"></span>
-		<span>星海声呐 {sonarReady ? '已启用' : '待命'}</span>
-		<em>余 {sonarLeft} 次</em>
-	</button>
-	<small class="sonar-tip">
-		{unlockedCount < species.length
-			? '启用后未收录物种概率 ×4'
-			: '图鉴已满 · 启用后传说/史诗 ×3 且尺寸加成'}
-	</small>
-	{#if canSpendAlloy}
+	<div class="tools" class:is-busy={phase === 'fight' || phase === 'bite'}>
+		<div class="baits" role="group" aria-label="鱼饵">
+			{#each Object.entries(baits) as [id, b]}
+				{@const n = id === 'worm' ? 0 : stockOf($save, id)}
+				<button type="button" aria-pressed={bait === id} title={`${b.name}：${b.note}`} on:click={() => useBait(id === 'shrimp' ? 'shrimp' : id === 'candy' ? 'candy' : 'worm')}>
+					<img src={artUrl(`icon-${id}`)} alt={b.name} /><i>{id === 'worm' ? '∞' : n}</i>
+				</button>
+			{/each}
+		</div>
 		<button
 			type="button"
-			class="sonar-buy"
-			disabled={availableAlloy < SONAR_PACK_COST}
-			on:click={onBuySonar}
+			class="g-btn cast is-{phase}"
+			disabled={!pond}
+			on:pointerdown={(e) => {
+				e.currentTarget.setPointerCapture?.(e.pointerId);
+				push();
+			}}
+			on:pointerup={up}
+			on:pointercancel={up}
+			on:contextmenu|preventDefault
 		>
-			+{SONAR_PACK_SIZE} 声呐（{SONAR_PACK_COST} 合金）
+			{labels[phase]}
 		</button>
-	{/if}
-</div>
-
-{#if lastCatch}
-	<div class="catch-card is-{lastCatch.sp.rarity}" style:--sp-c={lastCatch.sp.color}>
-		<div class="catch-icon"><OrbitArt kind="fish" id={lastCatch.sp.id} /></div>
-		<div class="catch-body">
-			<div class="catch-head">
-				<strong>{lastCatch.sp.name}</strong>
-				<span class="rarity-tag is-{lastCatch.sp.rarity}">{lastCatch.sp.rarityLabel}</span>
-				{#if lastCatch.tugMaster}<span class="rarity-tag is-perfect">大物擒获</span>{/if}
-				{#if lastCatch.perfect}<span class="rarity-tag is-perfect">完美起竿</span>{/if}
-				{#if lastCatch.pityTriggered}<span class="rarity-tag is-new">深空保底</span>{/if}
-				{#if lastCatch.isNew}<span class="rarity-tag is-new">图鉴解锁</span>{/if}
-				{#if lastCatch.isRecord}<span class="rarity-tag is-new">新纪录</span>{/if}
-			</div>
-			<p>{lastCatch.sp.note}</p>
-			<small>本次测量 {lastCatch.cm} cm · 累计捕获 {tank[lastCatch.sp.id]?.count || 1} 次</small>
-		</div>
+		<nav aria-label="钓鱼的其他地方">
+			<button type="button" on:click={() => show('order')}>委托{#if ordersReady}<i></i>{/if}</button>
+			<button type="button" on:click={() => show('shop')}>渔具</button>
+			<button type="button" on:click={() => show('tank')}>水族馆</button>
+			<button type="button" on:click={() => show('album')}>图鉴 {found}</button>
+		</nav>
 	</div>
-{/if}
 
-<div class="tank-head">
-	<div>
-		<h3>舰内水族馆</h3>
-		<small>已支持跨设备云端同步 · 切回舰桥或日志时仍会继续等鱼咬钩</small>
-	</div>
-	<span class="orbit-pill">
-		<strong>{unlockedCount}/{species.length}</strong> 种 · <em>{totalCaught} 件收藏</em>
-	</span>
-</div>
-
-<div class="tank-grid">
-	{#each species as sp}
-		{@const rec = tank[sp.id]}
-		<button
-			type="button"
-			class="tank-slot"
-			class:is-found={!!rec}
-			class:is-selected={inspected?.id === sp.id}
-			disabled={!rec}
-			style:--sp-c={sp.color}
-			on:click={() => (inspectedId = sp.id)}
-		>
-			<span class="tank-art" class:is-locked={!rec}><OrbitArt kind="fish" id={sp.id} /></span>
-			<span class="tank-info">
-				<strong>{rec ? sp.name : '未发现物种'}</strong>
-				<small>
-					{#if rec}
-						×{rec.count} · 最长 {rec.bestCm} cm
-					{:else}
-						{sp.rarityLabel} · 待垂钓
+	{#if big}
+		{@const r = rarities[big.one.species.rarity]}
+		<div class="g-veil">
+			<div class="g-sheet card" role="dialog" aria-label="钓到了" style:--rare={r.color}>
+				<div class="stage">
+					<img class:is-shiny={big.one.shiny} src={artUrl(`fish-${big.one.species.id}`)} alt="" />
+					{#if big.fresh}<span class="stamp">新发现</span>{:else if big.record}<span class="stamp">新纪录</span>{/if}
+				</div>
+				<h3>{big.one.shiny ? '异色 · ' : ''}{big.one.species.name}</h3>
+				<p>
+					<span class="g-tag" style:background={r.color}>{r.name}</span>
+					<b>{big.one.cm}</b> 厘米
+					<span class="stars">{big.stars === 4 ? '皇冠' : '★'.repeat(big.stars)}</span>
+				</p>
+				<p class="note">{big.one.species.note}</p>
+				<p class="pays">
+					<span class="g-money"><img src={artUrl('icon-coin')} alt="星币" />+{big.coins}</span>
+					{#if big.chest}
+						<span class="g-money"><img src={artUrl('icon-chest-open')} alt="宝箱" />+{big.chest.coins}</span>
+						{#if big.chest.candy}<span class="g-money"><img src={artUrl('icon-candy')} alt="星糖" />+1</span>{/if}
 					{/if}
-				</small>
-			</span>
-		</button>
-	{/each}
-</div>
-
-{#if inspected && (!lastCatch || lastCatch.sp.id !== inspected.id)}
-	<div class="catch-card is-compact is-{inspected.rarity}" style:--sp-c={inspected.color}>
-		<div class="catch-icon"><OrbitArt kind="fish" id={inspected.id} /></div>
-		<div class="catch-body">
-			<div class="catch-head">
-				<strong>{inspected.name}</strong>
-				<span class="rarity-tag is-{inspected.rarity}">{inspected.rarityLabel}</span>
+				</p>
+				<div class="g-acts"><button type="button" class="g-btn is-gold" on:click={() => (big = null)}>再来一竿</button></div>
 			</div>
-			<p>{inspected.note}</p>
-			<small>已捕获 {tank[inspected.id]?.count} 次 · 最高纪录 {tank[inspected.id]?.bestCm} cm</small>
 		</div>
-	</div>
-{/if}
+	{/if}
+
+	{#if sheet === 'tank'}
+		<FishTank {zone} onClose={() => (sheet = '')} />
+	{:else if sheet}
+		<div class="g-veil">
+			<div class="g-sheet list" role="dialog" aria-label={sheet}>
+				<button type="button" class="g-x close" aria-label="关闭" on:click={() => (sheet = '')}>×</button>
+				{#if sheet === 'zone'}
+					<h3>去哪片海</h3>
+					<p><small>{weathers[weather].name}：{weathers[weather].note}。天气每 6 小时换一次。</small></p>
+					<div class="seas">
+						{#each zones as z, i}
+							<button type="button" aria-pressed={zone === i} disabled={!open[i]} style:--bg={`url(${artUrl(`sea-${i}`)})`} on:click={() => goZone(i)}>
+								<span><b>{z.name}</b><small>{open[i] ? z.note : `图鉴到 ${z.need} 种开放`}</small></span>
+							</button>
+						{/each}
+					</div>
+				{:else if sheet === 'order'}
+					<h3>今日委托</h3>
+					<p><small>{crew[1].name} 贴在码头上的单子，零点换新。</small></p>
+					{#each orders as o, i}
+						<div class="row">
+							<img src={artUrl(o.icon)} alt="" />
+							<div>
+								<b>{o.text}</b>
+								<small>{Math.min(o.need, today($save, o.key))} / {o.need} · 得 {o.coins} 星币{o.extra ? ` 和一份${baits[o.extra].name}` : ''}</small>
+							</div>
+							{#if delivered[i]}<b>交了</b>{:else}<button type="button" class="g-btn is-small is-gold" disabled={!orderDone($save, o)} on:click={() => deliver(o, i)}>交货</button>{/if}
+						</div>
+					{/each}
+				{:else if sheet === 'shop'}
+					<h3>渔具</h3>
+					{#each ['rod', 'reel'] as id}
+						{@const kind = id === 'rod' ? 'rod' : 'reel'}
+						{@const lv = id === 'rod' ? gear.rod : gear.reel}
+						<div class="row">
+							<img src={artUrl(`icon-${id}`)} alt="" />
+							<div><b>{tackle[kind].name} Lv.{lv + 1}</b><small>{tackle[kind].note}</small></div>
+							{#if lv < TACKLE_MAX}
+								<button type="button" class="g-btn is-small is-mint" disabled={coins < tackle[kind].costs[lv]} on:click={() => upgrade(kind)}>
+									<img src={artUrl('icon-coin')} alt="星币" />{tackle[kind].costs[lv]}
+								</button>
+							{:else}<b>满级</b>{/if}
+						</div>
+					{/each}
+					{#each ['shrimp', 'candy'] as id}
+						{@const kind = id === 'shrimp' ? 'shrimp' : 'candy'}
+						<div class="row">
+							<img src={artUrl(`icon-${id}`)} alt="" />
+							<div><b>{baits[kind].name} × {stockOf($save, kind)}</b><small>{baits[kind].note}</small></div>
+							<button type="button" class="g-btn is-small is-mint" disabled={coins < baits[kind].price} on:click={() => stock(kind)}>
+								<img src={artUrl('icon-coin')} alt="星币" />{baits[kind].price}
+							</button>
+						</div>
+					{/each}
+					<p><small>鱼饵也会从补给箱、委托和水下宝箱里来。</small></p>
+				{:else}
+					<h3>图鉴 {found} / {species.length}</h3>
+					{#each zones as z, i}
+						<div class="sea-head">
+							<b>{z.name}</b>
+							{#if $save.own.includes(`zone.${i}`)}<span class="g-tag">集齐了</span>
+							{:else if zoneFull(i)}<button type="button" class="g-btn is-small is-gold" on:click={() => claimZone(i)}>集齐，领 {ZONE_COINS[i]}</button>
+							{:else}<small>集齐得 {ZONE_COINS[i]} 星币</small>{/if}
+						</div>
+						<div class="album">
+							{#each species.filter((s) => s.zone === i) as s (s.id)}
+								{@const n = num($save, `fish.${s.id}`)}
+								<button type="button" class:is-unseen={!n} aria-pressed={looked === s} style:--rare={rarities[s.rarity].color} on:click={() => (looked = looked === s ? null : s)}>
+									<img src={artUrl(`fish-${s.id}`)} alt={n ? s.name : '还没见过'} loading="lazy" />
+									{#if num($save, `shiny.${s.id}`)}<i>异</i>{/if}
+								</button>
+							{/each}
+						</div>
+						{#if looked && looked.zone === i}
+							{@const n = num($save, `fish.${looked.id}`)}
+							<div class="about">
+								<b>{n ? looked.name : '？？？'}</b>
+								<span class="g-tag" style:background={rarities[looked.rarity].color}>{rarities[looked.rarity].name}</span>
+								<small>{n ? `钓到 ${n} 条 · 最大 ${num($save, `cm.${looked.id}`)} 厘米` : '还没见过'} · 出没：{whenText(looked)}</small>
+								{#if n}<p>{looked.note}</p>{/if}
+							</div>
+						{/if}
+					{/each}
+				{/if}
+			</div>
+		</div>
+	{/if}
+</div>
 
 <style>
-	.zone-bar {
-		display: grid;
-		grid-template-columns: repeat(2, minmax(0, 1fr));
-		gap: 7px;
-		margin-bottom: 10px;
-	}
-	@media (min-width: 600px) {
-		.zone-bar {
-			grid-template-columns: repeat(4, minmax(0, 1fr));
-		}
-	}
-	.zone-chip {
-		display: flex;
-		align-items: center;
-		justify-content: space-between;
-		gap: 6px;
-		min-height: 38px;
-		padding: 6px 11px;
-		border: 1px solid rgba(148, 163, 184, 0.16);
-		border-radius: 12px;
-		background: linear-gradient(155deg, rgba(19, 30, 54, 0.65), rgba(9, 15, 30, 0.8));
-		color: #cbd5e1;
-		font-size: 12.5px;
-		cursor: pointer;
-		transition: border-color 0.15s ease, box-shadow 0.15s ease, color 0.15s ease;
-	}
-	.zone-chip b {
-		font-weight: 640;
-	}
-	.zone-chip small {
-		font-size: 10.5px;
-		color: #94a3b8;
-	}
-	.zone-chip[aria-pressed='true'] {
-		border-color: color-mix(in srgb, var(--zone-c) 72%, rgba(255, 255, 255, 0.2));
-		background:
-			radial-gradient(circle at 12% 50%, color-mix(in srgb, var(--zone-c) 22%, transparent), transparent 64%),
-			linear-gradient(155deg, rgba(22, 34, 62, 0.88), rgba(10, 17, 36, 0.92));
-		color: #f8fafc;
-		box-shadow: 0 0 18px -6px color-mix(in srgb, var(--zone-c) 75%, transparent);
-	}
-	.zone-chip[aria-pressed='true'] small {
-		color: var(--zone-c);
-	}
-	.zone-chip.is-locked {
-		opacity: 0.45;
-		cursor: default;
-	}
-	.fish-stage {
+	.pond {
 		position: relative;
-		aspect-ratio: 16 / 9;
-		overflow: hidden;
-		border: 1px solid color-mix(in srgb, var(--zone-c, #67e8f9) 34%, rgba(103, 232, 249, 0.22));
-		border-radius: 20px;
-		background: #061024;
-		box-shadow:
-			0 18px 42px -18px rgba(2, 6, 23, 0.9),
-			0 0 0 1px rgba(56, 189, 248, 0.08);
-		transition: border-color 0.2s ease, box-shadow 0.2s ease;
-	}
-	@media (min-width: 600px) {
-		.fish-stage {
-			aspect-ratio: 16 / 8;
-		}
-	}
-	.fish-stage.is-nibble {
-		border-color: rgba(103, 232, 249, 0.72);
-		box-shadow:
-			0 0 0 1px rgba(103, 232, 249, 0.28),
-			0 14px 36px -14px rgba(56, 189, 248, 0.45);
-	}
-	.fish-stage.is-bite,
-	.fish-stage.is-tug {
-		border-color: rgba(253, 224, 71, 0.92);
-		box-shadow:
-			0 0 0 2px rgba(253, 224, 71, 0.35),
-			0 0 36px -4px rgba(250, 204, 21, 0.45);
-	}
-	.fish-bg {
-		position: absolute;
-		inset: 0;
-		width: 100%;
-		height: 100%;
-		object-fit: cover;
-		display: block;
-	}
-	.fish-vignette {
-		position: absolute;
-		inset: 0;
-		pointer-events: none;
-		background:
-			radial-gradient(ellipse 65% 32% at 50% 100%, color-mix(in srgb, var(--zone-c, #38bdf8) 18%, transparent), transparent 72%),
-			linear-gradient(
-				180deg,
-				rgba(5, 10, 24, 0.34) 0%,
-				rgba(5, 10, 24, 0) 28%,
-				rgba(5, 10, 24, 0.08) 72%,
-				rgba(4, 10, 22, 0.65) 100%
-			);
-	}
-	.fish-overlay {
-		position: relative;
-		z-index: 2;
-		display: block;
-		width: 100%;
-		height: 100%;
-	}
-	.fish-swim {
-		position: absolute;
-		inset: 0;
-		z-index: 1;
-		pointer-events: none;
-	}
-	.fish-swimmer {
-		position: absolute;
-		width: 44px;
-		height: 44px;
-		border-radius: 50%;
-		overflow: hidden;
-		opacity: 0.9;
-		mix-blend-mode: screen;
-	}
-	.fish-hud-top {
-		position: absolute;
-		top: 11px;
-		left: 12px;
-		right: 12px;
-		z-index: 3;
-		display: flex;
-		flex-wrap: wrap;
-		justify-content: space-between;
-		align-items: center;
-		gap: 6px;
-		pointer-events: none;
-	}
-	.fish-hud-left {
-		display: inline-flex;
-		flex-wrap: wrap;
-		gap: 6px;
-	}
-	.tug-hud {
-		position: absolute;
-		left: 14px;
-		right: 14px;
-		bottom: 12px;
-		z-index: 4;
-		display: grid;
-		gap: 6px;
-		padding: 9px 12px;
-		border-radius: 13px;
-		border: 1px solid rgba(253, 224, 71, 0.55);
-		background: rgba(8, 14, 30, 0.84);
-		backdrop-filter: blur(8px);
-	}
-	.tug-row {
-		display: flex;
-		align-items: center;
-		justify-content: space-between;
-		font-size: 12px;
-		font-weight: 660;
-		color: #fef08a;
-		font-variant-numeric: tabular-nums;
-	}
-	.tug-bar {
-		height: 8px;
-		overflow: hidden;
-		border-radius: 999px;
-		background: rgba(15, 23, 42, 0.92);
-	}
-	.tug-fill {
-		height: 100%;
-		border-radius: inherit;
-		background: linear-gradient(90deg, #f59e0b, #fde047 65%, #34d399);
-		box-shadow: 0 0 14px rgba(253, 224, 71, 0.78);
-		transition: width 50ms linear;
-	}
-	.bite-meter {
-		position: absolute;
-		left: 0;
-		right: 0;
-		bottom: 0;
-		z-index: 4;
-		height: 6px;
-		background: rgba(8, 15, 32, 0.72);
-	}
-	.bite-fill {
-		height: 100%;
-		background: linear-gradient(90deg, #38bdf8, #fde047 65%, #fb923c);
-		box-shadow: 0 0 14px rgba(253, 224, 71, 0.85);
-		transition: width 45ms linear;
-	}
-	.fish-controls {
-		display: flex;
-		flex-wrap: wrap;
-		align-items: center;
-		gap: 13px;
-		margin: 13px 0 10px;
-	}
-	.fish-status {
-		min-width: 0;
-		flex: 1 1 200px;
-		display: grid;
-		gap: 2px;
-	}
-	.fish-status strong {
-		font-size: 14.5px;
-		color: #f8fafc;
-	}
-	.sonar-bar {
-		display: flex;
-		flex-wrap: wrap;
-		align-items: center;
-		gap: 8px 10px;
-		padding: 9px 12px;
-		margin-bottom: 12px;
-		border: 1px solid rgba(125, 211, 252, 0.16);
-		border-radius: 14px;
-		background: linear-gradient(155deg, rgba(16, 26, 48, 0.65), rgba(9, 15, 30, 0.78));
-	}
-	.sonar-toggle {
-		display: inline-flex;
-		align-items: center;
-		gap: 7px;
-		min-height: 36px;
-		padding: 0 12px;
-		border: 1px solid rgba(148, 163, 184, 0.24);
-		border-radius: 10px;
-		background: rgba(15, 23, 42, 0.72);
-		color: #cbd5e1;
-		font-size: 12.5px;
-		font-weight: 600;
-		cursor: pointer;
-	}
-	.sonar-toggle.is-on {
-		border-color: rgba(45, 212, 191, 0.68);
-		background: linear-gradient(135deg, rgba(16, 185, 129, 0.26), rgba(45, 212, 191, 0.2));
-		color: #ccfbf1;
-		box-shadow: 0 0 16px -4px rgba(45, 212, 191, 0.5);
-	}
-	.sonar-toggle:disabled {
-		opacity: 0.52;
-		cursor: default;
-	}
-	.sonar-toggle em {
-		font-style: normal;
-		font-size: 11.5px;
-		color: #94a3b8;
-		font-variant-numeric: tabular-nums;
-	}
-	.sonar-toggle.is-on em {
-		color: #5eead4;
-	}
-	.sonar-dot {
-		width: 7px;
-		height: 7px;
-		border-radius: 50%;
-		background: #64748b;
-	}
-	.sonar-toggle.is-on .sonar-dot {
-		background: #2dd4bf;
-		box-shadow: 0 0 10px #2dd4bf;
-	}
-	.sonar-tip {
-		flex: 1 1 150px;
-		font-size: 11.5px;
-		color: #94a3b8;
-	}
-	.sonar-buy {
-		min-height: 36px;
-		padding: 0 12px;
-		border: 1px solid rgba(251, 191, 36, 0.42);
-		border-radius: 10px;
-		background: linear-gradient(135deg, rgba(245, 158, 11, 0.24), rgba(217, 119, 6, 0.16));
-		color: #fef08a;
-		font-size: 12px;
-		font-weight: 620;
-		cursor: pointer;
-		font-variant-numeric: tabular-nums;
-	}
-	.sonar-buy:disabled {
-		opacity: 0.42;
-		cursor: default;
-	}
-	.orbit-btn-primary {
-		min-width: 118px;
-		min-height: 44px;
-		padding: 0 22px;
-		border: 1px solid rgba(125, 211, 252, 0.55);
-		border-radius: 14px;
-		background: linear-gradient(135deg, #0284c7, #3b82f6 55%, #6366f1);
-		color: #fff;
-		font-weight: 680;
-		font-size: 14px;
-		letter-spacing: 0.02em;
-		cursor: pointer;
-		box-shadow:
-			0 8px 24px -8px rgba(56, 189, 248, 0.65),
-			inset 0 1px 0 rgba(255, 255, 255, 0.25);
-		transition: transform 0.12s ease, box-shadow 0.15s ease, opacity 0.15s ease;
-	}
-	.orbit-btn-primary:hover:not(:disabled) {
-		box-shadow:
-			0 10px 28px -6px rgba(56, 189, 248, 0.8),
-			inset 0 1px 0 rgba(255, 255, 255, 0.32);
-	}
-	.orbit-btn-primary.is-bite {
-		border-color: #fef08a;
-		background: linear-gradient(135deg, #f59e0b, #fde047);
-		color: #090e1c;
-		box-shadow: 0 0 28px rgba(250, 204, 21, 0.62);
-	}
-	.orbit-btn-primary:disabled {
-		opacity: 0.58;
-		cursor: default;
-		box-shadow: none;
-	}
-	.catch-card {
-		position: relative;
-		overflow: hidden;
-		display: flex;
-		align-items: center;
-		gap: 15px;
-		padding: 14px 16px;
-		margin: 12px 0 15px;
-		border: 1px solid color-mix(in srgb, var(--sp-c, #38bdf8) 58%, rgba(255, 255, 255, 0.16));
-		border-radius: 18px;
-		background:
-			radial-gradient(circle at 12% 50%, color-mix(in srgb, var(--sp-c, #38bdf8) 22%, transparent), transparent 52%),
-			linear-gradient(155deg, rgba(18, 30, 56, 0.88), rgba(8, 14, 30, 0.94));
-		box-shadow: 0 14px 32px -16px color-mix(in srgb, var(--sp-c, #38bdf8) 75%, transparent);
-	}
-	.catch-card::before {
-		content: '';
-		position: absolute;
-		inset: 0 0 auto;
-		height: 2px;
-		background: linear-gradient(90deg, var(--sp-c, #38bdf8), transparent 78%);
-	}
-	.catch-icon {
-		flex: none;
-		width: 72px;
-		height: 72px;
-		border-radius: 16px;
-		overflow: hidden;
-		background: #071024;
-		border: 1.5px solid color-mix(in srgb, var(--sp-c, #38bdf8) 72%, rgba(255, 255, 255, 0.25));
-		box-shadow: 0 8px 22px -6px color-mix(in srgb, var(--sp-c, #38bdf8) 65%, transparent);
-	}
-	.catch-body {
-		min-width: 0;
 		flex: 1;
-		display: grid;
-		gap: 4px;
-	}
-	.catch-body p {
-		margin: 0;
-		font-size: 13px;
-		color: #e2e8f0;
-	}
-	.catch-head {
-		display: flex;
-		flex-wrap: wrap;
-		align-items: center;
-		gap: 6px;
-	}
-	.catch-head strong {
-		font-size: 15.5px;
-		font-weight: 700;
-		color: #ffffff;
-	}
-	.rarity-tag {
-		padding: 2px 8px;
-		border-radius: 999px;
-		font-size: 11px;
-		font-weight: 640;
-		background: rgba(148, 163, 184, 0.18);
-		color: #cbd5e1;
-	}
-	.rarity-tag.is-rare {
-		background: rgba(56, 189, 248, 0.22);
-		border: 1px solid rgba(56, 189, 248, 0.35);
-		color: #bae6fd;
-	}
-	.rarity-tag.is-epic {
-		background: rgba(129, 140, 248, 0.26);
-		border: 1px solid rgba(129, 140, 248, 0.42);
-		color: #e0e7ff;
-	}
-	.rarity-tag.is-curio {
-		background: rgba(52, 211, 153, 0.22);
-		border: 1px solid rgba(52, 211, 153, 0.38);
-		color: #a7f3d0;
-	}
-	.rarity-tag.is-legendary {
-		background: linear-gradient(135deg, rgba(251, 146, 60, 0.34), rgba(250, 204, 21, 0.22));
-		border: 1px solid rgba(251, 191, 36, 0.55);
-		color: #fef08a;
-	}
-	.rarity-tag.is-perfect {
-		background: rgba(250, 204, 21, 0.24);
-		border: 1px solid rgba(250, 204, 21, 0.45);
-		color: #fef08a;
-	}
-	.rarity-tag.is-new {
-		background: rgba(45, 212, 191, 0.24);
-		border: 1px solid rgba(45, 212, 191, 0.45);
-		color: #99f6e4;
-	}
-	.tank-head {
-		display: flex;
-		flex-wrap: wrap;
-		align-items: center;
-		justify-content: space-between;
-		gap: 8px;
-		margin: 15px 0 10px;
-	}
-	.tank-head h3 {
-		margin: 0;
-		font-size: 14.5px;
-		font-weight: 680;
-		color: #f8fafc;
-	}
-	.tank-grid {
-		display: grid;
-		grid-template-columns: repeat(2, minmax(0, 1fr));
-		gap: 8px;
-	}
-	@media (min-width: 600px) {
-		.tank-grid {
-			grid-template-columns: repeat(3, minmax(0, 1fr));
-		}
-	}
-	.tank-slot {
-		position: relative;
+		min-height: 0;
 		overflow: hidden;
+	}
+	canvas {
+		display: block;
+		width: 100%;
+		height: 100%;
+		touch-action: none;
+		cursor: pointer;
+	}
+	.cast {
+		min-width: 128px;
+		background: var(--gold);
+		touch-action: none;
+	}
+	.cast.is-bite,
+	.cast.is-fight {
+		background: var(--coral);
+	}
+	/* they keep their place: the button must not move away from the thumb */
+	.tools.is-busy .baits,
+	.tools.is-busy nav {
+		visibility: hidden;
+	}
+	.load {
+		position: absolute;
+		inset: 0;
+		background: #a9def5;
+	}
+	.top {
+		position: absolute;
+		top: 10px;
+		right: 10px;
+		display: flex;
+		flex-direction: row-reverse;
+		gap: 8px;
+		align-items: flex-start;
+	}
+	.chip {
+		padding: 4px 14px;
+		border: 3px solid var(--ink);
+		border-radius: 14px;
+		background: var(--paper);
+		box-shadow: 0 3px 0 var(--ink);
+		color: var(--ink);
+		text-align: left;
+		cursor: pointer;
+	}
+	.chip b {
+		display: block;
+		font-size: 15px;
+		font-weight: 900;
+		line-height: 1.25;
+	}
+	.chip.is-combo {
+		background: var(--gold);
+		font-weight: 900;
+	}
+	.toast {
+		position: absolute;
+		top: 74px;
+		left: 50%;
 		display: flex;
 		align-items: center;
 		gap: 10px;
-		min-width: 0;
-		min-height: 62px;
-		padding: 8px 10px;
-		border: 1px solid rgba(148, 163, 184, 0.14);
-		border-radius: 14px;
-		background: linear-gradient(155deg, rgba(19, 30, 54, 0.62), rgba(9, 15, 30, 0.78));
-		color: #e2e8f0;
-		text-align: left;
-		cursor: pointer;
-		transition: border-color 0.15s ease, background-color 0.15s ease, box-shadow 0.15s ease;
+		width: max-content;
+		max-width: 92%;
+		padding: 6px 16px 6px 8px;
+		border: 3px solid var(--ink);
+		border-radius: 18px;
+		background: var(--paper);
+		box-shadow: 0 4px 0 var(--ink);
+		transform: translateX(-50%);
+		pointer-events: none;
 	}
-	.tank-slot.is-found {
-		border-color: color-mix(in srgb, var(--sp-c, #38bdf8) 32%, rgba(148, 163, 184, 0.18));
-		background:
-			radial-gradient(circle at 14% 50%, color-mix(in srgb, var(--sp-c, #38bdf8) 14%, transparent), transparent 56%),
-			linear-gradient(155deg, rgba(20, 32, 58, 0.76), rgba(10, 16, 33, 0.86));
+	.toast.is-tip {
+		padding: 8px 18px;
+		font-weight: 800;
 	}
-	.tank-slot:not(:disabled):hover {
-		border-color: color-mix(in srgb, var(--sp-c, #38bdf8) 68%, rgba(255, 255, 255, 0.2));
-		box-shadow: 0 10px 24px -14px color-mix(in srgb, var(--sp-c, #38bdf8) 70%, transparent);
-	}
-	.tank-slot.is-selected {
-		border-color: var(--sp-c, #38bdf8);
-		box-shadow:
-			0 0 0 1px color-mix(in srgb, var(--sp-c, #38bdf8) 38%, transparent),
-			0 10px 26px -12px color-mix(in srgb, var(--sp-c, #38bdf8) 72%, transparent);
-	}
-	.tank-slot:disabled {
-		opacity: 0.54;
-		cursor: default;
-	}
-	.tank-art {
-		flex: none;
-		width: 44px;
+	.toast img {
+		width: 56px;
 		height: 44px;
-		border-radius: 11px;
-		overflow: hidden;
-		background: #071024;
-		border: 1px solid color-mix(in srgb, var(--sp-c, #38bdf8) 45%, rgba(148, 163, 184, 0.2));
+		object-fit: contain;
 	}
-	.tank-art.is-locked {
-		border-color: rgba(148, 163, 184, 0.15);
+	.toast b,
+	.toast small {
+		display: block;
 	}
-	.tank-art.is-locked :global(img) {
-		filter: brightness(0.18) saturate(0) contrast(1.4);
-		opacity: 0.6;
+	.pay {
+		color: #b36b00;
+		font-size: 17px;
 	}
-	.tank-info {
-		min-width: 0;
-		display: grid;
-		gap: 2px;
+	.hint {
+		position: absolute;
+		bottom: 122px;
+		left: 50%;
+		width: max-content;
+		max-width: 90%;
+		margin: 0;
+		padding: 5px 16px;
+		border-radius: 999px;
+		background: rgba(36, 16, 62, 0.72);
+		color: #fff;
+		font-weight: 800;
+		transform: translateX(-50%);
+		pointer-events: none;
 	}
-	.tank-info strong {
-		font-size: 12.5px;
-		font-weight: 640;
-		overflow: hidden;
-		text-overflow: ellipsis;
-		white-space: nowrap;
+	.hint.is-bite {
+		background: var(--coral);
+		color: var(--ink);
+		font-size: 17px;
 	}
-	.tank-info small {
+	.tools {
+		position: absolute;
+		right: 10px;
+		bottom: 10px;
+		left: 10px;
+		display: flex;
+		flex-wrap: wrap;
+		align-items: center;
+		justify-content: space-between;
+		gap: 8px;
+		pointer-events: none;
+	}
+	.tools > * {
+		pointer-events: auto;
+	}
+	.baits {
+		display: flex;
+		gap: 6px;
+	}
+	.baits button {
+		position: relative;
+		width: 48px;
+		height: 48px;
+		padding: 0;
+		border: 3px solid var(--ink);
+		border-radius: 14px;
+		background: var(--paper);
+		cursor: pointer;
+	}
+	.baits button[aria-pressed='true'] {
+		background: var(--gold);
+		box-shadow: 0 3px 0 var(--ink);
+	}
+	.baits img {
+		width: 34px;
+		height: 34px;
+		margin: auto;
+	}
+	.baits i {
+		position: absolute;
+		right: -4px;
+		bottom: -5px;
+		min-width: 20px;
+		padding: 0 4px;
+		border: 2px solid var(--ink);
+		border-radius: 999px;
+		background: var(--cream);
 		font-size: 11px;
-		color: #94a3b8;
-		font-variant-numeric: tabular-nums;
+		font-style: normal;
+		font-weight: 900;
+		line-height: 1.4;
+	}
+	nav {
+		display: flex;
+		flex-wrap: wrap;
+		gap: 6px;
+	}
+	nav button {
+		position: relative;
+		min-height: 42px;
+		padding: 0 13px;
+		border: 3px solid var(--ink);
+		border-radius: 14px;
+		background: var(--paper);
+		box-shadow: 0 3px 0 var(--ink);
+		color: var(--ink);
+		font-size: 14px;
+		font-weight: 900;
+		cursor: pointer;
+	}
+	nav i {
+		position: absolute;
+		top: -6px;
+		right: -5px;
+		width: 15px;
+		height: 15px;
+		border: 2px solid var(--ink);
+		border-radius: 50%;
+		background: var(--coral);
+	}
+	.stage {
+		position: relative;
+		height: 170px;
+		margin: -6px -4px 10px;
+		border: 3px solid var(--ink);
+		border-radius: 18px;
+		background: repeating-conic-gradient(from 0deg at 50% 60%, var(--rare) 0 15deg, color-mix(in srgb, var(--rare) 55%, #fff) 15deg 30deg);
+	}
+	.stage img {
+		width: 100%;
+		height: 100%;
+		padding: 12px;
+		object-fit: contain;
+		animation: g-pop 0.4s cubic-bezier(0.2, 1.6, 0.4, 1);
+	}
+	.is-shiny {
+		filter: hue-rotate(150deg) saturate(1.25);
+	}
+	.stamp {
+		position: absolute;
+		top: 8px;
+		right: 8px;
+		padding: 2px 12px;
+		border: 3px solid var(--ink);
+		border-radius: 10px;
+		background: var(--coral);
+		font-weight: 900;
+		transform: rotate(6deg);
+	}
+	.stars {
+		color: #c67a00;
+		font-weight: 900;
+	}
+	.note {
+		color: var(--soft);
+		font-weight: 600;
+	}
+	.pays {
+		display: flex;
+		justify-content: center;
+		gap: 8px;
+	}
+	.list {
+		position: relative;
+		width: min(560px, 100%);
+	}
+	.close {
+		position: absolute;
+		top: 10px;
+		right: 10px;
+	}
+	.seas {
+		display: grid;
+		grid-template-columns: repeat(auto-fit, minmax(210px, 1fr));
+		gap: 10px;
+		margin-top: 8px;
+	}
+	.seas button {
+		display: flex;
+		align-items: flex-end;
+		height: 104px;
+		padding: 8px;
+		border: 3px solid var(--ink);
+		border-radius: 18px;
+		background: var(--bg) center / cover;
+		cursor: pointer;
+	}
+	.seas button[aria-pressed='true'] {
+		outline: 4px solid var(--gold);
+	}
+	.seas button:disabled {
+		filter: grayscale(0.85);
+		cursor: not-allowed;
+	}
+	.seas span {
+		padding: 2px 12px;
+		border: 2px solid var(--ink);
+		border-radius: 12px;
+		background: var(--paper);
+		color: var(--ink);
+		text-align: left;
+	}
+	.seas b,
+	.seas small {
+		display: block;
+		line-height: 1.35;
+	}
+	.row {
+		display: flex;
+		align-items: center;
+		gap: 12px;
+		margin-top: 8px;
+		padding: 8px 12px;
+		border: 3px solid var(--ink);
+		border-radius: 16px;
+		background: var(--paper);
+		text-align: left;
+	}
+	.row > img {
+		width: 46px;
+		height: 46px;
+		object-fit: contain;
+	}
+	.row > div {
+		flex: 1;
+		min-width: 0;
+	}
+	.row b,
+	.row small {
+		display: block;
+	}
+	.sea-head {
+		display: flex;
+		align-items: center;
+		justify-content: space-between;
+		margin: 12px 0 6px;
+	}
+	.album {
+		display: grid;
+		grid-template-columns: repeat(auto-fill, minmax(72px, 1fr));
+		gap: 8px;
+	}
+	.album button {
+		position: relative;
+		height: 68px;
+		padding: 5px;
+		border: 3px solid var(--rare);
+		border-radius: 14px;
+		background: var(--paper);
+		cursor: pointer;
+	}
+	.album button[aria-pressed='true'] {
+		border-color: var(--ink);
+	}
+	.album img {
+		width: 100%;
+		height: 100%;
+		object-fit: contain;
+	}
+	.is-unseen img {
+		filter: brightness(0) opacity(0.32);
+	}
+	.album i {
+		position: absolute;
+		top: -6px;
+		right: -6px;
+		padding: 0 5px;
+		border: 2px solid var(--ink);
+		border-radius: 999px;
+		background: #ffb7f0;
+		font-size: 11px;
+		font-style: normal;
+		font-weight: 900;
+	}
+	.about {
+		margin-top: 8px;
+		padding: 8px 14px;
+		border: 3px solid var(--ink);
+		border-radius: 16px;
+		background: #fff6cf;
+		text-align: left;
+	}
+	.about small {
+		display: block;
+	}
+	@media (min-width: 690px) {
+		.hint {
+			bottom: 74px;
+		}
+	}
+	/* a tall phone: the water above, the thumb's side below */
+	@media (max-width: 599px) and (min-height: 600px) {
+		.pond {
+			display: flex;
+			flex-direction: column;
+			background: var(--cream);
+		}
+		canvas {
+			flex: 1;
+			min-height: 0;
+			border-bottom: 3px solid var(--ink);
+		}
+		.tools {
+			position: static;
+			flex: none;
+			min-height: 212px;
+			padding: 14px 12px;
+		}
+		.cast {
+			order: -1;
+			width: 100%;
+			min-height: 74px;
+			font-size: 22px;
+		}
+		.baits,
+		nav {
+			width: 100%;
+			justify-content: space-between;
+		}
+		.baits {
+			justify-content: center;
+			gap: 18px;
+		}
+		nav button {
+			flex: 1;
+		}
+		.hint {
+			bottom: 226px;
+		}
+	}
+	@media (max-height: 460px) {
+		.stage {
+			height: 120px;
+		}
+	}
+	@media (prefers-reduced-motion: reduce) {
+		.stage img {
+			animation: none;
+		}
 	}
 </style>

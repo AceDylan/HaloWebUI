@@ -993,68 +993,43 @@ export const getRunnerVoyages = async (token: string) =>
 		}
 	)) as { voyages: RunnerVoyage[]; running: string[]; live: boolean };
 
-export type OrbitFishingState = {
-	missStreak: number;
-	zone: 'all' | 'shallow' | 'nebula' | 'abyss';
-	sonarBought: number;
-	sonarUsed: number;
-	sonarOn: boolean;
+/** The save of the three games of 星港 (utils/orbit_state.py says how each part is merged). */
+export type OrbitSave = {
+	/** counters that only grow */
+	n: Record<string, number>;
+	/** records where less is better */
+	lo: Record<string, number>;
+	/** what has been unlocked */
+	own: string[];
+	/** counters of one day, the latest 14 days */
+	day: Record<string, Record<string, number>>;
+	/** choices: the later one wins, by `at` (ms) */
+	pref: Record<string, string | number | boolean>;
+	at: number;
 };
 
-export type OrbitFleetState = {
-	theme: 'ion' | 'amber' | 'emerald' | 'aurora';
-	themes: string[];
-	badge: string;
-	badges: string[];
-};
-
-export type OrbitTreasureBest = {
-	moves: number;
-	seconds: number;
-};
-
-export type OrbitTreasureState = {
-	days: Record<string, number[]>;
-	streak: { last: string; count: number };
-	best: Record<string, OrbitTreasureBest>;
-	clears: number;
-};
-
-export type OrbitUserState = {
-	tank: Record<string, { count: number; bestCm: number; firstAt: number }>;
-	fishing: OrbitFishingState;
-	fleet: OrbitFleetState;
-	treasure: OrbitTreasureState;
-	updated_at: number;
-};
-
-export type OrbitStatePatch = Partial<
-	Pick<OrbitUserState, 'tank' | 'fishing' | 'fleet' | 'treasure'>
->;
-
-/** Read this user's cross-device Halo Orbit state (aquarium, bridge cosmetics, treasure records). */
-export const getOrbitState = async (token: string): Promise<OrbitUserState> => {
+export const getOrbitState = async (token: string): Promise<OrbitSave> => {
 	const res = await fetch(`${WEBUI_API_BASE_URL}/hermes/orbit-state`, {
 		headers: jsonHeaders(token)
 	});
 	if (!res.ok) throw await detailOf(res);
-	const data = await res.json();
-	return data.state as OrbitUserState;
+	return (await res.json()).state as OrbitSave;
 };
 
-/** Monotonically merge and persist Halo Orbit state on the server. */
+/** Merge into the save on the server; the answer is the merged save. */
 export const saveOrbitState = async (
 	token: string,
-	patch: OrbitStatePatch
-): Promise<OrbitUserState> => {
+	save: OrbitSave,
+	keepalive = false
+): Promise<OrbitSave> => {
 	const res = await fetch(`${WEBUI_API_BASE_URL}/hermes/orbit-state`, {
 		method: 'PUT',
 		headers: jsonHeaders(token),
-		body: JSON.stringify(patch)
+		body: JSON.stringify(save),
+		keepalive
 	});
 	if (!res.ok) throw await detailOf(res);
-	const data = await res.json();
-	return data.state as OrbitUserState;
+	return (await res.json()).state as OrbitSave;
 };
 
 // ---- Hermes 模型路由 (main model, fallback chain, sub-agents, auxiliary, media; admin only) ----

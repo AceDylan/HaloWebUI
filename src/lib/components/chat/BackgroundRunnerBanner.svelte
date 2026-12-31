@@ -111,16 +111,16 @@
 			<button
 				type="button"
 				class="halo-runner__stop inline-flex shrink-0 items-center gap-1 rounded-full px-3 py-1 text-xs font-medium text-teal-700 transition max-sm:px-3.5 max-sm:py-2 dark:text-teal-300"
-				data-halo-background-runner-fish={run.run_id}
-				title="等 AI 干活时随手钓两竿，不影响当前任务"
-				aria-label="打开星际钓鱼"
-				on:click={() => launch('钓鱼')}
+				data-halo-background-runner-port={run.run_id}
+				title="等 AI 干活时去玩一会儿，做完会在里面提醒你"
+				aria-label="打开星港小游戏"
+				on:click={() => launch('port')}
 			>
 				<svg class="size-3.5" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.6" aria-hidden="true">
-					<path d="M13 3v7.5a3.5 3.5 0 1 1-7 0v-.5l1.8 1.4" stroke-linecap="round" stroke-linejoin="round" />
-					<circle cx="13" cy="3.5" r="1.1" fill="currentColor" stroke="none" />
+					<path d="M10 3.200c2.300 1.700 3.300 4.300 3.100 7.300l1.900 2.400-3 .600h-4l-3-.600 1.900-2.400C6.700 7.500 7.700 4.900 10 3.200Zm-1.500 12.300L10 17l1.500-1.500" stroke-linecap="round" stroke-linejoin="round" />
+					<circle cx="10" cy="8.300" r="1.300" fill="currentColor" stroke="none" />
 				</svg>
-				<span>星际钓鱼</span>
+				<span>星港</span>
 			</button>
 			<button
 				type="button"

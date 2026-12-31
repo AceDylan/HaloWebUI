@@ -1,4 +1,6 @@
-"""Cross-device Halo Orbit state persistence (utils/orbit_state.py)."""
+"""Cross-device Halo Orbit save (utils/orbit_state.py)."""
+
+import json
 
 import pytest
 
@@ -14,138 +16,84 @@ def data_dir(tmp_path, monkeypatch):
     return tmp_path
 
 
-def test_empty_user_gets_defaults_and_users_are_isolated():
-    fresh = orbit_state.get_user_state("alice")
-    assert fresh["tank"] == {}
-    assert fresh["fishing"] == {
-        "missStreak": 0,
-        "zone": "all",
-        "sonarBought": 0,
-        "sonarUsed": 0,
-        "sonarOn": False,
-    }
-    assert fresh["fleet"] == {"theme": "ion", "themes": ["ion"], "badge": "", "badges": []}
-    assert fresh["treasure"] == {"days": {}, "streak": {"last": "", "count": 0}, "best": {}, "clears": 0}
+def test_a_new_user_is_empty_and_users_are_isolated():
+    assert orbit_state.get_user_state("alice") == orbit_state.empty_state()
+    orbit_state.update_user_state("alice", {"n": {"coin.in": 50}})
+    assert orbit_state.get_user_state("bob") == orbit_state.empty_state()
+    assert orbit_state.get_user_state("alice")["n"] == {"coin.in": 50}
 
-    orbit_state.update_user_state(
+
+def test_two_devices_never_wipe_each_other():
+    phone = {
+        "n": {"coin.in": 300, "fish.bluefin": 4, "cm.bluefin": 41.8},
+        "lo": {"jig.24": 95},
+        "own": ["zone.1"],
+        "day": {"2027-01-01": {"fish": 3}},
+        "pref": {"pilot": 0, "mute": True},
+        "at": (NOW - 60) * 1000,
+    }
+    desk = {
+        "n": {"coin.in": 120, "coin.out": 80, "fish.manta": 1},
+        "lo": {"jig.24": 80, "jig.48": 400},
+        "own": ["badge.a"],
+        "day": {"2027-01-01": {"fish": 1, "run": 1}},
+        "pref": {"pilot": 2},
+        "at": (NOW - 5) * 1000,
+    }
+    first = orbit_state.merge_state(phone, desk)
+    second = orbit_state.merge_state(desk, phone)
+    assert first == second
+    assert first["n"] == {"coin.in": 300, "fish.bluefin": 4, "cm.bluefin": 41.8, "coin.out": 80, "fish.manta": 1}
+    assert first["lo"] == {"jig.24": 80, "jig.48": 400}
+    assert first["own"] == ["badge.a", "zone.1"]
+    assert first["day"] == {"2027-01-01": {"fish": 3, "run": 1}}
+    assert first["pref"] == {"pilot": 2, "mute": True}
+
+
+def test_only_plain_numbers_and_names_are_kept():
+    state = orbit_state.update_user_state(
         "alice",
-        {"tank": {"bluefin": {"count": 2, "bestCm": 35.4, "firstAt": NOW - 50}}},
-    )
-    assert orbit_state.get_user_state("bob")["tank"] == {}
-    assert orbit_state.get_user_state("alice")["tank"]["bluefin"]["count"] == 2
-
-
-def test_monotonic_merge_preserves_progress_across_devices():
-    # Device A catches moonwhale, buys amber theme, completes treasure mode 0 & 1.
-    orbit_state.update_user_state(
-        "u1",
         {
-            "tank": {
-                "moonwhale": {"count": 1, "bestCm": 280.5, "firstAt": NOW - 100},
-                "bluefin": {"count": 3, "bestCm": 30.0, "firstAt": NOW - 200},
-            },
-            "fishing": {"missStreak": 4, "zone": "abyss", "sonarBought": 6, "sonarUsed": 1, "sonarOn": True},
-            "fleet": {"theme": "amber", "themes": ["ion", "amber"], "badge": "voyager", "badges": ["voyager"]},
-            "treasure": {
-                "days": {"2026-12-31": [0, 1]},
-                "streak": {"last": "2026-12-31", "count": 3},
-                "best": {"0": {"moves": 2, "seconds": 15}},
-                "clears": 1,
-            },
+            "n": {"ok": 1, "../x": 5, "neg": -1, "nan": float("nan"), "text": "9", "yes": True, "huge": 1e20},
+            "own": ["fine", "<b>", 7],
+            "day": {"2027-01-01": {"a": 1}, "yesterday": {"a": 1}, "2027-01-02": "x"},
+            "pref": {"name": "x" * 500, "list": [1]},
+            "tank": {"bluefin": {"count": 99}},
         },
     )
-
-    # Device B sends a stale snapshot with different catches/seals and a better record for mode 0.
-    merged = orbit_state.update_user_state(
-        "u1",
-        {
-            "tank": {
-                "bluefin": {"count": 1, "bestCm": 41.2, "firstAt": NOW - 300},
-                "bottle": {"count": 1, "bestCm": 22.0, "firstAt": NOW},
-            },
-            "fishing": {"missStreak": 0, "zone": "shallow", "sonarBought": 3, "sonarUsed": 2, "sonarOn": False},
-            "fleet": {"theme": "emerald", "themes": ["emerald"], "badge": "", "badges": ["admiral"]},
-            "treasure": {
-                "days": {"2026-12-31": [2, 3], "2027-01-01": [0]},
-                "streak": {"last": "2027-01-01", "count": 4},
-                "best": {"0": {"moves": 1, "seconds": 25}, "1": {"moves": 12, "seconds": 40}},
-                "clears": 0,
-            },
-        },
-    )
-
-    assert merged["tank"]["moonwhale"]["count"] == 1
-    assert merged["tank"]["bluefin"] == {"count": 3, "bestCm": 41.2, "firstAt": NOW - 300}
-    assert merged["tank"]["bottle"]["count"] == 1
-
-    assert merged["fishing"] == {
-        "missStreak": 0,
-        "zone": "shallow",
-        "sonarBought": 6,
-        "sonarUsed": 2,
-        "sonarOn": False,
-    }
-
-    assert merged["fleet"]["themes"] == ["amber", "emerald", "ion"]
-    assert merged["fleet"]["theme"] == "emerald"
-    assert merged["fleet"]["badges"] == ["admiral", "voyager"]
-    assert merged["fleet"]["badge"] == ""
-
-    assert merged["treasure"]["days"] == {"2026-12-31": [0, 1, 2, 3], "2027-01-01": [0]}
-    assert merged["treasure"]["streak"] == {"last": "2027-01-01", "count": 4}
-    assert merged["treasure"]["best"]["0"] == {"moves": 1, "seconds": 25}
-    assert merged["treasure"]["best"]["1"] == {"moves": 12, "seconds": 40}
-    assert merged["treasure"]["clears"] == 1
+    assert state["n"] == {"ok": 1}
+    assert state["own"] == ["fine"]
+    assert state["day"] == {"2027-01-01": {"a": 1}}
+    assert state["pref"] == {"name": "x" * orbit_state.MAX_TEXT}
+    assert "tank" not in state
 
 
-def test_sanitizes_invalid_fields_trims_old_days_and_recovers_corrupt_file(data_dir):
-    bad_days = {f"2026-12-{d:02d}": [0, 99, "x"] for d in range(1, 21)}
-    res = orbit_state.update_user_state(
-        "u1",
-        {
-            "tank": {"evil": {"count": 5, "bestCm": 10, "firstAt": 1}, "bluefin": {"count": -2, "bestCm": 10}},
-            "fishing": {"zone": "hacked", "sonarBought": 2, "sonarUsed": 99, "sonarOn": True},
-            "fleet": {"theme": "unknown", "themes": ["hack"], "badge": "admiral", "badges": []},
-            "treasure": {"days": bad_days, "streak": {"last": "bad-date", "count": 5}},
-        },
-    )
-    assert res["tank"] == {}
-    assert res["fishing"] == {
-        "missStreak": 0,
-        "zone": "all",
-        "sonarBought": 2,
-        "sonarUsed": 2,
-        "sonarOn": False,
-    }
-    assert res["fleet"] == {"theme": "ion", "themes": ["ion"], "badge": "", "badges": []}
-    assert len(res["treasure"]["days"]) == orbit_state.TREASURE_DAYS_KEEP
-    assert res["treasure"]["days"]["2026-12-20"] == [0]
-    assert res["treasure"]["streak"] == {"last": "", "count": 0}
+def test_days_and_the_clock_are_bounded():
+    days = {f"2026-12-{day:02d}": {"a": day} for day in range(1, 31)}
+    state = orbit_state.update_user_state("alice", {"day": days, "pref": {"a": 1}, "at": (NOW + 10**6) * 1000})
+    assert len(state["day"]) == orbit_state.DAYS_KEEP
+    assert min(state["day"]) == "2026-12-17"
+    assert state["at"] == NOW * 1000 + 60_000
+    later = orbit_state.update_user_state("alice", {"pref": {"a": 2}, "at": (NOW + 120) * 1000})
+    assert later["pref"] == {"a": 2}
 
+
+def test_the_old_aquarium_is_carried_over_and_kept(data_dir):
     path = data_dir / orbit_state.FILE
-    path.write_text("{corrupt", encoding="utf-8")
-    recovered = orbit_state.get_user_state("u1")
-    assert recovered["tank"] == {}
-    assert (data_dir / f"{orbit_state.FILE}.bad-{NOW}").read_text(encoding="utf-8") == "{corrupt"
+    legacy = {
+        "tank": {"bluefin": {"count": 10, "bestCm": 41.8, "firstAt": NOW}, "manta": {"count": 1, "bestCm": 129.5, "firstAt": NOW}},
+        "treasure": {"clears": 2},
+    }
+    path.write_text(json.dumps({"users": {"alice": legacy}}), encoding="utf-8")
+    expected = {"fish.bluefin": 10, "cm.bluefin": 41.8, "fish.manta": 1, "cm.manta": 129.5, "treasure.old": 2}
+    assert orbit_state.get_user_state("alice")["n"] == expected
+    orbit_state.update_user_state("alice", {"n": {"fish.bluefin": 11}})
+    assert orbit_state.get_user_state("alice")["n"] == {**expected, "fish.bluefin": 11}
+    assert json.loads(path.read_text(encoding="utf-8"))["users"]["alice"] == legacy
 
 
-def test_hermes_router_orbit_state_endpoints():
-    import asyncio
-    from types import SimpleNamespace
-
-    from open_webui.routers import hermes as hermes_router
-
-    user = SimpleNamespace(id="owner-1")
-    initial = asyncio.run(hermes_router.get_orbit_state(user=user))
-    assert initial["state"]["tank"] == {}
-
-    form = hermes_router.OrbitStateForm(
-        tank={"astrofox": {"count": 1, "bestCm": 55.2, "firstAt": NOW}},
-        fleet={"theme": "amber", "themes": ["ion", "amber"]},
-    )
-    saved = asyncio.run(hermes_router.put_orbit_state(form_data=form, user=user))
-    assert saved["state"]["tank"]["astrofox"]["count"] == 1
-    assert saved["state"]["fleet"]["theme"] == "amber"
-    reloaded = asyncio.run(hermes_router.get_orbit_state(user=user))
-    assert reloaded["state"]["tank"]["astrofox"]["bestCm"] == 55.2
-
+def test_a_damaged_file_is_set_aside(data_dir):
+    path = data_dir / orbit_state.FILE
+    path.write_text("{oops", encoding="utf-8")
+    assert orbit_state.get_user_state("alice") == orbit_state.empty_state()
+    assert (data_dir / f"{orbit_state.FILE}.bad-{NOW}").read_text(encoding="utf-8") == "{oops"

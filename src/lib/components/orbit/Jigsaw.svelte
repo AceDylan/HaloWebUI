@@ -1,0 +1,298 @@
+<script lang="ts">
+	import { onDestroy, onMount } from 'svelte';
+	import type { GalleryImage } from '$lib/utils/image-studio-storage';
+	import { canvasOf, fitCanvas, INK } from './art';
+	import { cutPieces, cuts, outline, table, type Piece } from './jigsaw';
+	import { shuffle } from './rand';
+	import { add, addToday, atMost, change, earn, save } from './save';
+	import { buzz, play } from './sfx';
+	import { clockText, holdClose } from './ui';
+
+	export let image: GalleryImage;
+	export let count: number;
+	export let onDone: (seconds: number, coins: number, best: boolean) => void;
+	export let onLeave: () => void;
+
+	const cut = cuts.find((c) => c.id === count) ?? cuts[0];
+	let canvas: HTMLCanvasElement;
+	let img: HTMLImageElement | null = null;
+	let failed = false;
+	let pieces: Piece[] = [];
+	let faces: HTMLCanvasElement[] = [];
+	let ghost = true;
+	let seconds = 0;
+	let left = 0;
+	let asking = false;
+	let finished = false;
+	let turned = false;
+	let area = { w: 0, h: 0 };
+	let spread: ReturnType<typeof table> | null = null;
+	let held: { p: Piece; dx: number; dy: number; id: number } | null = null;
+	let flash: { p: Piece; at: number } | null = null;
+	let dirty = true;
+
+	// a tall picture is cut the other way round
+	$: turned = !!img && img.width < img.height;
+	const colsOf = () => (turned ? cut.rows : cut.cols);
+	const rowsOf = () => (turned ? cut.cols : cut.rows);
+
+	function layout(w: number, h: number) {
+		if (!img) return;
+		const before = spread;
+		const was = area;
+		area = { w, h };
+		spread = table(w, h, img.width / img.height);
+		const { board, loose } = spread;
+		const cw = board.w / colsOf();
+		const ch = board.h / rowsOf();
+		if (!pieces.length) {
+			pieces = shuffle(cutPieces(colsOf(), rowsOf(), Date.now() & 0xffff));
+			const wide = Math.max(1, Math.ceil(Math.sqrt((pieces.length * loose.w) / Math.max(40, loose.h) / (cw / ch))));
+			const tall = Math.ceil(pieces.length / wide);
+			pieces.forEach((p, i) => {
+				p.x = loose.x + ((i % wide) + 0.5) * (loose.w / wide) + (Math.random() - 0.5) * 10;
+				p.y = loose.y + (Math.floor(i / wide) + 0.5) * (loose.h / tall) + (Math.random() - 0.5) * 10;
+			});
+			left = pieces.length;
+		} else if (before) {
+			for (const p of pieces) {
+				if (p.set) [p.x, p.y] = home(p);
+				else {
+					p.x = (p.x / was.w) * w;
+					p.y = (p.y / was.h) * h;
+				}
+			}
+		}
+		const dpr = Math.min(2, window.devicePixelRatio || 1);
+		const pad = Math.min(cw, ch) * 0.3;
+		const source = img;
+		faces = [];
+		for (const p of pieces) {
+			faces[p.id] = canvasOf((cw + pad * 2) * dpr, (ch + pad * 2) * dpr, (ctx) => {
+				ctx.scale(dpr, dpr);
+				ctx.translate(pad, pad);
+				outline(ctx, p, cw, ch);
+				ctx.save();
+				ctx.clip();
+				ctx.drawImage(source, -p.col * cw, -p.row * ch, board.w, board.h);
+				ctx.restore();
+				ctx.strokeStyle = 'rgba(255,255,255,.55)';
+				ctx.lineWidth = 3;
+				ctx.stroke();
+				ctx.strokeStyle = INK;
+				ctx.lineWidth = 1.6;
+				ctx.stroke();
+			});
+		}
+		dirty = true;
+	}
+	function home(p: Piece): [number, number] {
+		if (!spread) return [0, 0];
+		const { board } = spread;
+		return [board.x + ((p.col + 0.5) * board.w) / colsOf(), board.y + ((p.row + 0.5) * board.h) / rowsOf()];
+	}
+
+	function paint(ctx: CanvasRenderingContext2D, dpr: number, now: number) {
+		if (!img || !spread) return;
+		const { board } = spread;
+		ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+		ctx.fillStyle = '#5b4488';
+		ctx.fillRect(0, 0, area.w, area.h);
+		ctx.fillStyle = INK;
+		ctx.beginPath();
+		ctx.roundRect(board.x - 7, board.y - 7, board.w + 14, board.h + 14, 12);
+		ctx.fill();
+		ctx.fillStyle = '#fff1d9';
+		ctx.fillRect(board.x, board.y, board.w, board.h);
+		if (ghost) {
+			ctx.globalAlpha = 0.24;
+			ctx.drawImage(img, board.x, board.y, board.w, board.h);
+			ctx.globalAlpha = 1;
+		}
+		const cw = board.w / colsOf();
+		const ch = board.h / rowsOf();
+		const pad = Math.min(cw, ch) * 0.3;
+		const one = (p: Piece, k = 1) => {
+			const w = (cw + pad * 2) * k;
+			const h = (ch + pad * 2) * k;
+			ctx.drawImage(faces[p.id], p.x - w / 2, p.y - h / 2, w, h);
+		};
+		for (const p of pieces) if (p.set) one(p);
+		for (const p of pieces) if (!p.set && p !== held?.p) one(p);
+		if (held) {
+			ctx.save();
+			ctx.shadowColor = 'rgba(20,6,40,.6)';
+			ctx.shadowBlur = 14 * dpr;
+			ctx.shadowOffsetY = 8 * dpr;
+			one(held.p, 1.06);
+			ctx.restore();
+		}
+		if (flash) {
+			const t = (now - flash.at) / 420;
+			if (t < 1) {
+				ctx.globalAlpha = 1 - t;
+				ctx.strokeStyle = '#ffe36b';
+				ctx.lineWidth = 7;
+				ctx.strokeRect(flash.p.x - cw / 2 - t * 9, flash.p.y - ch / 2 - t * 9, cw + t * 18, ch + t * 18);
+				ctx.globalAlpha = 1;
+				dirty = true;
+			} else flash = null;
+		}
+	}
+
+	function down(e: PointerEvent) {
+		if (!spread || held || finished) return;
+		const box = canvas.getBoundingClientRect();
+		const x = e.clientX - box.left;
+		const y = e.clientY - box.top;
+		const cw = spread.board.w / colsOf();
+		const ch = spread.board.h / rowsOf();
+		// small pieces under a thumb: take the nearest of those within reach
+		const reachX = Math.max(24, cw * 0.6);
+		const reachY = Math.max(24, ch * 0.6);
+		let best: Piece | null = null;
+		let near = Infinity;
+		for (const p of pieces) {
+			if (p.set || Math.abs(p.x - x) > reachX || Math.abs(p.y - y) > reachY) continue;
+			const d = Math.hypot(p.x - x, p.y - y);
+			if (d <= near) {
+				near = d;
+				best = p;
+			}
+		}
+		if (!best) return;
+		const taken = best;
+		canvas.setPointerCapture?.(e.pointerId);
+		pieces = [...pieces.filter((p) => p !== taken), taken];
+		held = { p: taken, dx: taken.x - x, dy: taken.y - y, id: e.pointerId };
+		play('tap');
+		dirty = true;
+	}
+	function move(e: PointerEvent) {
+		if (!held || held.id !== e.pointerId) return;
+		const box = canvas.getBoundingClientRect();
+		held.p.x = Math.max(8, Math.min(area.w - 8, e.clientX - box.left + held.dx));
+		held.p.y = Math.max(8, Math.min(area.h - 8, e.clientY - box.top + held.dy));
+		dirty = true;
+	}
+	function up(e: PointerEvent) {
+		if (!held || held.id !== e.pointerId || !spread) return;
+		const p = held.p;
+		held = null;
+		dirty = true;
+		const [hx, hy] = home(p);
+		if (Math.hypot(p.x - hx, p.y - hy) > Math.max(16, (spread.board.w / colsOf()) * 0.3)) return;
+		p.x = hx;
+		p.y = hy;
+		p.set = true;
+		left = pieces.filter((x) => !x.set).length;
+		flash = { p, at: performance.now() };
+		play('snap', 1 + (pieces.length - left) * 0.012);
+		buzz(18);
+		if (!left) win();
+	}
+
+	function win() {
+		finished = true;
+		holdClose.set(null);
+		const key = `jig.${cut.id}`;
+		const best = !$save.lo[key] || seconds < $save.lo[key];
+		change((s) => {
+			atMost(s, key, seconds);
+			add(s, `jig.${cut.id}`);
+			addToday(s, 'jigsaw');
+			earn(s, cut.coins);
+		});
+		play('win');
+		buzz([40, 40, 90]);
+		setTimeout(() => onDone(seconds, cut.coins, best), 900);
+	}
+
+	onMount(() => {
+		holdClose.set(() => (asking = true));
+		const ctx = canvas.getContext('2d', { alpha: false });
+		const picture = new Image();
+		picture.onload = () => {
+			img = picture;
+			turned = picture.width < picture.height;
+			layout(canvas.clientWidth, canvas.clientHeight);
+		};
+		picture.onerror = () => (failed = true);
+		picture.src = image.url;
+		let frame = 0;
+		const loop = (now: number) => {
+			frame = requestAnimationFrame(loop);
+			if (!ctx || !img) return;
+			const size = fitCanvas(canvas);
+			if (Math.abs(size.w - area.w) > 1 || Math.abs(size.h - area.h) > 1) layout(size.w, size.h);
+			if (!dirty) return;
+			dirty = false;
+			paint(ctx, size.dpr, now);
+		};
+		frame = requestAnimationFrame(loop);
+		const clock = setInterval(() => {
+			if (img && !asking && !finished && !document.hidden) seconds++;
+		}, 1000);
+		return () => {
+			cancelAnimationFrame(frame);
+			clearInterval(clock);
+		};
+	});
+	onDestroy(() => holdClose.set(null));
+</script>
+
+<div class="table">
+	<div class="bar">
+		<span class="g-tag">{clockText(seconds)}</span>
+		<span class="g-tag">还差 {left} 片</span>
+		<button type="button" class="g-btn is-small" aria-pressed={ghost} on:click={() => { ghost = !ghost; dirty = true; }}>{ghost ? '收起底图' : '看底图'}</button>
+		<button type="button" class="g-btn is-small" on:click={() => (asking = true)}>不拼了</button>
+	</div>
+	<canvas bind:this={canvas} on:pointerdown={down} on:pointermove={move} on:pointerup={up} on:pointercancel={up}></canvas>
+	{#if failed}
+		<div class="g-veil"><div class="g-sheet"><h3>这张图没打开</h3><p>原图可能已经不在了，换一张吧。</p><div class="g-acts"><button type="button" class="g-btn is-gold" on:click={onLeave}>换一张</button></div></div></div>
+	{:else if asking}
+		<div class="g-veil">
+			<div class="g-sheet" role="dialog" aria-label="不拼了？">
+				<h3>先不拼了？</h3>
+				<p>还差 {left} 片，离开后要从头开始。</p>
+				<div class="g-acts">
+					<button type="button" class="g-btn is-gold" on:click={() => (asking = false)}>接着拼</button>
+					<button type="button" class="g-btn" on:click={onLeave}>离开</button>
+				</div>
+			</div>
+		</div>
+	{/if}
+</div>
+
+<style>
+	.table {
+		position: relative;
+		display: flex;
+		flex: 1;
+		flex-direction: column;
+		min-height: 0;
+	}
+	.bar {
+		display: flex;
+		flex-wrap: wrap;
+		align-items: center;
+		gap: 8px;
+		padding: 8px 12px 10px;
+	}
+	.bar .g-btn:first-of-type {
+		margin-left: auto;
+	}
+	.bar .g-tag {
+		padding: 3px 11px;
+		background: var(--paper);
+		font-size: 13px;
+	}
+	canvas {
+		flex: 1;
+		width: 100%;
+		min-height: 0;
+		touch-action: none;
+		cursor: grab;
+	}
+</style>

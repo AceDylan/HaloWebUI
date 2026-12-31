@@ -862,21 +862,23 @@ async def hermes_voyages(request: Request, user=Depends(get_admin_user)):
 
 class OrbitStateForm(BaseModel):
     model_config = ConfigDict(extra="ignore")
-    tank: Optional[dict] = None
-    fishing: Optional[dict] = None
-    fleet: Optional[dict] = None
-    treasure: Optional[dict] = None
+    n: Optional[dict] = None
+    lo: Optional[dict] = None
+    own: Optional[list] = None
+    day: Optional[dict] = None
+    pref: Optional[dict] = None
+    at: Optional[float] = None
 
 
 @router.get("/orbit-state")
 async def get_orbit_state(user=Depends(get_verified_user)):
-    """Halo Orbit（舰桥装扮、钓鱼鱼缸与寻宝进度）的跨设备存档。"""
+    """星港三个游戏（远征、钓鱼、寻宝）的跨设备存档。"""
     return {"state": await asyncio.to_thread(orbit_state.get_user_state, user.id)}
 
 
 @router.put("/orbit-state")
 async def put_orbit_state(form_data: OrbitStateForm, user=Depends(get_verified_user)):
-    """单调合并保存当前用户的 Halo Orbit 跨设备存档。"""
+    """合并保存当前用户的星港存档：只增不减，两台设备先后写都不会互相覆盖。"""
     payload = form_data.model_dump(exclude_none=True)
     return {"state": await asyncio.to_thread(orbit_state.update_user_state, user.id, payload)}
 

@@ -29,12 +29,13 @@
 	import { species } from './fishing-data';
 	import { partOf } from './ship-data';
 	import { maps } from './tower-data';
-	import { placeNames, type Place } from './ui';
+	import { calm, placeNames, type Place } from './ui';
 
 	export let voyages: RunnerVoyage[];
 	export let fleet: Fleet;
 	export let go: (place: Place) => void;
 
+	let pier: HTMLElement;
 	let line = '';
 	let talker = 2;
 	let lineLeft: ReturnType<typeof setTimeout>;
@@ -149,6 +150,7 @@
 	<BaseView {items} fixed on:tap={knock} />
 	{#if line}<div class="say" aria-live="polite"><b>{crew[talker].name}</b>{line}</div>{/if}
 	<div class="till">
+		{#if crates.length}<button type="button" class="g-btn is-small" aria-label={`码头上有 ${crates.length} 个补给箱，去看看`} on:click={() => pier.scrollIntoView({ block: 'center', behavior: calm() ? 'auto' : 'smooth' })}><img src={artUrl('icon-crate')} alt="" />{crates.length}</button>{/if}
 		<button type="button" class="g-btn is-small is-gold" disabled={waiting < 1} on:click={collect}><img src={artUrl('icon-coin')} alt="星币" />{waiting < 1 ? '攒着呢' : `收 ${waiting}`}</button>
 		<button type="button" class="g-btn is-small is-mint" on:click={() => go('base')}><img src={artUrl('icon-hammer')} alt="" />建设星港</button>
 	</div>
@@ -192,7 +194,7 @@
 			{#if allDone}<p class="fin">今天三件都做完了，多得 {MISSION_ALL_COINS} 星币和一颗星糖。</p>{/if}
 		</section>
 
-		<section class="g-card pier">
+		<section class="g-card pier" bind:this={pier}>
 			<div class="head">
 				<h3>码头补给箱</h3>
 				<span class="g-tag">{crates.length} / {CRATES_KEPT}</span>

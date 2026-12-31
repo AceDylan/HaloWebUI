@@ -230,6 +230,15 @@ export function hitItem(lens: Lens, items: Item[], sx: number, sy: number, level
 }
 const depth = (i: Item) => i.x + i.y + (spanOf(i.kind) - 1) * 1.01;
 
+type Light = { x: number; y: number; r: number; color: string };
+function lamps(ctx: CanvasRenderingContext2D, lights: Light[], strength: number) {
+	ctx.globalCompositeOperation = 'lighter';
+	ctx.globalAlpha = strength;
+	for (const l of lights) ctx.drawImage(glowOf(l.color), l.x - l.r, l.y - l.r, l.r * 2, l.r * 2);
+	ctx.globalAlpha = 1;
+	ctx.globalCompositeOperation = 'source-over';
+}
+
 export function drawBase(ctx: CanvasRenderingContext2D, lens: Lens, scene: Scene, time: number) {
 	const { dpr, zoom, size } = lens;
 	const tint = tints[scene.hour];
@@ -281,7 +290,7 @@ export function drawBase(ctx: CanvasRenderingContext2D, lens: Lens, scene: Scene
 
 	type Thing = { z: number; paint: () => void };
 	const things: Thing[] = [];
-	const lights: Array<{ x: number; y: number; r: number; color: string }> = [];
+	const lights: Light[] = [];
 	for (const item of [...scene.items, ...(scene.ghost ? [scene.ghost.item] : [])]) {
 		if (item.kind === 'road' && item !== scene.ghost?.item) continue;
 		const b = buildingOf(item.kind);
@@ -343,23 +352,17 @@ export function drawBase(ctx: CanvasRenderingContext2D, lens: Lens, scene: Scene
 			}
 		});
 	}
-	things.sort((a, b) => a.z - b.z).forEach((t) => t.paint());
-
+	// dusk falls on the deck, not on what stands there: a veil over the crew made them look see-through
 	if (tint.dim > 0) {
 		ctx.globalAlpha = tint.dim * 0.42;
 		diamond(ctx, 0, 0, size, 2);
 		ctx.fillStyle = '#24125c';
 		ctx.fill();
 		ctx.globalAlpha = 1;
-		ctx.globalCompositeOperation = 'lighter';
-		for (const l of lights) {
-			const glow = glowOf(l.color);
-			ctx.globalAlpha = 0.5 * tint.dim;
-			ctx.drawImage(glow, l.x - l.r, l.y - l.r, l.r * 2, l.r * 2);
-		}
-		ctx.globalAlpha = 1;
-		ctx.globalCompositeOperation = 'source-over';
+		lamps(ctx, lights, 0.6 * tint.dim);
 	}
+	things.sort((a, b) => a.z - b.z).forEach((t) => t.paint());
+	if (tint.dim > 0) lamps(ctx, lights, 0.16 * tint.dim);
 
 	const dock = scene.items.find((i) => i.kind === 'dock');
 	if (dock) {

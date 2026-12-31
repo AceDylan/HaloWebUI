@@ -50,7 +50,8 @@
 
 	type Tab = 'build' | 'decor' | 'road' | 'land';
 	let view: BaseView;
-	let tab: Tab | '' = '';
+	// a bare deck opens with the shop out, so there is something to do
+	let tab: Tab | '' = portLevel($save) <= 1 ? 'build' : '';
 	let holding = '';
 	let moving: Item | null = null;
 	let picked: Item | null = null;

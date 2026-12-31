@@ -270,6 +270,7 @@ describe('星际物流', () => {
 		expect(daily.hours).toBeCloseTo(24, 0);
 		const many = routesOf([...Array(20).keys()].map((i) => job(`job${i}`, 5)), now);
 		expect(new Set(many.map((r) => r.slot)).size).toBe(16);
+		expect(many.slice(0, 12).every((r) => r.slot < 12)).toBe(true);
 		const s = saveWith({ [`ship.${daily.id}`]: 28 });
 		expect(waitingAt(s, daily)).toBe(2);
 		expect(waitingAt(saveWith({ [`ship.${daily.id}`]: 30 }), daily)).toBe(0);

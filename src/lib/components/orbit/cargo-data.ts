@@ -47,8 +47,10 @@ export function routesOf(jobs: HermesJob[], now = Date.now()): Route[] {
 		.slice(0, SLOTS)
 		.map((job) => {
 			const id = job.id.toLowerCase().replace(/[^a-z0-9]/g, '').slice(0, 32) || String(hash(job.id));
-			let slot = hash(job.id) % 12;
-			while (taken.has(slot)) slot = (slot + 1) % SLOTS;
+			// fill the outer ring first, the inner four are close to the port
+			const [from, room] = taken.size < 12 ? [0, 12] : [12, SLOTS - 12];
+			let slot = from + (hash(job.id) % room);
+			while (taken.has(slot)) slot = from + ((slot - from + 1) % room);
 			taken.add(slot);
 			const done = Math.max(0, job.repeat?.completed ?? 0);
 			const age = (now - time(job.created_at)) / 3600e3;

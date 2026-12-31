@@ -288,9 +288,9 @@ describe('OfficialQuotasButton & OfficialQuotasModal', () => {
 		const bankedBadge = codexCard.querySelector('[data-halo-quota-banked-resets]');
 		expect(bankedBadge?.textContent).toContain('备用重置 2 次');
 
-		// Footer includes read-only + 1-minute cache explanation
+		// Footer: read-only, and that only opening reads the 1-minute cache (刷新 queries again)
 		expect(modal!.textContent).toContain('只读查询 · 不消耗额度');
-		expect(modal!.textContent).toContain('1 分钟内重复刷新会返回同一份结果');
+		expect(modal!.textContent).toContain('打开时有 1 分钟缓存，点刷新重新查询');
 	});
 
 	it('opens from compact rail button', async () => {

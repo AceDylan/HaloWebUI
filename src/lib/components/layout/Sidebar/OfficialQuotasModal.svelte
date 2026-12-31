@@ -497,7 +497,7 @@
 		>
 			<div class="min-w-0 text-2xs leading-snug text-gray-500 dark:text-gray-500">
 				<div>只读查询 · 不消耗额度</div>
-				<div class="truncate text-2xs opacity-85">1 分钟内重复刷新会返回同一份结果</div>
+				<div class="truncate text-2xs opacity-85">打开时有 1 分钟缓存，点刷新重新查询</div>
 			</div>
 			<button
 				type="button"

@@ -189,6 +189,8 @@ describe('新开的七处', () => {
 		await until('今天的主题');
 		await press('随便配一锅');
 		await press('炼成');
+		// emptied while it boils: what went in still counts
+		await press('倒掉');
 		await sleep(800);
 		expect(q('[role=dialog]').textContent).toContain('画面里没有文字和水印');
 		expect(use).not.toHaveBeenCalled();

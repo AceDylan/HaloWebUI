@@ -85,11 +85,13 @@
 		if (!ready || boiling) return;
 		boiling = true;
 		play('ult');
-		setTimeout(done, 700);
+		// what went in counts, whatever is done to the slots while it boils
+		const list = ids;
+		setTimeout(() => done(list), 700);
 	}
-	function done() {
+	function done(list: string[]) {
 		boiling = false;
-		const b = brew(ids);
+		const b = brew(list);
 		const fresh = b.found.filter((s) => !$save.own.includes(`secret.${s.id}`));
 		const hit = !themeDone && meets(b, theme);
 		const coins = (today($save, 'alchemy') < PAID_BREWS ? 15 + b.score : 0) + fresh.length * SECRET_COINS + (hit ? THEME_COINS : 0);

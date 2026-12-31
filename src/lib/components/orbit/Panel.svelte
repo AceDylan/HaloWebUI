@@ -22,7 +22,7 @@
 	on:close={() => close('close')}
 >
 	<header>
-		<strong>{tab === '寻宝' ? '图库寻宝' : '星际舰队'}</strong><small>HALO　/　ORBIT</small><button
+		<strong>{tab === '寻宝' ? '图库寻宝' : '星际舰队'}</strong><small>HALO / ORBIT</small><button
 			on:click={() => box.close()}
 			aria-label="关闭游戏">✕</button
 		>

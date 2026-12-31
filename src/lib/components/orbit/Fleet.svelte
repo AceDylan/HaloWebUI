@@ -134,7 +134,7 @@
 	{#if $user?.role !== 'admin'}<p>舰队读取管理员任务统计，当前可直接钓鱼。</p>{/if}
 	<div class="space">
 		<svg viewBox="0 0 480 165" role="img" aria-label={hulls[level]}>
-			{#each Array(56) as _, i}<circle
+			{#each Array.from(Array(56).keys()) as i}<circle
 					cx={(i * 127) % 480}
 					cy={(i * i * 17) % 165}
 					r={i % 4 === 0 ? 1.4 : 0.65}
@@ -146,7 +146,7 @@
 				<ellipse rx="72" ry="10" stroke="#ffe3aa" stroke-width="4" fill="none" />
 			</g>
 			<g transform="translate(167 94) rotate(-10)">
-				{#each Array(level + 1) as _, i}
+				{#each Array.from(Array(level + 1).keys()) as i}
 					<g transform={'translate(' + -i * 12 + ' ' + (i % 2 ? 1 : -1) * (19 + i * 7) + ')'}>
 						<path d="M-55 0L-82 -13H-10L24 0L-10 13H-82Z" fill={i % 2 ? '#86abe7' : '#536ab1'} />
 						<path d="M-68 -5L-121 0L-68 5Z" fill="#72fff3" />
@@ -154,7 +154,7 @@
 				<path d="M-73 -17L-12 -22L46 -19L96 0L46 19L-12 22L-73 17Z" fill="#deefff" />
 				<path d="M-73 0H96L46 19L-12 22L-73 17Z" fill="#819bcd" />
 				<path d="M18 -15L43 -13L72 0H18Z" fill="#226a91" />
-				{#each crew as c, i}<circle
+				{#each Array.from(crew.keys()) as i}<circle
 						cx={-54 + i * 24}
 						cy="0"
 						r="7"

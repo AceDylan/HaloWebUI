@@ -429,3 +429,38 @@ def test_title_disabled_still_allows_folder_assignment(monkeypatch):
         {"chat_id": "chat-1", "message_id": "assistant-1"}, {TASKS.TITLE_GENERATION: True}, emitter))
     assert len(calls) == 1 and calls[0]["title"] == "hermes gateway 起不来"
     assert events == [{"type": "chat:title", "data": "hermes gateway 起不来"}]
+
+
+@pytest.mark.parametrize("enabled", [False, True])
+def test_tags_are_generated_only_while_the_admin_switch_is_on(monkeypatch, enabled):
+    """ENABLE_TAGS_GENERATION off hides the personal 自动生成标签 switch, so a page still sends
+    tags_generation=True: the server has to be the one that stops."""
+    _, events, _, emitter = _wire(monkeypatch, title_meta={}, current_title="New Chat",
+        title_answer="新标题", folder_result=None)
+    asked, saved, follow_ups = [], [], []
+
+    async def fake_tags(_request, form, _user):
+        asked.append(form["chat_id"])
+        return {"choices": [{"message": {"content": '{"tags": ["运维"]}'}}]}
+
+    async def fake_follow_ups(_request, form, _user):
+        follow_ups.append(form["chat_id"])
+        return None
+
+    monkeypatch.setattr(middleware, "generate_chat_tags", fake_tags)
+    monkeypatch.setattr(middleware, "generate_follow_ups", fake_follow_ups)
+    monkeypatch.setattr(middleware.Chats, "update_chat_tags_by_id", lambda cid, tags, _user: saved.append((cid, tags)))
+    request = _request(enabled=False)
+    request.app.state.config.ENABLE_TAGS_GENERATION = enabled
+    asyncio.run(middleware.background_tasks_handler(request, SimpleNamespace(id="user-1"),
+        {"chat_id": "chat-1", "message_id": "assistant-1"},
+        {TASKS.TITLE_GENERATION: True, TASKS.TAGS_GENERATION: True, TASKS.FOLLOW_UP_GENERATION: True}, emitter))
+
+    assert events[0] == {"type": "chat:title", "data": "新标题"}
+    assert follow_ups == ["chat-1"]
+    if enabled:
+        assert asked == ["chat-1"] and saved == [("chat-1", ["运维"])]
+        assert {"type": "chat:tags", "data": ["运维"]} in events
+    else:
+        assert asked == [] and saved == []
+        assert "chat:tags" not in [event["type"] for event in events]

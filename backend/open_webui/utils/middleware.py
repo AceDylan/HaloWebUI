@@ -5690,7 +5690,11 @@ async def background_tasks_handler(request, user, metadata, tasks, event_emitter
             if metadata.get("skip_text_enhancements"):
                 return
 
-            if TASKS.TAGS_GENERATION in tasks and tasks[TASKS.TAGS_GENERATION]:
+            # The admin's switch decides: while it is off the settings page hides the personal
+            # one, so the page keeps asking for tags.
+            if tasks.get(TASKS.TAGS_GENERATION) and getattr(
+                request.app.state.config, "ENABLE_TAGS_GENERATION", True
+            ):
                 res = await generate_chat_tags(
                     request,
                     {

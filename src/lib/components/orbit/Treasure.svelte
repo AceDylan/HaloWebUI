@@ -1,73 +1,152 @@
 <script lang="ts">
 	import { onDestroy } from 'svelte';
 	import type { GalleryImage } from '$lib/utils/image-studio-storage';
-	import { shuffle } from './orbit';
+	import { shuffle, cropFocus } from './orbit';
+
 	export let images: GalleryImage[] = [];
 	export let owner: string | undefined;
-	const modes = ['局部猜图', '九宫格', '记忆翻牌', '猜提示词'];
-	const tips = [
-		'根据放大的局部，选出原图。',
-		'依次点两块交换位置，还原画面。',
-		'翻开两张相同的图，找齐所有对子。',
-		'哪段提示词生成了这张图？'
+
+	const modes = [
+		{ id: 0, label: '局部猜图', tip: '观察局部细节选出原图，每次答错视野会略微放宽' },
+		{ id: 1, label: '九宫格', tip: '依次点两块交换位置，将图库原画完整拼回' },
+		{ id: 2, label: '记忆翻牌', tip: '翻开两张相同的图库作品，找齐所有配对' },
+		{ id: 3, label: '猜提示词', tip: '根据画面猜出原本生成这张图的提示词' }
 	];
+
 	const pool = [...new Map(images.filter((i) => i.url).map((i) => [i.url, i])).values()];
 	const prompts = [
 		...new Map(pool.filter((i) => i.prompt?.trim()).map((i) => [i.prompt.trim(), i])).values()
 	];
-	const key = 'treasure.' + owner + '.' + new Date().toLocaleDateString('sv-SE');
-	let mode = 0,
-		tiles: number[] = [],
-		choices: GalleryImage[] = [],
-		target: GalleryImage,
-		first = -1,
-		second = -1,
-		matched: number[] = [],
-		moves = 0,
-		result = '',
-		hint = '',
-		wins: number[] = [],
-		broken = false;
-	let wait: ReturnType<typeof setTimeout>;
-	onDestroy(() => clearTimeout(wait));
+
+	const todayKey = new Date().toLocaleDateString('sv-SE');
+	const storeKey = `treasure.${owner}.${todayKey}`;
+	const streakKey = `treasure.streak.${owner}`;
+
+	let mode = 0;
+	let isDaily = true;
+	let tiles: number[] = [];
+	let choices: GalleryImage[] = [];
+	let target: GalleryImage;
+	let first = -1;
+	let second = -1;
+	let matched: number[] = [];
+	let misses = 0;
+	let moves = 0;
+	let seconds = 0;
+	let result = '';
+	let hint = '';
+	let wins: number[] = [];
+	let streakDays = 0;
+	let broken = false;
+	let showRef = false;
+	let copied = false;
+	let focus = { x: 50, y: 50 };
+
+	let waitTimer: ReturnType<typeof setTimeout> | undefined;
+	let clockTimer: ReturnType<typeof setInterval> | undefined;
+
+	function stopClock() {
+		clearInterval(clockTimer);
+		clockTimer = undefined;
+	}
+
+	onDestroy(() => {
+		clearTimeout(waitTimer);
+		stopClock();
+	});
+
 	try {
-		const data = JSON.parse(localStorage.getItem(key) || '[]');
+		const data = JSON.parse(localStorage.getItem(storeKey) || '[]');
 		if (Array.isArray(data)) wins = data;
+		const st = JSON.parse(localStorage.getItem(streakKey) || '{}');
+		if (st && typeof st.count === 'number') streakDays = st.count;
 	} catch {
 		wins = [];
 	}
+
+	function recordDailyStreak() {
+		try {
+			const raw = JSON.parse(localStorage.getItem(streakKey) || '{}');
+			const last = typeof raw?.last === 'string' ? raw.last : '';
+			const count = typeof raw?.count === 'number' ? raw.count : 0;
+			if (last === todayKey) {
+				streakDays = Math.max(1, count);
+				return;
+			}
+			const yest = new Date(Date.now() - 86400000).toLocaleDateString('sv-SE');
+			const nextCount = last === yest ? count + 1 : 1;
+			streakDays = nextCount;
+			localStorage.setItem(streakKey, JSON.stringify({ last: todayKey, count: nextCount }));
+		} catch {
+			// Ignore storage quota errors
+		}
+	}
+
 	function deal(m: number, daily = false) {
-		clearTimeout(wait);
-		let seed = Math.abs(Math.sin(Math.floor(Date.now() / 86400000) + m));
+		clearTimeout(waitTimer);
+		stopClock();
+		isDaily = daily;
+		const dayHash = Array.from(todayKey).reduce((acc, ch) => acc * 31 + ch.charCodeAt(0), m + 7);
+		let seed = Math.abs(Math.sin(dayHash) * 10000) % 1;
 		const rand = daily ? () => (seed = (seed * 9301 + 49297) % 1) : Math.random;
+
 		mode = m;
 		moves = 0;
-		first = second = -1;
+		misses = 0;
+		seconds = 0;
+		first = -1;
+		second = -1;
 		matched = [];
 		broken = false;
-		result = hint = '';
-		choices = shuffle(mode === 3 ? prompts : pool, rand).slice(0, m === 2 ? 6 : 4);
+		showRef = false;
+		copied = false;
+		result = '';
+		hint = '';
+
+		const source = m === 3 ? prompts : pool;
+		const pairCap = Math.min(6, source.length);
+		const want = m === 2 ? pairCap : 4;
+		choices = shuffle(source, rand).slice(0, want);
 		target = choices[Math.floor(rand() * choices.length)];
+		focus = cropFocus(daily ? dayHash : Math.random() * 9999);
+
 		const ids = m === 1 ? Array.from({ length: 9 }, (_, i) => i) : choices.map((_, i) => i);
 		tiles = shuffle(m === 2 ? [...ids, ...ids] : ids, rand);
-		if (m === 1 && tiles.every((v, i) => v === i)) tiles.reverse();
+		if (m === 1 && tiles.every((v, i) => v === i)) {
+			tiles = [...tiles.slice(1), tiles[0]];
+		}
+
+		if (choices.length >= (m === 1 ? 1 : 2)) {
+			clockTimer = setInterval(() => {
+				if (!result) seconds++;
+			}, 1000);
+		}
 	}
+
 	function win() {
-		result = '寻宝成功 · ' + moves + ' 步';
-		if (!wins.includes(mode)) wins = [...wins, mode];
+		stopClock();
+		result = `寻宝成功 · ${moves} 步 · ${formatClock(seconds)}`;
+		hint = '';
+		if (!wins.includes(mode)) {
+			wins = [...wins, mode];
+			recordDailyStreak();
+		}
 		try {
-			localStorage.setItem(key, JSON.stringify(wins));
+			localStorage.setItem(storeKey, JSON.stringify(wins));
 		} catch {
 			hint = '今日印章仅本次有效';
 		}
 	}
+
 	function pick(i: number) {
 		if (second >= 0 || result || matched.includes(i)) return;
 		if (mode === 0 || mode === 3) {
 			moves++;
-			if (choices[i] === target) win();
-			else {
-				hint = '线索不符，再猜一次';
+			if (choices[i] === target) {
+				win();
+			} else {
+				misses++;
+				hint = mode === 0 ? '线索略有偏差，已为你略微放宽视野' : '不是这段提示词，再对照细节看看';
 				matched = [...matched, i];
 			}
 			return;
@@ -82,7 +161,9 @@
 		}
 		moves++;
 		if (mode === 1) {
-			[tiles[first], tiles[i]] = [tiles[i], tiles[first]];
+			const next = tiles.slice();
+			[next[first], next[i]] = [next[i], next[first]];
+			tiles = next;
 			first = -1;
 			if (tiles.every((v, j) => v === j)) win();
 		} else if (tiles[first] === tiles[i]) {
@@ -91,120 +172,394 @@
 			if (matched.length === tiles.length) win();
 		} else {
 			second = i;
-			wait = setTimeout(() => (first = second = -1), 800);
+			waitTimer = setTimeout(() => {
+				first = -1;
+				second = -1;
+			}, 750);
 		}
 	}
+
+	async function copyPrompt() {
+		if (!target?.prompt) return;
+		try {
+			await navigator.clipboard.writeText(target.prompt);
+			copied = true;
+			setTimeout(() => (copied = false), 1800);
+		} catch {
+			copied = false;
+		}
+	}
+
+	function formatClock(s: number): string {
+		const m = Math.floor(s / 60);
+		const r = s % 60;
+		return `${String(m).padStart(2, '0')}:${String(r).padStart(2, '0')}`;
+	}
+
+	$: zoomScale = result ? 1 : Math.max(1.75, 3.4 - misses * 0.75);
+	$: solvedPieces = mode === 1 ? tiles.filter((v, idx) => v === idx).length : 0;
+	$: enoughImages = choices.length >= (mode === 1 ? 1 : 2);
+
 	deal(0, true);
 </script>
 
-<small>今日印章 {wins.length}/4 · 使用当前已载入的 {pool.length} 张图</small>
-<nav class="orbit-row">
-	{#each modes as label, i}<button aria-pressed={mode === i} on:click={() => deal(i, true)}
-			>{label}{wins.includes(i) ? ' ✓' : ''}</button
-		>{/each}
+<div class="tr-head">
+	<div class="tr-seals">
+		<span class="orbit-pill">
+			<strong>今日印章 {wins.length}/4</strong>
+			{#if streakDays > 0}<em>· 连胜 {streakDays} 天</em>{/if}
+		</span>
+		<small>使用当前已载入的 {pool.length} 张图库作品</small>
+	</div>
+	{#if enoughImages}
+		<div class="tr-stats">
+			<span>{moves} 步</span>
+			<span>{formatClock(seconds)}</span>
+			{#if mode === 1}<span>已归位 {solvedPieces}/9</span>{/if}
+		</div>
+	{/if}
+</div>
+
+<nav class="tr-tabs" aria-label="图库寻宝玩法">
+	{#each modes as m}
+		<button
+			type="button"
+			class="tr-tab"
+			aria-pressed={mode === m.id}
+			on:click={() => deal(m.id, true)}
+		>
+			<span>{m.label}</span>
+			{#if wins.includes(m.id)}
+				<svg class="seal-star" viewBox="0 0 16 16" aria-label="今日已通关">
+					<path d="M8 1.5l1.9 4 4.4.6-3.2 3.1.8 4.3L8 11.4 4.1 13.5l.8-4.3L1.7 6.1l4.4-.6Z" fill="currentColor" />
+				</svg>
+			{/if}
+		</button>
+	{/each}
 </nav>
-{#if choices.length < (mode === 1 ? 1 : 2)}
-	<p>
-		至少需要{mode === 1
-			? '一张图片'
-			: mode === 3
-				? '两段不同的提示词'
-				: '两张不同的图'}，请清除筛选或载入更多。
-	</p>
+
+{#if !enoughImages}
+	<div class="orbit-card tr-empty">
+		<p>
+			当前图集至少需要{mode === 1
+				? ' 1 张图片'
+				: mode === 3
+					? ' 2 段不同提示词的图片'
+					: ' 2 张不同图片'}才能开局。
+		</p>
+		<small>可先清除图库搜索筛选，或在图库页向下滚动载入更多历史作品后再打开寻宝。</small>
+	</div>
 {:else}
-	<p>{tips[mode]} · {moves} 步</p>
-	{#if broken}<p role="alert">图片无法载入，请换一局或刷新图库。</p>{/if}
-	{#if mode === 1 || mode === 2}
-		<div class="tiles" class:pairs={mode === 2}>
-			{#each tiles as id, i}
-				<button
-					aria-label={'第 ' + (i + 1) + ' 格'}
-					aria-pressed={first === i}
-					disabled={!!result || matched.includes(i) || second >= 0}
-					on:click={() => pick(i)}
-				>
-					{#if mode === 1}<img
+	<p class="tr-tip">
+		<span>{modes[mode].tip}</span>
+		<span class="tr-badge">{isDaily ? '今日固定题' : '随机加赛'}</span>
+	</p>
+
+	{#if broken}
+		<p class="tr-warn" role="alert">部分图片加载受阻，可点击下方「换一局」重新抽题。</p>
+	{/if}
+
+	{#if mode === 1}
+		<div class="puzzle-wrap">
+			<div class="tiles" class:is-solved={!!result}>
+				{#each tiles as id, i}
+					<button
+						type="button"
+						class="tile-btn"
+						class:is-right={!result && id === i}
+						aria-label={`第 ${i + 1} 格`}
+						aria-pressed={first === i}
+						disabled={!!result}
+						on:click={() => pick(i)}
+					>
+						<img
 							class="piece"
-							style:left={-(id % 3) * 100 + '%'}
-							style:top={-Math.floor(id / 3) * 100 + '%'}
+							style:left={`${-(id % 3) * 100}%`}
+							style:top={`${-Math.floor(id / 3) * 100}%`}
 							src={target.url}
 							alt=""
 							on:error={() => (broken = true)}
 						/>
-					{:else if matched.includes(i) || first === i || second === i}<img
-							src={choices[id].url}
-							alt="翻面"
-							on:error={() => (broken = true)}
-						/>
-					{:else}✦{/if}
+						{#if !result && id === i}<i class="piece-ok" aria-hidden="true"></i>{/if}
+					</button>
+				{/each}
+			</div>
+			<div class="puzzle-side">
+				<button
+					type="button"
+					class="tr-ghost-btn"
+					aria-expanded={showRef}
+					on:click={() => (showRef = !showRef)}
+				>
+					{showRef ? '收起参考原图' : '查看参考原图'}
+				</button>
+				{#if showRef}
+					<div class="ref-box">
+						<img src={target.url} alt="参考原图" />
+					</div>
+				{/if}
+			</div>
+		</div>
+	{:else if mode === 2}
+		<div class="tiles pairs" style:--cols={choices.length <= 4 ? choices.length : 4}>
+			{#each tiles as id, i}
+				{@const flipped = matched.includes(i) || first === i || second === i}
+				<button
+					type="button"
+					class="card-btn"
+					class:is-flipped={flipped}
+					class:is-matched={matched.includes(i)}
+					aria-label={`第 ${i + 1} 张牌`}
+					aria-pressed={flipped}
+					disabled={!!result || matched.includes(i) || second >= 0}
+					on:click={() => pick(i)}
+				>
+					<span class="card-inner">
+						<span class="card-face card-back" aria-hidden="true">
+							<svg viewBox="0 0 32 32">
+								<path
+									d="M16 5l2.5 8.5L27 16l-8.5 2.5L16 27l-2.5-8.5L5 16l8.5-2.5Z"
+									fill="none"
+									stroke="currentColor"
+									stroke-width="1.4"
+								/>
+							</svg>
+						</span>
+						<span class="card-face card-front">
+							<img
+								src={choices[id].url}
+								alt="翻开的作品"
+								on:error={() => (broken = true)}
+							/>
+						</span>
+					</span>
 				</button>
 			{/each}
 		</div>
-		{#if mode === 1}<details>
-				<summary>查看原图</summary><img class="sample" src={target.url} alt="参考图" />
-			</details>{/if}
 	{:else}
-		<div class="orbit-grid">
-			<div class="crop">
+		<div class="guess-layout">
+			<div class="crop-frame">
 				<img
-					class:zoom={mode === 0 && !result}
 					src={target.url}
 					alt="题图"
+					style:transform={mode === 0 ? `scale(${zoomScale})` : 'scale(1)'}
+					style:transform-origin={`${focus.x}% ${focus.y}%`}
 					on:error={() => (broken = true)}
 				/>
+				{#if mode === 0 && !result}
+					<span class="zoom-tag">{zoomScale.toFixed(1)}× 局部</span>
+				{/if}
 			</div>
+
 			<div class="choices" class:words={mode === 3}>
 				{#each choices as c, i}
+					{@const isWrong = matched.includes(i)}
+					{@const isAnswer = !!result && target === c}
 					<button
-						disabled={!!result || matched.includes(i)}
-						aria-pressed={!!result && target === c}
+						type="button"
+						class="choice-btn"
+						class:is-wrong={isWrong}
+						class:is-answer={isAnswer}
+						disabled={!!result || isWrong}
+						aria-pressed={isAnswer}
 						on:click={() => pick(i)}
 					>
-						{#if mode === 0}<img
+						{#if mode === 0}
+							<img
 								src={c.url}
-								alt={'选项 ' + (i + 1)}
+								alt={`选项 ${i + 1}`}
 								on:error={() => (broken = true)}
-							/>{:else}{c.prompt}{/if}
-					</button>{/each}
+							/>
+						{:else}
+							<span class="choice-key">{String.fromCharCode(65 + i)}</span>
+							<span class="choice-text">{c.prompt}</span>
+						{/if}
+					</button>
+				{/each}
 			</div>
 		</div>
+
+		{#if result && target?.prompt}
+			<div class="orbit-card reveal-prompt">
+				<div class="reveal-head">
+					<span>原图提示词</span>
+					<button type="button" class="tr-ghost-btn is-sm" on:click={copyPrompt}>
+						{copied ? '已复制' : '复制提示词'}
+					</button>
+				</div>
+				<p>{target.prompt}</p>
+			</div>
+		{/if}
 	{/if}
 {/if}
-<div class="orbit-row">
-	<button on:click={() => deal(mode)}>换一局</button><strong aria-live="polite"
-		>{result || hint}</strong
-	>
+
+<div class="tr-footer">
+	<div class="tr-actions">
+		<button type="button" class="tr-action-btn" on:click={() => deal(mode, false)}>换一局</button>
+		{#if !isDaily}
+			<button type="button" class="tr-ghost-btn" on:click={() => deal(mode, true)}>回到今日题</button>
+		{/if}
+	</div>
+	<strong class="tr-feedback" class:is-win={!!result} aria-live="polite">{result || hint}</strong>
 </div>
 
 <style>
-	.tiles,
-	.choices {
+	.tr-head {
+		display: flex;
+		flex-wrap: wrap;
+		align-items: center;
+		justify-content: space-between;
+		gap: 8px 12px;
+		margin-bottom: 10px;
+	}
+	.tr-seals {
+		display: flex;
+		flex-wrap: wrap;
+		align-items: center;
+		gap: 8px;
+	}
+	.tr-stats {
+		display: inline-flex;
+		gap: 10px;
+		padding: 4px 10px;
+		border-radius: 999px;
+		background: rgba(30, 41, 59, 0.58);
+		border: 1px solid rgba(148, 163, 184, 0.14);
+		font-size: 12px;
+		color: #cbd5e1;
+		font-variant-numeric: tabular-nums;
+	}
+	.tr-tabs {
+		display: grid;
+		grid-template-columns: repeat(2, minmax(0, 1fr));
+		gap: 6px;
+		margin-bottom: 12px;
+	}
+	@media (min-width: 520px) {
+		.tr-tabs {
+			grid-template-columns: repeat(4, minmax(0, 1fr));
+		}
+	}
+	.tr-tab {
+		display: inline-flex;
+		align-items: center;
+		justify-content: center;
+		gap: 5px;
+		min-height: 40px;
+		padding: 0 10px;
+		border: 1px solid rgba(148, 163, 184, 0.16);
+		border-radius: 12px;
+		background: rgba(30, 41, 59, 0.48);
+		color: #cbd5e1;
+		font-size: 13px;
+		font-weight: 560;
+		cursor: pointer;
+		transition: border-color 0.15s ease, background-color 0.15s ease, color 0.15s ease;
+	}
+	.tr-tab[aria-pressed='true'] {
+		border-color: rgba(56, 189, 248, 0.55);
+		background: rgba(56, 189, 248, 0.18);
+		color: #e0f2fe;
+	}
+	.seal-star {
+		width: 13px;
+		height: 13px;
+		color: #fde047;
+	}
+	.tr-tip {
+		display: flex;
+		flex-wrap: wrap;
+		align-items: center;
+		justify-content: space-between;
+		gap: 8px;
+		margin: 0 0 12px;
+		font-size: 13px;
+		color: #cbd5e1;
+	}
+	.tr-badge {
+		padding: 2px 8px;
+		border-radius: 999px;
+		background: rgba(148, 163, 184, 0.14);
+		color: #94a3b8;
+		font-size: 11px;
+	}
+	.tr-empty {
+		text-align: center;
+		padding: 24px 16px;
+		margin: 8px 0;
+	}
+	.tr-empty p {
+		margin: 0 0 6px;
+		color: #f1f5f9;
+	}
+	.tr-warn {
+		margin: 0 0 10px;
+		padding: 8px 12px;
+		border-radius: 11px;
+		background: rgba(127, 29, 29, 0.3);
+		border: 1px solid rgba(248, 113, 113, 0.35);
+		color: #fecaca;
+		font-size: 12.5px;
+	}
+	.puzzle-wrap {
+		display: grid;
+		gap: 12px;
+		justify-items: center;
+	}
+	.tiles {
 		display: grid;
 		grid-template-columns: repeat(3, minmax(0, 1fr));
 		gap: 4px;
-		max-width: min(100%, 48dvh);
-		margin: 12px auto;
+		width: min(100%, 400px);
+		margin: 0 auto;
+		transition: gap 0.25s ease;
+	}
+	.tiles.is-solved {
+		gap: 0;
+		border-radius: 16px;
+		overflow: hidden;
+		box-shadow: 0 0 0 2px rgba(52, 211, 153, 0.7);
 	}
 	.tiles.pairs {
-		grid-template-columns: repeat(4, minmax(0, 1fr));
-		max-width: min(100%, 64dvh);
+		grid-template-columns: repeat(var(--cols, 4), minmax(0, 1fr));
+		gap: 8px;
+		width: min(100%, 520px);
 	}
-	.tiles button,
-	.choices button {
+	.tile-btn {
 		position: relative;
 		overflow: hidden;
 		padding: 0;
+		border: 1px solid rgba(148, 163, 184, 0.2);
+		border-radius: 10px;
+		background: #0f172a;
 		aspect-ratio: 1;
-		font-size: 24px;
+		cursor: pointer;
 	}
-	.tiles button[aria-pressed='true'] {
-		outline: 3px solid #64ffee;
-		z-index: 1;
+	.tiles.is-solved .tile-btn {
+		border-radius: 0;
+		border-color: transparent;
+	}
+	.tile-btn[aria-pressed='true'] {
+		outline: 2.5px solid #38bdf8;
+		outline-offset: -2px;
+		z-index: 2;
+		transform: scale(0.96);
+	}
+	.piece-ok {
+		position: absolute;
+		top: 5px;
+		right: 5px;
+		width: 7px;
+		height: 7px;
+		border-radius: 50%;
+		background: #34d399;
+		box-shadow: 0 0 6px rgba(16, 185, 129, 0.85);
 	}
 	img {
 		width: 100%;
 		height: 100%;
 		object-fit: cover;
+		display: block;
 	}
 	img.piece {
 		position: absolute;
@@ -212,33 +567,238 @@
 		width: 300%;
 		height: 300%;
 	}
-	.sample,
-	.crop {
+	.puzzle-side {
+		display: grid;
+		justify-items: center;
+		gap: 8px;
+	}
+	.ref-box {
+		width: min(220px, 65vw);
 		aspect-ratio: 1;
-		max-width: min(100%, 36dvh);
+		overflow: hidden;
+		border-radius: 14px;
+		border: 1px solid rgba(148, 163, 184, 0.2);
+	}
+	.card-btn {
+		position: relative;
+		padding: 0;
+		border: 0;
+		background: transparent;
+		aspect-ratio: 1;
+		perspective: 700px;
+		cursor: pointer;
+	}
+	.card-inner {
+		position: relative;
+		display: block;
+		width: 100%;
+		height: 100%;
+		transform-style: preserve-3d;
+		transition: transform 0.34s cubic-bezier(0.23, 1, 0.32, 1);
+	}
+	.card-btn.is-flipped .card-inner {
+		transform: rotateY(180deg);
+	}
+	.card-face {
+		position: absolute;
+		inset: 0;
+		border-radius: 13px;
+		overflow: hidden;
+		backface-visibility: hidden;
+		-webkit-backface-visibility: hidden;
+		border: 1px solid rgba(148, 163, 184, 0.2);
+	}
+	.card-back {
+		display: grid;
+		place-items: center;
+		background: linear-gradient(145deg, #172542, #0f172a);
+		color: #64748b;
+	}
+	.card-back svg {
+		width: 28px;
+		height: 28px;
+	}
+	.card-front {
+		transform: rotateY(180deg);
+		background: #0f172a;
+	}
+	.card-btn.is-matched .card-front {
+		border-color: rgba(52, 211, 153, 0.75);
+		box-shadow: 0 0 0 1px rgba(52, 211, 153, 0.35);
+	}
+	.guess-layout {
+		display: grid;
+		grid-template-columns: minmax(0, 1fr);
+		gap: 14px;
+		align-items: start;
+	}
+	@media (min-width: 600px) {
+		.guess-layout {
+			grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+		}
+	}
+	.crop-frame {
+		position: relative;
+		width: 100%;
+		max-width: 340px;
+		aspect-ratio: 1;
+		margin: 0 auto;
 		overflow: hidden;
 		border-radius: 16px;
-		margin: 12px auto;
+		border: 1px solid rgba(148, 163, 184, 0.2);
+		background: #0f172a;
 	}
-	.zoom {
-		transform: scale(3.5);
+	.crop-frame img {
+		transition: transform 0.35s cubic-bezier(0.23, 1, 0.32, 1);
+	}
+	.zoom-tag {
+		position: absolute;
+		right: 10px;
+		bottom: 10px;
+		padding: 3px 9px;
+		border-radius: 999px;
+		background: rgba(15, 23, 42, 0.78);
+		border: 1px solid rgba(148, 163, 184, 0.22);
+		color: #e2e8f0;
+		font-size: 11px;
+		font-variant-numeric: tabular-nums;
 	}
 	.choices {
+		display: grid;
 		grid-template-columns: repeat(2, minmax(0, 1fr));
-		max-width: min(100%, 36dvh);
+		gap: 8px;
 		width: 100%;
+		max-width: 340px;
+		margin: 0 auto;
 	}
-	.words {
-		display: flex;
-		flex-direction: column;
+	.choices.words {
+		grid-template-columns: minmax(0, 1fr);
 		max-width: 100%;
 	}
-	.words button {
+	.choice-btn {
+		position: relative;
+		overflow: hidden;
+		padding: 0;
+		border: 1.5px solid rgba(148, 163, 184, 0.2);
+		border-radius: 13px;
+		background: rgba(30, 41, 59, 0.5);
+		color: #e2e8f0;
+		aspect-ratio: 1;
+		cursor: pointer;
+		transition: border-color 0.15s ease, opacity 0.15s ease, transform 0.12s ease;
+	}
+	.choices.words .choice-btn {
 		aspect-ratio: auto;
+		display: flex;
+		align-items: flex-start;
+		gap: 10px;
+		padding: 10px 12px;
 		text-align: left;
-		padding: 8px;
-		font-size: 13px;
-		max-height: 110px;
+		min-height: 52px;
+	}
+	.choice-key {
+		flex: none;
+		display: inline-grid;
+		place-items: center;
+		width: 22px;
+		height: 22px;
+		margin-top: 1px;
+		border-radius: 7px;
+		background: rgba(148, 163, 184, 0.16);
+		color: #cbd5e1;
+		font-size: 11.5px;
+		font-weight: 650;
+	}
+	.choice-text {
+		font-size: 12.5px;
+		line-height: 1.5;
+		display: -webkit-box;
+		-webkit-line-clamp: 4;
+		line-clamp: 4;
+		-webkit-box-orient: vertical;
+		overflow: hidden;
+		overflow-wrap: anywhere;
+	}
+	.choice-btn.is-wrong {
+		border-color: rgba(248, 113, 113, 0.55);
+		opacity: 0.42;
+	}
+	.choice-btn.is-answer {
+		border-color: #34d399;
+		box-shadow: 0 0 0 2px rgba(52, 211, 153, 0.35);
+	}
+	.reveal-prompt {
+		margin-top: 12px;
+		display: grid;
+		gap: 6px;
+	}
+	.reveal-head {
+		display: flex;
+		align-items: center;
+		justify-content: space-between;
+		font-size: 12px;
+		color: #94a3b8;
+	}
+	.reveal-prompt p {
+		margin: 0;
+		font-size: 12.5px;
+		line-height: 1.6;
+		color: #e2e8f0;
+		max-height: 120px;
 		overflow: auto;
+		overflow-wrap: anywhere;
+	}
+	.tr-footer {
+		display: flex;
+		flex-wrap: wrap;
+		align-items: center;
+		justify-content: space-between;
+		gap: 10px;
+		margin-top: 14px;
+		padding-top: 12px;
+		border-top: 1px solid rgba(148, 163, 184, 0.12);
+	}
+	.tr-actions {
+		display: flex;
+		gap: 8px;
+	}
+	.tr-action-btn,
+	.tr-ghost-btn {
+		min-height: 38px;
+		padding: 0 14px;
+		border-radius: 11px;
+		font-size: 13px;
+		font-weight: 580;
+		cursor: pointer;
+	}
+	.tr-action-btn {
+		border: 1px solid rgba(56, 189, 248, 0.4);
+		background: rgba(56, 189, 248, 0.16);
+		color: #e0f2fe;
+	}
+	.tr-ghost-btn {
+		border: 1px solid rgba(148, 163, 184, 0.2);
+		background: rgba(30, 41, 59, 0.45);
+		color: #cbd5e1;
+	}
+	.tr-ghost-btn.is-sm {
+		min-height: 28px;
+		padding: 0 10px;
+		font-size: 11.5px;
+	}
+	.tr-feedback {
+		font-size: 13px;
+		color: #cbd5e1;
+		font-variant-numeric: tabular-nums;
+	}
+	.tr-feedback.is-win {
+		color: #6ee7b7;
+	}
+	@media (prefers-reduced-motion: reduce) {
+		.card-inner,
+		.crop-frame img,
+		.tiles {
+			transition: none;
+		}
 	}
 </style>

@@ -376,17 +376,31 @@
 
 <Modal size="lg" bind:show>
 	<div class="flex max-h-[90dvh] flex-col" data-halo-task-inbox-modal>
-		<div class="flex items-center justify-between px-5 pt-4 pb-2 dark:text-gray-200">
+		<div class="flex items-center justify-between gap-2 px-5 pt-4 pb-2 dark:text-gray-200">
 			<div class="min-w-0">
 				<div class="text-base font-semibold text-gray-900 dark:text-gray-100">任务收件箱</div>
-				{#if $user?.role === 'admin'}
-					<button class="rounded-lg px-2 py-1 text-xs text-teal-600 dark:text-teal-300" on:click={() => { show = false; launch('舰队'); }}>✦ 星际舰队</button>
-				{/if}
 				<div class="text-xs text-gray-500 dark:text-gray-400">
 					汇总最近 {days} 天网页各工作台与 Telegram / QQ 的待处理、进行中与已结束任务
 				</div>
 			</div>
 			<div class="flex shrink-0 items-center gap-1.5">
+				{#if $user?.role === 'admin'}
+					<button
+						type="button"
+						class="inline-flex items-center gap-1 rounded-full border border-sky-500/25 bg-sky-500/10 px-2.5 py-1 text-xs font-medium text-sky-700 transition hover:bg-sky-500/20 dark:border-sky-400/25 dark:bg-sky-400/10 dark:text-sky-300 dark:hover:bg-sky-400/20"
+						data-halo-open-fleet
+						on:click={() => {
+							show = false;
+							launch('舰队');
+						}}
+					>
+						<svg class="size-3.5" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true">
+							<circle cx="12" cy="12" r="3.5" fill="currentColor" stroke="none" />
+							<ellipse cx="12" cy="12" rx="9.5" ry="4" transform="rotate(-24 12 12)" />
+						</svg>
+						<span>星际舰队</span>
+					</button>
+				{/if}
 				<TaskWindowButton
 					class="rounded-full px-2.5 py-1 text-xs font-medium text-gray-500 transition hover:bg-gray-100 hover:text-gray-900 dark:text-gray-400 dark:hover:bg-gray-850 dark:hover:text-gray-100"
 					onOpened={() => (show = false)}

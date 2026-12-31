@@ -89,7 +89,6 @@
 			<div class="mt-0.5 break-words text-xs text-gray-700 dark:text-gray-200" data-runner-model>
 				{runnerModelLabel(run)}
 			</div>
-			<button class="mt-1 text-xs text-teal-600 dark:text-teal-300" on:click={() => launch('钓鱼')}>🎣 星际钓鱼</button>
 			{#if quiet}
 				<div
 					class="mt-0.5 text-2xs text-amber-700 dark:text-amber-300"
@@ -109,6 +108,20 @@
 			{/if}
 		</div>
 		<div class="runner-actions flex min-w-0 flex-wrap items-center justify-end gap-1">
+			<button
+				type="button"
+				class="halo-runner__stop inline-flex shrink-0 items-center gap-1 rounded-full px-3 py-1 text-xs font-medium text-teal-700 transition max-sm:px-3.5 max-sm:py-2 dark:text-teal-300"
+				data-halo-background-runner-fish={run.run_id}
+				title="等 AI 干活时随手钓两竿，不影响当前任务"
+				aria-label="打开星际钓鱼"
+				on:click={() => launch('钓鱼')}
+			>
+				<svg class="size-3.5" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.6" aria-hidden="true">
+					<path d="M13 3v7.5a3.5 3.5 0 1 1-7 0v-.5l1.8 1.4" stroke-linecap="round" stroke-linejoin="round" />
+					<circle cx="13" cy="3.5" r="1.1" fill="currentColor" stroke="none" />
+				</svg>
+				<span>星际钓鱼</span>
+			</button>
 			<button
 				type="button"
 				class="halo-runner__stop shrink-0 rounded-full px-3 py-1 text-xs font-medium transition max-sm:px-3.5 max-sm:py-2"

@@ -4963,21 +4963,33 @@
 		</div>
 	{:else if activeTab === 'gallery'}
 		<!-- 图库标签页 -->
-			<button class="mb-2 rounded-xl border px-4 py-2 text-sm" on:click={() => launch('寻宝', sortedGalleryImages)}>✦ 图库寻宝</button>
 		<div class="space-y-4">
 			<div class="workspace-section">
-				<div class="flex items-center justify-between mb-4">
+				<div class="flex flex-wrap items-center justify-between gap-2 mb-4">
 					<div class="text-lg font-semibold text-gray-900 dark:text-gray-100">
 						{$i18n.t('Image Gallery')}
 					</div>
-					<HaloSelect
-						bind:value={gallerySortBy}
-						options={[
-							{ value: 'recent', label: $i18n.t('Recent') },
-							{ value: 'favorites', label: $i18n.t('Favorites') }
-						]}
-						className="text-xs w-32"
-					/>
+					<div class="flex items-center gap-2">
+						<button
+							type="button"
+							class="inline-flex min-h-8 items-center gap-1.5 rounded-xl border border-sky-500/25 bg-sky-500/10 px-3 py-1.5 text-xs font-medium text-sky-700 transition hover:bg-sky-500/20 dark:border-sky-400/25 dark:bg-sky-400/10 dark:text-sky-300 dark:hover:bg-sky-400/20"
+							data-halo-open-treasure
+							on:click={() => launch('寻宝', sortedGalleryImages)}
+						>
+							<svg class="size-3.5" viewBox="0 0 16 16" fill="currentColor" aria-hidden="true">
+								<path d="M8 1.5l1.7 3.8 3.8 1.7-3.8 1.7L8 12.5 6.3 8.7 2.5 7l3.8-1.7Z" />
+							</svg>
+							<span>图库寻宝</span>
+						</button>
+						<HaloSelect
+							bind:value={gallerySortBy}
+							options={[
+								{ value: 'recent', label: $i18n.t('Recent') },
+								{ value: 'favorites', label: $i18n.t('Favorites') }
+							]}
+							className="text-xs w-32"
+						/>
+					</div>
 				</div>
 
 				<div class="workspace-search mb-3">

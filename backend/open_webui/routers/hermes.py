@@ -867,12 +867,13 @@ class OrbitStateForm(BaseModel):
     own: Optional[list] = None
     day: Optional[dict] = None
     pref: Optional[dict] = None
+    doc: Optional[dict] = None
     at: Optional[float] = None
 
 
 @router.get("/orbit-state")
 async def get_orbit_state(user=Depends(get_verified_user)):
-    """星港三个游戏（远征、钓鱼、寻宝）的跨设备存档。"""
+    """星港各个游戏的跨设备存档。"""
     return {"state": await asyncio.to_thread(orbit_state.get_user_state, user.id)}
 
 

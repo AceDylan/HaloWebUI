@@ -1,0 +1,323 @@
+<script lang="ts">
+	// 星际塔防: which map, which pilot, what to research. The round itself is Defend.svelte.
+	import { artUrl } from './art';
+	import { levelOf } from './base-data';
+	import Defend from './Defend.svelte';
+	import { crew, pilotLevel, type Fleet } from './orbit';
+	import { dayKey, hash } from './rand';
+	import { add, addToday, atLeast, buy, change, earn, keepRound, keptRound, num, prefer, save } from './save';
+	import { play } from './sfx';
+	import { maps, power, quickMap, QUICK_WAVES, RESEARCH_MAX, researchCost, skills, towers, type Mode, type TowerId } from './tower-data';
+	import type { Round, Setup } from './tower-engine';
+
+	export let fleet: Fleet;
+
+	let tab: 'map' | 'lab' = 'map';
+	let setup: Setup | null = null;
+	let kept: Round | null = keptRound<Round>('tower');
+	let resumed: Round | null = null;
+	let no = 0;
+	let chosen = -1;
+
+	$: stars = maps.map((_, i) => num($save, `td.star.${i}`));
+	$: cleared = stars.filter((n) => n > 0).length;
+	$: open = Math.min(maps.length - 1, cleared);
+	$: at = chosen < 0 ? open : Math.min(chosen, open);
+	$: pilot = Math.min(2, Math.max(0, Number($save.pref.pilot ?? 0)));
+	$: arsenal = towers.filter((t) => cleared >= t.after).map((t) => t.id);
+	$: guard = levelOf($save, 'guard');
+
+	function begin(mode: Mode) {
+		const seed = mode === 'quick' ? hash(`td.${dayKey()}.${num($save, 'td.quick')}`) : mode === 'campaign' ? hash(`td.map.${at}`) : (Date.now() ^ (Math.random() * 1e9)) >>> 0;
+		const map = mode === 'campaign' ? at : quickMap(seed, open);
+		kept = resumed = null;
+		keepRound('tower', null);
+		setup = {
+			mode,
+			map,
+			seed,
+			pilot,
+			pilotLevel: pilotLevel(fleet.tasks[pilot]),
+			waves: mode === 'quick' ? QUICK_WAVES : mode === 'campaign' ? maps[at].waves : 0,
+			energy: 170 + guard * 12,
+			research: Object.fromEntries(towers.map((t) => [t.id, num($save, `tw.${t.id}`)])) as Partial<Record<TowerId, number>>
+		};
+		no++;
+		play('ult');
+	}
+	function resume() {
+		if (!kept) return;
+		resumed = kept;
+		setup = kept.setup;
+		kept = null;
+		no++;
+	}
+	function onEnd(e: CustomEvent<{ won: boolean; stars: number; waves: number; coins: number; round: Round }>) {
+		const { won, stars: got, waves, coins, round } = e.detail;
+		const { mode, map } = round.setup;
+		const fresh = mode === 'campaign' && won && !num($save, `td.star.${map}`);
+		change((s) => {
+			earn(s, coins + (fresh ? 120 : 0));
+			add(s, 'td.kills', round.kills);
+			addToday(s, 'defend');
+			addToday(s, 'waves', waves);
+			if (mode === 'quick') add(s, 'td.quick');
+			if (mode === 'campaign' && won) atLeast(s, `td.star.${map}`, got);
+			if (mode === 'endless') atLeast(s, 'td.best', waves);
+		});
+	}
+	function research(id: TowerId) {
+		const n = num($save, `tw.${id}`);
+		if (n >= RESEARCH_MAX || !buy(researchCost(n), (s) => atLeast(s, `tw.${id}`, n + 1))) return play('no');
+		play('level');
+	}
+	function leave() {
+		setup = null;
+		kept = keptRound<Round>('tower');
+	}
+</script>
+
+{#if setup}
+	{#key no}
+		<Defend {setup} open={arsenal} kept={resumed} on:end={onEnd} on:again={() => setup && begin(setup.mode)} on:leave={leave} />
+	{/key}
+{:else}
+	<div class="g-roll menu" style:--sky={`url(${artUrl(`space-${maps[at].sky}`)})`}>
+		<div class="g-tabs">
+			<button type="button" aria-pressed={tab === 'map'} on:click={() => (tab = 'map')}>布防</button>
+			<button type="button" aria-pressed={tab === 'lab'} on:click={() => (tab = 'lab')}>炮塔研究</button>
+		</div>
+		<div class="grid">
+			{#if tab === 'map'}
+				{#if kept}
+					<section class="g-card go">
+						<img src={artUrl('icon-shield')} alt="" />
+						<div><h3>上一局还在</h3><small>{maps[kept.setup.map].name} · 第 {kept.wave} 波 · 核心 {kept.core}</small></div>
+						<button type="button" class="g-btn is-mint" on:click={resume}>接着守</button>
+					</section>
+				{/if}
+				<section class="g-card">
+					<div class="pilots" role="group" aria-label="谁来指挥">
+						{#each crew as c, i}
+							<button type="button" aria-pressed={pilot === i} style:--tint={c.tint} on:click={() => { play('tap', 1 + i * 0.12); change((s) => prefer(s, 'pilot', i)); }}>
+								<img src={artUrl(`face-${i}`)} alt="" /><span><b>{c.name}</b><small>{skills[i].name}</small></span>
+							</button>
+						{/each}
+					</div>
+					<p class="skill">{skills[pilot].note}。{crew[pilot].name} 做过 {fleet.tasks[pilot]} 件真任务，炮塔伤害 +{pilotLevel(fleet.tasks[pilot])}%。</p>
+				</section>
+				<section class="g-card go quick">
+					<img src={artUrl('tower-rocket')} alt="" />
+					<div><h3>快速防守</h3><small>{QUICK_WAVES} 波，两三分钟，等报告的时候刚好</small></div>
+					<button type="button" class="g-btn is-coral" on:click={() => begin('quick')}>开守</button>
+				</section>
+				<section class="g-card">
+					<div class="cap"><h3>战役</h3><small>一路打过去，解锁新的炮塔</small></div>
+					<ol class="path">
+						{#each maps as m, i}
+							<li>
+								<button type="button" disabled={i > open} aria-pressed={at === i} aria-label={`第 ${i + 1} 关 ${m.name}`} style:--bg={`url(${artUrl(`space-${m.sky}`)})`} on:click={() => { chosen = i; play('tap'); }}>
+									{#if i > open}?{:else}
+										<svg viewBox="-0.5 -0.5 11 11" aria-hidden="true">{#each m.paths as p}<polyline points={p.map(([x, y]) => `${x + 0.5},${y + 0.5}`).join(' ')} />{/each}</svg>
+									{/if}
+								</button>
+								<span aria-hidden="true">{#each [1, 2, 3] as n}<i class:is-on={stars[i] >= n}>★</i>{/each}</span>
+							</li>
+						{/each}
+					</ol>
+					<div class="go">
+						<img src={artUrl(`boss-${maps[at].boss}`)} alt="" />
+						<div><h3>第 {at + 1} 关 · {maps[at].name}</h3><small>{maps[at].waves} 波{maps[at].paths.length > 1 ? `，从 ${maps[at].paths.length} 条路来` : ''}{towers.find((t) => t.after === cleared + 1) && at === open ? `。过关解锁${towers.find((t) => t.after === cleared + 1)?.name}` : ''}</small></div>
+						<button type="button" class="g-btn is-coral" on:click={() => begin('campaign')}>出战</button>
+					</div>
+				</section>
+				<section class="g-card go">
+					<img src={artUrl('icon-cup')} alt="" />
+					<div><h3>无尽防守</h3><small>{cleared >= 3 ? `最远第 ${num($save, 'td.best')} 波` : '通过战役第 3 关后开放'}</small></div>
+					<button type="button" class="g-btn is-sky" disabled={cleared < 3} on:click={() => begin('endless')}>挑战</button>
+				</section>
+			{:else}
+				<section class="g-card">
+					<div class="cap"><h3>炮塔研究</h3><small>每级伤害 +8%，一直有效</small></div>
+					<div class="mods">
+						{#each towers as t (t.id)}
+							{@const n = num($save, `tw.${t.id}`)}
+							{@const locked = cleared < t.after}
+							<div class="mod" class:is-locked={locked}>
+								<img src={artUrl(`tower-${t.id}`)} alt="" />
+								<div><b>{t.name}</b> <span class="g-tag">{n} / {RESEARCH_MAX}</span><small>{locked ? `战役通过第 ${t.after} 关后解锁` : `${t.note}。3 级${t.ups[0]}，5 级${t.ups[1]}`}</small></div>
+								{#if n >= RESEARCH_MAX}<b>满级</b>{:else if !locked}
+									<button type="button" class="g-btn is-small is-gold" on:click={() => research(t.id)}><img src={artUrl('icon-coin')} alt="星币" />{researchCost(n)}</button>
+								{/if}
+							</div>
+						{/each}
+					</div>
+					<p><small>两座同级的合成一座，伤害是原来的 {power(2).toFixed(1)} 倍。防御中心每升一级，开局能量 +12（现在 {170 + guard * 12}）。</small></p>
+				</section>
+			{/if}
+		</div>
+	</div>
+{/if}
+
+<style>
+	.menu {
+		background: var(--sky) center / 620px;
+	}
+	.grid {
+		display: grid;
+		gap: 12px;
+		padding: 12px;
+	}
+	.pilots {
+		display: grid;
+		grid-template-columns: repeat(3, minmax(0, 1fr));
+		gap: 8px;
+	}
+	.pilots button {
+		display: flex;
+		align-items: center;
+		gap: 8px;
+		padding: 5px;
+		border: 3px solid var(--ink);
+		border-radius: 16px;
+		background: var(--tint);
+		color: var(--ink);
+		text-align: left;
+		cursor: pointer;
+		opacity: 0.6;
+	}
+	.pilots button[aria-pressed='true'] {
+		opacity: 1;
+		box-shadow: 0 4px 0 var(--ink);
+	}
+	.pilots img {
+		width: 44px;
+		height: 44px;
+		border: 2px solid var(--ink);
+		border-radius: 12px;
+		object-fit: cover;
+	}
+	.pilots small {
+		display: block;
+		line-height: 1.2;
+	}
+	.skill {
+		margin: 9px 0 0;
+		font-weight: 650;
+	}
+	.go {
+		display: flex;
+		align-items: center;
+		gap: 12px;
+	}
+	.go > img {
+		width: 64px;
+		height: 64px;
+		object-fit: contain;
+	}
+	.go div {
+		flex: 1;
+		min-width: 0;
+	}
+	h3 {
+		margin: 0;
+		font-size: 16px;
+		font-weight: 900;
+	}
+	.cap {
+		display: flex;
+		flex-wrap: wrap;
+		align-items: baseline;
+		gap: 0 10px;
+		margin-bottom: 8px;
+	}
+	.path {
+		display: grid;
+		grid-template-columns: repeat(5, minmax(0, 1fr));
+		gap: 8px;
+		margin: 0 0 12px;
+		padding: 0;
+		list-style: none;
+		text-align: center;
+	}
+	.path button {
+		display: grid;
+		place-items: center;
+		width: min(100%, 92px);
+		margin: auto;
+		aspect-ratio: 1;
+		padding: 5px;
+		border: 3px solid var(--ink);
+		border-radius: 18px;
+		background: var(--bg) center / 200px;
+		color: #fff;
+		font-size: 20px;
+		font-weight: 900;
+		cursor: pointer;
+	}
+	.path button:disabled {
+		filter: grayscale(0.8) brightness(0.7);
+	}
+	.path button[aria-pressed='true'] {
+		outline: 4px solid var(--gold);
+	}
+	.path svg {
+		width: 100%;
+		height: 100%;
+	}
+	polyline {
+		fill: none;
+		stroke: #fff8ea;
+		stroke-width: 0.9;
+		stroke-linejoin: round;
+	}
+	.path i {
+		color: rgba(42, 20, 64, 0.2);
+		font-size: 13px;
+		font-style: normal;
+	}
+	.path i.is-on {
+		color: #f2a51a;
+	}
+	.mods {
+		display: grid;
+		grid-template-columns: repeat(auto-fit, minmax(min(320px, 100%), 1fr));
+		gap: 10px 18px;
+	}
+	.mod {
+		display: flex;
+		align-items: center;
+		gap: 10px;
+	}
+	.mod.is-locked {
+		opacity: 0.55;
+	}
+	.mod img {
+		width: 54px;
+	}
+	.mod button img {
+		width: 18px;
+	}
+	.mod div {
+		flex: 1;
+		min-width: 0;
+	}
+	.mod small {
+		display: block;
+		line-height: 1.35;
+	}
+	@media (max-width: 599px) {
+		.pilots button {
+			flex-direction: column;
+			gap: 2px;
+			text-align: center;
+		}
+		.go {
+			flex-wrap: wrap;
+		}
+		.go .g-btn {
+			width: 100%;
+			margin-bottom: 4px;
+		}
+	}
+</style>

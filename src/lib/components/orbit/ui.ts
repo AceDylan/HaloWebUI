@@ -4,12 +4,33 @@ import { writable } from 'svelte/store';
  * the window and × then call it (it pauses) instead of closing. */
 export const holdClose = writable<(() => void) | null>(null);
 
-export type Place = 'port' | 'voyage' | 'fishing' | 'treasure';
+/** One more each time a real task ends: a game that runs by the clock pauses. */
+export const taskNews = writable(0);
+
+export type Place =
+	| 'port'
+	| 'voyage'
+	| 'fishing'
+	| 'treasure'
+	| 'base'
+	| 'tower'
+	| 'diner'
+	| 'shipyard'
+	| 'squad'
+	| 'alchemy'
+	| 'cargo';
 export const placeNames: Record<Place, string> = {
 	port: '星港',
+	base: '星港建设',
 	voyage: '星际远征',
+	tower: '星际塔防',
+	squad: '小队演武',
+	shipyard: '星际造船厂',
 	fishing: '星海垂钓',
-	treasure: '图库寻宝'
+	diner: '星海餐厅',
+	cargo: '星际物流',
+	treasure: '图库寻宝',
+	alchemy: '灵感炼金'
 };
 
 export const clockText = (seconds: number) => {

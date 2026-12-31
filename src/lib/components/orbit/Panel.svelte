@@ -1,5 +1,5 @@
 <script lang="ts">
-	import { createEventDispatcher, onDestroy, onMount } from 'svelte';
+	import { createEventDispatcher, onDestroy, onMount, type ComponentType } from 'svelte';
 	import { goto } from '$app/navigation';
 	import { getRunnerVoyages, type RunnerVoyage } from '$lib/apis/hermes';
 	import { user } from '$lib/stores';
@@ -14,6 +14,18 @@
 	import Voyage from './Voyage.svelte';
 	import Fishing from './Fishing.svelte';
 	import Treasure from './Treasure.svelte';
+
+	/** fetched when first entered: the hall opens without waiting for them */
+	const rooms: Partial<Record<Place, () => Promise<{ default: ComponentType }>>> = {
+		base: () => import('./Base.svelte'),
+		tower: () => import('./Tower.svelte'),
+		squad: () => import('./Squad.svelte'),
+		shipyard: () => import('./Shipyard.svelte'),
+		diner: () => import('./Diner.svelte'),
+		cargo: () => import('./Cargo.svelte'),
+		alchemy: () => import('./Alchemy.svelte')
+	};
+	const enter = (to: Place) => rooms[to]?.() ?? Promise.reject(new Error(to));
 
 	export let place: Place = 'port';
 	export let images: GalleryImage[] = [];
@@ -153,8 +165,24 @@
 				<Voyage {fleet} {alloy} />
 			{:else if place === 'fishing'}
 				<Fishing />
-			{:else}
+			{:else if place === 'treasure'}
 				<Treasure {images} {use} canReturn={!!onUse} />
+			{:else}
+				{#await enter(place)}
+					<div class="g-wait"><img src={artUrl('icon-chest')} alt="" /><span>正在过去…</span></div>
+				{:then room}
+					{#if place === 'base'}
+						<svelte:component this={room.default} {fleet} {voyages} {go} />
+					{:else if place === 'alchemy'}
+						<svelte:component this={room.default} {use} canReturn={!!onUse} />
+					{:else if place === 'squad'}
+						<svelte:component this={room.default} />
+					{:else}
+						<svelte:component this={room.default} {fleet} />
+					{/if}
+				{:catch}
+					<div class="g-wait"><img src={artUrl('icon-chest')} alt="" /><span>没打开，多半是网站刚更新过。刷新页面再来。</span></div>
+				{/await}
 			{/if}
 		</main>
 	</div>
@@ -498,6 +526,28 @@
 			height: 30px;
 			padding-right: 7px;
 			font-size: 12px;
+		}
+	}
+	/* the outer screen of a foldable: the name of the place comes first */
+	@media (max-width: 380px) {
+		header :global(.g-round) {
+			width: 32px;
+			height: 32px;
+			border-width: 2px;
+		}
+		header :global(.g-money) {
+			gap: 2px;
+			padding: 0 5px 0 2px;
+			border-width: 2px;
+			font-size: 11.5px;
+		}
+		header :global(.g-money img) {
+			width: 18px;
+			height: 18px;
+		}
+		h2 {
+			font-size: 15px;
+			letter-spacing: 0;
 		}
 	}
 	@media (prefers-reduced-motion: reduce) {

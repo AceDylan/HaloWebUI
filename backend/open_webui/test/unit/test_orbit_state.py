@@ -97,3 +97,25 @@ def test_a_damaged_file_is_set_aside(data_dir):
     path.write_text("{oops", encoding="utf-8")
     assert orbit_state.get_user_state("alice") == orbit_state.empty_state()
     assert (data_dir / f"{orbit_state.FILE}.bad-{NOW}").read_text(encoding="utf-8") == "{oops"
+
+
+def test_what_is_laid_out_by_hand_goes_to_the_later_hand_one_by_one():
+    phone = {"doc": {"base": {"v": "dock@1.1", "at": 5}, "ship": {"v": "old", "at": 9}}}
+    desk = {"doc": {"base": {"v": "dock@2.2", "at": 8}, "ship": {"v": "older", "at": 3}}}
+    first = orbit_state.merge_state(phone, desk)
+    assert first == orbit_state.merge_state(desk, phone)
+    assert {key: row["v"] for key, row in first["doc"].items()} == {"base": "dock@2.2", "ship": "old"}
+
+
+def test_a_layout_is_kept_whole_or_not_at_all():
+    rows = {
+        "fine": {"v": "a", "at": 1},
+        "long": {"v": "x" * (orbit_state.MAX_DOC_TEXT + 1), "at": 1},
+        "ahead": {"v": "b", "at": (NOW + 10**6) * 1000},
+        "bare": "text",
+        "../up": {"v": "c", "at": 1},
+    }
+    assert orbit_state.update_user_state("alice", {"doc": rows})["doc"] == {
+        "fine": {"v": "a", "at": 1},
+        "ahead": {"v": "b", "at": NOW * 1000 + orbit_state.CLOCK_AHEAD_MS},
+    }

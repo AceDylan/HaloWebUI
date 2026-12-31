@@ -1,7 +1,9 @@
-/** What the three games of 星港 share: the crew, what real tasks bring, the day's missions. */
+/** What the games of 星港 share: the crew, what real tasks bring, the day's missions. */
 import type { OrbitSave, RunnerVoyage } from '$lib/apis/hermes';
-import { dayKey, hash, pick, seeded } from './rand';
+import { dayKey, hash, pick, seeded, shuffle } from './rand';
 import { num, today } from './save';
+import type { PartId } from './ship-data';
+import type { Place } from './ui';
 
 export interface CrewMember {
 	name: string;
@@ -85,7 +87,7 @@ export function fleetOf(voyages: RunnerVoyage[], now = new Date()): Fleet {
 	};
 }
 
-export const alloyOf = (fleet: Fleet, save: OrbitSave) => Math.max(0, fleet.alloy - num(save, 'alloy.out'));
+export const alloyOf = (fleet: Fleet, save: OrbitSave) => Math.max(0, fleet.alloy + num(save, 'alloy.in') - num(save, 'alloy.out'));
 
 /** Coins of a flight: +5% for each task this pilot finished today (up to 50%), +4% a rank. */
 export const flightBonus = (fleet: Fleet, who: number) => Math.min(0.5, fleet.today[who] * 0.05) + fleet.rank * 0.04;
@@ -124,7 +126,10 @@ export interface Loot {
 	coins: number;
 	shrimp: number;
 	candy: number;
+	/** for the shipyard */
+	parts: PartId[];
 }
+const SPARES: PartId[] = ['engine', 'core', 'cell', 'laser', 'missile', 'shield', 'drone', 'plate', 'wing', 'gatling', 'repair'];
 
 /** What is inside is settled by the task's id: closing the lid and looking again changes nothing. */
 export function lootOf(crate: Crate): Loot {
@@ -132,13 +137,14 @@ export function lootOf(crate: Crate): Loot {
 	return {
 		coins: Math.round([45, 90, 170][crate.size] * (0.8 + rand() * 0.5)),
 		shrimp: rand() < 0.3 + crate.size * 0.25 ? 1 + crate.size : 0,
-		candy: rand() < 0.08 + crate.size * 0.12 ? 1 : 0
+		candy: rand() < 0.08 + crate.size * 0.12 ? 1 : 0,
+		parts: rand() < [0.12, 0.4, 1][crate.size] ? [pick(SPARES, rand)] : []
 	};
 }
 
-// ---- the day's missions: one for each game ----
+// ---- the day's missions: three games of the port, another three each day ----
 export interface Mission {
-	game: 'voyage' | 'fishing' | 'treasure';
+	game: Exclude<Place, 'port'>;
 	/** which of the day's counters it reads */
 	key: string;
 	need: number;
@@ -162,6 +168,31 @@ const missionPool: Record<Mission['game'], Mission[]> = {
 		{ game: 'treasure', key: 'stack', need: 1, text: '叠叠寻宝过 1 关' },
 		{ game: 'treasure', key: 'match', need: 30, text: '凑齐 30 组图块' },
 		{ game: 'treasure', key: 'jigsaw', need: 1, text: '拼好一幅图' }
+	],
+	base: [
+		{ game: 'base', key: 'base', need: 2, text: '收两次港口的星币' },
+		{ game: 'base', key: 'build', need: 1, text: '建造或升级一次' }
+	],
+	tower: [
+		{ game: 'tower', key: 'defend', need: 1, text: '守一局塔防' },
+		{ game: 'tower', key: 'waves', need: 12, text: '挡住 12 波虫群' }
+	],
+	diner: [
+		{ game: 'diner', key: 'shift', need: 1, text: '开一晚餐厅' },
+		{ game: 'diner', key: 'serve', need: 20, text: '招待 20 位客人' }
+	],
+	shipyard: [{ game: 'shipyard', key: 'duel', need: 2, text: '用自己的船打两场' }],
+	squad: [
+		{ game: 'squad', key: 'bout', need: 5, text: '小队演武打 5 轮' },
+		{ game: 'squad', key: 'boutwin', need: 4, text: '小队演武赢 4 轮' }
+	],
+	alchemy: [
+		{ game: 'alchemy', key: 'alchemy', need: 3, text: '炼 3 张灵感配方' },
+		{ game: 'alchemy', key: 'theme', need: 1, text: '交一次炼金主题' }
+	],
+	cargo: [
+		{ game: 'cargo', key: 'cargo', need: 8, text: '收 8 船货' },
+		{ game: 'cargo', key: 'pipe', need: 1, text: '接通一次航线' }
 	]
 };
 
@@ -170,7 +201,9 @@ export const MISSION_ALL_COINS = 260;
 
 export function missionsOf(day: string): Mission[] {
 	const rand = seeded(hash(`mission.${day}`));
-	return (['voyage', 'fishing', 'treasure'] as const).map((game) => pick(missionPool[game], rand));
+	return shuffle(Object.keys(missionPool) as Array<Mission['game']>, rand)
+		.slice(0, 3)
+		.map((game) => pick(missionPool[game], rand));
 }
 
 export const missionDone = (save: OrbitSave, m: Mission) => today(save, m.key) >= m.need;

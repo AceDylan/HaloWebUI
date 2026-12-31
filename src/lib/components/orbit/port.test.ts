@@ -32,9 +32,17 @@ describe('真任务换来的东西', () => {
 		expect(lootOf(crates[0])).toEqual(lootOf({ ...crates[0] }));
 		expect(lootOf(crates[0]).coins).toBeGreaterThan(20);
 	});
-	it('gives one mission for each game, the same all day', () => {
-		expect(missionsOf('2027-01-01').map((m) => m.game)).toEqual(['voyage', 'fishing', 'treasure']);
+	it('sends to three games a day, the same all day, and to every one in time', () => {
+		const days = Array.from({ length: 60 }, (_, i) => missionsOf(`day ${i}`));
+		expect(days.every((d) => new Set(d.map((m) => m.game)).size === 3)).toBe(true);
+		expect(new Set(days.flat().map((m) => m.game)).size).toBe(10);
 		expect(missionsOf('2027-01-01')).toEqual(missionsOf('2027-01-01'));
+	});
+	it('puts a part for the shipyard in every big crate', () => {
+		const crate = (id: string, size: 0 | 1 | 2) => lootOf({ id, who: 0, at: 1, title: '', size }).parts.length;
+		const all = [0, 1, 2].map((size) => Array.from({ length: 200 }, (_, i) => crate(`t${i}`, size as 0 | 1 | 2)).reduce((a, b) => a + b));
+		expect(all[2]).toBe(200);
+		expect(all[1]).toBeGreaterThan(all[0]);
 	});
 	it('counts the days in a row and does not break the row before today is over', () => {
 		const day = (o: number) => [dayKey(-o), { 'mission.all': 1 }] as const;
@@ -44,8 +52,8 @@ describe('真任务换来的东西', () => {
 });
 
 describe('存档', () => {
-	const a: OrbitSave = { n: { 'coin.in': 100, 'coin.out': 40 }, lo: { 'jig.12': 60 }, own: ['x'], day: { '2027-01-01': { fish: 3 } }, pref: { zone: 1 }, at: 5 };
-	const b: OrbitSave = { n: { 'coin.in': 90, 'coin.out': 70 }, lo: { 'jig.12': 50 }, own: ['y'], day: { '2027-01-01': { fish: 2, kill: 9 } }, pref: { zone: 2 }, at: 9 };
+	const a: OrbitSave = { n: { 'coin.in': 100, 'coin.out': 40 }, lo: { 'jig.12': 60 }, own: ['x'], day: { '2027-01-01': { fish: 3 } }, pref: { zone: 1 }, doc: { base: { v: 'old', at: 9 }, ship: { v: 'mine', at: 2 } }, at: 5 };
+	const b: OrbitSave = { n: { 'coin.in': 90, 'coin.out': 70 }, lo: { 'jig.12': 50 }, own: ['y'], day: { '2027-01-01': { fish: 2, kill: 9 } }, pref: { zone: 2 }, doc: { base: { v: 'new', at: 12 } }, at: 9 };
 
 	beforeEach(() => {
 		const kept = new Map<string, string>();
@@ -66,6 +74,8 @@ describe('存档', () => {
 		expect(coinsOf(one)).toBe(30);
 		expect(one).toMatchObject({ lo: { 'jig.12': 50 }, own: ['x', 'y'], pref: { zone: 2 } });
 		expect(one.day['2027-01-01']).toEqual({ fish: 3, kill: 9 });
+		// each text by its own clock
+		expect(one.doc).toEqual({ base: { v: 'new', at: 12 }, ship: { v: 'mine', at: 2 } });
 	});
 	it('refuses what cannot be paid, and pays once', async () => {
 		await openSave('u1');

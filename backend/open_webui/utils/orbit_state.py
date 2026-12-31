@@ -1,13 +1,15 @@
 """Per-user cross-device save of Halo Orbit (src/lib/components/orbit), one JSON file in DATA_DIR.
 
-The server does not know the games' rules. A save is five kinds of numbers and names, each merged
+The server does not know the games' rules. A save is six kinds of numbers and names, each merged
 in the one way that lets two devices write in any order without wiping each other:
 
 - ``n``    counters that only grow (coins earned, coins spent, catches of a fish…): the larger;
 - ``lo``   records where less is better (best time): the smaller;
 - ``own``  what has been unlocked: the union;
 - ``day``  the same counters for one day (daily tasks), the latest ``DAYS_KEEP`` days;
-- ``pref`` choices (the pilot picked, sound off): the later one, by ``at``.
+- ``pref`` choices (the pilot picked, sound off): the later one, by ``at``;
+- ``doc``  things laid out by hand (the port, a ship, a menu) as one text each: the later one of
+  each, by its own ``at``.
 
 What the games kept before 2027 (``users`` in the same file: aquarium, daily seals) is left as it
 was, so an older image still reads it, and is carried over into the first save made here.
@@ -36,6 +38,9 @@ MAX_PREFS = 60
 MAX_TEXT = 64
 MAX_NUMBER = 10**14  # a time in ms must fit
 DAYS_KEEP = 14
+MAX_DOCS = 24
+MAX_DOC_TEXT = 6000
+CLOCK_AHEAD_MS = 60_000
 
 _lock = threading.Lock()
 
@@ -45,7 +50,7 @@ def _path() -> Path:
 
 
 def empty_state() -> dict[str, Any]:
-    return {"n": {}, "lo": {}, "own": [], "day": {}, "pref": {}, "at": 0}
+    return {"n": {}, "lo": {}, "own": [], "day": {}, "pref": {}, "doc": {}, "at": 0}
 
 
 def _number(value: Any) -> float | int | None:
@@ -89,6 +94,26 @@ def _prefs(raw: Any) -> dict[str, Any]:
     return out
 
 
+def _docs(raw: Any) -> dict[str, dict[str, Any]]:
+    out: dict[str, dict[str, Any]] = {}
+    if not isinstance(raw, dict):
+        return out
+    # A clock that runs ahead must not keep its copy for ever.
+    latest = int(time.time() * 1000) + CLOCK_AHEAD_MS
+    for key, row in raw.items():
+        if not _key(key) or not isinstance(row, dict) or len(out) >= MAX_DOCS:
+            continue
+        text, at = row.get("v"), _number(row.get("at"))
+        # cut short, a layout would be a different one: refused instead
+        if isinstance(text, str) and len(text) <= MAX_DOC_TEXT and at:
+            out[key] = {"v": text, "at": min(at, latest)}
+    return out
+
+
+def _later_doc(a: dict[str, Any], b: dict[str, Any]) -> dict[str, Any]:
+    return max(a, b, key=lambda row: (row["at"], row["v"]))
+
+
 def _latest_days(days: dict[str, dict]) -> dict[str, dict]:
     return {day: days[day] for day in sorted(days)[-DAYS_KEEP:]}
 
@@ -104,6 +129,7 @@ def normalize(raw: Any) -> dict[str, Any]:
         "own": sorted({key for key in own if _key(key)})[:MAX_KEYS],
         "day": _latest_days({day: row for day, row in days.items() if row}),
         "pref": _prefs(data.get("pref")),
+        "doc": _docs(data.get("doc")),
         "at": _number(data.get("at")) or 0,
     }
 
@@ -122,13 +148,14 @@ def merge_state(existing: Any, incoming: Any) -> dict[str, Any]:
         days[day] = _merged(days.get(day, {}), row, max)
     later = new if new["at"] >= old["at"] and new["pref"] else old
     # A clock that runs ahead must not keep its choices for ever.
-    at = min(max(old["at"], new["at"]), int(time.time() * 1000) + 60_000)
+    at = min(max(old["at"], new["at"]), int(time.time() * 1000) + CLOCK_AHEAD_MS)
     return {
         "n": _merged(old["n"], new["n"], max),
         "lo": _merged(old["lo"], new["lo"], min),
         "own": sorted(set(old["own"]) | set(new["own"]))[:MAX_KEYS],
         "day": _latest_days(days),
         "pref": {**(old if later is new else new)["pref"], **later["pref"]},
+        "doc": dict(list(_merged(old["doc"], new["doc"], _later_doc).items())[:MAX_DOCS]),
         "at": at,
     }
 

@@ -176,11 +176,13 @@ export const ZONE_COINS = [600, 1200, 2400, 4800];
 
 export const TANK_HOURS = 10;
 export function tankRate(save: OrbitSave): number {
-	return species.reduce((sum, s) => {
+	const coins = species.reduce((sum, s) => {
 		if (!num(save, `fish.${s.id}`)) return sum;
 		const crown = sizeOf(s, num(save, `cm.${s.id}`)) >= 0.92 ? 1.5 : 1;
 		return sum + rarities[s.rarity].tank * crown * (num(save, `shiny.${s.id}`) ? 2 : 1);
 	}, 0);
+	// the aquarium in the port
+	return Math.round(coins * (1 + num(save, 'lv.aqua') * 0.05));
 }
 export const tankCoins = (save: OrbitSave, now = Date.now()) =>
 	Math.floor(tankRate(save) * Math.min(TANK_HOURS, Math.max(0, (now / 1000 - num(save, 'tank.at')) / 3600)));

@@ -34,6 +34,8 @@ export interface Setup {
 	training: Partial<Record<WeaponId, number>>;
 	arsenal: WeaponId[];
 	mutators: MutatorId[];
+	/** what a ship of one's own adds (ship-data.ts, craftOf) */
+	craft?: { hurt: number; hp: number; speed: number };
 }
 
 export interface Foe {
@@ -188,16 +190,16 @@ const has = (run: Run, id: MutatorId) => run.setup.mutators.includes(id);
 
 /** All the numbers that come from the hangar, the pilot, the day's twist and the chips. */
 function reckon(run: Run) {
-	const { modules, pilot, pilotLevel } = run.setup;
+	const { modules, pilot, pilotLevel, craft } = run.setup;
 	const chip = (id: ChipId) => run.chips[id] ?? 0;
 	const mod = (id: Module['id']) => modules[id] ?? 0;
 	const glass = has(run, 'glass');
 	const giant = has(run, 'giant');
 	run.stats = {
-		hurt: (1 + 0.12 * chip('sword')) * (1 + 0.06 * mod('atk')) * (1 + 0.015 * pilotLevel) * (glass ? 2 : 1),
+		hurt: (1 + 0.12 * chip('sword')) * (1 + 0.06 * mod('atk')) * (1 + 0.015 * pilotLevel) * (1 + (craft?.hurt ?? 0)) * (glass ? 2 : 1),
 		crit: 0.05 + 0.06 * chip('clover') + 0.02 * mod('aim'),
 		cool: Math.pow(0.93, chip('glass')),
-		speed: 205 * (1 + 0.08 * chip('boot')) * (1 + 0.03 * mod('engine')) * (pilot === 2 ? 1.1 : 1) * (has(run, 'rush') ? 1.3 : 1),
+		speed: 205 * (1 + 0.08 * chip('boot')) * (1 + 0.03 * mod('engine')) * (pilot === 2 ? 1.1 : 1) * (1 + (craft?.speed ?? 0)) * (has(run, 'rush') ? 1.3 : 1),
 		pull: 74 * (1 + 0.3 * chip('magnet')) * (1 + 0.14 * mod('pull')),
 		armor: 1.5 * chip('armor'),
 		regen: 0.45 * chip('heart'),
@@ -212,7 +214,7 @@ function reckon(run: Run) {
 		drop: giant ? 2 : 1
 	};
 	const max = Math.round(
-		(100 + 20 * chip('heart') + 10 * mod('hull') + pilotLevel + (pilot === 1 ? 25 : 0)) * (glass ? 0.5 : 1)
+		(100 + 20 * chip('heart') + 10 * mod('hull') + pilotLevel + (craft?.hp ?? 0) + (pilot === 1 ? 25 : 0)) * (glass ? 0.5 : 1)
 	);
 	if (max > run.maxHp) run.hp += max - run.maxHp;
 	run.maxHp = max;

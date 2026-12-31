@@ -1,0 +1,178 @@
+<script lang="ts">
+	import { onDestroy } from 'svelte';
+	import { artUrl } from './art';
+	import { boardOf, LEVELS, litOf, PIPE_COINS, solved, starsFor, type Board } from './pipes';
+	import { CLEAR_BONUS } from './cargo-data';
+	import { addToday, atLeast, change, earn, num, save, today } from './save';
+	import { buzz, play } from './sfx';
+
+	let level = num($save, 'pipe.level');
+	let board: Board = boardOf(level);
+	let taps = 0;
+	let won: { stars: number; coins: number } | null = null;
+	let timer: ReturnType<typeof setTimeout>;
+
+	$: lit = litOf(board);
+	$: reached = board.planets.filter((p) => lit.has(p)).length;
+	$: top = num($save, 'pipe.level');
+	$: open = today($save, 'pipe') > 0;
+
+	function load(n: number) {
+		clearTimeout(timer);
+		level = n;
+		board = boardOf(n);
+		taps = 0;
+		won = null;
+	}
+	function turn(i: number) {
+		if (won || !board.base[i] || board.base[i] === 15) return;
+		board.turns[i]++;
+		taps++;
+		board = board;
+		const now = litOf(board);
+		play(now.size > lit.size ? 'gem' : 'tap', 1 + board.planets.filter((p) => now.has(p)).length * 0.06);
+		if (solved(board, now)) win();
+	}
+	function win() {
+		const stars = starsFor(board, taps);
+		const first = level >= num($save, 'pipe.level');
+		const coins = first ? PIPE_COINS(level, stars) : 10;
+		change((s) => {
+			addToday(s, 'pipe');
+			atLeast(s, 'pipe.level', level + 1);
+			if (level < LEVELS) atLeast(s, `pipe.s.${level}`, stars);
+			earn(s, coins);
+		});
+		won = { stars, coins };
+		play('win');
+		buzz(40);
+	}
+	onDestroy(() => clearTimeout(timer));
+	/** the piece as drawn: from the middle to each open side */
+	const arms = (mask: number) => [mask & 1 ? 'M50 50V-2' : '', mask & 2 ? 'M50 50H102' : '', mask & 4 ? 'M50 50V102' : '', mask & 8 ? 'M50 50H-2' : ''].join('');
+</script>
+
+<section class="g-card">
+	<div class="cap">
+		<div><h3>第 {level + 1} 关</h3><small>点轨道转一下，把每颗星球都接到星港。{open ? '今天的航道已经疏通。' : `今天通过一关，全部货运 +${CLEAR_BONUS * 100}%。`}</small></div>
+		<span class="g-tag">接通 {reached} / {board.planets.length}</span>
+		<span class="g-tag">转了 {taps} 下 · 最少 {board.par}</span>
+	</div>
+	<div class="board" style:--w={board.w} style:--r={board.w / board.h}>
+		{#each board.base as mask, i (`${level}.${i}`)}
+			<button type="button" class:is-lit={lit.has(i)} aria-label={i === board.port ? '星港' : board.planets.includes(i) ? `星球，${lit.has(i) ? '已接通' : '没接通'}` : '轨道'} on:click={() => turn(i)}>
+				<svg viewBox="0 0 100 100" aria-hidden="true" style:transform={`rotate(${board.turns[i] * 90}deg)`}><path class="edge" d={arms(mask)} /><path class="rail" d={arms(mask)} /></svg>
+				{#if i === board.port}<img src={artUrl('cargo-station')} alt="" />{:else if board.planets.includes(i)}<img src={artUrl(`planet-${(i + level) % 12}`)} alt="" />{/if}
+			</button>
+		{/each}
+	</div>
+	<div class="acts">
+		{#if won}
+			<b class="yes">全接通了 <span>{'★'.repeat(won.stars)}<i>{'★'.repeat(3 - won.stars)}</i></span> +{won.coins} 星币</b>
+			<button type="button" class="g-btn is-small" on:click={() => load(level)}>再来一次</button>
+			<button type="button" class="g-btn is-small is-gold" on:click={() => load(level + 1)}>下一关</button>
+		{:else}
+			<button type="button" class="g-btn is-small" disabled={level === 0} on:click={() => load(level - 1)}>上一关</button>
+			<button type="button" class="g-btn is-small" on:click={() => load(level)}>重来</button>
+			<button type="button" class="g-btn is-small" disabled={level >= top} on:click={() => load(level + 1)}>下一关</button>
+		{/if}
+	</div>
+</section>
+
+<style>
+	.cap {
+		display: flex;
+		flex-wrap: wrap;
+		align-items: center;
+		gap: 6px 8px;
+		margin-bottom: 9px;
+	}
+	.cap div {
+		flex: 1 1 220px;
+	}
+	h3 {
+		margin: 0;
+		font-size: 17px;
+		font-weight: 900;
+	}
+	.board {
+		display: grid;
+		grid-template-columns: repeat(var(--w), 1fr);
+		gap: 3px;
+		width: min(100%, 520px, calc((100dvh - 330px) * var(--r)));
+		min-width: min(100%, 260px);
+		margin: 0 auto;
+		padding: 6px;
+		border: 3px solid var(--ink);
+		border-radius: 18px;
+		background: #2b1c66;
+	}
+	.board button {
+		position: relative;
+		aspect-ratio: 1;
+		min-width: 0;
+		padding: 0;
+		border: 0;
+		border-radius: 10px;
+		background: rgba(255, 255, 255, 0.09);
+		cursor: pointer;
+		touch-action: manipulation;
+	}
+	.board button.is-lit {
+		background: rgba(125, 255, 210, 0.2);
+	}
+	svg {
+		position: absolute;
+		inset: 0;
+		width: 100%;
+		height: 100%;
+		overflow: visible;
+		transition: transform 0.14s;
+	}
+	path {
+		fill: none;
+		stroke-linecap: round;
+	}
+	.edge {
+		stroke: #180c3c;
+		stroke-width: 32;
+	}
+	.rail {
+		stroke: #8f7fc9;
+		stroke-width: 18;
+	}
+	.is-lit .rail {
+		stroke: #6df0c2;
+	}
+	.board img {
+		position: absolute;
+		inset: 12%;
+		width: 76%;
+		height: 76%;
+		object-fit: contain;
+		filter: grayscale(0.85) brightness(0.8);
+	}
+	.is-lit img {
+		filter: none;
+	}
+	.acts {
+		display: flex;
+		flex-wrap: wrap;
+		align-items: center;
+		justify-content: center;
+		gap: 9px;
+		margin-top: 11px;
+	}
+	.yes span {
+		color: #ee9d12;
+	}
+	.yes i {
+		color: #d9cce6;
+		font-style: normal;
+	}
+	@media (prefers-reduced-motion: reduce) {
+		svg {
+			transition: none;
+		}
+	}
+</style>

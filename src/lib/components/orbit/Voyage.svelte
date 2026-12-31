@@ -23,6 +23,8 @@
 		type Weapon
 	} from './voyage-data';
 	import type { Mode, Run, Setup } from './voyage-engine';
+	import { levelOf } from './base-data';
+	import { craftOf, inspect, shipOf } from './ship-data';
 
 	export let fleet: Fleet;
 	export let alloy: number;
@@ -41,7 +43,8 @@
 	$: at = chosen < 0 ? open : Math.min(chosen, open);
 	$: chapter = chapters[at];
 	$: endlessOpen = stars.filter((n) => n > 0).length >= ENDLESS_AFTER;
-	$: bonus = flightBonus(fleet, pilot);
+	$: bonus = flightBonus(fleet, pilot) + levelOf($save, 'dock') * 0.02;
+	$: craft = $save.pref.ownship === true ? shipOf($save) : null;
 	$: levels = fleet.tasks.map(pilotLevel);
 	$: cleared = stars.filter((n) => n > 0).length;
 	$: affordable = modules.some((m) => {
@@ -60,7 +63,8 @@
 			modules: Object.fromEntries(modules.map((m) => [m.id, num($save, `mod.${m.id}`)])),
 			training: Object.fromEntries(weapons.map((w) => [w.id, num($save, `train.${w.id}`)])),
 			arsenal: weapons.filter((w) => cleared >= w.after).map((w) => w.id),
-			mutators: mode === 'daily' ? twist : []
+			mutators: mode === 'daily' ? twist : [],
+			craft: craft ? craftOf(inspect(craft, (id) => num($save, `pt.${id}`)).rating) : undefined
 		};
 		flightNo++;
 		play('ult');
@@ -115,7 +119,7 @@
 
 {#if flight}
 	{#key flightNo}
-		<Fly setup={flight} {bonus} on:end={onEnd} on:again={() => flight && fly(flight.mode)} on:leave={() => (flight = null)} />
+		<Fly setup={flight} {craft} {bonus} on:end={onEnd} on:again={() => flight && fly(flight.mode)} on:leave={() => (flight = null)} />
 	{/key}
 {:else}
 	<div class="menu" style:--sky={`url(${artUrl(`space-${tab === 'map' ? chapter.sky : 2}`)})`}>

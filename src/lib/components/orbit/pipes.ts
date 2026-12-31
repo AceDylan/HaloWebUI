@@ -1,0 +1,88 @@
+/** 接通航线: turn the pieces of track until every planet hangs on the port. A tree grown from the
+ * port and then turned about, so there always is a way. */
+import { hash, seeded, shuffle } from './rand';
+
+/** the open sides of a piece: 1 up, 2 right, 4 down, 8 left */
+export interface Board {
+	w: number;
+	h: number;
+	port: number;
+	/** cells with one open side: a planet each */
+	planets: number[];
+	/** as grown, before turning */
+	base: number[];
+	/** quarter turns now, never reduced (so that a piece always turns the same way) */
+	turns: number[];
+	/** turns that are needed at least */
+	par: number;
+}
+const DIRS = [
+	{ bit: 1, back: 4, dx: 0, dy: -1 },
+	{ bit: 2, back: 8, dx: 1, dy: 0 },
+	{ bit: 4, back: 1, dx: 0, dy: 1 },
+	{ bit: 8, back: 2, dx: -1, dy: 0 }
+];
+export const turned = (mask: number, n: number) => {
+	const k = ((n % 4) + 4) % 4;
+	return ((mask << k) | (mask >> (4 - k))) & 15;
+};
+const countOf = (mask: number) => DIRS.filter((d) => mask & d.bit).length;
+
+export const LEVELS = 60;
+export const sizeAt = (level: number) => ({ w: Math.min(7, 4 + Math.floor(level / 8)), h: Math.min(8, 4 + Math.floor((level + 4) / 8)) });
+
+export function boardOf(level: number, salt = ''): Board {
+	const rand = seeded(hash(`pipes.${level}.${salt}`));
+	const { w, h } = sizeAt(level);
+	const port = Math.floor(h / 2) * w + Math.floor(w / 2);
+	const base = Array<number>(w * h).fill(0);
+	const met = new Set([port]);
+	const open = [port];
+	while (met.size < w * h) {
+		// mostly from the newest cell: long arms, few crossings
+		const at = open[rand() < 0.65 ? open.length - 1 : Math.floor(rand() * open.length)];
+		const [x, y] = [at % w, Math.floor(at / w)];
+		const way = shuffle(DIRS, rand).find((d) => x + d.dx >= 0 && x + d.dx < w && y + d.dy >= 0 && y + d.dy < h && !met.has(at + d.dx + d.dy * w) && countOf(base[at]) < (at === port ? 4 : 3));
+		if (!way) {
+			open.splice(open.indexOf(at), 1);
+			// everything else is shut in: let the limit of three go
+			if (!open.length) break;
+			continue;
+		}
+		const to = at + way.dx + way.dy * w;
+		base[at] |= way.bit;
+		base[to] |= way.back;
+		met.add(to);
+		open.push(to);
+	}
+	const planets = base.map((m, i) => (i !== port && countOf(m) === 1 ? i : -1)).filter((i) => i >= 0);
+	const turns = base.map((m) => (m && m !== 15 ? Math.floor(rand() * 4) : 0));
+	const least = (m: number, n: number) => {
+		for (let k = 0; k < 4; k++) if (turned(m, n + k) === m) return k;
+		return 0;
+	};
+	if (turns.every((n, i) => least(base[i], n) === 0)) turns[planets[0]]++;
+	return { w, h, port, planets, base, turns, par: turns.reduce((sum, n, i) => sum + least(base[i], n), 0) };
+}
+
+/** The cells the port reaches now. */
+export function litOf(b: Board): Set<number> {
+	const lit = new Set([b.port]);
+	const queue = [b.port];
+	while (queue.length) {
+		const at = queue.pop()!;
+		const mask = turned(b.base[at], b.turns[at]);
+		const [x, y] = [at % b.w, Math.floor(at / b.w)];
+		for (const d of DIRS) {
+			if (!(mask & d.bit) || x + d.dx < 0 || x + d.dx >= b.w || y + d.dy < 0 || y + d.dy >= b.h) continue;
+			const to = at + d.dx + d.dy * b.w;
+			if (lit.has(to) || !(turned(b.base[to], b.turns[to]) & d.back)) continue;
+			lit.add(to);
+			queue.push(to);
+		}
+	}
+	return lit;
+}
+export const solved = (b: Board, lit = litOf(b)) => b.planets.every((p) => lit.has(p));
+export const starsFor = (b: Board, taps: number) => (taps <= b.par + 2 ? 3 : taps <= b.par * 1.6 + 4 ? 2 : 1);
+export const PIPE_COINS = (level: number, stars: number) => 20 + Math.min(80, level * 2) + stars * 10;

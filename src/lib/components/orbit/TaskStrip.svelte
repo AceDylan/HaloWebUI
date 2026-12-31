@@ -5,6 +5,7 @@
 	import { artUrl } from './art';
 	import { crew, pilotOf } from './orbit';
 	import { buzz, play } from './sfx';
+	import { taskNews } from './ui';
 
 	export let onOpen: (chatId: string) => void;
 	export let onFinished: () => void = () => {};
@@ -24,6 +25,7 @@
 		ended = [...ended, ...gone];
 		play('win');
 		buzz([60, 60, 60]);
+		taskNews.update((n) => n + 1);
 		onFinished();
 	});
 	onDestroy(() => {

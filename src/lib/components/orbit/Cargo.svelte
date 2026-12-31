@@ -1,0 +1,518 @@
+<script lang="ts">
+	// 星际物流. It asks the server which scheduled tasks there are and how often each has run, and
+	// nothing else: no button here reaches a task.
+	import { onMount } from 'svelte';
+	import { listHermesJobs, type HermesJob } from '$lib/apis/hermes';
+	import { user } from '$lib/stores';
+	import { artUrl } from './art';
+	import { levelOf } from './base-data';
+	import {
+		CELL_MOST,
+		cellCost,
+		energyOf,
+		firstMark,
+		houseRoutes,
+		LINE_MOST,
+		lineCost,
+		lineLevel,
+		PART_EACH,
+		planets,
+		POWER_EACH,
+		powerOf,
+		powerText,
+		RELAY_MOST,
+		relaySpot,
+		relayCost,
+		roomOf,
+		routesOf,
+		sectorOf,
+		sectorsOf,
+		shipOf,
+		ships,
+		spotOf,
+		titleOf,
+		waitingAt,
+		wayOf,
+		worthOf,
+		type Route
+	} from './cargo-data';
+	import { alloyOf, type Fleet } from './orbit';
+	import Pipes from './Pipes.svelte';
+	import { hash } from './rand';
+	import { add, addToday, atLeast, buy, change, coinsOf, earn, num, save, today, write } from './save';
+	import { buzz, play } from './sfx';
+	import { parts } from './ship-data';
+
+	export let fleet: Fleet;
+
+	const spare = parts.filter((p) => p.id !== 'cockpit');
+	const keptKey = `port.jobs.${$user?.id ?? ''}`;
+	let tab: 'map' | 'fleet' | 'pipe' = 'map';
+	let jobs: HermesJob[] = remembered();
+	let state: 'wait' | 'live' | 'old' | 'house' = $user?.role === 'admin' ? 'wait' : 'house';
+	let now = Date.now();
+	let picked = '';
+	let note = '';
+	let noteTimer: ReturnType<typeof setTimeout>;
+
+	$: routes = jobs.length ? routesOf(jobs, now) : state === 'wait' ? [] : houseRoutes(now);
+	$: mark(routes);
+	$: power = powerOf($save, routes);
+	$: used = Object.values(power).reduce((a, b) => a + b, 0);
+	$: energy = energyOf($save);
+	$: sectors = sectorsOf($save, routes);
+	$: worth = Object.fromEntries(routes.map((r) => [r.id, worthOf($save, r, power, sectors)]));
+	$: waiting = Object.fromEntries(routes.map((r) => [r.id, waitingAt($save, r)]));
+	$: total = Math.round(routes.reduce((sum, r) => sum + waiting[r.id] * worth[r.id], 0));
+	$: one = routes.find((r) => r.id === picked) ?? [...routes].sort((a, b) => waiting[b.id] * worth[b.id] - waiting[a.id] * worth[a.id])[0] ?? null;
+	$: coins = coinsOf($save);
+	$: alloy = alloyOf(fleet, $save);
+	$: shipped = num($save, 'cargo.sent');
+	$: perDay = Math.round(routes.reduce((sum, r) => sum + (r.on ? (24 / r.hours) * worth[r.id] : 0), 0));
+
+	function remembered(): HermesJob[] {
+		try {
+			const kept = JSON.parse(localStorage.getItem(keptKey) || '[]');
+			return Array.isArray(kept) && $user?.role === 'admin' ? kept : [];
+		} catch {
+			return [];
+		}
+	}
+	async function load() {
+		if ($user?.role !== 'admin') return;
+		try {
+			jobs = await listHermesJobs(localStorage.token);
+			state = jobs.length ? 'live' : 'house';
+			// only what the map needs: a task's prompt has no business in this copy
+			const slim = jobs.map(({ id, name, schedule_display, repeat, enabled, state: st, created_at, next_run_at, last_run_at, last_status }) => ({ id, name, schedule_display, repeat, enabled, state: st, created_at, next_run_at, last_run_at, last_status }));
+			localStorage.setItem(keptKey, JSON.stringify(slim));
+		} catch {
+			state = jobs.length ? 'old' : 'house';
+		}
+	}
+	/** A line seen for the first time starts with a day of runs waiting. */
+	function mark(list: Route[]) {
+		const fresh = list.filter((r) => !num($save, `ship.${r.id}`));
+		if (fresh.length) change((s) => fresh.forEach((r) => atLeast(s, `ship.${r.id}`, firstMark(r))));
+	}
+	onMount(() => {
+		void load();
+		const clock = setInterval(() => (now = Date.now()), 15_000);
+		const again = setInterval(() => !document.hidden && void load(), 60_000);
+		return () => {
+			clearInterval(clock);
+			clearInterval(again);
+			clearTimeout(noteTimer);
+		};
+	});
+	const tell = (text: string) => {
+		note = text;
+		clearTimeout(noteTimer);
+		noteTimer = setTimeout(() => (note = ''), 2600);
+	};
+
+	function collect(list: Route[]) {
+		const got = list.filter((r) => waiting[r.id] > 0);
+		if (!got.length) return;
+		const n = got.reduce((sum, r) => sum + waiting[r.id], 0);
+		const pay = Math.max(1, Math.round(got.reduce((sum, r) => sum + waiting[r.id] * worth[r.id], 0)));
+		const before = num($save, 'cargo.sent');
+		const boxes = Math.floor((before + n) / PART_EACH) - Math.floor(before / PART_EACH);
+		const extra = Array.from({ length: Math.min(3, boxes) }, (_, i) => spare[hash(`cargo.${Math.floor(before / PART_EACH) + i}`) % spare.length]);
+		change((s) => {
+			for (const r of got) atLeast(s, `ship.${r.id}`, r.done);
+			add(s, 'cargo.sent', n);
+			addToday(s, 'cargo', n);
+			earn(s, pay);
+			for (const p of extra) add(s, `part.${p.id}`);
+		});
+		tell(`${n} 船货，+${pay} 星币${extra.length ? `，捎回飞船零件：${extra.map((p) => p.name).join('、')}` : ''}`);
+		play('chest');
+		buzz(30);
+	}
+	const spend = (price: number, key: string) => play(buy(price, (s) => add(s, key)) ? 'level' : 'no');
+	function refit(r: Route) {
+		const next = ships[shipOf($save, r.id) + 1];
+		if (!next || alloy < next.alloy) return play('no');
+		play(buy(next.coins, (s) => { add(s, 'alloy.out', next.alloy); add(s, `hauler.${r.id}`); }) ? 'level' : 'no');
+	}
+	function feed(r: Route, by: number) {
+		const was = power[r.id] ?? 0;
+		const to = Math.max(0, Math.min(POWER_EACH, was + by));
+		if (to === was || (by > 0 && used >= energy)) return play('no');
+		change((s) => write(s, 'power', powerText({ ...power, [r.id]: to })));
+		play('tap', 1 + to * 0.1);
+	}
+	const clock = (ms: number) => {
+		if (!ms) return '还没有';
+		const d = new Date(ms);
+		const hm = `${d.getHours()}:${String(d.getMinutes()).padStart(2, '0')}`;
+		const days = Math.round((new Date(ms).setHours(0, 0, 0, 0) - new Date(now).setHours(0, 0, 0, 0)) / 864e5);
+		return days === 0 ? `今天 ${hm}` : days === 1 ? `明天 ${hm}` : days === -1 ? `昨天 ${hm}` : `${d.getMonth() + 1}月${d.getDate()}日 ${hm}`;
+	};
+	const every = (h: number) => (h < 0.9 ? `约 ${Math.round(h * 60)} 分钟一班` : h < 36 ? `约 ${Math.round(h)} 小时一班` : `约 ${Math.round(h / 24)} 天一班`);
+	function shipAt(r: Route, t: number) {
+		const p = spotOf(r.slot);
+		const way = wayOf(r, t);
+		// not under the port, not on the planet
+		const k = 0.24 + way.at * 0.5;
+		return { x: 50 + (p.x - 50) * k, y: 50 + (p.y - 50) * k, left: p.x < 50 !== way.back };
+	}
+</script>
+
+<div class="g-roll">
+	<nav class="g-tabs" aria-label="星际物流">
+		<button type="button" aria-pressed={tab === 'map'} on:click={() => (tab = 'map')}>航线图{#if total}<i aria-label="有货可收"></i>{/if}</button>
+		<button type="button" aria-pressed={tab === 'fleet'} on:click={() => (tab = 'fleet')}>星区与能源</button>
+		<button type="button" aria-pressed={tab === 'pipe'} on:click={() => (tab = 'pipe')}>接通航线{#if !today($save, 'pipe')}<i aria-label="今天还没疏通"></i>{/if}</button>
+	</nav>
+	<div class="wrap" class:is-map={tab === 'map'}>
+		{#if tab === 'map'}
+			<div class="map" style:--sky={`url(${artUrl('space-0')})`}>
+				<div class="disc">
+					<svg viewBox="0 0 100 100" aria-hidden="true">
+						{#each routes as r (r.id)}
+							{@const p = spotOf(r.slot)}
+							<line x1="50" y1="50" x2={p.x} y2={p.y} class:is-off={!r.on} class:is-jam={sectors[sectorOf(r.slot)].pace < 1} class:is-on={one?.id === r.id} />
+						{/each}
+					</svg>
+					{#each sectors as sec, i}
+						{#if sec.relay}
+							{@const p = relaySpot(i)}
+							<img class="relay" src={artUrl('cargo-station')} alt="" style:left={`${p.x}%`} style:top={`${p.y}%`} style:width={`${5 + sec.relay}%`} />
+						{/if}
+					{/each}
+					{#each routes as r (r.id)}
+						{@const p = spotOf(r.slot)}
+						{@const s = shipAt(r, now)}
+						<button type="button" class="planet" class:is-off={!r.on} class:is-on={one?.id === r.id} style:left={`${p.x}%`} style:top={`${p.y}%`} aria-label={`${r.name}，${waiting[r.id]} 船货`} on:click={() => { if (waiting[r.id]) collect([r]); else play('tap'); picked = r.id; }}>
+							<img src={artUrl(`planet-${r.slot % 12}`)} alt="" />
+							{#if waiting[r.id]}<em><img src={artUrl('icon-box')} alt="" />{waiting[r.id]}</em>{/if}
+							{#if r.late}<u title="上次没跑成">!</u>{/if}
+							<small>{r.name}</small>
+						</button>
+						{#if r.on}<img class="ship" src={artUrl(`cargo-${ships[shipOf($save, r.id)].art}`)} alt="" style:left={`${s.x}%`} style:top={`${s.y}%`} style:--f={s.left ? -1 : 1} />{/if}
+					{/each}
+					<img class="port" src={artUrl(`bld-cargo-${levelOf($save, 'cargo') >= 4 ? 1 : 0}`)} alt="星港" />
+				</div>
+				{#if note}<div class="note" role="status">{note}</div>{/if}
+			</div>
+			<aside>
+				<section class="g-card">
+					<div class="sum"><div><b>{titleOf(shipped)}</b><small>送出 {shipped.toLocaleString('en-US')} 船 · 每天约 {perDay.toLocaleString('en-US')} 星币</small></div>
+						<button type="button" class="g-btn is-gold is-small" disabled={!total} on:click={() => collect(routes)}>{#if total}<img src={artUrl('icon-coin')} alt="" />全部收货 +{total}{:else}货都收完了{/if}</button></div>
+				</section>
+				{#if one}
+					{@const lv = lineLevel($save, one.id)}
+					{@const ship = shipOf($save, one.id)}
+					{@const next = ships[ship + 1]}
+					<section class="g-card">
+						<div class="cap"><img src={artUrl(`planet-${one.slot % 12}`)} alt="" /><div><h3>{one.name}</h3><small>{planets[one.slot % 12]} · {sectors[sectorOf(one.slot)].name} · {every(one.hours)}</small></div></div>
+						<p class="facts">{#if !one.on}<b>任务已暂停，这条线停航。</b>{:else if one.running}<b>任务正在跑，船刚离港。</b>{/if} 上次 {clock(one.last)}{one.late ? '（没跑成）' : ''} · 下次 {one.on ? clock(one.next) : '未定'} · 一共跑过 {one.done.toLocaleString('en-US')} 次</p>
+						<p class="facts">每船 <b>{worth[one.id].toFixed(1)}</b> 星币 · 最多攒 {roomOf($save, one)} 船{sectors[sectorOf(one.slot)].pace < 1 ? ' · 星区拥堵，运费打了折' : ''}</p>
+						<div class="ups">
+							<button type="button" class="g-btn is-small" disabled={lv >= LINE_MOST || coins < lineCost(lv)} on:click={() => one && spend(lineCost(lv), `line.${one.id}`)}>{lv >= LINE_MOST ? '航线满级' : `航线 Lv.${lv} → ${lv + 1}（${lineCost(lv)} 星币）`}</button>
+							<button type="button" class="g-btn is-small" disabled={!next || coins < (next?.coins ?? 0) || alloy < (next?.alloy ?? 0)} on:click={() => one && refit(one)}>{next ? `换${next.name}（${next.coins} 星币 ${next.alloy} 合金）` : '已是鲸鱼号'}</button>
+						</div>
+						<div class="feed"><span>能源</span><button type="button" class="g-round" aria-label="少给一格" on:click={() => one && feed(one, -1)}>−</button>{#each [0, 1, 2].slice(0, POWER_EACH) as i}<img src={artUrl('icon-battery')} alt="" class:is-empty={i >= (power[one.id] ?? 0)} />{/each}<button type="button" class="g-round" aria-label="多给一格" on:click={() => one && feed(one, 1)}>+</button><small>每格 +20%，还剩 {energy - used} 格</small></div>
+					</section>
+				{:else}
+					<section class="g-card"><p>正在问定时任务都跑了几次…</p></section>
+				{/if}
+				<small class="foot">{state === 'old' ? '没连上定时任务，按上次看到的算。' : ''}{!routes.length || routes[0].real ? '每颗星球是一个真的定时任务，它每跑一次就送出一船货，你不在的时候也照样攒。' : '现在用的是星港自己的航线，有了定时任务以后，每个任务会变成一颗星球。'}这里只读取执行次数，不会改动、暂停或触发任何定时任务。</small>
+			</aside>
+		{:else if tab === 'fleet'}
+			<section class="g-card">
+				<div class="cap"><img src={artUrl('icon-battery')} alt="" /><div><h3>能源 {used} / {energy}</h3><small>分给哪条线，哪条线的货就更值钱</small></div>
+					<button type="button" class="g-btn is-small" disabled={num($save, 'cargo.cell') >= CELL_MOST || coins < cellCost(num($save, 'cargo.cell'))} on:click={() => spend(cellCost(num($save, 'cargo.cell')), 'cargo.cell')}>{num($save, 'cargo.cell') >= CELL_MOST ? '电池装满了' : `加一块电池（${cellCost(num($save, 'cargo.cell'))} 星币）`}</button></div>
+				<div class="lines">
+					{#each [...routes].sort((a, b) => (24 / b.hours) * worth[b.id] - (24 / a.hours) * worth[a.id]) as r (r.id)}
+						<div class:is-off={!r.on}>
+							<img src={artUrl(`planet-${r.slot % 12}`)} alt="" />
+							<span><b>{r.name}</b><small>{r.on ? `每天约 ${Math.round((24 / r.hours) * worth[r.id])} 星币` : '停航'} · {ships[shipOf($save, r.id)].name} · Lv.{lineLevel($save, r.id)}</small></span>
+							<button type="button" class="g-round" aria-label={`${r.name}少给一格能源`} on:click={() => feed(r, -1)}>−</button><b class="n">{power[r.id] ?? 0}</b><button type="button" class="g-round" aria-label={`${r.name}多给一格能源`} on:click={() => feed(r, 1)}>+</button>
+						</div>
+					{/each}
+				</div>
+			</section>
+			<section class="g-card">
+				<div class="cap"><img src={artUrl('cargo-station')} alt="" /><div><h3>中转站</h3><small>一个星区里航线太多会堵，每多一条少 15% 运费。中转站每级多放行一条；一小时跑好几次的任务算两条。</small></div></div>
+				<div class="sectors">
+					{#each sectors as sec, i}
+						<div class:is-jam={sec.pace < 1}>
+							<b>{sec.name}</b><small>航线 {sec.load} / {sec.room}{sec.pace < 1 ? ` · 运费只剩 ${Math.round(sec.pace * 100)}%` : sec.load ? ' · 畅通' : ' · 空着'}</small>
+							<button type="button" class="g-btn is-small" disabled={sec.relay >= RELAY_MOST || coins < relayCost(sec.relay)} on:click={() => spend(relayCost(sec.relay), `relay.${i}`)}>{sec.relay >= RELAY_MOST ? '已满级' : `${sec.relay ? '扩建' : '建中转站'}（${relayCost(sec.relay)} 星币）`}</button>
+						</div>
+					{/each}
+				</div>
+			</section>
+		{:else}
+			<Pipes />
+		{/if}
+	</div>
+</div>
+
+<style>
+	.wrap {
+		display: grid;
+		gap: 12px;
+		padding: 12px;
+	}
+	.map {
+		position: relative;
+		overflow: hidden;
+		border: 3px solid var(--ink);
+		border-radius: 22px;
+		background: var(--sky) center / cover;
+		padding-top: 10px;
+	}
+	.disc {
+		position: relative;
+		width: min(100%, 620px);
+		aspect-ratio: 1;
+		margin: 0 auto;
+	}
+	.disc svg {
+		position: absolute;
+		inset: 0;
+		width: 100%;
+		height: 100%;
+	}
+	line {
+		stroke: rgba(190, 240, 255, 0.75);
+		stroke-width: 0.7;
+		stroke-dasharray: 1.6 1.4;
+		stroke-linecap: round;
+	}
+	line.is-jam {
+		stroke: #ffb35c;
+	}
+	line.is-off {
+		stroke: rgba(255, 255, 255, 0.2);
+	}
+	line.is-on {
+		stroke: var(--gold);
+		stroke-width: 1.2;
+	}
+	.planet {
+		position: absolute;
+		display: grid;
+		justify-items: center;
+		width: 16%;
+		padding: 0;
+		border: 0;
+		background: none;
+		color: #fff;
+		cursor: pointer;
+		transform: translate(-50%, -50%);
+	}
+	.planet > img {
+		width: 82%;
+		aspect-ratio: 1;
+		object-fit: contain;
+	}
+	.planet.is-on > img {
+		filter: drop-shadow(0 0 5px #ffe28a);
+	}
+	.planet.is-off > img {
+		filter: grayscale(1) brightness(0.7);
+	}
+	.planet small {
+		max-width: 118%;
+		overflow: hidden;
+		padding: 0 6px;
+		border-radius: 999px;
+		background: rgba(30, 14, 52, 0.75);
+		color: #fff;
+		font-size: 11px;
+		text-overflow: ellipsis;
+		white-space: nowrap;
+	}
+	.planet em {
+		position: absolute;
+		top: -9px;
+		right: -4px;
+		display: flex;
+		align-items: center;
+		padding: 0 7px 0 1px;
+		border: 2px solid var(--ink);
+		border-radius: 999px;
+		background: var(--gold);
+		color: var(--ink);
+		font-size: 12px;
+		font-style: normal;
+		font-weight: 900;
+	}
+	.planet em img {
+		width: 20px;
+	}
+	.planet u {
+		position: absolute;
+		top: -4px;
+		left: 2px;
+		width: 18px;
+		height: 18px;
+		border: 2px solid var(--ink);
+		border-radius: 50%;
+		background: var(--coral);
+		font-size: 11px;
+		font-weight: 900;
+		line-height: 14px;
+		text-decoration: none;
+	}
+	.ship,
+	.relay,
+	.port {
+		position: absolute;
+		pointer-events: none;
+		transform: translate(-50%, -50%);
+	}
+	.ship {
+		width: 9%;
+		transform: translate(-50%, -50%) scaleX(var(--f));
+	}
+	.port {
+		top: 50%;
+		left: 50%;
+		width: 22%;
+	}
+	.note {
+		position: absolute;
+		bottom: 10px;
+		left: 50%;
+		width: max-content;
+		max-width: 94%;
+		padding: 6px 16px;
+		border: 3px solid var(--ink);
+		border-radius: 16px;
+		background: var(--gold);
+		font-weight: 900;
+		text-align: center;
+		transform: translateX(-50%);
+	}
+	aside {
+		display: grid;
+		align-content: start;
+		gap: 10px;
+		min-width: 0;
+	}
+	.sum,
+	.cap {
+		display: flex;
+		align-items: center;
+		gap: 10px;
+	}
+	.sum > div,
+	.cap > div {
+		flex: 1;
+		min-width: 0;
+	}
+	.sum b {
+		display: block;
+		font-size: 16px;
+	}
+	.cap > img {
+		width: 50px;
+		height: 50px;
+		object-fit: contain;
+	}
+	h3 {
+		margin: 0;
+		font-size: 16px;
+		font-weight: 900;
+		line-height: 1.3;
+	}
+	.facts {
+		margin: 6px 0 0;
+	}
+	.ups {
+		display: grid;
+		gap: 9px;
+		margin: 10px 0;
+	}
+	.feed {
+		display: flex;
+		flex-wrap: wrap;
+		align-items: center;
+		gap: 6px;
+		font-weight: 800;
+	}
+	.feed img {
+		width: 24px;
+	}
+	.feed .is-empty {
+		opacity: 0.25;
+		filter: grayscale(1);
+	}
+	.feed .g-round,
+	.lines .g-round {
+		width: 34px;
+		height: 34px;
+		font-size: 17px;
+		font-weight: 900;
+	}
+	.foot {
+		padding: 0 6px;
+		color: var(--ink);
+	}
+	.lines,
+	.sectors {
+		display: grid;
+		grid-template-columns: repeat(auto-fit, minmax(min(300px, 100%), 1fr));
+		gap: 8px;
+		margin-top: 10px;
+	}
+	.lines > div {
+		display: flex;
+		align-items: center;
+		gap: 8px;
+		padding: 5px 8px;
+		border: 3px solid var(--ink);
+		border-radius: 14px;
+		background: #eef6ff;
+	}
+	.lines .is-off {
+		opacity: 0.55;
+	}
+	.lines img {
+		width: 40px;
+	}
+	.lines span {
+		flex: 1;
+		min-width: 0;
+	}
+	.lines span b {
+		display: block;
+		overflow: hidden;
+		text-overflow: ellipsis;
+		white-space: nowrap;
+	}
+	.lines small {
+		display: block;
+		line-height: 1.3;
+	}
+	.lines .n {
+		min-width: 12px;
+		text-align: center;
+	}
+	.sectors {
+		grid-template-columns: repeat(auto-fit, minmax(170px, 1fr));
+	}
+	.sectors > div {
+		display: grid;
+		gap: 4px;
+		padding: 8px 10px 11px;
+		border: 3px solid var(--ink);
+		border-radius: 14px;
+		background: #d9f6e6;
+	}
+	.sectors .is-jam {
+		background: #ffe0c2;
+	}
+	@media (min-width: 640px) {
+		.is-map {
+			grid-template-columns: minmax(0, 1.45fr) minmax(270px, 1fr);
+			align-items: start;
+		}
+	}
+</style>

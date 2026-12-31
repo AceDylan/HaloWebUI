@@ -1,0 +1,891 @@
+<script lang="ts">
+	// 小队演武: hire, place, and watch them fight. Drag, or tap one and then the place.
+	import { onDestroy, onMount } from 'svelte';
+	import { artUrl, fitCanvas, INK } from './art';
+	import { levelOf } from './base-data';
+	import { pic } from './base-draw';
+	import { add, addToday, atLeast, change, earn, keepRound, keptRound, num, own, save } from './save';
+	import { buzz, play } from './sfx';
+	import { BENCH, COLS, jobs, LEVEL_MAX, LIVES, members, pals, REROLL, ROUNDS, ROWS, XP_COST, xpFor } from './squad-data';
+	import { advance, at, bondsOf, dismiss, enemiesOf, fill, goOn, hire, newGame, onBoard, payOf, put, reroll, startFight, stepFight, study, worth, type Bond, type Fight, type Fighter, type Game, type Unit } from './squad-engine';
+	import { holdClose, taskNews } from './ui';
+	import { foeName } from './tower-data';
+	import { bosses } from './voyage-data';
+
+	let canvas: HTMLCanvasElement;
+	let g: Game | null = null;
+	let kept: Game | null = keptRound<Game>('squad');
+	let fight: Fight | null = null;
+	let picked: Unit | null = null;
+	let shown: number | null = null;
+	let bond: Bond | null = null;
+	let drag: { unit: Unit; x: number; y: number; sx: number; sy: number; moved: boolean } | null = null;
+	let fast = false;
+	let paused = false;
+	let told: { won: boolean; gold: number } | null = null;
+	let ended: { won: boolean; coins: number; wins: number } | null = null;
+	let note = '';
+	let noteTimer: ReturnType<typeof setTimeout>;
+	let frame = 0;
+	let endIn = 0;
+
+	$: foes = g ? enemiesOf(g.round, g.seed) : [];
+	$: bonds = g ? bondsOf(onBoard(g)) : [];
+	$: count = g ? onBoard(g).length : 0;
+	$: best = num($save, 'sq.best');
+	$: album = members.map((_, i) => num($save, `sq.m.${i}`));
+	$: arena = levelOf($save, 'arena');
+
+	const tell = (text: string) => {
+		note = text;
+		clearTimeout(noteTimer);
+		noteTimer = setTimeout(() => (note = ''), 2200);
+	};
+	const keep = () => keepRound('squad', g && !g.over ? g : null);
+	function begin(old: Game | null = null) {
+		g = old ?? newGame((Date.now() ^ (Math.random() * 1e9)) >>> 0);
+		kept = null;
+		ended = told = null;
+		picked = null;
+		fight = null;
+		keep();
+		play('ult');
+	}
+
+	// ---- between rounds ----
+	function buyOne(i: number) {
+		if (!g || fight) return;
+		const got = hire(g, i);
+		if (!got.ok) {
+			tell(g.shop[i] >= 0 && g.gold < members[g.shop[i]].cost ? '金币不够' : '候补席满了');
+			return play('no');
+		}
+		play(got.made ? 'match' : 'snap');
+		if (got.made) {
+			const { who, star } = got.made;
+			tell(`${members[who].name}升到 ${star} 星！`);
+			buzz(30);
+			change((s) => atLeast(s, `sq.m.${who}`, star));
+			if (star === 3) change((s) => own(s, `squad.${who}`));
+		}
+		g = g;
+		keep();
+	}
+	function act(what: 'roll' | 'study' | 'lock' | 'fill') {
+		if (!g || fight) return;
+		if (what === 'roll') play(reroll(g) ? 'tap' : 'no');
+		else if (what === 'study') play(study(g) ? 'gem' : 'no');
+		else if (what === 'lock') {
+			g.locked = !g.locked;
+			play('tap');
+		} else {
+			fill(g);
+			play('snap');
+		}
+		g = g;
+		keep();
+	}
+	function fire(u: Unit) {
+		if (!g || fight) return;
+		tell(`送走${members[u.who].name}，+${worth(u)} 金币`);
+		dismiss(g, u);
+		picked = null;
+		g = g;
+		play('coin');
+		keep();
+	}
+	function battle() {
+		if (!g || fight) return;
+		if (!count) fill(g);
+		if (!onBoard(g).length) {
+			tell('先请一个人上场');
+			return play('no');
+		}
+		picked = null;
+		told = null;
+		fight = startFight(onBoard(g), foes, g.seed + g.round);
+		endIn = 1.1;
+		paused = false;
+		holdClose.set(() => (paused = true));
+		play(g.round % 5 === 0 ? 'boss' : 'bite');
+	}
+	function conclude() {
+		if (!g || !fight) return;
+		const won = fight.over === 1;
+		const before = g.gold;
+		const boss = g.round % 5 === 0;
+		advance(g, won);
+		told = { won, gold: g.gold - before };
+		change((s) => {
+			addToday(s, 'bout');
+			if (won) {
+				add(s, 'sq.wins');
+				addToday(s, 'boutwin');
+				if (boss) add(s, 'sq.boss');
+			}
+		});
+		fight = null;
+		holdClose.set(null);
+		if (g.over) finish();
+		g = g;
+		keep();
+	}
+	function finish() {
+		if (!g) return;
+		const coins = Math.round(payOf(g) * (1 + arena * 0.05));
+		ended = { won: g.over === 'won', coins, wins: g.wins };
+		const wins = g.wins;
+		change((s) => {
+			earn(s, coins);
+			add(s, 'sq.games');
+			atLeast(s, 'sq.best', wins);
+		});
+		play(ended.won ? 'win' : 'lose');
+	}
+	function carryOn() {
+		if (!g) return;
+		goOn(g);
+		ended = null;
+		g = g;
+		keep();
+	}
+	/** End a kept round where it stands, for what it is worth. */
+	function quit(old: Game) {
+		begin(old);
+		if (!g) return;
+		g.over = 'lost';
+		finish();
+		keep();
+	}
+	const away = () => {
+		keep();
+		g = null;
+		ended = null;
+		kept = keptRound<Game>('squad');
+	};
+
+	// ---- the board ----
+	interface Box { cell: number; x: number; y: number; bench: number; benchY: number; benchX: number }
+	const boxFor = (w: number, h: number): Box => {
+		const cell = Math.min(w / (COLS + 0.4), h / (ROWS * 2 + 1.45));
+		const bench = Math.min((w - 8) / BENCH, cell * 1.02);
+		return { cell, x: (w - cell * COLS) / 2, y: cell * 0.12, bench, benchX: (w - bench * BENCH) / 2, benchY: cell * (ROWS * 2 + 0.32) };
+	};
+	function spotAt(e: PointerEvent) {
+		const box = canvas.getBoundingClientRect();
+		const b = boxFor(box.width, box.height);
+		const px = e.clientX - box.left;
+		const py = e.clientY - box.top;
+		if (py >= b.benchY) return { px, py, x: Math.floor((px - b.benchX) / b.bench), y: -1 };
+		return { px, py, x: Math.floor((px - b.x) / b.cell), y: Math.floor((py - b.y) / b.cell) - ROWS };
+	}
+	function down(e: PointerEvent) {
+		if (!g || fight || ended) return;
+		canvas.setPointerCapture?.(e.pointerId);
+		const s = spotAt(e);
+		const unit = s.y >= -1 ? at(g, s.x, s.y) : undefined;
+		if (unit) drag = { unit, x: s.px, y: s.py, sx: s.px, sy: s.py, moved: false };
+		else if (s.y < -1) {
+			const foe = foes.find((f) => f.x === s.x && ROWS - 1 - f.y === s.y + ROWS);
+			if (foe) tell(`${foe.boss ? bosses[foe.k].name : foeName(foe.k)}：生命 ${Math.round(foe.hp)}，伤害 ${Math.round(foe.hurt)}`);
+		}
+	}
+	function move(e: PointerEvent) {
+		if (!drag) return;
+		const s = spotAt(e);
+		if (!drag.moved && Math.hypot(s.px - drag.sx, s.py - drag.sy) < 9) return;
+		drag = { ...drag, x: s.px, y: s.py, moved: true };
+	}
+	function up(e: PointerEvent) {
+		if (!g || fight || ended) return void (drag = null);
+		const s = spotAt(e);
+		const was = drag;
+		drag = null;
+		const place = (u: Unit) => {
+			if (s.y < -1 || !g || !put(g, u, s.x, s.y)) {
+				if (g && s.y >= 0 && u.y < 0) tell(`现在最多上场 ${g.level} 个，升级能多带`);
+				return play('no');
+			}
+			play('snap');
+			picked = null;
+		};
+		if (was?.moved) place(was.unit);
+		else if (was) {
+			if (picked && picked !== was.unit) place(picked);
+			else {
+				picked = picked === was.unit ? null : was.unit;
+				play('tap');
+			}
+		} else if (picked && s.y >= -1) place(picked);
+		g = g;
+		keep();
+	}
+
+	function portrait(ctx: CanvasRenderingContext2D, art: string, x: number, y: number, h: number, how: { star?: number; flip?: boolean; flash?: number; dim?: boolean } = {}) {
+		const img = pic(art);
+		ctx.fillStyle = 'rgba(42,20,64,0.3)';
+		ctx.beginPath();
+		ctx.ellipse(x, y, h * 0.3, h * 0.1, 0, 0, 7);
+		ctx.fill();
+		if (img) {
+			const k = h / Math.max(img.height, img.width * 0.9);
+			ctx.save();
+			ctx.translate(x, y);
+			if (how.flip) ctx.scale(-1, 1);
+			if (how.dim) ctx.globalAlpha *= 0.4;
+			if (how.flash) ctx.filter = 'brightness(1.8)';
+			ctx.drawImage(img, (-img.width * k) / 2, -img.height * k, img.width * k, img.height * k);
+			ctx.restore();
+		}
+		for (let i = 0; i < (how.star ?? 0); i++) {
+			ctx.font = `900 ${h * 0.2}px system-ui`;
+			ctx.textAlign = 'center';
+			ctx.lineWidth = h * 0.05;
+			ctx.strokeStyle = INK;
+			const sx = x + (i - ((how.star ?? 1) - 1) / 2) * h * 0.2;
+			ctx.strokeText('★', sx, y + h * 0.13);
+			ctx.fillStyle = how.star === 3 ? '#ff8ac0' : '#ffd25e';
+			ctx.fillText('★', sx, y + h * 0.13);
+		}
+	}
+	function paint(ctx: CanvasRenderingContext2D, size: { w: number; h: number; dpr: number }, time: number) {
+		if (!g) return;
+		const b = boxFor(size.w, size.h);
+		ctx.setTransform(size.dpr, 0, 0, size.dpr, 0, 0);
+		const sky = pic(`space-${Math.ceil(g.round / 5) % 4}`);
+		if (sky) {
+			const s = Math.max(size.w, size.h);
+			ctx.drawImage(sky, (size.w - s) / 2, (size.h - s) / 2, s, s);
+		} else {
+			ctx.fillStyle = '#2b1c66';
+			ctx.fillRect(0, 0, size.w, size.h);
+		}
+		for (let y = 0; y < ROWS * 2; y++) for (let x = 0; x < COLS; x++) {
+			ctx.beginPath();
+			ctx.roundRect(b.x + x * b.cell + 2, b.y + y * b.cell + 2, b.cell - 4, b.cell - 4, b.cell * 0.16);
+			ctx.fillStyle = y < ROWS ? ((x + y) % 2 ? 'rgba(255,170,165,0.42)' : 'rgba(255,190,180,0.52)') : (x + y) % 2 ? 'rgba(170,225,255,0.5)' : 'rgba(205,240,255,0.62)';
+			ctx.fill();
+		}
+		for (let i = 0; i < BENCH; i++) {
+			ctx.beginPath();
+			ctx.roundRect(b.benchX + i * b.bench + 2, b.benchY, b.bench - 4, b.cell * 1.02, 10);
+			ctx.fillStyle = 'rgba(255,248,230,0.3)';
+			ctx.fill();
+		}
+		const foot = (u: Unit) => (u.y < 0 ? { x: b.benchX + (u.x + 0.5) * b.bench, y: b.benchY + b.cell * 0.86, h: Math.min(b.cell * 0.88, b.bench * 1.12) } : { x: b.x + (u.x + 0.5) * b.cell, y: b.y + (ROWS + u.y + 0.86) * b.cell, h: b.cell * 0.92 });
+		if (fight) {
+			for (const u of fight.all.filter((o) => !o.dead).sort((p, q) => p.y - q.y)) fighter(ctx, u, b, time);
+			for (const x of fight.fx) effect(ctx, x, b);
+		} else {
+			for (const f of foes) {
+				const [x, y] = [b.x + (f.x + 0.5) * b.cell, b.y + (ROWS - 1 - f.y + 0.88) * b.cell];
+				portrait(ctx, f.boss ? `boss-${f.k}` : `foe-${f.k}`, x, y, b.cell * (f.boss ? 1.25 : 0.72));
+			}
+			if (picked) {
+				const p = foot(picked);
+				ctx.beginPath();
+				ctx.arc(p.x, p.y - p.h * 0.4, p.h * 0.58, 0, 7);
+				ctx.fillStyle = 'rgba(255,200,61,0.55)';
+				ctx.fill();
+			}
+			for (const u of [...g.units].sort((p, q) => p.y - q.y)) {
+				if (drag?.moved && drag.unit === u) continue;
+				const p = foot(u);
+				portrait(ctx, `squad-${u.who}`, p.x, p.y - Math.abs(Math.sin(time * 2 + u.id)) * 2, p.h, { star: u.star });
+			}
+			if (drag?.moved) portrait(ctx, `squad-${drag.unit.who}`, drag.x, drag.y + b.cell * 0.35, b.cell * 1.02, { star: drag.unit.star });
+		}
+		ctx.setTransform(1, 0, 0, 1, 0, 0);
+	}
+	function fighter(ctx: CanvasRenderingContext2D, u: Fighter, b: Box, time: number) {
+		const aim = fight?.all.find((o) => o.id === u.aim);
+		const push = u.lunge > 0 && aim ? Math.sin((u.lunge / 0.18) * Math.PI) * 0.22 : 0;
+		const d = aim ? Math.hypot(aim.x - u.x, aim.y - u.y) || 1 : 1;
+		const x = b.x + (u.x + (aim ? ((aim.x - u.x) / d) * push : 0)) * b.cell;
+		const y = b.y + (u.y + 0.36 + (aim ? ((aim.y - u.y) / d) * push : 0)) * b.cell;
+		const h = b.cell * (u.boss ? 1.3 : u.side ? 0.72 : 0.9);
+		if (u.might > 0 || u.haste > 0 || u.spikes > 0) {
+			ctx.beginPath();
+			ctx.ellipse(x, y, h * 0.42, h * 0.17, 0, 0, 7);
+			ctx.strokeStyle = u.spikes > 0 ? '#ff7a6a' : u.might > 0 ? '#ffd25e' : '#7dffc0';
+			ctx.lineWidth = 3;
+			ctx.stroke();
+		}
+		portrait(ctx, u.art, x, y - Math.abs(Math.sin(time * 6 + u.id)) * 3, h, { star: u.star, flash: u.flash, flip: !!aim && aim.x < u.x });
+		if (u.shield > 1) {
+			ctx.beginPath();
+			ctx.arc(x, y - h * 0.42, h * 0.52, 0, 7);
+			ctx.strokeStyle = 'rgba(160,205,255,0.9)';
+			ctx.lineWidth = 2.5;
+			ctx.stroke();
+		}
+		const w = b.cell * (u.boss ? 1.3 : 0.7);
+		const top = y - h - 9;
+		ctx.fillStyle = INK;
+		ctx.fillRect(x - w / 2 - 2, top - 2, w + 4, u.side ? 9 : 13);
+		ctx.fillStyle = u.side ? '#ff6a5c' : '#5fe08c';
+		ctx.fillRect(x - w / 2, top, w * Math.max(0, u.hp / u.max), 5);
+		if (!u.side) {
+			ctx.fillStyle = '#5cc8ff';
+			ctx.fillRect(x - w / 2, top + 6, w * Math.min(1, u.mana / u.need), 3);
+		}
+		if (u.stun > 0 || u.mark > 0) label(ctx, u.stun > 0 ? '定住' : '弱点', x, top - 5, 12, u.stun > 0 ? '#ff9bd0' : '#ff8a7a');
+	}
+	function label(ctx: CanvasRenderingContext2D, text: string, x: number, y: number, size: number, color: string) {
+		ctx.font = `900 ${size}px system-ui`;
+		ctx.textAlign = 'center';
+		ctx.lineWidth = size * 0.28;
+		ctx.lineJoin = 'round';
+		ctx.strokeStyle = INK;
+		ctx.strokeText(text, x, y);
+		ctx.fillStyle = color;
+		ctx.fillText(text, x, y);
+	}
+	function effect(ctx: CanvasRenderingContext2D, f: Fight['fx'][number], b: Box) {
+		const k = 1 - f.life / f.max;
+		const [x, y] = [b.x + f.x * b.cell, b.y + f.y * b.cell];
+		const [tx, ty] = [b.x + f.tx * b.cell, b.y + f.ty * b.cell];
+		ctx.globalAlpha = Math.min(1, (f.life / f.max) * 2);
+		if (f.kind === 'shot') {
+			ctx.beginPath();
+			ctx.arc(x + (tx - x) * k, y + (ty - y) * k, 5, 0, 7);
+			ctx.fillStyle = f.color;
+			ctx.fill();
+			ctx.lineWidth = 2;
+			ctx.strokeStyle = INK;
+			ctx.stroke();
+		} else if (f.kind === 'ring' || f.kind === 'heal') {
+			ctx.beginPath();
+			ctx.arc(x, y, Math.max(1, f.r * b.cell * (0.3 + k * 0.7)), 0, 7);
+			ctx.strokeStyle = f.color;
+			ctx.lineWidth = 6 * (1 - k) + 1;
+			ctx.stroke();
+		} else if (f.kind === 'star') {
+			const img = pic('icon-comet');
+			if (img) ctx.drawImage(img, x - 24, y - 24 - (1 - k) * 120, 48, 48);
+		} else if (f.kind === 'hit') {
+			const img = pic('icon-star');
+			if (img) ctx.drawImage(img, x - 10, y - 16, 20, 20);
+		} else label(ctx, f.text, x, y - k * 18, 14, f.color);
+		ctx.globalAlpha = 1;
+	}
+
+	onMount(() => {
+		let last = performance.now();
+		const loop = (now: number) => {
+			frame = requestAnimationFrame(loop);
+			const real = Math.min(0.05, (now - last) / 1000);
+			last = now;
+			if (!g || !canvas) return;
+			if (fight && !paused) {
+				if (!fight.over) for (let i = 0; i < (fast ? 2 : 1); i++) stepFight(fight, real);
+				else if ((endIn -= real) <= 0) conclude();
+				if (fight) {
+					for (const sound of fight.sounds) play(sound);
+					fight.sounds.length = 0;
+				}
+			}
+			const ctx = canvas.getContext('2d', { alpha: false });
+			if (ctx) paint(ctx, fitCanvas(canvas, 2), now / 1000);
+		};
+		frame = requestAnimationFrame(loop);
+	});
+	let news = $taskNews;
+	$: if ($taskNews !== news) {
+		news = $taskNews;
+		if (fight) paused = true;
+	}
+	onDestroy(() => {
+		cancelAnimationFrame(frame);
+		clearTimeout(noteTimer);
+		holdClose.set(null);
+		if (g) keep();
+	});
+	const jobName = (i: number) => `${jobs[members[i].job].name} · ${pals[members[i].pal].name}`;
+	$: info = picked ? picked.who : shown;
+</script>
+
+{#if g}
+	<div class="game">
+		<div class="line">
+			<b>第 {g.round}{g.endless ? '' : ` / ${ROUNDS}`} 轮</b>
+			<span class="hearts" aria-label={`还有 ${g.lives} 次机会`}>{'♥'.repeat(g.lives)}<i>{'♥'.repeat(Math.max(0, LIVES - g.lives))}</i></span>
+			<span class="g-tag">上场 {count} / {g.level}</span>
+			{#if fight}
+				<button type="button" class="g-btn is-small" on:click={() => { fast = !fast; play('tap'); }}>{fast ? '两倍速' : '一倍速'}</button>
+			{:else}
+				<button type="button" class="g-btn is-small" on:click={away}>先离开</button>
+			{/if}
+		</div>
+		<div class="bonds">
+			{#each bonds as b (b.id)}
+				<button type="button" class:is-on={b.on > 0} aria-pressed={bond?.id === b.id} on:click={() => { bond = bond?.id === b.id ? null : b; shown = null; picked = null; }}>{b.name} {b.count}{b.steps[b.on] ? ` / ${b.steps[b.on][0]}` : ''}</button>
+			{:else}<small>同职业、同班的人一起上场会有加成</small>{/each}
+		</div>
+		<div class="both">
+		<div class="field">
+			<canvas bind:this={canvas} aria-label="演武场" on:pointerdown={down} on:pointermove={move} on:pointerup={up} on:pointercancel={() => (drag = null)}></canvas>
+			{#if note}<div class="note" role="status">{note}</div>{/if}
+			{#if told && !fight && !ended}<button type="button" class="told" class:is-bad={!told.won} on:click={() => (told = null)}>{told.won ? '赢了这一轮' : `输了一轮，还有 ${g.lives} 次机会`} · 金币 +{told.gold}</button>{/if}
+		</div>
+		{#if !fight}
+			<div class="bar">
+				{#if info !== null}
+					{@const m = members[info]}
+					<div class="info">
+						<img src={artUrl(`squad-${info}`)} alt="" />
+						<div><b>{m.name}</b> <span class="g-tag">{jobName(info)}</span><small>{m.range > 1 ? '远程' : '近战'} · 「{m.skill}」{m.note}</small></div>
+						{#if picked}<button type="button" class="g-btn is-small" on:click={() => picked && fire(picked)}>送走 +{worth(picked)}</button>{:else}<button type="button" class="g-x" aria-label="关闭" on:click={() => (shown = null)}>×</button>{/if}
+					</div>
+				{:else if bond}
+					<div class="info"><div><b>{bond.name}</b>{#each bond.steps as [need, text], i}<small class:is-reached={i < bond.on}>{need} 人：{text}</small>{/each}</div><button type="button" class="g-x" aria-label="关闭" on:click={() => (bond = null)}>×</button></div>
+				{/if}
+				<div class="shop">
+					{#each g.shop as who, i}
+						{#if who >= 0}
+							{@const m = members[who]}
+							{@const have = g.units.filter((u) => u.who === who && u.star === 1).length}
+							<button type="button" class="hire cost-{m.cost}" class:is-poor={g.gold < m.cost} class:is-near={have === 2} aria-label={`请${m.name}，${m.cost} 金币`} on:click={() => buyOne(i)} on:contextmenu|preventDefault={() => (shown = who)}>
+								<img src={artUrl(`squad-${who}`)} alt="" /><b>{m.name}</b><small>{jobs[m.job].name}·{pals[m.pal].name.slice(0, -2)}</small><em>{m.cost}</em>
+							</button>
+						{:else}<span class="hire is-gone">已请走</span>{/if}
+					{/each}
+				</div>
+				<div class="acts">
+					<span class="g-money"><img src={artUrl('icon-coin')} alt="金币" />{g.gold}</span>
+					<button type="button" class="g-btn is-small" disabled={g.gold < REROLL} on:click={() => act('roll')}>换一批 {REROLL}</button>
+					<button type="button" class="g-btn is-small" disabled={g.level >= LEVEL_MAX || g.gold < XP_COST} on:click={() => act('study')}>{g.level >= LEVEL_MAX ? '满级' : `升级 ${XP_COST}（${g.xp}/${xpFor(g.level)}）`}</button>
+					<button type="button" class="g-btn is-small" aria-pressed={g.locked} class:is-sky={g.locked} on:click={() => act('lock')}>{g.locked ? '锁着' : '锁住'}</button>
+					{#if count < g.level && g.units.some((u) => u.y < 0)}<button type="button" class="g-btn is-small is-mint" on:click={() => act('fill')}>补满上场</button>{/if}
+					<button type="button" class="g-btn is-small is-coral go" on:click={battle}>{g.round % 5 === 0 ? '打首领' : '开打'}</button>
+				</div>
+			</div>
+		{/if}
+		</div>
+		{#if ended}
+			<div class="g-veil">
+				<div class="g-sheet">
+					<h3>{ended.won ? '十五轮全过了！' : `赢了 ${ended.wins} 轮`}</h3>
+					<div class="team">{#each onBoard(g) as u (u.id)}<span><img src={artUrl(`squad-${u.who}`)} alt={members[u.who].name} /><i>{'★'.repeat(u.star)}</i></span>{/each}</div>
+					<p class="gain"><img src={artUrl('icon-coin')} alt="星币" />+{ended.coins}</p>
+					<div class="g-acts">
+						{#if ended.won}<button type="button" class="g-btn is-mint" on:click={carryOn}>接着打无尽</button>{/if}
+						<button type="button" class="g-btn is-gold" on:click={() => begin()}>重新组队</button>
+						<button type="button" class="g-btn" on:click={away}>回训练场</button>
+					</div>
+				</div>
+			</div>
+		{:else if paused && fight}
+			<div class="g-veil"><div class="g-sheet"><h3>先停一下</h3><div class="g-acts"><button type="button" class="g-btn is-mint" on:click={() => (paused = false)}>继续</button></div></div></div>
+		{/if}
+	</div>
+{:else}
+	<div class="g-roll menu" style:--sky={`url(${artUrl('space-3')})`}>
+		<div class="grid">
+			<section class="g-card front">
+				<div class="line-up" aria-hidden="true">{#each [1, 3, 0, 8, 5] as i}<img src={artUrl(`squad-${i}`)} alt="" />{/each}</div>
+				<h3>带一支小队打擂台</h3>
+				<p>花金币请人，三个一样的合成升星，同职业、同班的站在一起有加成。十五轮，每五轮一个首领，输三次就散场。</p>
+				<div class="g-acts">
+					{#if kept}<button type="button" class="g-btn is-mint" on:click={() => begin(kept)}>接着打第 {kept.round} 轮</button>
+						<button type="button" class="g-btn" on:click={() => kept && quit(kept)}>散场结算</button>{/if}
+					<button type="button" class="g-btn is-coral" on:click={() => begin()}>新组一队</button>
+				</div>
+				<small>最多赢过 {best} 轮 · 打赢首领 {num($save, 'sq.boss')} 次{arena ? ` · 训练场让奖金 +${arena * 5}%` : ''}。这里的阵容和协作台真实的人员安排没有关系。</small>
+			</section>
+			<section class="g-card">
+				<div class="cap"><h3>队员名册</h3><small>三星收集 {album.filter((n) => n >= 3).length} / {members.length}</small></div>
+				<div class="roster">
+					{#each members as m, i}
+						<div class="one cost-{m.cost}">
+							<img src={artUrl(`squad-${i}`)} alt="" />
+							<div><b>{m.name}</b> <span class="stars">{'★'.repeat(album[i])}</span><small>{jobName(i)} · {m.cost} 金币</small><small>「{m.skill}」{m.note}</small></div>
+						</div>
+					{/each}
+				</div>
+			</section>
+			<section class="g-card">
+				<div class="cap"><h3>一起上场的加成</h3><small>同一个人算一次</small></div>
+				<ul>{#each [...Object.values(jobs), ...pals] as b}<li><b>{b.name}</b>{b.steps.map(([n, t]) => `${n} 人 ${t}`).join('；')}</li>{/each}</ul>
+			</section>
+		</div>
+	</div>
+{/if}
+
+<style>
+	.menu {
+		background: var(--sky) center / 620px;
+	}
+	.grid {
+		display: grid;
+		gap: 12px;
+		padding: 12px;
+	}
+	.front {
+		text-align: center;
+	}
+	.line-up {
+		display: flex;
+		justify-content: center;
+	}
+	.line-up img {
+		width: clamp(60px, 17%, 120px);
+		margin: 0 -4px;
+	}
+	h3 {
+		margin: 0;
+		font-size: 18px;
+		font-weight: 900;
+	}
+	.front p {
+		margin: 4px auto;
+		max-width: 540px;
+	}
+	.front .g-acts {
+		margin: 8px 0 14px;
+	}
+	.cap {
+		display: flex;
+		align-items: baseline;
+		gap: 10px;
+		margin-bottom: 8px;
+	}
+	.roster {
+		display: grid;
+		grid-template-columns: repeat(auto-fit, minmax(min(270px, 100%), 1fr));
+		gap: 8px;
+	}
+	.one {
+		display: flex;
+		align-items: center;
+		gap: 8px;
+		padding: 5px 9px 5px 5px;
+		border: 3px solid var(--ink);
+		border-radius: 14px;
+	}
+	.one img {
+		width: 58px;
+		height: 62px;
+		object-fit: contain;
+	}
+	.one small {
+		display: block;
+		line-height: 1.3;
+	}
+	.stars {
+		color: #ee9d12;
+		font-size: 12px;
+	}
+	.cost-1 {
+		background: #eef6ff;
+	}
+	.cost-2 {
+		background: #e8f8e4;
+	}
+	.cost-3 {
+		background: #ffeccb;
+	}
+	ul {
+		display: grid;
+		gap: 3px;
+		margin: 0;
+		padding: 0;
+		list-style: none;
+	}
+	li b {
+		display: inline-block;
+		min-width: 84px;
+	}
+	.game {
+		position: relative;
+		display: flex;
+		flex: 1;
+		flex-direction: column;
+		min-height: 0;
+		background: #2b1c66;
+	}
+	.line {
+		display: flex;
+		align-items: center;
+		gap: 10px;
+		padding: 6px 10px 7px;
+		color: #fff;
+	}
+	.line .g-tag {
+		color: var(--ink);
+	}
+	.line .g-btn {
+		margin-left: auto;
+	}
+	.hearts {
+		color: #ff6b8d;
+		letter-spacing: 2px;
+	}
+	.hearts i {
+		color: rgba(255, 255, 255, 0.25);
+		font-style: normal;
+	}
+	.bonds {
+		display: flex;
+		gap: 6px;
+		min-height: 32px;
+		padding: 0 10px 4px;
+		overflow-x: auto;
+	}
+	.bonds button {
+		flex: none;
+		height: 28px;
+		padding: 0 10px;
+		border: 2px solid var(--ink);
+		border-radius: 999px;
+		background: #cdbfe0;
+		color: var(--ink);
+		font-size: 12px;
+		font-weight: 800;
+		cursor: pointer;
+	}
+	.bonds button.is-on {
+		background: var(--gold);
+	}
+	.bonds small {
+		color: #d9ccf5;
+	}
+	.both {
+		display: flex;
+		flex: 1;
+		flex-direction: column;
+		min-height: 0;
+	}
+	.field {
+		position: relative;
+		flex: 1;
+		min-height: 0;
+	}
+	canvas {
+		position: absolute;
+		inset: 0;
+		width: 100%;
+		height: 100%;
+		touch-action: none;
+		cursor: pointer;
+	}
+	.note,
+	.told {
+		position: absolute;
+		top: 44%;
+		left: 50%;
+		width: max-content;
+		max-width: 92%;
+		padding: 6px 18px;
+		border: 3px solid var(--ink);
+		border-radius: 999px;
+		background: var(--gold);
+		color: var(--ink);
+		font-size: 14px;
+		font-weight: 900;
+		transform: translateX(-50%);
+	}
+	.note {
+		pointer-events: none;
+	}
+	.told {
+		top: 6px;
+		background: #b9f3d3;
+		cursor: pointer;
+	}
+	.told.is-bad {
+		background: #ffc9c0;
+	}
+	.bar {
+		display: grid;
+		gap: 8px;
+		padding: 8px 10px 14px;
+		border-top: 3px solid var(--ink);
+		background: var(--cream);
+	}
+	.shop {
+		display: grid;
+		grid-template-columns: repeat(5, minmax(0, 1fr));
+		gap: 7px;
+	}
+	.hire {
+		position: relative;
+		display: grid;
+		justify-items: center;
+		align-content: center;
+		min-height: 92px;
+		padding: 3px;
+		border: 3px solid var(--ink);
+		border-radius: 14px;
+		color: var(--ink);
+		cursor: pointer;
+	}
+	.hire.is-poor {
+		opacity: 0.55;
+	}
+	.hire.is-near {
+		outline: 3px solid var(--coral);
+	}
+	.hire.is-gone {
+		border-style: dashed;
+		color: var(--soft);
+		font-size: 12px;
+		cursor: default;
+	}
+	.hire img {
+		width: 52px;
+		height: 52px;
+		object-fit: contain;
+	}
+	.hire b {
+		font-size: 12px;
+		line-height: 1.2;
+	}
+	.hire small {
+		font-size: 10.5px;
+	}
+	.hire em {
+		position: absolute;
+		top: 2px;
+		left: 6px;
+		font-style: normal;
+		font-weight: 900;
+	}
+	.acts {
+		display: flex;
+		flex-wrap: wrap;
+		align-items: center;
+		gap: 7px;
+	}
+	.acts .go {
+		min-width: 86px;
+		margin-left: auto;
+	}
+	.info {
+		display: flex;
+		align-items: center;
+		gap: 10px;
+	}
+	.info > div {
+		flex: 1;
+		min-width: 0;
+	}
+	.info img {
+		width: 48px;
+	}
+	.info small {
+		display: block;
+		line-height: 1.35;
+	}
+	.info small.is-reached {
+		color: #19814f;
+		font-weight: 800;
+	}
+	.team {
+		display: flex;
+		flex-wrap: wrap;
+		justify-content: center;
+		gap: 4px;
+	}
+	.team span {
+		display: grid;
+		justify-items: center;
+	}
+	.team img {
+		width: 56px;
+		height: 60px;
+		object-fit: contain;
+	}
+	.team i {
+		color: #ee9d12;
+		font-size: 12px;
+		font-style: normal;
+	}
+	.gain {
+		display: flex;
+		align-items: center;
+		justify-content: center;
+		gap: 4px;
+		font-size: 22px;
+		font-weight: 900;
+	}
+	.gain img {
+		width: 32px;
+	}
+	@media (max-width: 599px) {
+		.bar {
+			padding: 7px 7px 12px;
+		}
+		.shop {
+			gap: 4px;
+		}
+		.hire {
+			min-height: 80px;
+			padding: 2px 0;
+			border-radius: 11px;
+		}
+		.hire img {
+			width: 42px;
+			height: 42px;
+		}
+		.hire b {
+			font-size: 11px;
+		}
+		.acts {
+			gap: 5px;
+		}
+		.acts .g-btn {
+			padding: 3px 8px;
+			font-size: 12.5px;
+		}
+		.acts .go {
+			min-width: 62px;
+		}
+	}
+	@media (min-width: 640px) {
+		.both {
+			flex-direction: row;
+		}
+		.bar {
+			align-content: start;
+			width: 262px;
+			padding: 10px 12px 14px;
+			overflow: auto;
+			border-top: 0;
+			border-left: 3px solid var(--ink);
+		}
+		.shop {
+			grid-template-columns: 1fr;
+		}
+		.hire {
+			grid-template-columns: 54px 1fr auto;
+			justify-items: start;
+			align-items: center;
+			min-height: 58px;
+			padding: 1px 10px 1px 6px;
+			column-gap: 8px;
+			text-align: left;
+		}
+		.hire img {
+			grid-row: span 2;
+		}
+		.hire b {
+			align-self: end;
+			font-size: 14px;
+		}
+		.hire small {
+			grid-column: 2;
+			align-self: start;
+		}
+		.hire em {
+			position: static;
+			grid-area: 1 / 3 / span 2;
+			font-size: 17px;
+		}
+		.acts .go {
+			flex: 1 1 100%;
+			min-height: 46px;
+			font-size: 16px;
+		}
+	}
+</style>

@@ -11,8 +11,8 @@ const day = () => {
 	return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
 };
 const now = Date.now() / 1000;
-const empty = () => ({ n: {} as Record<string, number>, lo: {}, own: [] as string[], day: {} as Record<string, Record<string, number>>, pref: { mute: true }, at: 1 });
-const api = vi.hoisted(() => ({ getOrbitState: vi.fn(), saveOrbitState: vi.fn(), getRunnerVoyages: vi.fn() }));
+const empty = () => ({ n: {} as Record<string, number>, lo: {}, own: [] as string[], day: {} as Record<string, Record<string, number>>, pref: { mute: true }, doc: {} as Record<string, { v: string; at: number }>, at: 1 });
+const api = vi.hoisted(() => ({ getOrbitState: vi.fn(), saveOrbitState: vi.fn(), getRunnerVoyages: vi.fn(), listHermesJobs: vi.fn() }));
 const studio = vi.hoisted(() => ({ getImageStudioItemPage: vi.fn(), setGalleryFavorite: vi.fn() }));
 const nav = vi.hoisted(() => ({ goto: vi.fn() }));
 vi.mock('$lib/apis/hermes', () => api);
@@ -89,6 +89,7 @@ beforeEach(() => {
 			{ id: 'r1', agent: 'officlaude', at: now - 90, title: '写周报', duration_s: 60 }
 		]
 	});
+	api.listHermesJobs.mockReset().mockResolvedValue([]);
 	studio.getImageStudioItemPage.mockReset().mockResolvedValue({ items: [], next: null });
 });
 afterEach(() => {
@@ -131,6 +132,80 @@ describe('星港', () => {
 		api.getOrbitState.mockRejectedValue(new Error('down'));
 		await open('port');
 		expect(document.body.textContent).toContain('进度先记在这台设备上');
+	});
+});
+
+/** A game fetched when it is entered: until it is there. */
+const until = async (text: string) => {
+	for (let i = 0; i < 200 && !document.body.textContent?.includes(text); i++) await sleep(20);
+	expect(document.body.textContent).toContain(text);
+};
+
+describe('新开的七处', () => {
+	it('lead from the hall into every game and back', async () => {
+		await open('port');
+		for (const [door, inside] of [
+			['建设星港', '建筑'],
+			['星际塔防', '战役'],
+			['小队演武', '新组一队'],
+			['星际造船厂', '零件'],
+			['星海餐厅', '开门'],
+			['星际物流', '每颗星球|这里只读取'],
+			['灵感炼金', '今天的主题']
+		]) {
+			await press(door);
+			await until(inside.split('|').at(-1)!);
+			q('[aria-label="回星港"]').click();
+			await sleep(20);
+			expect(document.body.textContent, door).toContain('今日三件事');
+		}
+	});
+	it('pays the port’s own income once, and puts a building down for coins', async () => {
+		api.getOrbitState.mockResolvedValue({ ...empty(), n: { 'coin.in': 500, 'base.at': now - 10 * 3600 } });
+		await open('port');
+		const till = button('收 ');
+		const got = Number(till.textContent.match(/\d+/)[0]);
+		expect(got).toBeGreaterThan(30);
+		till.click();
+		await sleep(20);
+		expect(q('.g-money').textContent).toContain(String(500 + got));
+		expect(button('攒着呢').disabled).toBe(true);
+	});
+	it('turns runs of scheduled tasks into goods, and never writes to a task', async () => {
+		api.listHermesJobs.mockResolvedValue([
+			{ id: 'AB-12', name: '每日早报', repeat: { times: null, completed: 40 }, enabled: true, state: 'scheduled', created_at: new Date((now - 40 * 86400) * 1000).toISOString(), last_run_at: null, next_run_at: null, last_status: 'ok', schedule_display: '0 7 * * *' }
+		]);
+		api.getOrbitState.mockResolvedValue({ ...empty(), n: { 'ship.ab12': 38 } });
+		await open('cargo');
+		await until('每日早报');
+		await press('全部收货');
+		expect(document.body.textContent).toContain('2 船货');
+		expect(button('货都收完了').disabled).toBe(true);
+		expect(Object.keys(api).filter((k) => /Job/.test(k))).toEqual(['listHermesJobs']);
+	});
+	it('takes a recipe back to the workbench it was opened from, and nothing is drawn before', async () => {
+		const use = vi.fn();
+		await open('alchemy', { onUse: use });
+		await until('今天的主题');
+		await press('随便配一锅');
+		await press('炼成');
+		await sleep(800);
+		expect(q('[role=dialog]').textContent).toContain('画面里没有文字和水印');
+		expect(use).not.toHaveBeenCalled();
+		await press('带去生图工作台');
+		expect(use.mock.calls[0][0].prompt).toContain('主体清晰');
+		expect(closed).toBe(1);
+	});
+	it('hires, fights and keeps the round for later', async () => {
+		await open('squad');
+		await until('新组一队');
+		await press('新组一队');
+		q('.hire').click();
+		await sleep(10);
+		await press('补满上场');
+		expect(document.body.textContent).toContain('上场 1 / 3');
+		await press('先离开');
+		expect(button('接着打第 1 轮')).toBeTruthy();
 	});
 });
 

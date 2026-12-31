@@ -1,0 +1,701 @@
+<script lang="ts">
+	// 灵感炼金: cards in, a picture recipe out. Nothing here asks a model; that is up to the workbench.
+	import { goto } from '$app/navigation';
+	import { toast } from 'svelte-sonner';
+	import { user } from '$lib/stores';
+	import { copyToClipboard } from '$lib/utils';
+	import { handOff, HANDOFF_PATH } from '$lib/utils/handoff';
+	import type { GalleryImage } from '$lib/utils/image-studio-storage';
+	import { artUrl } from './art';
+	import {
+		bookOf,
+		bookText,
+		brew,
+		brewable,
+		cardOf,
+		cards,
+		draw,
+		dustCost,
+		dustFor,
+		FREE_PULLS,
+		kinds,
+		meets,
+		ownedOf,
+		PACK_CARDS,
+		PACK_COINS,
+		PAID_BREWS,
+		rareNames,
+		SECRET_COINS,
+		secrets,
+		STARTERS,
+		THEME_COINS,
+		themeOf,
+		type Brew,
+		type Card,
+		type Kind
+	} from './alchemy-data';
+	import { levelOf } from './base-data';
+	import { shuffle } from './rand';
+	import { add, addToday, change, coinsOf, earn, num, own, save, stockOf, today, write } from './save';
+	import { buzz, play } from './sfx';
+
+	export let use: (image: GalleryImage) => void;
+	export let canReturn = false;
+
+	type Tab = 'pot' | 'album' | 'book';
+	let tab: Tab = 'pot';
+	let kind: Kind = 'who';
+	let pot: Partial<Record<Kind, string>> = {};
+	let result: { brew: Brew; coins: number; fresh: string[]; theme: boolean } | null = null;
+	let pulled: Array<{ card: Card; again: boolean }> | null = null;
+	let turned = 0;
+	let boiling = false;
+	let looked: Card | null = null;
+
+	const theme = themeOf();
+	if (!num($save, 'card.first')) {
+		change((s) => {
+			add(s, 'card.first');
+			for (const id of STARTERS) if (!num(s, `card.${id}`)) add(s, `card.${id}`);
+		});
+	}
+
+	$: owned = ownedOf($save);
+	$: have = new Set(owned.map((c) => c.id));
+	$: ids = kinds.map((k) => pot[k.id]).filter((id): id is string => !!id);
+	$: ready = brewable(ids);
+	$: free = Math.max(0, FREE_PULLS + levelOf($save, 'lab') - today($save, 'pull'));
+	$: dust = stockOf($save, 'dust');
+	$: book = bookOf($save);
+	$: foundCount = secrets.filter((s) => $save.own.includes(`secret.${s.id}`)).length;
+	$: themeDone = today($save, 'theme') > 0;
+	$: saved = !!result && book.some((row) => bookText([row]) === bookText([result!.brew.ids]));
+
+	function put(card: Card) {
+		pot = { ...pot, [card.kind]: pot[card.kind] === card.id ? undefined : card.id };
+		play('snap', pot[card.kind] ? 1 : 0.8);
+		const next = kinds.find((k) => !pot[k.id]);
+		if (pot[card.kind] && next) kind = next.id;
+	}
+	function mix() {
+		pot = Object.fromEntries(kinds.map((k) => [k.id, shuffle(owned.filter((c) => c.kind === k.id), Math.random)[0]?.id]));
+		play('tap');
+	}
+	function boil() {
+		if (!ready || boiling) return;
+		boiling = true;
+		play('ult');
+		setTimeout(done, 700);
+	}
+	function done() {
+		boiling = false;
+		const b = brew(ids);
+		const fresh = b.found.filter((s) => !$save.own.includes(`secret.${s.id}`));
+		const hit = !themeDone && meets(b, theme);
+		const coins = (today($save, 'alchemy') < PAID_BREWS ? 15 + b.score : 0) + fresh.length * SECRET_COINS + (hit ? THEME_COINS : 0);
+		change((s) => {
+			addToday(s, 'alchemy');
+			add(s, 'brew');
+			if (b.stars >= 4) addToday(s, 'finebrew');
+			for (const f of fresh) own(s, `secret.${f.id}`);
+			if (hit) addToday(s, 'theme');
+			if (coins) earn(s, coins);
+		});
+		result = { brew: b, coins, fresh: fresh.map((f) => f.name), theme: hit };
+		play(fresh.length ? 'win' : 'chest');
+		buzz(40);
+	}
+
+	function take(list: Card[], pay: (s: Parameters<Parameters<typeof change>[0]>[0]) => void) {
+		const seen = new Set(have);
+		const rows = list.map((card) => {
+			const again = seen.has(card.id);
+			seen.add(card.id);
+			return { card, again };
+		});
+		change((s) => {
+			pay(s);
+			for (const { card, again } of rows) {
+				add(s, `card.${card.id}`);
+				if (again) add(s, 'dust.in', dustFor[card.rare]);
+			}
+		});
+		pulled = rows;
+		turned = 0;
+		play('chest');
+		rows.forEach((_, i) => setTimeout(() => ((turned = Math.max(turned, i + 1)), play(rows[i].card.rare ? 'match' : 'snap', 1 + i * 0.08)), 260 + i * 240));
+	}
+	function pullFree() {
+		if (!free) return;
+		take(Array.from({ length: free }, () => draw(Math.random)), (s) => addToday(s, 'pull', free));
+	}
+	function pullPack() {
+		if (coinsOf($save) < PACK_COINS) return play('no');
+		const list = Array.from({ length: PACK_CARDS }, (_, i) => draw(Math.random, i === PACK_CARDS - 1));
+		take(list, (s) => add(s, 'coin.out', PACK_COINS));
+	}
+	function make(card: Card) {
+		if (dust < dustCost[card.rare]) return play('no');
+		change((s) => {
+			add(s, 'dust.out', dustCost[card.rare]);
+			add(s, `card.${card.id}`);
+		});
+		play('match');
+	}
+
+	function toStudio(b: Brew) {
+		if (canReturn) {
+			use({ id: '', url: '', prompt: b.prompt, model: '', size: '', createdAt: Date.now() });
+			return;
+		}
+		// the workbench takes what is handed to it when it opens: lying under this window it would not look
+		if (location.pathname.startsWith('/workspace/images')) return void copy(b);
+		let ok = false;
+		try {
+			ok = handOff(sessionStorage, { to: 'studio', text: b.prompt, ownerId: $user?.id });
+		} catch {
+			// Storage can be switched off.
+		}
+		if (ok) void goto(HANDOFF_PATH.studio);
+		else void copy(b);
+	}
+	async function copy(b: Brew) {
+		if (await copyToClipboard(b.prompt)) toast.success('提示词已复制');
+		else toast.error('复制失败，请手动选中文字');
+	}
+	function keep(b: Brew) {
+		const row = bookText([b.ids]);
+		const rest = book.filter((r) => bookText([r]) !== row);
+		change((s) => write(s, 'recipes', bookText(rest.length === book.length ? [b.ids, ...rest] : rest)));
+		play('tap');
+	}
+	const reopen = (list: string[]) => (result = { brew: brew(list), coins: 0, fresh: [], theme: false });
+	const again = (list: string[]) => {
+		pot = Object.fromEntries(list.map((id) => [cardOf(id)!.kind, id]));
+		result = null;
+		tab = 'pot';
+	};
+</script>
+
+<div class="g-roll place" style:--lab={`url(${artUrl('lab')})`}>
+	<nav class="g-tabs" aria-label="灵感炼金">
+		<button type="button" aria-pressed={tab === 'pot'} on:click={() => (tab = 'pot')}>炼金锅</button>
+		<button type="button" aria-pressed={tab === 'album'} on:click={() => (tab = 'album')}>卡册 {owned.length}/{cards.length}{#if free}<i aria-label="有免费抽卡"></i>{/if}</button>
+		<button type="button" aria-pressed={tab === 'book'} on:click={() => (tab = 'book')}>配方本 {book.length}</button>
+	</nav>
+
+	{#if tab === 'pot'}
+		<div class="wrap">
+			<section class="theme" class:is-done={themeDone}>
+				<b>今天的主题：{theme.text}</b>
+				<small>{themeDone ? '交过了，明天换新题' : `用 ${theme.need} 张带「${theme.tag}」的卡，其中要有${kinds.find((k) => k.id === theme.kind)?.name}卡，奖 ${THEME_COINS} 星币`}</small>
+			</section>
+			<section class="pot" class:is-boiling={boiling}>
+				<div class="slots">
+					{#each kinds as k}
+						{@const card = pot[k.id] ? cardOf(pot[k.id] ?? '') : undefined}
+						<button type="button" class="slot" class:is-on={kind === k.id} aria-label={`${k.name}：${card?.name ?? '还没放'}`} on:click={() => { kind = k.id; play('tap'); }}>
+							{#if card}<img src={artUrl(`card-${card.id}`)} alt="" />{:else}<span>+</span>{/if}
+							<small>{card?.name ?? k.name}</small>
+						</button>
+					{/each}
+				</div>
+				<img class="cauldron" src={artUrl('icon-cauldron')} alt="" />
+				<div class="acts">
+					<button type="button" class="g-btn is-small" on:click={mix}>随便配一锅</button>
+					<button type="button" class="g-btn is-coral" disabled={!ready || boiling} on:click={boil}>{boiling ? '咕嘟咕嘟…' : ready ? '炼成' : `再放 ${Math.max(1, 3 - ids.length)} 张`}</button>
+					{#if ids.length}<button type="button" class="g-btn is-small" on:click={() => (pot = {})}>倒掉</button>{/if}
+				</div>
+			</section>
+			<section class="g-card">
+				<div class="kinds">{#each kinds as k}<button type="button" aria-pressed={kind === k.id} on:click={() => (kind = k.id)}>{k.name}</button>{/each}</div>
+				<div class="hand">
+					{#each owned.filter((c) => c.kind === kind) as card (card.id)}
+						<button type="button" class="card rare-{card.rare}" class:is-in={pot[kind] === card.id} aria-pressed={pot[kind] === card.id} on:click={() => put(card)}>
+							<img src={artUrl(`card-${card.id}`)} alt="" loading="lazy" /><b>{card.name}</b><small>{card.tags.join(' ')}</small>
+						</button>
+					{/each}
+				</div>
+				<p class="tip"><small>标签相同的卡越多分越高；有些卡放在一起会触发隐藏组合（{foundCount} / {secrets.length}）。每天前 {PAID_BREWS} 锅有星币。</small></p>
+			</section>
+		</div>
+	{:else if tab === 'album'}
+		<div class="wrap">
+			<section class="g-card packs">
+				<img src={artUrl('icon-pack')} alt="" />
+				<div><b>抽卡</b><small>重复的卡变成灵感粉，粉能换没有的卡。抽卡只在本地进行，不会调用生图模型。</small></div>
+				<div class="buy">
+					<button type="button" class="g-btn is-small is-mint" disabled={!free} on:click={pullFree}>{free ? `免费抽 ${free} 张` : '明天再送'}</button>
+					<button type="button" class="g-btn is-small is-gold" disabled={coinsOf($save) < PACK_COINS} on:click={pullPack}><img src={artUrl('icon-coin')} alt="星币" />{PACK_COINS} 抽 {PACK_CARDS} 张</button>
+					<span class="g-tag">灵感粉 {dust}</span>
+				</div>
+			</section>
+			{#each kinds as k}
+				<section class="g-card">
+					<div class="cap"><h3>{k.name}</h3><small>{owned.filter((c) => c.kind === k.id).length} / 12</small></div>
+					<div class="hand">
+						{#each cards.filter((c) => c.kind === k.id) as card (card.id)}
+							{#if have.has(card.id)}
+								<button type="button" class="card rare-{card.rare}" on:click={() => (looked = card)}><img src={artUrl(`card-${card.id}`)} alt="" loading="lazy" /><b>{card.name}</b><small>{rareNames[card.rare]}</small></button>
+							{:else}
+								<button type="button" class="card is-missing" disabled={dust < dustCost[card.rare]} aria-label={`用 ${dustCost[card.rare]} 灵感粉换一张${rareNames[card.rare]}卡`} on:click={() => make(card)}><span class="back">?</span><b>{rareNames[card.rare]}</b><small>{dustCost[card.rare]} 粉换</small></button>
+							{/if}
+						{/each}
+					</div>
+				</section>
+			{/each}
+		</div>
+	{:else}
+		<div class="wrap">
+			<section class="g-card">
+				<div class="cap"><h3>收着的配方</h3><small>跟着账号走，换设备也在</small></div>
+				{#if book.length}
+					<div class="recipes">
+						{#each book as row (row.join())}
+							{@const b = brew(row)}
+							<button type="button" class="recipe" on:click={() => reopen(row)}>
+								<span class="fan">{#each b.ids.slice(0, 3) as id}<img src={artUrl(`card-${id}`)} alt="" />{/each}</span>
+								<span><b>{b.name}</b><small>{'★'.repeat(b.stars)} · {b.ids.map((id) => cardOf(id)?.name).join('、')}</small></span>
+							</button>
+						{/each}
+					</div>
+				{:else}<p>还没有收藏。炼成一张配方后点「收进配方本」。</p>{/if}
+			</section>
+			<section class="g-card">
+				<div class="cap"><h3>隐藏组合</h3><small>找到 {foundCount} / {secrets.length}，每个奖 {SECRET_COINS} 星币</small></div>
+				<div class="secrets">
+					{#each secrets as s (s.id)}
+						{@const known = $save.own.includes(`secret.${s.id}`)}
+						<button type="button" class:is-known={known} disabled={!known || !s.need.every((id) => have.has(id))} on:click={() => again(s.need)}>
+							<b>{known ? s.name : '？？？'}</b><small>{known ? s.need.map((id) => cardOf(id)?.name).join(' + ') : s.hint}</small>
+						</button>
+					{/each}
+				</div>
+			</section>
+		</div>
+	{/if}
+</div>
+
+{#if pulled}
+	<div class="g-veil">
+		<div class="g-sheet wide" role="dialog" aria-label="抽到的卡">
+			<h3>{turned < pulled.length ? '翻开看看…' : `抽到 ${pulled.length} 张`}</h3>
+			<div class="pulled">
+				{#each pulled as { card, again: twice }, i}
+					<div class="card rare-{card.rare}" class:is-shut={i >= turned}>
+						{#if i < turned}<img src={artUrl(`card-${card.id}`)} alt="" /><b>{card.name}</b><small>{twice ? `重复，+${dustFor[card.rare]} 粉` : `新的 · ${rareNames[card.rare]}`}</small>{:else}<span class="back"><img src={artUrl('icon-pack')} alt="" /></span>{/if}
+					</div>
+				{/each}
+			</div>
+			<div class="g-acts"><button type="button" class="g-btn is-gold" on:click={() => (turned < (pulled?.length ?? 0) ? (turned = pulled?.length ?? 0) : (pulled = null))}>{turned < pulled.length ? '全翻开' : '收下'}</button></div>
+		</div>
+	</div>
+{:else if result}
+	{@const b = result.brew}
+	<div class="g-veil">
+		<div class="g-sheet wide" role="dialog" aria-label="炼成的配方">
+			<div class="spread">{#each b.ids as id, i}<img src={artUrl(`card-${id}`)} alt={cardOf(id)?.name} style:--r={`${(i - (b.ids.length - 1) / 2) * 7}deg`} />{/each}</div>
+			<h3>{b.name}</h3>
+			<p class="stars" aria-label={`${b.stars} 星`}>{'★'.repeat(b.stars)}<i>{'★'.repeat(5 - b.stars)}</i> <small>{b.score} 分</small></p>
+			<div class="got">
+				{#each b.found as s}<span class="g-tag is-secret">隐藏组合「{s.name}」{result.fresh.includes(s.name) ? '，第一次发现！' : ''}</span>{/each}
+				{#each b.shared as t}<span class="g-tag">{t.tag} ×{t.n}</span>{/each}
+				{#if result.theme}<span class="g-tag is-secret">完成今天的主题</span>{/if}
+				{#if result.coins}<span class="g-tag"><img src={artUrl('icon-coin')} alt="星币" />+{result.coins}</span>{/if}
+			</div>
+			<p class="prompt">{b.prompt}</p>
+			<div class="g-acts">
+				<button type="button" class="g-btn is-coral" on:click={() => toStudio(b)}>带去生图工作台</button>
+				<button type="button" class="g-btn" on:click={() => copy(b)}>复制提示词</button>
+				<button type="button" class="g-btn" aria-pressed={saved} on:click={() => keep(b)}>{saved ? '已收进配方本' : '收进配方本'}</button>
+				<button type="button" class="g-btn" on:click={() => (result = null)}>接着炼</button>
+			</div>
+			<small>到了工作台，点「生成」才会真的画图。</small>
+		</div>
+	</div>
+{:else if looked}
+	<div class="g-veil">
+		<div class="g-sheet" role="dialog" aria-label={looked.name}>
+			<img class="big rare-{looked.rare}" src={artUrl(`card-${looked.id}`)} alt="" />
+			<h3>{looked.name}</h3>
+			<p>{looked.text}</p>
+			<div class="got"><span class="g-tag">{rareNames[looked.rare]}</span>{#each looked.tags as t}<span class="g-tag">{t}</span>{/each}</div>
+			<div class="g-acts">
+				<button type="button" class="g-btn is-gold" on:click={() => { if (looked) { pot = { ...pot, [looked.kind]: looked.id }; kind = looked.kind; } looked = null; tab = 'pot'; }}>放进锅里</button>
+				<button type="button" class="g-btn" on:click={() => (looked = null)}>关上</button>
+			</div>
+		</div>
+	</div>
+{/if}
+
+<style>
+	.place {
+		background: var(--lab) center / cover;
+	}
+	.wrap {
+		display: grid;
+		gap: 12px;
+		max-width: 900px;
+		margin: 0 auto;
+		padding: 12px;
+	}
+	.theme {
+		padding: 8px 14px;
+		border: 3px solid var(--ink);
+		border-radius: 16px;
+		background: var(--gold);
+	}
+	.theme b,
+	.theme small {
+		display: block;
+	}
+	.theme small {
+		color: #5a3c0c;
+	}
+	.theme.is-done {
+		background: #c9f2dc;
+	}
+	.pot {
+		position: relative;
+		display: grid;
+		justify-items: center;
+		gap: 4px;
+	}
+	.slots {
+		display: grid;
+		grid-template-columns: repeat(6, minmax(0, 104px));
+		gap: 8px;
+		width: 100%;
+		justify-content: center;
+	}
+	.slot {
+		display: grid;
+		justify-items: center;
+		align-content: start;
+		min-width: 0;
+		padding: 4px 4px 5px;
+		border: 3px solid var(--ink);
+		border-radius: 14px;
+		background: var(--paper);
+		color: var(--ink);
+		cursor: pointer;
+		transition: transform 0.3s, opacity 0.3s;
+	}
+	.slot.is-on {
+		background: #ffe08a;
+	}
+	.slot img,
+	.slot span {
+		display: grid;
+		place-items: center;
+		width: 100%;
+		aspect-ratio: 1;
+		border-radius: 9px;
+		object-fit: cover;
+	}
+	.slot span {
+		border: 2px dashed #b7a5cc;
+		color: #9a86b4;
+		font-size: 26px;
+		font-weight: 800;
+	}
+	.slot small {
+		max-width: 100%;
+		overflow: hidden;
+		text-overflow: ellipsis;
+		white-space: nowrap;
+	}
+	.cauldron {
+		width: clamp(110px, 24vw, 170px);
+		margin-top: -4px;
+	}
+	.is-boiling .slot {
+		opacity: 0;
+		transform: translateY(90px) scale(0.3);
+	}
+	.is-boiling .cauldron {
+		animation: boil 0.16s 5 alternate;
+	}
+	@keyframes boil {
+		to {
+			transform: translateY(-5px) rotate(3deg) scale(1.05);
+		}
+	}
+	.acts {
+		display: flex;
+		flex-wrap: wrap;
+		align-items: center;
+		justify-content: center;
+		gap: 8px;
+	}
+	.kinds {
+		display: grid;
+		grid-template-columns: repeat(6, 1fr);
+		gap: 5px;
+		margin-bottom: 9px;
+	}
+	.kinds button {
+		min-height: 34px;
+		padding: 0;
+		border: 2px solid var(--ink);
+		border-radius: 10px;
+		background: #ece4ff;
+		color: var(--ink);
+		font-size: 13px;
+		font-weight: 800;
+		cursor: pointer;
+	}
+	.kinds button[aria-pressed='true'] {
+		background: var(--gold);
+	}
+	.hand {
+		display: grid;
+		grid-template-columns: repeat(auto-fill, minmax(84px, 1fr));
+		gap: 8px;
+	}
+	.card {
+		display: grid;
+		justify-items: center;
+		align-content: start;
+		min-width: 0;
+		padding: 4px 4px 6px;
+		border: 3px solid var(--ink);
+		border-radius: 14px;
+		background: #f1ecfa;
+		color: var(--ink);
+		text-align: center;
+	}
+	button.card {
+		cursor: pointer;
+	}
+	.card img,
+	.back {
+		display: grid;
+		place-items: center;
+		width: 100%;
+		aspect-ratio: 1;
+		border-radius: 9px;
+		object-fit: cover;
+	}
+	.card b {
+		font-size: 12.5px;
+		line-height: 1.35;
+	}
+	.card small {
+		font-size: 11px;
+	}
+	.card.rare-1 {
+		background: #cfeaff;
+	}
+	.card.rare-2,
+	.big.rare-2 {
+		background: linear-gradient(135deg, #ffe28a, #ffb3d9 45%, #a9d6ff 75%, #c8ffd9);
+	}
+	.card.is-in {
+		outline: 4px solid var(--coral);
+	}
+	.card.is-missing {
+		border-style: dashed;
+		background: #e4dcef;
+		cursor: pointer;
+	}
+	.card.is-missing:disabled {
+		opacity: 0.6;
+		cursor: default;
+	}
+	.back {
+		background: #8f78c9;
+		color: #fff;
+		font-size: 34px;
+		font-weight: 900;
+	}
+	.back img {
+		width: 70%;
+		aspect-ratio: auto;
+	}
+	.is-missing .back {
+		background: #b3a3cf;
+	}
+	.tip {
+		margin: 8px 0 0;
+	}
+	.packs {
+		display: flex;
+		flex-wrap: wrap;
+		align-items: center;
+		gap: 8px 12px;
+	}
+	.packs > img {
+		width: 62px;
+	}
+	.packs > div:nth-child(2) {
+		flex: 1 1 200px;
+	}
+	.packs small {
+		display: block;
+	}
+	.buy {
+		display: flex;
+		flex-wrap: wrap;
+		align-items: center;
+		gap: 8px;
+	}
+	.cap {
+		display: flex;
+		align-items: baseline;
+		gap: 10px;
+		margin-bottom: 8px;
+	}
+	h3 {
+		margin: 0;
+		font-size: 17px;
+		font-weight: 900;
+	}
+	.recipes,
+	.secrets {
+		display: grid;
+		grid-template-columns: repeat(auto-fill, minmax(min(250px, 100%), 1fr));
+		gap: 8px;
+	}
+	.recipe,
+	.secrets button {
+		display: flex;
+		align-items: center;
+		gap: 10px;
+		min-width: 0;
+		padding: 6px 10px;
+		border: 3px solid var(--ink);
+		border-radius: 14px;
+		background: #fff3d3;
+		color: var(--ink);
+		text-align: left;
+		cursor: pointer;
+	}
+	.recipe small,
+	.secrets small {
+		display: block;
+		line-height: 1.35;
+	}
+	.fan {
+		display: flex;
+		flex: none;
+	}
+	.fan img {
+		width: 44px;
+		height: 44px;
+		border: 2px solid var(--ink);
+		border-radius: 9px;
+		object-fit: cover;
+	}
+	.fan img + img {
+		margin-left: -20px;
+	}
+	.secrets button {
+		display: block;
+		background: #ddd3ea;
+	}
+	.secrets button:disabled {
+		cursor: default;
+	}
+	.secrets button.is-known {
+		background: #ffe9a8;
+	}
+	.wide {
+		width: min(620px, 100%);
+	}
+	.pulled {
+		display: flex;
+		flex-wrap: wrap;
+		justify-content: center;
+		gap: 8px;
+		margin-top: 8px;
+	}
+	.pulled .card {
+		width: 104px;
+		min-height: 146px;
+	}
+	.pulled .card:not(.is-shut) {
+		animation: g-pop 0.24s cubic-bezier(0.2, 1.5, 0.4, 1);
+	}
+	.is-shut {
+		background: #8f78c9;
+	}
+	.spread {
+		display: flex;
+		justify-content: center;
+		padding: 6px 0 10px;
+	}
+	.spread img {
+		width: clamp(64px, 19%, 104px);
+		margin: 0 -7px;
+		border: 3px solid var(--ink);
+		border-radius: 13px;
+		background: var(--paper);
+		transform: rotate(var(--r));
+	}
+	.stars {
+		color: #ee9d12;
+		font-size: 20px;
+	}
+	.stars i {
+		color: #d9cce6;
+		font-style: normal;
+	}
+	.got {
+		display: flex;
+		flex-wrap: wrap;
+		justify-content: center;
+		gap: 5px;
+	}
+	.got img {
+		width: 16px;
+	}
+	.is-secret {
+		background: var(--gold);
+	}
+	.g-sheet .prompt {
+		max-height: 170px;
+		margin: 10px 0 0;
+		padding: 9px 12px;
+		overflow: auto;
+		border: 2px solid var(--ink);
+		border-radius: 12px;
+		background: var(--paper);
+		text-align: left;
+		user-select: text;
+	}
+	.g-sheet > small {
+		display: block;
+		margin-top: 9px;
+	}
+	.big {
+		width: min(240px, 70%);
+		padding: 7px;
+		border: 4px solid var(--ink);
+		border-radius: 20px;
+		background: #cfeaff;
+	}
+	@media (max-width: 599px) {
+		.slots {
+			gap: 4px;
+		}
+		.slot {
+			padding: 3px 2px;
+			border-width: 2px;
+			border-radius: 10px;
+		}
+		.slot small {
+			font-size: 10.5px;
+		}
+		.pulled .card {
+			width: 92px;
+			min-height: 134px;
+		}
+	}
+	@media (prefers-reduced-motion: reduce) {
+		.is-boiling .cauldron,
+		.pulled .card:not(.is-shut) {
+			animation: none;
+		}
+	}
+</style>

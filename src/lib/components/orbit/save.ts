@@ -1,5 +1,5 @@
 /**
- * The save of 星港, shared by its three games. Every part only grows (see utils/orbit_state.py),
+ * The save of 星港, shared by its games. Every part only grows (see utils/orbit_state.py),
  * so what this device and the server know can be merged in any order: money is two counters,
  * earned and spent, never a balance.
  */
@@ -10,7 +10,7 @@ import { dayKey } from './rand';
 const DAYS_KEEP = 14;
 const PUSH_AFTER_MS = 1500;
 
-export const emptySave = (): OrbitSave => ({ n: {}, lo: {}, own: [], day: {}, pref: {}, at: 0 });
+export const emptySave = (): OrbitSave => ({ n: {}, lo: {}, own: [], day: {}, pref: {}, doc: {}, at: 0 });
 
 const mergeNumbers = (a: Record<string, number>, b: Record<string, number>, best: (x: number, y: number) => number) => {
 	const out = { ...a };
@@ -23,6 +23,11 @@ export function mergeSave(a: OrbitSave, b: Partial<OrbitSave> | null | undefined
 	const day: OrbitSave['day'] = { ...a.day };
 	for (const [key, row] of Object.entries(other.day)) day[key] = mergeNumbers(day[key] ?? {}, row, Math.max);
 	for (const old of Object.keys(day).sort().slice(0, -DAYS_KEEP)) delete day[old];
+	const doc: OrbitSave['doc'] = { ...a.doc };
+	for (const [key, row] of Object.entries(other.doc)) {
+		const mine = doc[key];
+		if (!mine || row.at > mine.at || (row.at === mine.at && row.v > mine.v)) doc[key] = row;
+	}
 	const [first, last] = other.at >= a.at ? [a, other] : [other, a];
 	return {
 		n: mergeNumbers(a.n, other.n, Math.max),
@@ -30,6 +35,7 @@ export function mergeSave(a: OrbitSave, b: Partial<OrbitSave> | null | undefined
 		own: [...new Set([...a.own, ...other.own])].sort(),
 		day,
 		pref: { ...first.pref, ...last.pref },
+		doc,
 		at: Math.max(a.at, other.at)
 	};
 }
@@ -103,7 +109,7 @@ export function closeSave() {
 /** The one way to change the save. */
 export function change(edit: (draft: OrbitSave) => void) {
 	const now = get(save);
-	const draft: OrbitSave = { ...now, n: { ...now.n }, lo: { ...now.lo }, own: [...now.own], day: { ...now.day }, pref: { ...now.pref } };
+	const draft: OrbitSave = { ...now, n: { ...now.n }, lo: { ...now.lo }, own: [...now.own], day: { ...now.day }, pref: { ...now.pref }, doc: { ...now.doc } };
 	edit(draft);
 	save.set(draft);
 	keep(draft);
@@ -132,11 +138,15 @@ export const prefer = (s: OrbitSave, key: string, value: string | number | boole
 	s.pref[key] = value;
 	s.at = Date.now();
 };
+export const write = (s: OrbitSave, key: string, text: string) => {
+	s.doc[key] = { v: text, at: Math.max(Date.now(), (s.doc[key]?.at ?? 0) + 1) };
+};
 export const earn = (s: OrbitSave, coins: number) => add(s, 'coin.in', Math.round(coins));
 
 // ---- readings ----
 export const num = (s: OrbitSave, key: string) => s.n[key] ?? 0;
 export const today = (s: OrbitSave, key: string) => s.day[dayKey()]?.[key] ?? 0;
+export const docOf = (s: OrbitSave, key: string) => s.doc[key]?.v ?? '';
 export const coinsOf = (s: OrbitSave) => Math.max(0, num(s, 'coin.in') - num(s, 'coin.out'));
 export const stockOf = (s: OrbitSave, item: string) => Math.max(0, num(s, `${item}.in`) - num(s, `${item}.out`));
 
@@ -148,4 +158,22 @@ export function buy(price: number, get_: (draft: OrbitSave) => void): boolean {
 		get_(s);
 	});
 	return true;
+}
+
+// ---- a round not finished yet: this device only, so that one can leave for a report and return ----
+const roundKey = (name: string) => `port.round.${name}.${owner}`;
+export function keepRound(name: string, round: unknown) {
+	try {
+		if (round) localStorage.setItem(roundKey(name), JSON.stringify(round));
+		else localStorage.removeItem(roundKey(name));
+	} catch {
+		// Full storage: the round just cannot be picked up later.
+	}
+}
+export function keptRound<T>(name: string): T | null {
+	try {
+		return JSON.parse(localStorage.getItem(roundKey(name)) || 'null');
+	} catch {
+		return null;
+	}
 }

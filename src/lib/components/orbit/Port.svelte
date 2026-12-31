@@ -1,6 +1,10 @@
 <script lang="ts">
 	import type { RunnerVoyage } from '$lib/apis/hermes';
+	import { onDestroy } from 'svelte';
+	import { cards, ownedOf } from './alchemy-data';
 	import { artUrl } from './art';
+	import { incomeOf, portLevel, portTitle, readLayout, buildingOf, takeIncome, waitingOf, type Item } from './base-data';
+	import BaseView from './BaseView.svelte';
 	import {
 		CRATES_KEPT,
 		crateNames,
@@ -23,14 +27,23 @@
 	import { add, addToday, atLeast, change, earn, num, save, today } from './save';
 	import { buzz, play } from './sfx';
 	import { species } from './fishing-data';
-	import type { Place } from './ui';
+	import { partOf } from './ship-data';
+	import { maps } from './tower-data';
+	import { placeNames, type Place } from './ui';
 
 	export let voyages: RunnerVoyage[];
 	export let fleet: Fleet;
 	export let go: (place: Place) => void;
 
-	let line = crew[2].lines[0];
+	let line = '';
 	let talker = 2;
+	let lineLeft: ReturnType<typeof setTimeout>;
+	let now = Date.now();
+	const clock = setInterval(() => (now = Date.now()), 20_000);
+	onDestroy(() => {
+		clearInterval(clock);
+		clearTimeout(lineLeft);
+	});
 	let opened: { crate: Crate; loot: Loot } | null = null;
 	let bulk: { count: number; loot: Loot } | null = null;
 
@@ -42,25 +55,53 @@
 	$: claimed = missions.map((_, i) => today($save, `mission.${i}`) > 0);
 	$: allDone = today($save, 'mission.all') > 0;
 	$: next = ranks[fleet.rank + 1];
-	$: cleared = Object.entries($save.n).filter(([k, v]) => k.startsWith('star.') && v > 0).length;
-	$: caught = species.filter((s) => num($save, `fish.${s.id}`) > 0).length;
-	$: stackLevel = num($save, 'stack.level') + 1;
+	$: items = readLayout($save);
+	$: income = incomeOf($save, items, fleet);
+	$: waiting = waitingOf($save, income.rate, now);
+	const count = (prefix: string) => Object.entries($save.n).filter(([k, v]) => k.startsWith(prefix) && v > 0).length;
+	/** The way into each game, and how far one has come in it. */
+	$: doors = $save && ([
+		{ to: 'voyage', art: 'ship-0', bg: 'space-2', far: count('star.') ? `已通 ${count('star.')} / 12 关` : '割草、升级、打首领' },
+		{ to: 'tower', art: 'tower-cannon', bg: 'space-1', far: count('td.star.') ? `守住 ${count('td.star.')} / ${maps.length} 处` : '摆炮塔，挡虫群' },
+		{ to: 'squad', art: 'squad-1', bg: 'space-3', far: num($save, 'sq.best') ? `最多赢 ${num($save, 'sq.best')} 轮` : '招人、升星、打擂台' },
+		{ to: 'shipyard', art: 'icon-blueprint', bg: 'yard', far: num($save, 'duel.stage') ? `对战第 ${num($save, 'duel.stage') + 1} 场` : '自己拼一艘船' },
+		{ to: 'fishing', art: 'fish-bluefin', bg: 'sea-0', far: `图鉴 ${species.filter((s) => num($save, `fish.${s.id}`) > 0).length} / ${species.length}` },
+		{ to: 'diner', art: 'kit-chef', bg: 'diner', far: num($save, 'dn.days') ? `开过 ${num($save, 'dn.days')} 晚` : '把鱼做成菜' },
+		{ to: 'cargo', art: 'cargo-freighter', bg: 'space-0', far: num($save, 'cargo.sent') ? `送出 ${num($save, 'cargo.sent')} 船` : '定时任务来发船' },
+		{ to: 'treasure', art: 'icon-chest-open', bg: 'cave', far: `叠叠乐第 ${num($save, 'stack.level') + 1} 关` },
+		{ to: 'alchemy', art: 'icon-cauldron', bg: 'lab', far: ownedOf($save).length ? `卡册 ${ownedOf($save).length} / ${cards.length}` : '六类卡，配一张画' },
+		{ to: 'base', art: 'bld-dock-0', bg: 'space-3', far: `${portTitle(portLevel($save))} · ${portLevel($save)} 级` }
+	] satisfies Array<{ to: Place; art: string; bg: string; far: string }>);
 
 	function talk(i: number) {
 		talker = i;
 		const lines = crew[i].lines;
 		line = lines[(lines.indexOf(line) + 1) % lines.length];
 		play('tap', 1 + i * 0.12);
+		clearTimeout(lineLeft);
+		lineLeft = setTimeout(() => (line = ''), 6000);
+	}
+	/** A building is the door to its game; the rest of the deck leads to 星港建设. */
+	function knock(e: CustomEvent<{ item: Item | null }>) {
+		go(buildingOf(e.detail.item?.kind ?? '')?.place ?? 'base');
+	}
+	function collect() {
+		if (waiting < 1) return;
+		change((s) => takeIncome(s, waiting));
+		now = Date.now();
+		play('coin');
+		buzz(30);
 	}
 
 	function bring(list: Crate[]): Loot {
-		const sum: Loot = { coins: 0, shrimp: 0, candy: 0 };
+		const sum: Loot = { coins: 0, shrimp: 0, candy: 0, parts: [] };
 		change((s) => {
 			for (const crate of list) {
 				const loot = lootOf(crate);
 				sum.coins += loot.coins;
 				sum.shrimp += loot.shrimp;
 				sum.candy += loot.candy;
+				sum.parts.push(...loot.parts);
 				atLeast(s, 'crate.at', crate.at);
 				add(s, 'crate.n');
 				addToday(s, 'crate');
@@ -68,6 +109,7 @@
 			earn(s, sum.coins);
 			add(s, 'shrimp.in', sum.shrimp);
 			add(s, 'candy.in', sum.candy);
+			for (const part of sum.parts) add(s, `part.${part}`);
 		});
 		play('chest');
 		buzz(40);
@@ -100,30 +142,27 @@
 		play('coin');
 		buzz(30);
 	}
-	const placeOf = { voyage: 'voyage', fishing: 'fishing', treasure: 'treasure' } as const;
 </script>
 
 <div class="g-roll">
 <section class="hero">
-	<img class="scene" src={artUrl('port')} alt="星港：Claude、Codex 和 AGY 站在码头上" draggable="false" />
-	<div class="say" aria-live="polite"><b>{crew[talker].name}</b>{line}</div>
+	<BaseView {items} fixed on:tap={knock} />
+	{#if line}<div class="say" aria-live="polite"><b>{crew[talker].name}</b>{line}</div>{/if}
+	<div class="till">
+		<button type="button" class="g-btn is-small is-gold" disabled={waiting < 1} on:click={collect}><img src={artUrl('icon-coin')} alt="星币" />{waiting < 1 ? '攒着呢' : `收 ${waiting}`}</button>
+		<button type="button" class="g-btn is-small is-mint" on:click={() => go('base')}><img src={artUrl('icon-hammer')} alt="" />建设星港</button>
+	</div>
 	<span class="rank"><img src={artUrl('icon-cup')} alt="" />{ranks[fleet.rank][1]}</span>
 </section>
 
 <div class="wrap">
 	<nav class="games" aria-label="去哪玩">
-		<button type="button" style:--bg={`url(${artUrl('space-2')})`} on:click={() => go('voyage')}>
-			<img src={artUrl('ship-0')} alt="" />
-			<span><b>星际远征</b><small>{cleared ? `已通 ${cleared} / 12 关` : '割草、升级、打首领'}</small></span>
-		</button>
-		<button type="button" style:--bg={`url(${artUrl('sea-0')})`} on:click={() => go('fishing')}>
-			<img src={artUrl('fish-bluefin')} alt="" />
-			<span><b>星海垂钓</b><small>图鉴 {caught} / {species.length}</small></span>
-		</button>
-		<button type="button" style:--bg={`url(${artUrl('cave')})`} on:click={() => go('treasure')}>
-			<img src={artUrl('icon-chest-open')} alt="" />
-			<span><b>图库寻宝</b><small>叠叠乐第 {stackLevel} 关</small></span>
-		</button>
+		{#each doors as d (d.to)}
+			<button type="button" style:--bg={`url(${artUrl(d.bg)})`} on:click={() => go(d.to)}>
+				<img src={artUrl(d.art)} alt="" loading="lazy" />
+				<span><b>{placeNames[d.to]}</b><small>{d.far}</small></span>
+			</button>
+		{/each}
 	</nav>
 
 	<div class="two">
@@ -146,7 +185,7 @@
 							<img src={artUrl('icon-coin')} alt="星币" />{MISSION_COINS}
 						</button>
 					{:else}
-						<button type="button" class="g-btn is-small" on:click={() => go(placeOf[m.game])}>去做</button>
+						<button type="button" class="g-btn is-small" on:click={() => go(m.game)}>去做</button>
 					{/if}
 				</div>
 			{/each}
@@ -214,6 +253,7 @@
 				<div class="loot">
 					<span><img src={artUrl('icon-coin')} alt="星币" />+{loot.coins}</span>
 					{#if loot.shrimp}<span><img src={artUrl('icon-shrimp')} alt="蓝虾饵" />+{loot.shrimp}</span>{/if}
+					{#each loot.parts.slice(0, 4) as part}<span><img src={artUrl(`part-${part}`)} alt="" />{partOf(part)?.name}</span>{/each}
 					{#if loot.candy}<span><img src={artUrl('icon-candy')} alt="星糖" />+{loot.candy}</span>{/if}
 				</div>
 			{/if}
@@ -230,14 +270,15 @@
 <style>
 	.hero {
 		position: relative;
+		height: clamp(230px, 42dvh, 380px);
 		border-bottom: 3px solid var(--ink);
 	}
-	.scene {
-		display: block;
-		width: 100%;
-		height: clamp(190px, 34dvh, 300px);
-		object-fit: cover;
-		object-position: 50% 62%;
+	.till {
+		position: absolute;
+		right: 12px;
+		bottom: 14px;
+		display: flex;
+		gap: 9px;
 	}
 	.say {
 		position: absolute;
@@ -277,22 +318,25 @@
 	}
 	.games {
 		display: grid;
-		grid-template-columns: repeat(auto-fit, minmax(200px, 1fr));
-		gap: 12px;
+		grid-template-columns: repeat(2, minmax(0, 1fr));
+		gap: 11px;
+	}
+	@media (min-width: 600px) {
+		.games {
+			grid-template-columns: repeat(5, minmax(0, 1fr));
+		}
 	}
 	.games button {
-		position: relative;
-		display: flex;
-		align-items: center;
-		gap: 10px;
-		min-height: 92px;
-		padding: 10px 14px;
+		display: grid;
+		justify-items: center;
+		align-content: end;
+		min-width: 0;
+		padding: 8px 7px 7px;
 		border: 3px solid var(--ink);
 		border-radius: 20px;
 		background: var(--bg) center / cover;
 		box-shadow: 0 5px 0 var(--ink);
 		color: var(--ink);
-		text-align: left;
 		cursor: pointer;
 		transition: transform 0.06s, box-shadow 0.06s;
 	}
@@ -301,21 +345,29 @@
 		box-shadow: 0 1px 0 var(--ink);
 	}
 	.games img {
-		width: 70px;
+		width: 76px;
 		height: 70px;
 		object-fit: contain;
 	}
 	.games span {
-		padding: 5px 12px;
+		width: 100%;
+		padding: 3px 4px;
 		border: 3px solid var(--ink);
-		border-radius: 14px;
+		border-radius: 13px;
 		background: var(--paper);
+		text-align: center;
 	}
 	.games b {
 		display: block;
-		font-size: 17px;
+		font-size: 15.5px;
 		font-weight: 900;
 		line-height: 1.3;
+	}
+	.games small {
+		display: block;
+		overflow: hidden;
+		text-overflow: ellipsis;
+		white-space: nowrap;
 	}
 	.two {
 		display: grid;
@@ -451,6 +503,7 @@
 	}
 	.loot {
 		display: flex;
+		flex-wrap: wrap;
 		justify-content: center;
 		gap: 12px;
 		margin-top: 10px;

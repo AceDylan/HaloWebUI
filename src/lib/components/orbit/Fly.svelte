@@ -2,6 +2,8 @@
 	import { createEventDispatcher, onDestroy, onMount } from 'svelte';
 	import { artUrl, fitCanvas } from './art';
 	import { crew } from './orbit';
+	import type { Piece } from './ship-data';
+	import { shipPicture } from './ship-draw';
 	import { buzz, play } from './sfx';
 	import { clockText, holdClose } from './ui';
 	import { bosses, chapters, chipOf, mutators, pilots, WEAPON_MAX, weaponOf } from './voyage-data';
@@ -23,6 +25,8 @@
 
 	export let setup: Setup;
 	export let bonus = 0;
+	/** flown instead of the pilot's ship */
+	export let craft: Piece[] | null = null;
 
 	const dispatch = createEventDispatcher<{ end: ReturnType<typeof settle> & { run: Run }; again: void; leave: void }>();
 
@@ -195,8 +199,8 @@
 			}
 		};
 		const sky = setup.mode === 'chapter' ? chapters[setup.chapter].sky : setup.seed % 4;
-		void loadSprites(setup.pilot, sky).then((got) => {
-			sprites = got;
+		void Promise.all([loadSprites(setup.pilot, sky), craft && shipPicture(craft, 160)]).then(([got, mine]) => {
+			sprites = mine ? { ...got, ship: mine } : got;
 			last = performance.now();
 			frame = requestAnimationFrame(loop);
 		});

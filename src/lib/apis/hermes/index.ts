@@ -993,7 +993,7 @@ export const getRunnerVoyages = async (token: string) =>
 		}
 	)) as { voyages: RunnerVoyage[]; running: string[]; live: boolean };
 
-/** The save of the three games of 星港 (utils/orbit_state.py says how each part is merged). */
+/** The save of the games of 星港 (utils/orbit_state.py says how each part is merged). */
 export type OrbitSave = {
 	/** counters that only grow */
 	n: Record<string, number>;
@@ -1005,6 +1005,8 @@ export type OrbitSave = {
 	day: Record<string, Record<string, number>>;
 	/** choices: the later one wins, by `at` (ms) */
 	pref: Record<string, string | number | boolean>;
+	/** what was laid out by hand, one text each: the later one of each wins */
+	doc: Record<string, { v: string; at: number }>;
 	at: number;
 };
 

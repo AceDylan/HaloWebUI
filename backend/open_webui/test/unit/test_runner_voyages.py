@@ -85,7 +85,7 @@ def test_remember_never_fails_the_page_that_asked(monkeypatch):
 def test_the_page_gets_the_log_with_or_without_hermes(monkeypatch):
     async def stats(request, user, days):
         rows = [run("a"), run("b", status="running", agent="codex")]
-        await runner_voyages.remember(rows, full=True)
+        await runner_voyages.remember(rows, full=days == hermes_jobs.RUNNER_STATS_MAX_DAYS, days=days)
         return {"days": days, "runs": rows}
 
     monkeypatch.setattr(hermes_jobs, "runner_stats", stats)
@@ -98,3 +98,71 @@ def test_the_page_gets_the_log_with_or_without_hermes(monkeypatch):
     monkeypatch.setattr(hermes_jobs, "runner_stats", down)
     out = asyncio.run(hermes_jobs.voyages(None, None))
     assert [v["id"] for v in out["voyages"]] == ["a"] and out["running"] == [] and out["live"] is False
+
+
+def test_voyages_uses_short_window_after_seed_and_falls_back_for_unknown_parent(monkeypatch):
+    now = [NOW]
+    monkeypatch.setattr(runner_voyages.time, "time", lambda: now[0])
+    asked: list[int] = []
+
+    async def stats(request, user, days):
+        asked.append(days)
+        rows = (
+            [run("old", at=NOW - 10 * 86400, status="error"), run("child", "old", at=now[0])]
+            if days == hermes_jobs.RUNNER_STATS_MAX_DAYS and now[0] > NOW
+            else [run("child", "old", at=now[0])]
+            if now[0] > NOW
+            else [run("seed", at=NOW)]
+        )
+        await runner_voyages.remember(rows, full=days == hermes_jobs.RUNNER_STATS_MAX_DAYS, days=days)
+        return {"days": days, "runs": rows}
+
+    monkeypatch.setattr(hermes_jobs, "runner_stats", stats)
+
+    # First open seeds with full 90 days; immediate follow-up asks only 3 days.
+    asyncio.run(hermes_jobs.voyages(None, None))
+    assert asked == [90]
+    asked.clear()
+    asyncio.run(hermes_jobs.voyages(None, None))
+    assert asked == [3]
+
+    # After 5 days idle, window expands to cover the gap (5 + 2 = 7 days), and an unknown
+    # continuation predecessor triggers one full fallback that settles the chain permanently.
+    now[0] = NOW + 5 * 86400
+    asked.clear()
+    out = asyncio.run(hermes_jobs.voyages(None, None))
+    assert asked == [7, 90]
+    assert sorted(v["id"] for v in out["voyages"]) == ["old", "seed"]
+
+    # Subsequent open is back to 3 days because child -> old is now in roots.
+    asked.clear()
+    asyncio.run(hermes_jobs.voyages(None, None))
+    assert asked == [3]
+
+
+def test_concurrent_voyage_requests_share_one_hermes_sync(monkeypatch):
+    calls = 0
+    started = asyncio.Event()
+    release = asyncio.Event()
+
+    async def stats(request, user, days):
+        nonlocal calls
+        calls += 1
+        started.set()
+        await release.wait()
+        rows = [run("a")]
+        await runner_voyages.remember(rows, full=days == hermes_jobs.RUNNER_STATS_MAX_DAYS, days=days)
+        return {"days": days, "runs": rows}
+
+    monkeypatch.setattr(hermes_jobs, "runner_stats", stats)
+
+    async def go():
+        first = asyncio.create_task(hermes_jobs.voyages(None, None))
+        await started.wait()
+        rest = [asyncio.create_task(hermes_jobs.voyages(None, None)) for _ in range(3)]
+        release.set()
+        return await asyncio.gather(first, *rest)
+
+    results = asyncio.run(go())
+    assert calls == 1
+    assert all([v["id"] for v in r["voyages"]] == ["a"] and r["live"] for r in results)

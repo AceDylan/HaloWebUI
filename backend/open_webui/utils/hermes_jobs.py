@@ -196,7 +196,7 @@ async def runner_stats(request, user, days: int = 30) -> dict:
     if not isinstance(body, dict) or not isinstance(body.get("runs"), list):
         raise HermesSessionsError(502, "Hermes 后台任务统计返回格式异常")
     runs = [row for row in body["runs"] if isinstance(row, dict)]
-    await runner_voyages.remember(runs, full=days == RUNNER_STATS_MAX_DAYS)
+    await runner_voyages.remember(runs, full=days == RUNNER_STATS_MAX_DAYS, days=days)
     out = {"days": body.get("days") or days, "runs": runs}
     if isinstance(body.get("quota"), dict):
         out["quota"] = body["quota"]
@@ -206,17 +206,46 @@ async def runner_stats(request, user, days: int = 30) -> dict:
     return out
 
 
-async def voyages(request, user) -> dict:
-    """The star fleet's log (utils/runner_voyages.py) with the runs Hermes has now added to it.
-    ``live`` is false when Hermes could not be asked: the log is then as it was last."""
+_voyages_inflight: dict[int, asyncio.Task] = {}
+
+
+async def _sync_voyages(request, user) -> dict:
     running: list[str] = []
     live = True
     try:
-        runs = (await runner_stats(request, user, RUNNER_STATS_MAX_DAYS))["runs"]
+        days = await asyncio.to_thread(runner_voyages.sync_days, RUNNER_STATS_MAX_DAYS)
+        runs = (await runner_stats(request, user, days))["runs"]
+        if days < RUNNER_STATS_MAX_DAYS and await asyncio.to_thread(
+            runner_voyages.has_unresolved, runs
+        ):
+            runs = (await runner_stats(request, user, RUNNER_STATS_MAX_DAYS))["runs"]
         running = [str(row.get("agent") or "") for row in runs if row.get("status") == "running"]
     except HermesSessionsError:
         live = False
-    return {"voyages": await asyncio.to_thread(runner_voyages.listing), "running": running, "live": live}
+    return {
+        "voyages": await asyncio.to_thread(runner_voyages.listing),
+        "running": running,
+        "live": live,
+    }
+
+
+async def voyages(request, user) -> dict:
+    """The star fleet's log (utils/runner_voyages.py) with the runs Hermes has now added to it.
+    ``live`` is false when Hermes could not be asked: the log is then as it was last."""
+    loop_key = id(asyncio.get_running_loop())
+    task = _voyages_inflight.get(loop_key)
+    if task is None or task.done():
+        task = asyncio.create_task(_sync_voyages(request, user))
+        _voyages_inflight[loop_key] = task
+
+        def _cleanup(done: asyncio.Task, key: int = loop_key) -> None:
+            if _voyages_inflight.get(key) is done:
+                _voyages_inflight.pop(key, None)
+            if not done.cancelled():
+                done.exception()
+
+        task.add_done_callback(_cleanup)
+    return await asyncio.shield(task)
 
 
 def _finite_quota_number(value: Any) -> Optional[float]:

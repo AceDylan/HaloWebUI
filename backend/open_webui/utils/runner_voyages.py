@@ -26,6 +26,11 @@ DETAILED = 120
 DETAILS = ("project", "title", "duration_s", "tool_calls")
 # Which chain a run belongs to is asked for as long as a run started after it can be listed.
 ROOT_SECONDS = 180 * 86400
+# After the first full seed, incremental syncs only ask Hermes for recent runs so opening the
+# fleet does not force Hermes to re-price 90 days of runs on every view.
+MIN_SYNC_DAYS = 3
+SYNC_OVERLAP_DAYS = 2
+SYNC_STAMP_SECONDS = 3600
 _lock = threading.Lock()
 
 
@@ -64,37 +69,50 @@ def _number(value: Any) -> Optional[float]:
     return value if math.isfinite(value) else None
 
 
-def _add(book: dict, runs: list[dict], full: bool) -> bool:
-    """Add the voyages among *runs*; whether anything changed. *full*: the runs are all Hermes
-    has. In a shorter list a run whose predecessor is unknown waits for a full one, or the same
-    chain would be counted again under another name."""
-    voyages, roots = book["voyages"], book["roots"]
-    rows = sorted(
+def _valid_rows(runs: list[dict]) -> list[dict]:
+    return sorted(
         (r for r in runs if r.get("run_id") and _number(r.get("started_at"))),
         key=lambda r: r["started_at"],
     )
+
+
+def _root_of(
+    run_id: str,
+    parents: dict[str, str],
+    roots: dict[str, list],
+    voyages: dict[str, dict],
+    full: bool,
+) -> Optional[str]:
+    seen = set()
+    while run_id not in seen:
+        seen.add(run_id)
+        if run_id in roots:
+            return roots[run_id][0]
+        parent = parents.get(run_id)
+        if parent is None:
+            return run_id if full or run_id in voyages else None
+        if not parent:
+            return run_id
+        run_id = parent
+    return run_id
+
+
+def _add(book: dict, runs: list[dict], full: bool) -> tuple[bool, bool]:
+    """Add the voyages among *runs*; return ``(changed, unresolved)``.
+    *full*: the runs are all Hermes has. In a shorter list a run whose predecessor is unknown
+    waits for a full one, or the same chain would be counted again under another name."""
+    voyages, roots = book["voyages"], book["roots"]
+    rows = _valid_rows(runs)
     parents = {str(r["run_id"]): str(r.get("parent_run") or "") for r in rows}
 
-    def root_of(run_id: str) -> Optional[str]:
-        seen = set()
-        while run_id not in seen:
-            seen.add(run_id)
-            if run_id in roots:
-                return roots[run_id][0]
-            parent = parents.get(run_id)
-            if parent is None:
-                return run_id if full or run_id in voyages else None
-            if not parent:
-                return run_id
-            run_id = parent
-        return run_id
-
     changed = False
+    unresolved = False
     about: dict[str, dict] = {}
     for row in rows:
         run_id = str(row["run_id"])
-        root = root_of(run_id)
+        root = _root_of(run_id, parents, roots, voyages, full)
         if root is None:
+            unresolved = True
             continue
         if parents[run_id] and run_id not in roots:
             roots[run_id] = [root, int(row["started_at"])]
@@ -112,7 +130,7 @@ def _add(book: dict, runs: list[dict], full: bool) -> bool:
                 voyage[key] = row[key]
         voyages[root] = {**voyage, **told}
         changed = True
-    return changed
+    return changed, unresolved
 
 
 def _trim(book: dict, now: float) -> None:
@@ -123,20 +141,69 @@ def _trim(book: dict, now: float) -> None:
     book["roots"] = {k: v for k, v in book["roots"].items() if v[1] > now - ROOT_SECONDS}
 
 
-def record(runs: list[dict], full: bool) -> None:
+def sync_days(max_days: int) -> int:
+    """How many days of runs to ask Hermes for: full history before the first seed (or after a
+    long gap), otherwise a short overlapping window so opening the fleet stays fast."""
     with _lock:
         book = _load()
-        if _add(book, runs, full):
-            _trim(book, time.time())
+    synced_at = _number(book.get("synced_at"))
+    if synced_at is None or not (book["voyages"] or book["roots"]):
+        return max_days
+    now = time.time()
+    if synced_at > now + SYNC_STAMP_SECONDS:
+        return max_days
+    elapsed_days = math.ceil(max(0.0, now - synced_at) / 86400)
+    return min(max_days, max(MIN_SYNC_DAYS, elapsed_days + SYNC_OVERLAP_DAYS))
+
+
+def has_unresolved(runs: list[dict]) -> bool:
+    """Whether any run in *runs* has a predecessor unknown to both *runs* and the saved log."""
+    rows = _valid_rows(runs)
+    if not rows:
+        return False
+    parents = {str(r["run_id"]): str(r.get("parent_run") or "") for r in rows}
+    with _lock:
+        book = _load()
+        voyages, roots = book["voyages"], book["roots"]
+        return any(
+            _root_of(str(row["run_id"]), parents, roots, voyages, False) is None
+            for row in rows
+        )
+
+
+def record(runs: list[dict], full: bool, *, days: Optional[int] = None) -> bool:
+    with _lock:
+        book = _load()
+        now = time.time()
+        changed, unresolved = _add(book, runs, full)
+        prev = _number(book.get("synced_at"))
+        covered = bool(book["voyages"] or book["roots"]) and (
+            full
+            or (
+                not unresolved
+                and prev is not None
+                and days is not None
+                and now - days * 86400 <= prev
+            )
+        )
+        stamp = covered and (
+            prev is None or changed or now - prev >= SYNC_STAMP_SECONDS or now < prev
+        )
+        if stamp:
+            book["synced_at"] = int(now)
+        if changed or stamp:
+            _trim(book, now)
             _save(book)
+        return unresolved
 
 
-async def remember(runs: list[dict], full: bool) -> None:
+async def remember(runs: list[dict], full: bool, *, days: Optional[int] = None) -> bool:
     """``record`` for a page that asked for something else: it never fails that page."""
     try:
-        await asyncio.to_thread(record, runs, full)
+        return await asyncio.to_thread(record, runs, full, days=days)
     except Exception as e:
         log.warning("voyage log not updated: %r", e)
+        return False
 
 
 def listing() -> list[dict]:

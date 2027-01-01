@@ -142,7 +142,7 @@
 	<section class="pm" class:is-compact={compact} aria-label="图词连连看" data-halo-prompt-match={mode}>
 		{#if arrivedNotice}
 			<div class="pm-arrived" role="status" data-halo-prompt-match-arrived>
-				<span>✨ 新图已经画好了，随时可以切回看新图！</span>
+				<span>新图画好了，随时切回去看</span>
 				{#if onClose}
 					<button type="button" on:click={onClose}>去看新图</button>
 				{/if}

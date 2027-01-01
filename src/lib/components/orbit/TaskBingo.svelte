@@ -28,16 +28,18 @@
 	export let prompt = '';
 	export let reportText = '';
 	export let liveActivity = '';
+	/** when it began, in seconds: by it a running task is matched with the suggestions it was sent with */
+	export let startedAt: number | null = null;
 	/** True while the task is still running (read-only evidence preview). */
 	export let live = false;
 	/** Optional message container element id for highlighting matched report paragraphs. */
 	export let messageElementId = '';
 
-	const VERDICTS: Array<{ key: Exclude<BingoVerdict, 'pending'>; icon: string; label: string }> = [
-		{ key: 'pass', icon: '✅', label: '做好了' },
-		{ key: 'check', icon: '🟡', label: '待看效果' },
-		{ key: 'fail', icon: '❌', label: '没做到' },
-		{ key: 'unclear', icon: '❓', label: '没说清' }
+	const VERDICTS: Array<{ key: Exclude<BingoVerdict, 'pending'>; label: string }> = [
+		{ key: 'pass', label: '做好了' },
+		{ key: 'check', label: '要看效果' },
+		{ key: 'fail', label: '没做到' },
+		{ key: 'unclear', label: '没说清' }
 	];
 
 	let open = false;
@@ -53,7 +55,7 @@
 		const sig = `${runId}:${reportText.length}:${liveActivity.length}`;
 		if (runId && sig !== syncedFor) {
 			syncedFor = sig;
-			const draft = chatId ? getPickedSuggestions(chatId) : null;
+			const draft = getPickedSuggestions(chatId, live ? { startedAt } : { prompt });
 			cards = buildBingoCards({
 				runId,
 				prompt,
@@ -155,11 +157,11 @@
 			<b>验收宾果 · {cards.length} 张卡</b>
 			<small>
 				{#if live}
-					进展命中 {summary.ready}/{summary.total}
+					{summary.ready} 项有动静
 				{:else if summary.allChecked}
-					核对完成（✅{summary.pass}{#if summary.issues.length} · 待补 {summary.issues.length}{/if}）
+					核对完成 · 做好 {summary.pass}{#if summary.issues.length} · 待补 {summary.issues.length}{/if}
 				{:else}
-					已翻待核对 {summary.ready}/{summary.total} · 已核 {summary.checked}/{summary.total}
+					报告提到 {summary.ready} 项 · 已核 {summary.checked}/{summary.total}
 				{/if}
 			</small>
 			<span class="chev">{open ? '收起' : '核对'}</span>
@@ -179,7 +181,7 @@
 							<button type="button" class="card-top" on:click={() => jumpToEvidence(card)}>
 								<span class="card-title">{card.title}</span>
 								<span class="card-state">
-									{#if card.verdict === 'pass'}✅{:else if card.verdict === 'check'}🟡{:else if card.verdict === 'fail'}❌{:else if card.verdict === 'unclear'}❓{:else if card.autoReady}待核{:else}未翻{/if}
+									{#if card.verdict === 'pending'}{card.autoReady ? '报告提到' : '没提到'}{/if}
 								</span>
 							</button>
 							{#if !live}
@@ -188,13 +190,12 @@
 										<button
 											type="button"
 											class:is-on={card.verdict === v.key}
-											title={v.label}
 											aria-label={`${card.title}：${v.label}`}
 											aria-pressed={card.verdict === v.key}
 											data-halo-bingo-mark={`${card.id}:${v.key}`}
 											on:click={() => setVerdict(card.id, v.key)}
 										>
-											{v.icon}
+											{v.label}
 										</button>
 									{/each}
 								</div>
@@ -234,7 +235,7 @@
 						<div>
 							<b>任务验收纪念卡 · {who >= 0 ? crew[who].name : '后台任务'}</b>
 							<small>
-								共核对 {summary.total} 项：✅ {summary.pass} 项通过{#if summary.failed} · ❌ 揪出 {summary.failed} 项遗漏{/if}
+								共核对 {summary.total} 项：{summary.pass} 项做好了{#if summary.failed} · 揪出 {summary.failed} 项遗漏{/if}
 								{#if paid} · 认真核对 +{paid} 星币{:else if alreadyClaimed} · 核对奖励已领{/if}
 							</small>
 						</div>
@@ -365,20 +366,23 @@
 	}
 	.verdicts {
 		display: grid;
-		grid-template-columns: repeat(4, 1fr);
-		gap: 3px;
+		grid-template-columns: repeat(2, 1fr);
+		gap: 4px;
 	}
 	.verdicts button {
-		min-height: 30px;
-		border-radius: 7px;
-		background: rgba(255, 255, 255, 0.55);
-		font-size: 12px;
+		min-height: 32px;
+		border-radius: 8px;
+		background: rgba(255, 255, 255, 0.6);
+		font-size: 11.5px;
+		font-weight: 600;
 	}
 	:global(.dark) .verdicts button {
 		background: rgba(255, 255, 255, 0.06);
 	}
-	.verdicts button.is-on {
-		background: #ffc83d;
+	.verdicts button.is-on,
+	:global(.dark) .verdicts button.is-on {
+		background: #ffe7a6;
+		color: #2a1440;
 		box-shadow: inset 0 0 0 1.5px #2a1440;
 	}
 	.evidence {

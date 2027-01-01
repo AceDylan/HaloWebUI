@@ -14,7 +14,6 @@ export type RecoveryMove = 'continue' | 'switch' | 'fresh';
 
 export interface FaultDiagnosis {
 	kind: FaultKind;
-	badge: string;
 	title: string;
 	summary: string;
 	recommended: RecoveryMove;
@@ -25,10 +24,9 @@ export function diagnoseHermesError(errorText: string): FaultDiagnosis {
 	const raw = (errorText || '').trim();
 	const low = raw.toLowerCase();
 
-	if (/(429|rate\s*limit|quota|spending\s*limit|insufficient|额度|限流|配额|用完)/i.test(low)) {
+	if (/(\b429\b|rate\s*limit|quota|spending\s*limit|insufficient|额度|限流|配额|用完)/i.test(low)) {
 		return {
 			kind: 'quota',
-			badge: '⛽',
 			title: '燃料/额度受限',
 			summary: '当前模型或账号触发了速率限制或额度上限。',
 			recommended: 'switch',
@@ -39,7 +37,6 @@ export function diagnoseHermesError(errorText: string): FaultDiagnosis {
 	if (/(context\s*length|maximum\s*context|too\s*long|token\s*limit|上下文|过长|超限)/i.test(low)) {
 		return {
 			kind: 'context',
-			badge: '📦',
 			title: '上下文记忆舱满载',
 			summary: '本轮对话或工具输出超出了当前模型的上下文上限。',
 			recommended: 'fresh',
@@ -47,10 +44,9 @@ export function diagnoseHermesError(errorText: string): FaultDiagnosis {
 		};
 	}
 
-	if (/(timeout|timed\s*out|deadline|504|gateway\s*timeout|超时)/i.test(low)) {
+	if (/(timeout|timed\s*out|deadline|\b504\b|gateway\s*timeout|超时)/i.test(low)) {
 		return {
 			kind: 'timeout',
-			badge: '⏱️',
 			title: '航段等待超时',
 			summary: '上游模型或后台命令响应时间超过了单次等待窗口。',
 			recommended: 'continue',
@@ -58,10 +54,9 @@ export function diagnoseHermesError(errorText: string): FaultDiagnosis {
 		};
 	}
 
-	if (/(502|503|econnrefused|econnreset|broken\s*pipe|fetch\s*failed|disconnected|restart|重启|断连|断开|不可达|网关)/i.test(low)) {
+	if (/(\b50[023]\b|econnrefused|econnreset|broken\s*pipe|fetch\s*failed|disconnected|restart|重启|断连|断开|不可达|网关)/i.test(low)) {
 		return {
 			kind: 'gateway',
-			badge: '📡',
 			title: '中继信号波动或重启',
 			summary: '网关/Hermes 服务刚经历短暂重启或网络抖动，上下文通常还在。',
 			recommended: 'continue',
@@ -69,10 +64,9 @@ export function diagnoseHermesError(errorText: string): FaultDiagnosis {
 		};
 	}
 
-	if (/(403|forbidden|permission|denied|blocked|estop|pause|权限|拒绝|暂停|拦截|护栏)/i.test(low)) {
+	if (/(\b403\b|forbidden|permission|denied|blocked|estop|pause|权限|拒绝|暂停|拦截|护栏)/i.test(low)) {
 		return {
 			kind: 'guard',
-			badge: '🛡️',
 			title: '触发安全或权限护栏',
 			summary: '命令执行被权限策略、暂停开关或审批护栏拦截。',
 			recommended: 'continue',
@@ -82,7 +76,6 @@ export function diagnoseHermesError(errorText: string): FaultDiagnosis {
 
 	return {
 		kind: 'unknown',
-		badge: '🩺',
 		title: '航程中途异常',
 		summary: raw ? raw.slice(0, 72) + (raw.length > 72 ? '…' : '') : '这次执行未能顺利收尾。',
 		recommended: 'continue',

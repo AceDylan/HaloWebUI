@@ -3,7 +3,7 @@
  * Pure deterministic pre-flight audit of a proposed team plan (`PlanReview.svelte`) before approval.
  * Surfaces structural blind spots (unavailable runner, missing test/verification task, auto-deploy
  * without independent review, runner fallback, member overload, long serial chain), lets the user
- * stamp each item "✓ 放行" or "🔧 需补齐", prefills the existing replan textarea with chosen fixes
+ * stamp each item "✓ 放行" or "需补齐", prefills the existing replan textarea with chosen fixes
  * (never auto-submits or auto-approves), and awards a daily-capped pre-flight check-in perk.
  */
 import type { OrbitSave } from '$lib/apis/hermes';
@@ -42,7 +42,6 @@ export interface PlanAuditInput {
 export interface PlanFinding {
 	id: string;
 	severity: AuditSeverity;
-	badge: string;
 	title: string;
 	detail: string;
 	fixSuggestion: string;
@@ -68,7 +67,6 @@ export function auditTeamPlan(input: PlanAuditInput): PlanAuditReport {
 		findings.push({
 			id: 'blocked-runner',
 			severity: 'high',
-			badge: '🔴',
 			title: `${blockedMembers.length} 位成员当前无可用执行者`,
 			detail: `涉及 ${blockedMembers.map((m) => m.name).join('、')}，直接批准会启动失败。`,
 			fixSuggestion: `请为 ${blockedMembers.map((m) => m.name).join('、')} 换成当前可用的执行者或合并步骤`
@@ -82,7 +80,6 @@ export function auditTeamPlan(input: PlanAuditInput): PlanAuditReport {
 			findings.push({
 				id: 'missing-verify',
 				severity: 'high',
-				badge: '🔴',
 				title: '改代码计划缺少明确测试或验收步骤',
 				detail: `共 ${taskCount} 个任务均未明确写明单测、类型检查或验收核对。`,
 				fixSuggestion: '请补充明确的定向测试与回归验收步骤，确认通过后再收尾'
@@ -95,7 +92,6 @@ export function auditTeamPlan(input: PlanAuditInput): PlanAuditReport {
 		findings.push({
 			id: 'deploy-no-review',
 			severity: 'medium',
-			badge: '🟡',
 			title: '开启了自动发布，但未安排独立审查',
 			detail: '代码改完将直接走合并推送，建议确认改动风险可控或补一轮独立审查。',
 			fixSuggestion: '请开启合并前独立审查，或改成先保留团队分支待人工确认后再发布'
@@ -108,7 +104,6 @@ export function auditTeamPlan(input: PlanAuditInput): PlanAuditReport {
 		findings.push({
 			id: 'runner-fallback',
 			severity: 'medium',
-			badge: '🟡',
 			title: `${fallbackMembers.length} 位成员触发了备选执行者顺延`,
 			detail: `${fallbackMembers.map((m) => m.name).join('、')} 未用首选执行者，开跑前可再瞄一眼模型匹配度。`,
 			fixSuggestion: `请核对 ${fallbackMembers.map((m) => m.name).join('、')} 使用备选执行者是否胜任对应步骤`
@@ -127,7 +122,6 @@ export function auditTeamPlan(input: PlanAuditInput): PlanAuditReport {
 			findings.push({
 				id: 'member-overload',
 				severity: 'medium',
-				badge: '🟡',
 				title: `任务集中度偏高（${heaviest[0]} 承担 ${heaviest[1]}/${taskCount} 项）`,
 				detail: '单个成员任务过密容易成为瓶颈或上下文超长。',
 				fixSuggestion: `请把 ${heaviest[0]} 承担的部分独立子任务拆分给其他成员并行`
@@ -140,7 +134,6 @@ export function auditTeamPlan(input: PlanAuditInput): PlanAuditReport {
 		findings.push({
 			id: 'serial-chain',
 			severity: 'low',
-			badge: '🔵',
 			title: `${input.layersCount} 步全部串行，无并行加速`,
 			detail: '前后依赖链较长，总耗时可能偏久。',
 			fixSuggestion: '请检查中间几步是否可以解除非必要依赖、并行执行以缩短总耗时'
@@ -151,15 +144,17 @@ export function auditTeamPlan(input: PlanAuditInput): PlanAuditReport {
 	for (const f of findings) {
 		penalty += f.severity === 'high' ? 22 : f.severity === 'medium' ? 12 : 6;
 	}
-	const score = Math.max(25, Math.min(100, 100 - penalty));
+	const high = findings.some((f) => f.severity === 'high');
+	// a plan that fails at the start is no good one, however clean the rest
+	const score = Math.max(25, Math.min(high ? 59 : 100, 100 - penalty));
 	const tone: PlanAuditReport['tone'] =
-		findings.some((f) => f.severity === 'high')
+		high
 			? 'alert'
 			: findings.length > 0
 				? 'warn'
 				: 'good';
 	const grade =
-		score >= 92 ? 'S 级稳妥' : score >= 78 ? 'A 级可出征' : score >= 60 ? 'B 级宜补漏' : 'C 级有高危项';
+		score >= 92 ? '可以出发' : score >= 78 ? '基本稳妥' : score >= 60 ? '建议补漏' : '先处理高危项';
 
 	return { score, tone, grade, findings };
 }

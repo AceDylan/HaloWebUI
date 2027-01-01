@@ -128,8 +128,12 @@ describe('#380 expedition: 随船探险与造船厂属性联动', () => {
 
 describe('#381 bingo: 任务验收宾果拆卡、证据匹配与平等奖励', () => {
 	it('prefers remembered suggestion titles and splits multi-clause prompts cleanly', () => {
-		rememberPickedSuggestions('chat-1', ['随船探险', '图词连连看'], true);
-		const draft = getPickedSuggestions('chat-1');
+		rememberPickedSuggestions('chat-1', '做建议清单第 1、2 条', ['随船探险', '图词连连看'], true);
+		const draft = getPickedSuggestions('chat-1', { prompt: '/codex 做建议清单第 1、2 条' });
+		// another task of the same chat does not get them
+		expect(getPickedSuggestions('chat-1', { prompt: '看看日志' })).toBeNull();
+		expect(getPickedSuggestions('chat-1', { startedAt: Date.now() / 1000 + 5 })?.titles).toHaveLength(2);
+		expect(getPickedSuggestions('chat-1', { startedAt: Date.now() / 1000 - 3600 })).toBeNull();
 		expect(draft?.titles).toEqual(['随船探险', '图词连连看']);
 		expect(draft?.release).toBe(true);
 

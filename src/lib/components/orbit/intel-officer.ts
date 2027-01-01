@@ -1,25 +1,24 @@
 /**
  * 精答情报官 (Answer Intel Officer): lets the user tag up to 3 retrieved web sources during
- * search/answering (⭐ 官方资料 / 🔍 重点研究 / ⚠️ 存疑), reveals citation matches and
+ * search/answering (官方资料 / 重点研究 / 存疑), reveals citation matches and
  * multi-source corroboration once the answer finishes, lets the user draft a follow-up question
  * for suspect or uncited key sources, and builds a persistent "情报官档案" in orbit_state.
  */
 import type { OrbitSave } from '$lib/apis/hermes';
-import { INTEL_COINS, marked, takePerk } from './perk';
+import { INTEL_COINS, marked, recent, takePerk } from './perk';
 import { add, num } from './save';
 
 export type IntelTag = 'official' | 'focus' | 'suspect';
 
 export interface IntelTagMeta {
 	key: IntelTag;
-	icon: string;
 	label: string;
 }
 
 export const INTEL_TAGS: IntelTagMeta[] = [
-	{ key: 'official', icon: '⭐', label: '官方资料' },
-	{ key: 'focus', icon: '🔍', label: '重点研究' },
-	{ key: 'suspect', icon: '⚠️', label: '可能有问题' }
+	{ key: 'official', label: '官方资料' },
+	{ key: 'focus', label: '重点研究' },
+	{ key: 'suspect', label: '可能有问题' }
 ];
 
 export const MAX_INTEL_PICKS = 3;
@@ -89,6 +88,10 @@ function writeStore(map: Record<string, StoredPicks>) {
 export function loadIntelPicks(runKey: string): IntelPick[] {
 	return runKey ? [...(readStore()[runKey]?.picks ?? [])] : [];
 }
+
+/** Whether these were marked lately: the save forgets after two weeks that they were counted, and an
+ * old answer opened again must not count once more. */
+export const intelFresh = (runKey: string) => recent((readStore()[runKey]?.updatedAt ?? 0) / 1000);
 
 export function saveIntelPicks(runKey: string, picks: IntelPick[]) {
 	if (!runKey) return;

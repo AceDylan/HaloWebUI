@@ -140,8 +140,7 @@ export function auditCargoFiles(
 
 	const largeFiles = list
 		.filter((f) => typeof f.size === 'number' && f.size >= LARGE_FILE_BYTES)
-		.sort((a, b) => (b.size ?? 0) - (a.size ?? 0))
-		.slice(0, 6);
+		.sort((a, b) => (b.size ?? 0) - (a.size ?? 0));
 
 	const duplicateFiles: CargoFileLike[] = [];
 	for (const group of byName.values()) {

@@ -88,7 +88,7 @@ export function analyzeVoyageRows(rows: readonly VoyageRowLike[]): VoyageLogSumm
 		waypoints.push({
 			id: latestReport.id,
 			kind: 'report',
-			badge: '📦 最新报告',
+			badge: '最新报告',
 			preview: compactPreview(latestReport.report || latestReport.text),
 			chars: latestReport.text.length
 		});
@@ -98,7 +98,7 @@ export function analyzeVoyageRows(rows: readonly VoyageRowLike[]): VoyageLogSumm
 		waypoints.push({
 			id: bestCode.row.id,
 			kind: 'code',
-			badge: `💻 代码密集 (${bestCode.blocks} 段)`,
+			badge: `代码密集 (${bestCode.blocks} 段)`,
 			preview: compactPreview(bestCode.row.text),
 			chars: bestCode.row.text.length
 		});
@@ -108,7 +108,7 @@ export function analyzeVoyageRows(rows: readonly VoyageRowLike[]): VoyageLogSumm
 		waypoints.push({
 			id: deepestReply.id,
 			kind: 'deep',
-			badge: '🧭 最长深答',
+			badge: '最长深答',
 			preview: compactPreview(deepestReply.text),
 			chars: deepestReply.text.length
 		});

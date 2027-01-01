@@ -243,7 +243,7 @@
 					disabled={!caught && catchFull}
 					title={caught ? '取消押这条金句' : catchFull ? '最多押 3 条金句' : '押这条观点会被主持人采纳进结论'}
 					on:click={() => dispatch('catch')}
-					data-discuss-catch={turn.id}>{caught ? '★ 已押金句' : '⭐ 押金句'}</button
+					data-discuss-catch={turn.id}>{caught ? '★ 已押金句' : '☆ 押金句'}</button
 				>
 			{/if}
 			{#if turn.status === 'done' && turn.content}

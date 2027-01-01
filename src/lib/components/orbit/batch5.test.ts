@@ -110,20 +110,25 @@ describe('ship-inspect (协作台验船安检)', () => {
 		];
 
 		const items = buildInspectItems(files, {
-			'README.md': { verdict: 'pass' },
-			'src/lib/utils/foo.ts': { verdict: 'pass' },
-			'src/lib/utils/bar.ts': { verdict: 'pass' }
+			'README.md': { verdict: 'pass', sign: '5/0' },
+			'src/lib/utils/foo.ts': { verdict: 'pass', sign: '15/3' },
+			'src/lib/utils/bar.ts': { verdict: 'pass', sign: '10/1' }
 		});
 		expect(items[0].path).toBe('backend/open_webui/migrations/001_init.py');
 		// High risk file not checked yet -> not ready to settle even though 3 files checked
 		expect(inspectSummaryOf(items).readyToSettle).toBe(false);
 
 		const doneItems = buildInspectItems(files, {
-			'backend/open_webui/migrations/001_init.py': { verdict: 'flag', note: '检查回滚脚本' },
-			'src/lib/utils/foo.ts': { verdict: 'pass' },
-			'src/lib/utils/bar.ts': { verdict: 'pass' }
+			'backend/open_webui/migrations/001_init.py': { verdict: 'flag', sign: '40/0', note: '检查回滚脚本' },
+			'src/lib/utils/foo.ts': { verdict: 'pass', sign: '15/3' },
+			'src/lib/utils/bar.ts': { verdict: 'pass', sign: '10/1' }
 		});
 		expect(inspectSummaryOf(doneItems).readyToSettle).toBe(true);
+
+		// changed after it was passed: to be looked at again
+		const later = files.map((file) => (file.path.endsWith('foo.ts') ? { ...file, added: 90 } : file));
+		const again = buildInspectItems(later, { 'src/lib/utils/foo.ts': { verdict: 'pass', sign: '15/3' } });
+		expect(again.find((item) => item.path.endsWith('foo.ts'))?.verdict).toBe('pending');
 
 		const rework = buildReworkPrompt('HaloWebUI', 'team/x', doneItems);
 		expect(rework).toContain('backend/open_webui/migrations/001_init.py');

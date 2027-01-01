@@ -59,6 +59,8 @@
 	$: hasChildCard = Boolean(row?.target_id && row.target_status !== 'deleted') && !toHermes;
 	$: compact = hasChildCard || toHermes;
 	$: hermesElsewhere = toHermes && !!row?.target_id && row.target_id !== row.origin_chat_id;
+	/** old cards ask nothing any more */
+	$: lately = !!routeStartedAt && Date.now() / 1000 - routeStartedAt < 86400;
 	$: routeStartedAt = row?.created_at ? (row.created_at > 1e12 ? row.created_at / 1000 : row.created_at) : null;
 	$: routingElapsed = pending && routeStartedAt ? Math.max(0, $now - routeStartedAt) : null;
 	$: longReason = (row?.reason?.length ?? 0) > 90;
@@ -185,7 +187,7 @@
 				>
 					{error || row?.error}
 				</p>{/if}
-			{#if $playOn && $user?.id && row}
+			{#if $playOn && $user?.id && row && lately}
 				{#await import('$lib/components/orbit/AutoTower.svelte') then { default: AutoTower }}
 					<AutoTower routeId={row.id} status={row.status} mode={row.mode} owner={$user.id} compact={true} />
 				{:catch}<!-- optional play layer -->{/await}
@@ -269,7 +271,7 @@
 				{#if row?.target_status === 'deleted'}<p class="text-xs text-gray-500">
 						目标任务已删除，分流依据仍保留在记录中。
 					</p>{/if}
-				{#if $playOn && $user?.id && row}
+				{#if $playOn && $user?.id && row && lately}
 					{#await import('$lib/components/orbit/AutoTower.svelte') then { default: AutoTower }}
 						<AutoTower routeId={row.id} status={row.status} mode={row.mode} owner={$user.id} />
 					{:catch}<!-- optional play layer -->{/await}

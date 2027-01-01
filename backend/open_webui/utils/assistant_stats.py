@@ -13,6 +13,7 @@ from typing import Any
 from open_webui.internal.db import get_db
 
 CACHE_SECONDS = 60
+CHATS_AT_ONCE = 20
 
 _lock = threading.Lock()
 _cache: dict[str, tuple[float, dict[str, dict[str, Any]]]] = {}
@@ -102,15 +103,22 @@ def _compute(user_id: str) -> dict[str, dict[str, Any]]:
         custom_ids = {row[0] for row in model_rows if row and row[0]}
         if not custom_ids:
             return {}
+        out: dict[str, dict[str, Any]] = {}
+        # A long-time user's chats add up to tens of MB of JSON: a few at a time.
         chat_rows = (
             db.query(Chat.chat, Chat.updated_at, Chat.created_at)
             .filter(Chat.user_id == user_id)
-            .all()
+            .yield_per(CHATS_AT_ONCE)
         )
+        for chat_data, updated_at, created_at in chat_rows:
+            _count(out, chat_data, int(updated_at or created_at or 0), custom_ids)
+    return out
 
-    out: dict[str, dict[str, Any]] = {}
 
-    def bump(mid: str, field: str, at: int) -> None:
+def _count(out: dict[str, dict[str, Any]], chat_data: Any, at: int, custom_ids: set[str]) -> None:
+    """Add what one chat used to ``out``."""
+
+    def bump(mid: str, field: str) -> None:
         rec = out.get(mid)
         if rec is None:
             rec = {
@@ -126,17 +134,13 @@ def _compute(user_id: str) -> dict[str, dict[str, Any]]:
         if at > 0 and (rec["last_used_at"] is None or at > rec["last_used_at"]):
             rec["last_used_at"] = at
 
-    for chat_data, updated_at, created_at in chat_rows:
-        at = int(updated_at or created_at or 0)
-        chat_hits, answer_hits, discuss_hits = _extract_chat_assistant_hits(chat_data, custom_ids)
-        for mid in chat_hits:
-            bump(mid, "chat_uses", at)
-        for mid in answer_hits:
-            bump(mid, "answer_uses", at)
-        for mid in discuss_hits:
-            bump(mid, "discuss_uses", at)
-
-    return out
+    chat_hits, answer_hits, discuss_hits = _extract_chat_assistant_hits(chat_data, custom_ids)
+    for mid in chat_hits:
+        bump(mid, "chat_uses")
+    for mid in answer_hits:
+        bump(mid, "answer_uses")
+    for mid in discuss_hits:
+        bump(mid, "discuss_uses")
 
 
 def assistant_stats(user_id: str) -> dict[str, dict[str, Any]]:

@@ -140,7 +140,7 @@
 		{ to: 'squad', art: 'squad-1', bg: 'space-3', far: num($save, 'sq.best') ? `最多赢 ${num($save, 'sq.best')} 轮` : '招人、升星、打擂台' },
 		{ to: 'shipyard', art: 'icon-blueprint', bg: 'yard', far: num($save, 'duel.stage') ? `对战第 ${num($save, 'duel.stage') + 1} 场` : '自己拼一艘船' },
 		{ to: 'fishing', art: 'fish-bluefin', bg: 'sea-0', far: `图鉴 ${species.filter((s) => num($save, `fish.${s.id}`) > 0).length} / ${species.length}` },
-		{ to: 'diner', art: 'kit-chef', bg: 'diner', far: pendingTakeouts ? `🍱 ${pendingTakeouts} 份随行便当待配` : num($save, 'dn.days') ? `开过 ${num($save, 'dn.days')} 晚` : '把鱼做成菜' },
+		{ to: 'diner', art: 'kit-chef', bg: 'diner', far: pendingTakeouts ? `${pendingTakeouts} 份随行便当待配` : num($save, 'dn.days') ? `开过 ${num($save, 'dn.days')} 晚` : '把鱼做成菜' },
 		{ to: 'cargo', art: 'cargo-freighter', bg: 'space-0', far: num($save, 'cargo.sent') ? `送出 ${num($save, 'cargo.sent')} 船` : '定时任务来发船' },
 		{ to: 'treasure', art: 'icon-chest-open', bg: 'cave', far: `叠叠乐第 ${num($save, 'stack.level') + 1} 关` },
 		{ to: 'alchemy', art: 'icon-cauldron', bg: 'lab', far: ownedOf($save).length ? `卡册 ${ownedOf($save).length} / ${cards.length}` : '六类卡，配一张画' },

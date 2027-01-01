@@ -2019,16 +2019,7 @@
 										class="w-full flex flex-col relative {!message.done ? 'streaming-fade' : ''}"
 										id="response-content-container"
 									>
-										{#if blindLabel}
-					<span class="flex min-w-0 items-center gap-1.5" data-halo-blind-name>
-						<span class="line-clamp-1 font-semibold text-amber-800 dark:text-amber-300">
-							{blindLabel}
-						</span>
-						<span class="rounded-md bg-amber-100 px-1.5 py-0.5 text-2xs font-medium text-amber-900 dark:bg-amber-900/40 dark:text-amber-200">
-							蒙眼比中
-						</span>
-					</span>
-				{:else if hasVisibleDiscussion}
+										{#if hasVisibleDiscussion}
 											<DiscussionPanel discussion={message.discussion} />
 										{/if}
 										{#if videoTask}

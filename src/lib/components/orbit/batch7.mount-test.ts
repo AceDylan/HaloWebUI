@@ -13,7 +13,7 @@ vi.mock('svelte-sonner', () => ({
 	toast: { success: vi.fn(), error: vi.fn(), info: vi.fn(), warning: vi.fn() }
 }));
 
-const clipboard = vi.hoisted(() => ({ copyToClipboard: vi.fn(async () => true) }));
+const clipboard = vi.hoisted(() => ({ copyToClipboard: vi.fn(async (_text: string) => true) }));
 vi.mock('$lib/utils/clipboard', () => ({
 	copyToClipboard: clipboard.copyToClipboard
 }));
@@ -64,6 +64,7 @@ beforeAll(async () => {
 beforeEach(() => {
 	localStorage.clear();
 	sessionStorage.clear();
+	for (const kind of ['cargo-audit-bar', 'toolbox-craft-bar', 'voyage-log-bar']) localStorage.setItem(`halo.play.open.${kind}`, '1');
 	localStorage.token = 'tok';
 	stores.user.set({ id: 'batch7-u', role: 'admin', name: 'Tester' } as never);
 	stores.settings.set({ playLayer: true } as never);
@@ -109,7 +110,7 @@ describe('batch 7 mount tests', () => {
 		expect(q('[data-halo-ws-done]')?.textContent).toContain('+30 星币');
 	});
 
-	it('SelectionVerifyBar shows 4-stage radar while verifying and stamps bug + copies correction when done', async () => {
+	it('SelectionVerifyBar keeps out of the way while checking, then stamps and copies a correction', async () => {
 		app = new SelectionVerifyBar({
 			target: document.body,
 			props: {
@@ -123,15 +124,15 @@ describe('batch 7 mount tests', () => {
 			}
 		});
 		await sleep();
-		expect(q('[data-halo-sv-stage]')?.getAttribute('data-halo-sv-stage')).toBe('0');
+		expect(q('[data-halo-selection-verify]')).toBeFalsy();
 
 		app.$set({
 			busy: false,
 			done: true,
-			replyText: '该说法并不准确，HTTP/3 基于 QUIC（UDP）而非 TCP。'
+			replyText: '⚠️ **有出入**：HTTP/3 基于 QUIC（UDP）而非 TCP。'
 		});
 		await sleep(20);
-		expect(document.body.textContent).toContain('疑似存在偏差');
+		expect(q('[data-halo-sv-copy]')).toBeTruthy();
 
 		q<HTMLButtonElement>('[data-halo-sv-stamp="bug"]').click();
 		await sleep(15);
@@ -141,6 +142,20 @@ describe('batch 7 mount tests', () => {
 		await sleep(15);
 		expect(clipboard.copyToClipboard).toHaveBeenCalledTimes(1);
 		expect(clipboard.copyToClipboard.mock.calls[0][0]).toContain('HTTP/3 基于 TCP');
+	});
+
+	it('stays folded to one row until asked for, and remembers it', async () => {
+		localStorage.removeItem('halo.play.open.cargo-audit-bar');
+		app = new CargoAuditBar({
+			target: document.body,
+			props: { files: [{ id: 'f1', name: 'a.png', mime: 'image/png', size: 3_500_000, generated: true, favorite: false, created: 200 }], totalCount: 1, totalBytes: 3_500_000, owner: 'batch7-u' }
+		});
+		await sleep();
+		expect(q('[data-halo-ca-claim]')).toBeFalsy();
+		q<HTMLButtonElement>('[data-halo-play-fold]').click();
+		await sleep(15);
+		expect(q('[data-halo-ca-claim]')).toBeTruthy();
+		expect(localStorage.getItem('halo.play.open.cargo-audit-bar')).toBe('1');
 	});
 
 	it('CargoAuditBar highlights large/duplicate/unstarred files and triggers explicit callbacks', async () => {
@@ -226,7 +241,7 @@ describe('batch 7 mount tests', () => {
 			}
 		});
 		await sleep();
-		expect(q('[data-halo-mission-debrief]')?.getAttribute('data-halo-mission-debrief')).toBe('A');
+		expect(q('[data-halo-mission-debrief]')?.getAttribute('data-halo-mission-debrief')).toBe('B');
 
 		q<HTMLButtonElement>('[data-halo-md-mvp="主程"]').click();
 		q<HTMLButtonElement>('[data-halo-md-copy]').click();
@@ -295,7 +310,7 @@ describe('batch 7 mount tests', () => {
 		});
 		app = new Taste({ target: document.body, props: { leave: vi.fn() } });
 		await sleep();
-		const ops = q('[data-halo-taste-ops]')?.textContent || '';
+		const ops = q('[data-halo-taste-played]')?.textContent || '';
 		expect(ops).toContain('联网信源雷达');
 		expect(ops).toContain('选句证物官');
 		expect(ops).toContain('星港货舱盘点');

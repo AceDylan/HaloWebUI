@@ -150,6 +150,7 @@
 			if (pickedItems.length) {
 				rememberPickedSuggestions(
 					$chatId,
+					reply.text,
 					pickedItems.map((item) => item.title),
 					Boolean(reply.release)
 				);

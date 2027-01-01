@@ -59,8 +59,11 @@ async def list_library(request: Request, user=Depends(get_verified_user)):
 
 
 @router.get("/stats")
-async def stats(user=Depends(get_verified_user)):
-    """Per-assistant usage counts for the signed-in user (专家图鉴与熟练度卡)."""
+def stats(user=Depends(get_verified_user)):
+    """Per-assistant usage counts for the signed-in user (专家图鉴与熟练度卡).
+
+    Not ``async``: it reads every chat, which has to happen in a worker thread.
+    """
     return {"stats": assistant_stats(user.id)}
 
 

@@ -980,7 +980,7 @@
 	}}
 />
 
-<LazyModal modal={dialogs.history} bind:show={showChatHistoryModal} />
+<LazyModal modal={dialogs.history} bind:show={showChatHistoryModal} on:change={() => void initChatList()} />
 
 <LazyModal modal={dialogs.bookmarks} bind:show={$showBookmarks} />
 

@@ -9,7 +9,7 @@
 	 * reply in a chat both use it; each fills a drawn slot (slot cell) and its actions (slot
 	 * actions), and a failed one's retry (slot retry), with `item` and `index`.
 	 */
-	type Item = { state: 'rendering' | 'ready' | 'failed'; error?: string; hint?: string; [key: string]: unknown };
+	type Item = { state: 'rendering' | 'ready' | 'failed'; error?: string; hint?: string; [key: string]: any };
 	export let items: Item[] = [];
 	/** width / height of the pictures asked for. */
 	export let ratio = 0.8;

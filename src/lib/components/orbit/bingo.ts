@@ -36,6 +36,8 @@ const MAX_CARDS = 6;
 
 interface PickedDraft {
 	chatId: string;
+	/** What was sent: the one report these cards belong to was asked for with it. */
+	text: string;
 	titles: string[];
 	release: boolean;
 	at: number;
@@ -61,12 +63,12 @@ function writeJson(key: string, value: unknown) {
 }
 
 /** Remember suggestion titles ticked in HermesQuickReplies right before sending. */
-export function rememberPickedSuggestions(chatId: string, titles: readonly string[], release = false) {
-	if (!chatId || !titles.length) return;
+export function rememberPickedSuggestions(chatId: string, text: string, titles: readonly string[], release = false) {
+	if (!chatId || !text.trim() || !titles.length) return;
 	const clean = titles.map((t) => String(t ?? '').trim()).filter(Boolean).slice(0, MAX_CARDS);
 	if (!clean.length) return;
 	const map = readJson<Record<string, PickedDraft>>(DRAFT_KEY, {});
-	map[chatId] = { chatId, titles: clean, release, at: Date.now() };
+	map[chatId] = { chatId, text: text.trim(), titles: clean, release, at: Date.now() };
 	// Keep latest 16 chats.
 	const kept = Object.entries(map)
 		.sort((a, b) => (b[1]?.at ?? 0) - (a[1]?.at ?? 0))
@@ -74,13 +76,16 @@ export function rememberPickedSuggestions(chatId: string, titles: readonly strin
 	writeJson(DRAFT_KEY, Object.fromEntries(kept));
 }
 
-/** Read recently remembered suggestion titles for a chat (within 4 hours). */
-export function getPickedSuggestions(chatId: string, now = Date.now()): PickedDraft | null {
-	if (!chatId) return null;
-	const draft = readJson<Record<string, PickedDraft>>(DRAFT_KEY, {})[chatId];
-	if (!draft) return null;
-	if (now - draft.at > 4 * 3600_000) return null;
-	return draft;
+const plain = (text: string) => text.replace(/\s+/g, '').toLowerCase();
+
+/** The suggestions a task was sent with: known by the words of its request, or, while it runs, by
+ * having started right after they were sent. Any other task of the chat has cards of its own. */
+export function getPickedSuggestions(chatId: string, task: { prompt?: string; startedAt?: number | null }): PickedDraft | null {
+	const draft = chatId ? readJson<Record<string, PickedDraft>>(DRAFT_KEY, {})[chatId] : null;
+	if (!draft?.text) return null;
+	if (task.prompt) return plain(task.prompt).includes(plain(draft.text).slice(0, 160)) ? draft : null;
+	const wait = (task.startedAt ?? 0) * 1000 - draft.at;
+	return wait > -10_000 && wait < 3 * 60_000 ? draft : null;
 }
 
 const STOP_WORDS = new Set([
@@ -163,6 +168,8 @@ export function splitPromptRequirements(prompt: string): Array<{ title: string; 
 	if (cards.length < 2) {
 		const clauses = raw
 			.replace(/```[\s\S]*?```/g, ' ')
+			// "改这个 再改那个": a space between Chinese words is a comma
+			.replace(/([\u4e00-\u9fff])[ \u3000]+(?=[\u4e00-\u9fff])/g, '$1，')
 			.split(/[，,。；;！？!?\n]+/)
 			.map((s) => s.replace(NOISE_CLAUSE_RE, '').trim())
 			.filter((s) => s.length >= 3 && !IGNORE_CLAUSE_RE.test(s));
@@ -199,16 +206,20 @@ export function matchCardEvidence(card: Pick<BingoCard, 'title' | 'keywords'>, t
 	let bestHits = 0;
 	for (const line of lines) {
 		const lower = line.toLowerCase();
-		let hits = 0;
-		for (const kw of kws) {
-			if (lower.includes(kw)) hits += kw.length >= 4 ? 2 : 1;
-		}
+		const hits = kws.reduce((sum, kw) => sum + hitOf(lower, kw.toLowerCase()), 0);
 		if (hits > bestHits) {
 			bestHits = hits;
 			bestLine = line;
 		}
 	}
-	return bestHits >= 1 ? bestLine.slice(0, 110) : '';
+	// one short word is in half of all lines: it takes a telling one, or two together
+	return bestHits >= 2 ? bestLine.slice(0, 110) : '';
+}
+
+function hitOf(line: string, kw: string): number {
+	if (!/^[\w/-]+$/.test(kw)) return line.includes(kw) ? (kw.length >= 3 ? 2 : 1) : 0;
+	const at = ` ${line.replace(/[^\w/-]+/g, ' ')} `;
+	return at.includes(` ${kw}`) ? (kw.length >= 4 ? 2 : 1) : 0;
 }
 
 /** Build or hydrate Bingo cards for a task run. */

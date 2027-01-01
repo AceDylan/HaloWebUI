@@ -14,7 +14,7 @@ vi.mock('svelte-sonner', () => ({
 	toast: { success: vi.fn(), error: vi.fn(), info: vi.fn(), warning: vi.fn() }
 }));
 
-const clipboard = vi.hoisted(() => ({ copyToClipboard: vi.fn(async () => true) }));
+const clipboard = vi.hoisted(() => ({ copyToClipboard: vi.fn(async (_text: string) => true) }));
 vi.mock('$lib/utils', async (original) => ({
 	...((await original()) as object),
 	copyToClipboard: clipboard.copyToClipboard
@@ -66,6 +66,7 @@ beforeAll(async () => {
 beforeEach(() => {
 	localStorage.clear();
 	sessionStorage.clear();
+	localStorage.setItem('halo.play.open.prompt-forge-bar', '1');
 	localStorage.token = 'tok';
 	stores.user.set({ id: 'batch6-u', role: 'admin', name: 'Tester' } as never);
 	stores.settings.set({ playLayer: true } as never);
@@ -320,8 +321,8 @@ describe('MemoryVaultBar & Taste mount', () => {
 		app = new Taste({ target, props: { leave: vi.fn() } });
 		await sleep();
 
-		const opsText = target.querySelector('[data-halo-taste-ops]')?.textContent ?? '';
-		expect(opsText).toContain('对话分拣整理');
+		const opsText = target.querySelector('[data-halo-taste-played]')?.textContent ?? '';
+		expect(opsText).toContain('对话分拣快闪赛');
 		expect(opsText).toContain('出征沙盘体检');
 		expect(opsText).toContain('记忆舱安全换舱');
 		for (const id of ['chat-sort', 'plan-audit', 'inbox-sweep', 'fault-doctor', 'prompt-forge', 'memory-vault']) {

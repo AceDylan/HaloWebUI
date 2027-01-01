@@ -1,7 +1,7 @@
 <script lang="ts">
 	import HaloDialogHeader from '$lib/components/common/HaloDialogHeader.svelte';
 	import dayjs from 'dayjs';
-	import { getContext, onDestroy } from 'svelte';
+	import { createEventDispatcher, getContext, onDestroy } from 'svelte';
 	import localizedFormat from 'dayjs/plugin/localizedFormat';
 
 	dayjs.extend(localizedFormat);
@@ -29,7 +29,7 @@
 
 	export let show = false;
 
-	let chats: Array<Record<string, any>> | null = null;
+	let chats: Array<{ id: string; [key: string]: any }> | null = null;
 	let page = 0;
 	let generation = 0;
 	let failedPage: number | null = null;
@@ -98,8 +98,16 @@
 		await goto(chatHref(chat.id, chat.kind));
 	};
 
+	const dispatch = createEventDispatcher<{ change: void }>();
+	// the list behind is brought up to date once, when this closes
+	let moved = false;
+	$: if (!show && moved) {
+		moved = false;
+		dispatch('change');
+	}
 	const moveChatFolder = async (chatId: string, folderId: string | null) => {
 		await updateChatFolderIdById(localStorage.token, chatId, folderId);
+		moved = true;
 		if (chats) {
 			chats = chats.map((c) => (c.id === chatId ? { ...c, folder_id: folderId } : c));
 		}

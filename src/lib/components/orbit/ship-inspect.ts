@@ -20,15 +20,18 @@ export interface ChangeFileLike {
 	binary?: boolean;
 }
 
+/** What was looked at: a file changed since is to be looked at again. */
+export const signOf = (file: ChangeFileLike) => `${file.added ?? 0}/${file.removed ?? 0}`;
+
 export interface InspectMark {
 	verdict: InspectVerdict;
+	sign?: string;
 	note?: string;
 }
 
 export interface InspectItem {
 	path: string;
 	risk: FileRiskLevel;
-	badge: string;
 	riskLabel: string;
 	added: number;
 	removed: number;
@@ -68,7 +71,6 @@ const MAX_TEAMS = 30;
 
 export function gradeChangeFile(file: ChangeFileLike): {
 	risk: FileRiskLevel;
-	badge: string;
 	riskLabel: string;
 } {
 	const path = (file.path || '').trim();
@@ -76,16 +78,16 @@ export function gradeChangeFile(file: ChangeFileLike): {
 
 	for (const rule of HIGH_PATH_PATTERNS) {
 		if (rule.re.test(path)) {
-			return { risk: 'high', badge: '🔴', riskLabel: `重点舱 · ${rule.reason}` };
+			return { risk: 'high', riskLabel: `重点舱 · ${rule.reason}` };
 		}
 	}
 	if (LOW_PATH_PATTERNS.some((re) => re.test(path))) {
-		return { risk: 'low', badge: '🟢', riskLabel: '测试/样式/文档' };
+		return { risk: 'low', riskLabel: '测试/样式/文档' };
 	}
 	if (churn >= 350) {
-		return { risk: 'high', badge: '🔴', riskLabel: '大改动舱段' };
+		return { risk: 'high', riskLabel: '大改动舱段' };
 	}
-	return { risk: 'medium', badge: '🟡', riskLabel: '业务代码' };
+	return { risk: 'medium', riskLabel: '业务代码' };
 }
 
 const RISK_ORDER: Record<FileRiskLevel, number> = { high: 0, medium: 1, low: 2 };
@@ -97,11 +99,11 @@ export function buildInspectItems(
 	return files
 		.map((file) => {
 			const graded = gradeChangeFile(file);
-			const m = marks[file.path];
+			const kept = marks[file.path];
+			const m = kept?.sign === signOf(file) ? kept : undefined;
 			return {
 				path: file.path,
 				risk: graded.risk,
-				badge: graded.badge,
 				riskLabel: graded.riskLabel,
 				added: file.added ?? 0,
 				removed: file.removed ?? 0,

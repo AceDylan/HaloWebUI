@@ -98,3 +98,10 @@ export function favourite(s: OrbitSave, of: TasteOf, model: string): boolean {
 	const { shown, won } = tasteOf(s, of, model);
 	return isFavourite(shown, won, next);
 }
+
+/** One reply in 聊天蒙眼比: which message, which model, and the name to show once revealed. */
+export interface BlindChoiceItem {
+	id: string;
+	model: string;
+	label: string;
+}

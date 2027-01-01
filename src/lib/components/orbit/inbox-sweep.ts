@@ -40,7 +40,7 @@ export function analyzeInboxSweep(
 			pendingTotal: 0,
 			isZero: true,
 			tone: 'clear',
-			headline: '✨ 舰桥清舱达成！待处理与未读均已归零',
+			headline: '清舱完成，待处理和未读都归零了',
 			subline:
 				counts.running > 0
 					? `当前还有 ${counts.running} 艘船在航，清闲得正好`

@@ -63,8 +63,8 @@ export function evaluateMissionDebrief(input: DebriefInput): DebriefEvaluation {
 	if (input.phase === 'completed' && allDone && verdict === 'met' && deploy !== 'failed') {
 		grade = 'S';
 	} else if (
-		(allDone && verdict !== 'unmet' && deploy !== 'failed') ||
-		(verdict === 'met' && deploy !== 'failed')
+		(verdict === 'met' || (allDone && !verdict)) &&
+		deploy !== 'failed'
 	) {
 		grade = 'A';
 	} else if (completionPct >= 50 && verdict !== 'unmet') {
@@ -107,7 +107,9 @@ export function evaluateMissionDebrief(input: DebriefInput): DebriefEvaluation {
 		: grade === 'S'
 			? '完美结案 · 全项达标交付'
 			: grade === 'A'
-				? '稳健交付 · 核心目标达成'
+				? verdict === 'met'
+					? '稳健交付 · 验收达标'
+					: '任务都做完了 · 没有逐项验收'
 				: grade === 'B'
 					? '阶段交付 · 仍有可补强项'
 					: '需要复盘 · 建议梳理未达标项再出发';

@@ -29,7 +29,6 @@ export interface CronRouteBadge {
 	name: string;
 	tier: CronTier;
 	tierLabel: string;
-	tierIcon: string;
 	completed: number;
 	failing: boolean;
 	paused: boolean;
@@ -51,12 +50,12 @@ export interface CronFleetSummary {
 	routes: Record<string, CronRouteBadge>;
 }
 
-function tierOf(completed: number, failing: boolean): { tier: CronTier; label: string; icon: string } {
-	if (failing) return { tier: 'bronze', label: '待检修', icon: '🔧' };
-	if (completed >= 30) return { tier: 'star', label: '星耀航线', icon: '🌟' };
-	if (completed >= 10) return { tier: 'gold', label: '黄金航线', icon: '🥇' };
-	if (completed >= 3) return { tier: 'silver', label: '白银航线', icon: '🥈' };
-	return { tier: 'bronze', label: '新开航线', icon: '🛸' };
+function tierOf(completed: number, failing: boolean): { tier: CronTier; label: string } {
+	if (failing) return { tier: 'bronze', label: '待检修' };
+	if (completed >= 30) return { tier: 'star', label: '星耀航线' };
+	if (completed >= 10) return { tier: 'gold', label: '黄金航线' };
+	if (completed >= 3) return { tier: 'silver', label: '白银航线' };
+	return { tier: 'bronze', label: '新开航线' };
 }
 
 function isJobActive(job: CronJobLike): boolean {
@@ -98,7 +97,6 @@ export function analyzeCronFleet(jobs: CronJobLike[]): CronFleetSummary {
 			name: (job.name || job.id || '未命名定时任务').trim(),
 			tier: t.tier,
 			tierLabel: t.label,
-			tierIcon: t.icon,
 			completed,
 			failing: fail,
 			paused: !on && !isEnded,

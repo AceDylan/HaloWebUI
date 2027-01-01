@@ -55,7 +55,6 @@
 	// whose task is shown as a flight (orbit/Flight.svelte)
 	$: flies = (agent: string) => $playOn && !!$user?.id && pilotOf(agent) >= 0;
 	$: runs = $hermesBackgroundRuns.filter((run) => run.chat_id === $chatId);
-	$: activeBingoDraft = $playOn && $chatId ? getPickedSuggestions($chatId) : null;
 
 	// What the runner last reported: its own words ("在做：核对部署…"), or — a runner that
 	// narrates nothing yet — its last tool call ("最近：Bash: npm test"), shown as code.
@@ -123,7 +122,7 @@
 					{activity.command ? '最近' : '在做'}：{activity.text}
 				</div>
 			{/if}
-			{#if activeBingoDraft && activeBingoDraft.titles.length >= 2 && $user?.id}
+			{#if $playOn && $user?.id && (getPickedSuggestions($chatId, { startedAt: run.started_at })?.titles.length ?? 0) >= 2}
 				{#await import('$lib/components/orbit/TaskBingo.svelte') then { default: TaskBingo }}
 					<TaskBingo
 						runId={run.run_id}
@@ -131,6 +130,7 @@
 						chatId={$chatId}
 						owner={$user.id}
 						liveActivity={run.last_activity ?? ''}
+						startedAt={run.started_at}
 						live={true}
 					/>
 				{:catch}<!-- an old page after an update -->{/await}

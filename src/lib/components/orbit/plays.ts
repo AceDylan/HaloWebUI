@@ -48,7 +48,7 @@ export const plays: PlayOf[] = [
 		kind: 'blind',
 		name: '聊天蒙眼比',
 		icon: 'icon-mirror',
-		when: '普通对话多模型同问或打开「并排对比」时，点「蒙眼比」遮住模型名挑出更好的一版。',
+		when: '几个模型一起回答，或打开「并排对比」时，点「蒙眼比」先遮住名字再挑。',
 		page: 'chat',
 		href: '/',
 		told: (s) => (num(s, 'blind.c') ? `挑过 ${num(s, 'blind.c')} 次` : '')
@@ -128,7 +128,7 @@ export const plays: PlayOf[] = [
 		kind: 'bingo',
 		name: '任务验收宾果',
 		icon: 'icon-blueprint',
-		when: '后台任务报告回来后，把原要求和勾选建议变成验收卡逐项核对，漏做一键带回补充。',
+		when: '后台任务交回报告后，照着你原来的要求逐条打勾，漏掉的一键带回去补。',
 		page: 'chat',
 		href: '/',
 		told: (s) =>
@@ -141,7 +141,7 @@ export const plays: PlayOf[] = [
 		kind: 'xrev',
 		name: '交叉复核战绩',
 		icon: 'icon-trophy',
-		when: '一位船员复核另一位船员的报告后，一键评价是否抓到硬伤，累计审稿功勋。',
+		when: '让另一位助手复核报告后，说一声它有没有抓到真问题，给它记一笔战绩。',
 		page: 'chat',
 		href: '/',
 		told: (s) => (times(s, 'xrev') ? `评价过 ${times(s, 'xrev')} 次交叉复核` : '')
@@ -151,7 +151,7 @@ export const plays: PlayOf[] = [
 		kind: 'pmatch',
 		name: '图词连连看',
 		icon: 'icon-album',
-		when: '生图暗房等待或图库寻宝里，用自己的历史作品和提示词玩配对、遮词或局部找图。',
+		when: '等图或逛图库时，拿自己以前的画玩配对、猜词、看局部认画。',
 		page: 'studio',
 		href: '/workspace/images?tab=workbench',
 		told: (s) => (num(s, 'pmatch.rounds') ? `玩过 ${num(s, 'pmatch.rounds')} 局，赢了 ${num(s, 'pmatch.wins')} 局` : '')
@@ -161,7 +161,7 @@ export const plays: PlayOf[] = [
 		kind: 'intel',
 		name: '精答情报官',
 		icon: 'icon-orb',
-		when: '精答探测网页信标时贴 3 枚情报标记，答完揭晓引用命中并可直接拿存疑资料追问。',
+		when: '精答还在查网页时，先给 3 份资料贴标记，答完看它有没有用上。',
 		page: 'answer',
 		href: '/answer',
 		told: (s) =>
@@ -174,7 +174,7 @@ export const plays: PlayOf[] = [
 		kind: 'tower',
 		name: '塔台预判',
 		icon: 'icon-map',
-		when: '自动分流判去向时先猜会派给谁，落地揭晓默契并评价派得准不准。',
+		when: '自动分流还在想交给谁时，先猜一下；派完说一声准不准。',
 		page: 'chat',
 		href: '/auto',
 		told: (s) =>
@@ -189,7 +189,7 @@ export const plays: PlayOf[] = [
 		kind: 'inspect',
 		name: '验船安检',
 		icon: 'icon-shield',
-		when: '协作台看代码变更时自动标出高风险文件，逐个盖章放行或标疑并汇总返工单。',
+		when: '协作台看代码变更时，风险高的文件排在前面，逐个放行或标疑，标疑的合成一张返工单。',
 		page: 'teams',
 		href: '/teams',
 		told: (s) =>
@@ -202,7 +202,7 @@ export const plays: PlayOf[] = [
 		kind: 'patrol',
 		name: '巡航巡检',
 		icon: 'bld-cargo-0',
-		when: '定时任务台查看舰队出勤率与航线勋章，故障航线一键生成排查单，每天打卡一次。',
+		when: '定时任务页上看谁按时跑、谁老出错，出错的一键生成排查单。',
 		page: 'schedules',
 		href: '/workspace/schedules',
 		told: (s) => (times(s, 'patrol') ? `累计巡舱 ${times(s, 'patrol')} 天` : '')
@@ -212,7 +212,7 @@ export const plays: PlayOf[] = [
 		kind: 'quote',
 		name: '金句捕手',
 		icon: 'icon-star',
-		when: '多模型讨论进行中押最多 3 条发言进结论，主持写完自动验真，漏掉的一键填追问。',
+		when: '讨论进行时押最多 3 条会写进结论的发言，结论出来自动对答案。',
 		page: 'discuss',
 		href: '/discuss',
 		told: (s) =>
@@ -225,7 +225,7 @@ export const plays: PlayOf[] = [
 		kind: 'clapper',
 		name: '片场场记',
 		icon: 'feat-film',
-		when: '视频生成等待时在场记板预埋审片关注点，成片后逐项核对并一键汇总返工意见。',
+		when: '等视频时先记下想盯的地方，成片后逐项核对，不满意的合成返工意见。',
 		page: 'video',
 		href: '/workspace/videos',
 		told: (s) =>
@@ -238,7 +238,7 @@ export const plays: PlayOf[] = [
 		kind: 'scout',
 		name: '情报拆包',
 		icon: 'icon-paper',
-		when: '链接要点解析时看 4 阶破译进度，出完要点顺手挑 1–3 条核心干货复制或接着追问。',
+		when: '链接要点出来后，挑 1–3 条最有用的，复制走或接着追问。',
 		page: 'toolbox',
 		href: '/workspace/links',
 		told: (s) =>
@@ -251,7 +251,7 @@ export const plays: PlayOf[] = [
 		kind: 'sort',
 		name: '对话分拣快闪赛',
 		icon: 'icon-parcel',
-		when: '在「全部对话」弹窗里把未归类的旧对话按提示一键分拣进文件夹，支持连击与撤回。',
+		when: '在「全部对话」里把没归类的旧对话快速分进文件夹，分错能撤回。',
 		page: 'chat',
 		href: '/',
 		told: (s) =>
@@ -264,7 +264,7 @@ export const plays: PlayOf[] = [
 		kind: 'audit',
 		name: '出征沙盘体检',
 		icon: 'icon-blueprint',
-		when: '协作台批准计划前自动扫出缺测试、单点过载或未审查等盲区，一键带入重规划意见。',
+		when: '协作台批准计划前先看一遍漏洞，比如没安排测试，一键写进修改意见。',
 		page: 'teams',
 		href: '/teams',
 		told: (s) =>
@@ -277,7 +277,7 @@ export const plays: PlayOf[] = [
 		kind: 'sweep',
 		name: '舰桥清舱值班',
 		icon: 'icon-crate',
-		when: '在任务收件箱里把待处理和未读结果清零，每天可领一次舰桥清舱值班奖。',
+		when: '任务收件箱里待处理和没看的都清完，每天能领一次。',
 		page: 'chat',
 		href: '/',
 		told: (s) => (times(s, 'sweep') ? `累计清舱值班 ${times(s, 'sweep')} 天` : '')
@@ -287,7 +287,7 @@ export const plays: PlayOf[] = [
 		kind: 'medic',
 		name: '星舰急诊室',
 		icon: 'icon-hammer',
-		when: 'Hermes 后台回复报错中断时自动诊断病因、指明最稳恢复按钮，动手抢修给排障补贴。',
+		when: 'Hermes 回复中断时，说明大概是什么原因、先点哪个按钮最稳。',
 		page: 'chat',
 		href: '/',
 		told: (s) => (times(s, 'medic') ? `完成急诊排障 ${times(s, 'medic')} 次` : '')
@@ -297,7 +297,7 @@ export const plays: PlayOf[] = [
 		kind: 'forge',
 		name: '暗房配方预热',
 		icon: 'icon-cauldron',
-		when: '聊天生图等待期挑手牌拼增强提示词，或在灵感库拆三选一灵感盲盒直接带进工作台。',
+		when: '等图时挑几张牌拼提示词，或在灵感库拆一次三选一盲盒。',
 		page: 'studio',
 		href: '/workspace/images?tab=workbench',
 		told: (s) => (times(s, 'forge') ? `调配配方 / 拆盲盒 ${times(s, 'forge')} 次` : '')
@@ -307,7 +307,7 @@ export const plays: PlayOf[] = [
 		kind: 'vault',
 		name: '记忆舱安全换舱',
 		icon: 'icon-battery',
-		when: '长对话上下文快满时在仪表盘查看舱压等级，高压区点击「总结后在新对话继续」领安全换舱奖。',
+		when: '长对话快装满时，点「总结后在新对话继续」，不丢前面聊的。',
 		page: 'chat',
 		href: '/',
 		told: (s) => (times(s, 'vault') ? `安全换舱续航 ${times(s, 'vault')} 次` : '')
@@ -317,7 +317,7 @@ export const plays: PlayOf[] = [
 		kind: 'source',
 		name: '联网信源雷达',
 		icon: 'cargo-beacon',
-		when: '普通对话联网搜索展开来源时按域名分舱评级，标出采信或存疑并一键生成核查追问。',
+		when: '展开联网来源时，看哪些是官方、哪些要留意，把存疑的拿去追问。',
 		page: 'chat',
 		href: '/',
 		told: (s) =>
@@ -330,7 +330,7 @@ export const plays: PlayOf[] = [
 		kind: 'verify',
 		name: '选句证物官',
 		icon: 'icon-glass',
-		when: '划词核实或追问时看 4 阶取证进度，完成后盖章判定并可一键复制修正追问。',
+		when: '选中一句话核实完，盖个章记下真假，要改的一键复制成追问。',
 		page: 'chat',
 		href: '/',
 		told: (s) =>
@@ -343,7 +343,7 @@ export const plays: PlayOf[] = [
 		kind: 'cargo',
 		name: '星港货舱盘点师',
 		icon: 'bld-cargo-0',
-		when: '在「我的文件」查看货舱配比与大件/同名线索，手动选中或收藏整理后打卡领每日盘点奖。',
+		when: '在「我的文件」里找出占地方的大文件和重名文件，顺手整理。',
 		page: 'files',
 		href: '/workspace/files',
 		told: (s) =>
@@ -356,7 +356,7 @@ export const plays: PlayOf[] = [
 		kind: 'craft',
 		name: '星港维修工坊',
 		icon: 'bld-forge-0',
-		when: '在工具箱使用 12 件小工具点亮工坊图鉴，图片压缩还能统计累计减重燃料与最高压缩率。',
+		when: '用过的小工具会点亮图鉴，压缩图片会累计省了多少空间。',
 		page: 'toolbox',
 		href: '/workspace/toolbox',
 		told: (s) =>
@@ -369,7 +369,7 @@ export const plays: PlayOf[] = [
 		kind: 'debrief',
 		name: '远征结案授勋台',
 		icon: 'feat-podium',
-		when: '协作台交付报告页自动评定 S/A/B/C 结案评级，选本场 MVP 并汇总未达标项领结案星币。',
+		when: '协作任务交付后给出 S/A/B/C 评级，选一位 MVP，没达标的合成清单。',
 		page: 'teams',
 		href: '/teams',
 		told: (s) =>
@@ -382,7 +382,7 @@ export const plays: PlayOf[] = [
 		kind: 'logbook',
 		name: '航线黑匣子',
 		icon: 'icon-book',
-		when: '在长对话「对话目录」一键跳到报告、长答或代码高能航点，摘录归档领黑匣子星币。',
+		when: '在长对话的「对话目录」里，一键跳到报告、长回答和代码。',
 		page: 'chat',
 		href: '/',
 		told: (s) =>
@@ -395,7 +395,7 @@ export const plays: PlayOf[] = [
 		kind: 'prep',
 		name: '剧本与配方打磨台',
 		icon: 'icon-mix',
-		when: '生图或视频工作台运行「需求/提示词增强」时看工序进度，完成后评价是否采纳并统计采纳率。',
+		when: '生图或视频工作台增强完提示词，说一声用不用，记下你的采纳率。',
 		page: 'studio',
 		href: '/workspace/images?tab=workbench',
 		told: (s) =>
@@ -408,7 +408,7 @@ export const plays: PlayOf[] = [
 		kind: 'chain',
 		name: '机舱工具连招仪',
 		icon: 'icon-bolt',
-		when: '对话里展开多步工具调用时查看动作构成与成功率，异常步骤一键复制排查单并签收日志。',
+		when: '展开一串工具调用时，看成功了几步，出错的一键复制去排查。',
 		page: 'chat',
 		href: '/',
 		told: (s) =>
@@ -421,7 +421,7 @@ export const plays: PlayOf[] = [
 		kind: 'digchat',
 		name: '尘封星库考古台',
 		icon: 'icon-chest',
-		when: '在「已归档对话」弹窗盲挖一条旧记忆，一键跳转重温或手动召回列表领考古星币。',
+		when: '在「已归档对话」里随手挖一条旧对话，重温或放回列表。',
 		page: 'chat',
 		href: '/',
 		told: (s) =>
@@ -434,7 +434,7 @@ export const plays: PlayOf[] = [
 		kind: 'radio',
 		name: '星际无线电对讲舱',
 		icon: 'icon-mic',
-		when: '实时语音通话中实时展示频段与信号格，结束后一键复制通联纪要并签收通联日志。',
+		when: '语音通话时显示通话状态，挂断后一键复制通话纪要。',
 		page: 'chat',
 		href: '/',
 		told: (s) =>
@@ -447,7 +447,7 @@ export const plays: PlayOf[] = [
 		kind: 'license',
 		name: '星舰驾驶执照月报',
 		icon: 'feat-voyage',
-		when: '在设置「我的用量」把近 30 天回复、Token 和主力座驾评成舰长执照，每月签注领津贴。',
+		when: '在设置的「我的用量」里，看近 30 天用量换来的执照等级，每月领一次。',
 		page: 'chat',
 		href: '/settings/account',
 		told: (s) =>
@@ -460,7 +460,7 @@ export const plays: PlayOf[] = [
 		kind: 'deck',
 		name: '指令卡组工坊',
 		icon: 'icon-pack',
-		when: '在「提示词」页查看卡组变量与配装度，手气抽一卡快速复制试跑（空库自带精选模板）。',
+		when: '在「提示词」页随手抽一条来试，没有自己的也有现成的。',
 		page: 'prompts',
 		href: '/workspace/prompts',
 		told: (s) =>

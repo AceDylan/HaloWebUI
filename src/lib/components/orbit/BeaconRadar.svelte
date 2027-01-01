@@ -38,10 +38,7 @@
 		pickedId = pickedId === id ? null : id;
 	}
 
-	function tagIcon(url: string): string {
-		const t = tagByUrl.get(url);
-		return t ? (INTEL_TAGS.find((m) => m.key === t)?.icon ?? '') : '';
-	}
+	const tagLabel = (tag: IntelTag) => INTEL_TAGS.find((m) => m.key === tag)?.label ?? '';
 
 	function markIntel(node: BeaconNode, tag: IntelTag) {
 		if (!node.url || !onIntelChange) return;
@@ -63,8 +60,8 @@
 		</div>
 		<ol class="nodes">
 			{#each beacons as node (node.id)}
-				{@const badge = enableIntel && node.url ? tagIcon(node.url) : ''}
-				<li class="is-{node.state}" class:is-picked={picked?.id === node.id} class:is-tagged={Boolean(badge)}>
+				{@const mark = (enableIntel && node.url && tagByUrl.get(node.url)) || null}
+				<li class="is-{node.state}" class:is-picked={picked?.id === node.id} class:is-tagged={Boolean(mark)}>
 					<button
 						type="button"
 						aria-expanded={picked?.id === node.id}
@@ -74,7 +71,7 @@
 					>
 						<span class="orb">
 							<img src={artUrl(`planet-${node.planetIdx}`)} alt="" />
-							{#if badge}<em class="intel-badge" aria-label="已贴情报标记">{badge}</em>{/if}
+							{#if mark}<em class="intel-badge is-{mark}" role="img" aria-label={`已标：${tagLabel(mark)}`} title={tagLabel(mark)}></em>{/if}
 						</span>
 						<span class="lbl">{node.label}</span>
 					</button>
@@ -105,7 +102,7 @@
 								data-halo-intel-tag={meta.key}
 								on:click={() => picked && markIntel(picked, meta.key)}
 							>
-								{meta.icon} {meta.label}
+								{meta.label}
 							</button>
 						{/each}
 					</div>
@@ -197,11 +194,19 @@
 	}
 	.intel-badge {
 		position: absolute;
-		top: -5px;
-		right: -7px;
-		font-size: 12px;
-		font-style: normal;
-		line-height: 1;
+		top: -3px;
+		right: -4px;
+		width: 11px;
+		height: 11px;
+		border-radius: 999px;
+		background: #ffc83d;
+		box-shadow: 0 0 0 2px #241447;
+	}
+	.intel-badge.is-focus {
+		background: #55bdff;
+	}
+	.intel-badge.is-suspect {
+		background: #ff7a6b;
 	}
 	.intel-count {
 		color: #ffd570 !important;

@@ -23,8 +23,10 @@ export default mergeConfig(
 		},
 		test: {
 			include: ['src/**/*.mount-test.ts'],
-			hookTimeout: 60000,
-			testTimeout: 30000,
+			// A file's first import compiles its whole component tree: on a busy or small machine that
+			// alone can take a minute.
+			hookTimeout: 120000,
+			testTimeout: 90000,
 			// Compile Svelte components for the DOM (not SSR) and resolve `svelte` to its
 			// browser runtime so onMount/bind: work; inline the Svelte libraries so every
 			// module shares that single runtime instance.

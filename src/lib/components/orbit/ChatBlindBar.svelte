@@ -3,16 +3,10 @@
 	// wins in blind tests (merged into 我的眼光's 「回答，你常挑」), and an optional one-tap switch.
 	import { onMount } from 'svelte';
 	import { artUrl } from './art';
-	import { keepPick, tasteOf } from './blind';
+	import { keepPick, tasteOf, type BlindChoiceItem } from './blind';
 	import { BLIND_COINS, perkWorth, takePerk } from './perk';
 	import { add, change, closeSave, openSave, save } from './save';
 	import { buzz, play, setMuted } from './sfx';
-
-	export interface BlindChoiceItem {
-		id: string;
-		model: string;
-		label: string;
-	}
 
 	export let owner: string;
 	export let rowId: string;

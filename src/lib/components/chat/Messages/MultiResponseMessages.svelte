@@ -6,8 +6,10 @@
 
 	import { mobile, settings, models, user } from '$lib/stores';
 	import { playOn } from '$lib/components/orbit/on';
+	import { artUrl } from '$lib/components/orbit/art';
 	import { blindOrder } from '$lib/components/orbit/blind';
-	import ChatBlindBar, { type BlindChoiceItem } from '$lib/components/orbit/ChatBlindBar.svelte';
+	import type { BlindChoiceItem } from '$lib/components/orbit/blind';
+	import ChatBlindBar from '$lib/components/orbit/ChatBlindBar.svelte';
 
 	import { generateMoACompletion } from '$lib/apis';
 	import { updateChatById } from '$lib/apis/chats';
@@ -339,23 +341,23 @@
 	{:else}
 		<div>
 		{#if canBlind}
-			<div class="mb-2 flex flex-wrap items-center justify-between gap-2 px-1" data-halo-multi-blind>
-				<span class="text-xs text-gray-500 dark:text-gray-400">
-					{#if masked}
-						模型名已遮住，先挑出最合心意的一版，再揭晓并计入「我的眼光」。
-					{:else}
-						{groupKeys.length} 个模型已答完，可以蒙眼挑出更好的一版。
-					{/if}
-				</span>
+			<div class="mb-1.5 flex items-center justify-end gap-2 px-1" data-halo-multi-blind>
+				{#if masked}
+					<span class="min-w-0 flex-1 text-xs text-gray-500 dark:text-gray-400">
+						名字先遮住，挑出更合心意的一版再揭晓
+					</span>
+				{/if}
 				<button
 					type="button"
-					class="inline-flex min-h-8 items-center gap-1 rounded-full border px-3 py-1 text-xs font-semibold transition {blindActive
-						? 'border-amber-500/60 bg-amber-100 text-amber-950 dark:bg-amber-900/40 dark:text-amber-200'
-						: 'border-gray-200 bg-white text-gray-700 hover:bg-gray-50 dark:border-gray-700 dark:bg-gray-850 dark:text-gray-200'}"
+					class="inline-flex min-h-8 items-center gap-1 rounded-full px-2.5 text-xs font-medium transition {blindActive
+						? 'bg-amber-100 text-amber-950 dark:bg-amber-900/40 dark:text-amber-200'
+						: 'text-gray-500 hover:bg-gray-100 hover:text-gray-800 dark:text-gray-400 dark:hover:bg-gray-800 dark:hover:text-gray-100'}"
 					aria-pressed={blindActive}
+					title="遮住模型名，先挑回答再揭晓"
 					data-halo-multi-blind-toggle
 					on:click={toggleBlind}
 				>
+					<img src={artUrl('icon-mirror')} alt="" class="size-4 object-contain" />
 					{blindActive ? '退出蒙眼比' : '蒙眼比'}
 				</button>
 			</div>
@@ -380,7 +382,7 @@
 							on:keydown={handleTabKeydown}
 							on:wheel|passive={handleTabWheel}
 						>
-							{#each displayKeys as modelIdx, displayIdx}
+							{#each displayKeys as modelIdx, displayIdx (modelIdx)}
 								{#if groupedMessageIdsIdx[modelIdx] !== undefined && groupedMessageIds[modelIdx].messageIds.length > 0}
 									{@const _messageId =
 										groupedMessageIds[modelIdx].messageIds[groupedMessageIdsIdx[modelIdx]]}
@@ -460,7 +462,7 @@
 					{/if}
 				</div>
 			{:else}
-				{#each displayKeys as modelIdx, displayIdx}
+				{#each displayKeys as modelIdx, displayIdx (modelIdx)}
 					{#if groupedMessageIdsIdx[modelIdx] !== undefined && groupedMessageIds[modelIdx].messageIds.length > 0}
 						{@const _messageId =
 							groupedMessageIds[modelIdx].messageIds[groupedMessageIdsIdx[modelIdx]]}
@@ -532,7 +534,7 @@
 		{#if masked}
 			<div class="mt-2 flex flex-wrap items-center justify-end gap-2 px-1" data-halo-multi-blind-actions>
 				{#if $settings?.displayMultiModelResponsesInTabs}
-					{#each displayKeys as modelIdx, displayIdx}
+					{#each displayKeys as modelIdx, displayIdx (modelIdx)}
 						{@const _messageId = groupedMessageIds[modelIdx].messageIds[groupedMessageIdsIdx[modelIdx]]}
 						<button
 							type="button"

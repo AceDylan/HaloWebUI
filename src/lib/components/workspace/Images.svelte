@@ -1,6 +1,7 @@
 <script lang="ts">
 	import { launch } from '$lib/components/orbit/launch';
 	import { playOn } from '$lib/components/orbit/on';
+	import { artUrl } from '$lib/components/orbit/art';
 	import type { i18n as I18n } from 'i18next';
 	import SubmitShortcutHint from '$lib/components/common/SubmitShortcutHint.svelte';
 	import type { Readable } from 'svelte/store';
@@ -4771,7 +4772,7 @@
 										data-halo-darkroom-match-open
 										on:click={() => (showDarkroomMatch = true)}
 									>
-										🧩 等图来一局：图词连连看（用历史图库 · 新图好了自动让位）
+										<img src={artUrl('icon-album')} alt="" class="size-4 object-contain" />等图时玩一局图词连连看
 									</button>
 								</div>
 							{/if}

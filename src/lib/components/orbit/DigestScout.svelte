@@ -4,6 +4,7 @@
 	// user pick 1-3 standout takeaways to claim coins, copy a compact summary card, or take only the
 	// chosen points straight into chat for deeper follow-up (never auto-sends).
 	import { onMount } from 'svelte';
+	import './play-bar.css';
 	import { toast } from 'svelte-sonner';
 	import { copyToClipboard } from '$lib/utils/clipboard';
 	import { artUrl } from './art';
@@ -93,19 +94,19 @@
 </script>
 
 {#if ready && (running || (done && points.length > 0))}
-	<section class="ds-box not-prose halo-own-size" aria-label="情报拆包" data-halo-digest-scout={job.id}>
-		<header class="ds-head">
-			<img class="ds-icon" src={artUrl(sourceInfo.icon)} alt="" />
-			<div class="ds-title">
+	<section class="plb not-prose halo-own-size" aria-label="情报拆包" data-halo-digest-scout={job.id}>
+		<header class="plb-head">
+			<img class="plb-icon" src={artUrl(sourceInfo.icon)} alt="" />
+			<div class="plb-text">
 				<b>{running ? '情报破译中' : '情报拆包'}</b>
-				<span class="ds-kind">{sourceInfo.label}</span>
+				<span class="plb-tag">{sourceInfo.label}</span>
 			</div>
 			{#if done && rewarded}
-				<span class="ds-done" role="status" data-halo-scout-done>
+				<span class="plb-done" role="status" data-halo-scout-done>
 					✓ 已拆包{#if paid}<em>+{paid} 星币</em>{/if}
 				</span>
 			{:else if done && picked.length > 0 && owner}
-				<button type="button" class="ds-claim" data-halo-scout-claim on:click={settle}>
+				<button type="button" class="plb-btn is-gold" data-halo-scout-claim on:click={settle}>
 					收进档案
 				</button>
 			{/if}
@@ -121,30 +122,30 @@
 				{/each}
 			</ol>
 		{:else if done && points.length > 0}
-			<p class="ds-hint">挑 1–{MAX_SCOUT_PICKS} 条最值钱的干货标星，方便带去追问或复制精选（已选 {picked.length}/{MAX_SCOUT_PICKS}）：</p>
-			<div class="ds-points" role="group" aria-label="精选要点">
+			<p class="plb-note">挑 1–{MAX_SCOUT_PICKS} 条最值钱的干货标星，方便带去追问或复制精选（已选 {picked.length}/{MAX_SCOUT_PICKS}）：</p>
+			<div class="plb-list" role="group" aria-label="精选要点">
 				{#each points as pt (pt.id)}
 					{@const on = pickedIds.includes(pt.id)}
 					<button
 						type="button"
-						class="ds-pt {on ? 'is-on' : ''}"
+						class="plb-item ds-pt {on ? 'is-on' : ''}"
 						aria-pressed={on}
 						disabled={!on && pickedIds.length >= MAX_SCOUT_PICKS}
 						data-halo-scout-point={pt.id}
 						on:click={() => toggle(pt.id)}
 					>
 						<span class="ds-star">{on ? '★' : '☆'}</span>
-						<span>{pt.text}</span>
+						<span class="ds-text">{pt.text}</span>
 					</button>
 				{/each}
 			</div>
 			{#if picked.length > 0}
-				<footer class="ds-acts">
-					<button type="button" class="ds-btn" data-halo-scout-copy on:click={copyPicked}>
-						📋 复制精选卡
+				<footer class="plb-row">
+					<button type="button" class="plb-btn" data-halo-scout-copy on:click={copyPicked}>
+						复制精选卡
 					</button>
 					{#if onAskSelected}
-						<button type="button" class="ds-btn is-primary" data-halo-scout-ask on:click={askPicked}>
+						<button type="button" class="plb-btn is-main" data-halo-scout-ask on:click={askPicked}>
 							只拿这 {picked.length} 条去追问 →
 						</button>
 					{/if}
@@ -155,192 +156,41 @@
 {/if}
 
 <style>
-	.ds-box {
-		display: flex;
-		flex-direction: column;
-		gap: 8px;
-		margin-top: 10px;
-		padding: 10px 12px;
-		border-radius: 13px;
-		background: linear-gradient(135deg, rgba(255, 248, 230, 0.85), rgba(239, 246, 255, 0.85));
-		box-shadow: inset 0 0 0 1px rgba(42, 20, 64, 0.14);
-		font-size: 12px;
-	}
-	:global(.dark) .ds-box {
-		background: linear-gradient(135deg, rgba(30, 58, 138, 0.2), rgba(76, 29, 149, 0.15));
-		box-shadow: inset 0 0 0 1px rgba(255, 255, 255, 0.11);
-	}
-	.ds-head {
-		display: flex;
-		flex-wrap: wrap;
-		align-items: center;
-		gap: 8px;
-	}
-	.ds-icon {
-		width: 24px;
-		height: 24px;
-		flex: none;
-		object-fit: contain;
-	}
-	.ds-title {
-		display: flex;
-		flex-wrap: wrap;
-		align-items: center;
-		gap: 6px;
-		flex: 1;
-		min-width: 140px;
-	}
-	.ds-title b {
-		font-size: 13px;
-		font-weight: 800;
-	}
-	.ds-kind {
-		padding: 1px 7px;
-		border-radius: 999px;
-		background: rgba(59, 130, 246, 0.13);
-		color: #1d4ed8;
-		font-size: 11px;
-		font-weight: 700;
-	}
-	:global(.dark) .ds-kind {
-		color: #93c5fd;
-	}
-	.ds-claim {
-		min-height: 30px;
-		padding: 2px 11px;
-		border-radius: 999px;
-		background: #ffc83d;
-		color: #2a1440;
-		font-size: 11.5px;
-		font-weight: 800;
-		box-shadow: inset 0 0 0 1.5px #2a1440;
-	}
-	.ds-done {
-		display: inline-flex;
-		align-items: center;
-		gap: 4px;
-		font-weight: 700;
-		color: #0f766e;
-	}
-	:global(.dark) .ds-done {
-		color: #5eead4;
-	}
-	.ds-done em {
-		padding: 0 6px;
-		border-radius: 999px;
-		background: #ffc83d;
-		color: #2a1440;
-		font-style: normal;
-		font-size: 11px;
-		font-weight: 800;
-	}
 	.ds-stages {
-		display: grid;
-		grid-template-columns: repeat(auto-fit, minmax(96px, 1fr));
-		gap: 6px;
+		display: flex;
+		flex-wrap: wrap;
+		gap: 4px 12px;
 		margin: 0;
 		padding: 0;
 		list-style: none;
 	}
 	.ds-stage {
-		display: flex;
-		align-items: center;
-		gap: 5px;
-		padding: 5px 8px;
-		border-radius: 9px;
-		background: rgba(120, 130, 160, 0.1);
-		font-size: 11.5px;
-		opacity: 0.6;
-	}
-	.ds-stage.is-done {
-		opacity: 0.9;
-		background: rgba(16, 185, 129, 0.14);
-		color: #047857;
-	}
-	:global(.dark) .ds-stage.is-done {
-		color: #6ee7b7;
+		opacity: 0.5;
 	}
 	.ds-stage.is-now {
+		font-weight: 700;
 		opacity: 1;
-		background: rgba(255, 200, 61, 0.28);
-		font-weight: 750;
 	}
-	.ds-dot {
-		display: grid;
-		place-items: center;
-		width: 18px;
-		height: 18px;
-		flex: none;
-		border-radius: 50%;
-		background: rgba(42, 20, 64, 0.15);
-		font-size: 10.5px;
-		font-weight: 800;
-	}
-	.ds-hint {
-		margin: 0;
-		font-size: 11.5px;
-		color: var(--color-gray-600, #4b5563);
-	}
-	:global(.dark) .ds-hint {
-		color: var(--color-gray-300, #d1d5db);
-	}
-	.ds-points {
-		display: grid;
-		grid-template-columns: repeat(auto-fit, minmax(min(220px, 100%), 1fr));
-		gap: 6px;
+	.ds-stage.is-done {
+		opacity: 0.8;
 	}
 	.ds-pt {
-		display: flex;
+		flex-wrap: nowrap;
 		align-items: flex-start;
-		gap: 6px;
-		padding: 7px 9px;
-		border-radius: 10px;
-		background: rgba(255, 255, 255, 0.72);
-		box-shadow: inset 0 0 0 1px rgba(42, 20, 64, 0.1);
-		text-align: left;
-		font-size: 11.5px;
-		line-height: 1.4;
-		transition: background 0.14s ease;
-	}
-	:global(.dark) .ds-pt {
-		background: rgba(17, 24, 39, 0.45);
-		box-shadow: inset 0 0 0 1px rgba(255, 255, 255, 0.08);
-	}
-	.ds-pt.is-on {
-		background: rgba(255, 200, 61, 0.28);
-		box-shadow: inset 0 0 0 1.5px #2a1440;
-	}
-	:global(.dark) .ds-pt.is-on {
-		box-shadow: inset 0 0 0 1.5px #ffc83d;
 	}
 	.ds-pt:disabled {
-		opacity: 0.45;
+		opacity: 0.5;
+		cursor: default;
+	}
+	.ds-pt.is-on {
+		box-shadow: inset 0 0 0 1.5px #e0a100;
 	}
 	.ds-star {
 		flex: none;
-		color: #d97706;
-		font-size: 13px;
+		color: #d99a00;
 	}
-	.ds-acts {
-		display: flex;
-		flex-wrap: wrap;
-		justify-content: flex-end;
-		gap: 6px;
-	}
-	.ds-btn {
-		min-height: 30px;
-		padding: 2px 10px;
-		border-radius: 999px;
-		background: rgba(120, 130, 160, 0.14);
-		font-size: 11.5px;
-		font-weight: 700;
-	}
-	.ds-btn.is-primary {
-		background: #2a1440;
-		color: #fff8e6;
-	}
-	:global(.dark) .ds-btn.is-primary {
-		background: #ffc83d;
-		color: #2a1440;
+	.ds-text {
+		min-width: 0;
+		overflow-wrap: anywhere;
 	}
 </style>

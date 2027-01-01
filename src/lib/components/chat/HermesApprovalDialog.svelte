@@ -4,7 +4,6 @@
 	import { flyAndScale } from '$lib/utils/transitions';
 	import { lockBodyScroll, unlockBodyScroll } from '$lib/utils/body-scroll-lock';
 	import type { HermesApprovalRequest } from '$lib/utils/hermes';
-	import { chatId, hermesBackgroundRuns } from '$lib/stores';
 	import { playOn } from '$lib/components/orbit/on';
 	import { artUrl } from '$lib/components/orbit/art';
 	import { classifyApprovalRisk, inferApprovalPilot } from '$lib/components/orbit/approval-risk';
@@ -46,10 +45,7 @@
 			: null;
 
 	$: risk = classifyApprovalRisk(request?.command, request?.description);
-	$: chatAgents = ($hermesBackgroundRuns ?? [])
-		.filter((r) => !$chatId || r.chat_id === $chatId)
-		.map((r) => r.agent);
-	$: pilot = inferApprovalPilot(request, chatAgents);
+	$: pilot = inferApprovalPilot(request);
 
 	let modalElement: HTMLDivElement | null = null;
 	let dialogElement: HTMLDivElement | null = null;
@@ -195,21 +191,21 @@
 							</div>
 						{/if}
 
-						{#if remaining !== null}
-							<div class="gate-row" data-halo-approval-gate>
-								<span class="text-2xs text-gray-500 dark:text-gray-400">
-									{$i18n.t('The task is paused until you answer.')}
+						<div class="gate-row" data-halo-approval-gate>
+							<span class="text-2xs text-gray-500 dark:text-gray-400">
+								{$i18n.t('The task is paused until you answer.')}
+								{#if remaining !== null}
 									<span class="tabular-nums font-medium">
 										· {$i18n.t('Auto-denied in {{seconds}}s', { seconds: remaining })}
 									</span>
-								</span>
-								{#if gatePct !== null}
-									<div class="gate-bar" aria-hidden="true">
-										<i class="is-{risk.level}" style:width={`${gatePct}%`}></i>
-									</div>
 								{/if}
-							</div>
-						{/if}
+							</span>
+							{#if gatePct !== null}
+								<div class="gate-bar" aria-hidden="true">
+									<i class="is-{risk.level}" style:width={`${gatePct}%`}></i>
+								</div>
+							{/if}
+						</div>
 					</div>
 				{:else}
 					<div class="flex items-start gap-3">

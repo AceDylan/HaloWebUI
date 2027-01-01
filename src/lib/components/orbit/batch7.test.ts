@@ -14,7 +14,6 @@ import {
 	buildCorrectionPrompt,
 	claimVerifyReward,
 	detectVerifyHint,
-	verifyStageIndex,
 	verifyStatsOf
 } from './selection-verify';
 import {
@@ -96,19 +95,11 @@ describe('batch 7: web-scout (联网信源雷达)', () => {
 });
 
 describe('batch 7: selection-verify (选句证物官)', () => {
-	it('advances verification stages and detects false / mixed / true hints accurately', () => {
-		expect(verifyStageIndex(0, false)).toBe(0);
-		expect(verifyStageIndex(5, false)).toBe(1);
-		expect(verifyStageIndex(15, false)).toBe(2);
-		expect(verifyStageIndex(30, false)).toBe(3);
-		expect(verifyStageIndex(1, true)).toBe(4);
-
-		// False/mixed must take precedence over substring "准确"/"正确"
-		expect(detectVerifyHint('该说法并不准确，官方文档已废弃此参数').hint).toBe('false');
-		expect(detectVerifyHint('这句话部分正确，但有前提条件限制').hint).toBe('mixed');
-		expect(detectVerifyHint('经查证该结论基本属实，与规范一致').hint).toBe('true');
-		expect(detectVerifyHint('这是一段中性背景介绍').hint).toBe('unknown');
-		expect(detectVerifyHint('').hint).toBe('unknown');
+	it('takes the verdict from what the check says first, not from the pages it quotes', () => {
+		expect(detectVerifyHint('⚠️ **有出入**：match 在 3.10 引入')).toBe('off');
+		expect(detectVerifyHint('✅ **属实**：官方文档写明。另有一页说法有误')).toBe('true');
+		expect(detectVerifyHint('❓ **查不到**：没有错误的证据')).toBe('unknown');
+		expect(detectVerifyHint('')).toBe('unknown');
 	});
 
 	it('builds correction prompts and tracks bug / confirmed / note verdicts once per thread', () => {

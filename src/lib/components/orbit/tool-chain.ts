@@ -12,7 +12,7 @@ export type ToolActionKind = 'terminal' | 'file' | 'search' | 'image' | 'other';
 
 export interface ToolCallLike {
 	name: string;
-	state: 'running' | 'done' | 'error' | 'interrupted';
+	state: 'running' | 'success' | 'done' | 'error' | 'interrupted';
 	preview?: string;
 }
 

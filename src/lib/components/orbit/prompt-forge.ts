@@ -47,13 +47,14 @@ const DIM_DETECT: Record<ForgeDim, RegExp> = {
 /** Deal 3 complementary cards prioritizing dimensions missing from the current prompt. */
 export function dealForgeCards(prompt: string, seedOffset = 0): ForgeCard[] {
 	const text = (prompt || '').trim();
-	const missingDims = (['light', 'angle', 'style', 'mood'] as ForgeDim[]).filter(
-		(dim) => !DIM_DETECT[dim].test(text)
-	);
-	const dimsToUse = missingDims.length >= 3 ? missingDims.slice(0, 3) : (['light', 'angle', 'style', 'mood'] as ForgeDim[]);
+	const dims: ForgeDim[] = ['light', 'angle', 'style', 'mood'];
 	const rng = seeded(hash(`${text}|${seedOffset}`) || 17);
 	const chosen: ForgeCard[] = [];
-	const shuffledDims = shuffle(dimsToUse, rng);
+	// what the prompt says nothing about comes first
+	const shuffledDims = [
+		...shuffle(dims.filter((dim) => !DIM_DETECT[dim].test(text)), rng),
+		...shuffle(dims.filter((dim) => DIM_DETECT[dim].test(text)), rng)
+	];
 	for (const dim of shuffledDims) {
 		if (chosen.length >= 3) break;
 		const pool = FORGE_DECK.filter((c) => c.dim === dim);

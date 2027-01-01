@@ -1,0 +1,361 @@
+/* The one look of the plays that sit inside a working page (验船, 信源雷达, 巡舱, 黑匣子…): a flat,
+ * quiet strip with its sticker in front. Gold is for coins only, the dark button for what goes on
+ * with the work. Each component imports this, and keeps in its own <style> only what is its own. */
+.plb {
+	display: flex;
+	flex-direction: column;
+	gap: 8px;
+	min-width: 0;
+	margin: 6px 0;
+	padding: 8px 10px;
+	border-radius: 14px;
+	background: #fffdf7;
+	box-shadow: inset 0 0 0 1px rgba(42, 20, 64, 0.11);
+	color: #2b2536;
+	font-size: 12px;
+	line-height: 1.45;
+	text-align: left;
+}
+.plb-head,
+.plb-row,
+.plb-line {
+	display: flex;
+	flex-wrap: wrap;
+	align-items: center;
+	min-width: 0;
+}
+.plb-head {
+	gap: 6px 9px;
+}
+.plb-row {
+	gap: 6px;
+}
+.plb-line {
+	gap: 3px 7px;
+}
+.plb-icon {
+	flex: none;
+	width: 26px;
+	height: 26px;
+	margin: 0;
+	object-fit: contain;
+}
+.plb-text {
+	display: flex;
+	flex: 1 1 150px;
+	flex-wrap: wrap;
+	align-items: center;
+	gap: 1px 7px;
+	min-width: 0;
+}
+.plb-text b,
+.plb-line b {
+	font-size: 12.5px;
+	font-weight: 700;
+}
+.plb-text small {
+	flex: 1 0 100%;
+}
+.plb small,
+.plb-note {
+	margin: 0;
+	color: #6f6880;
+	font-size: 11.5px;
+	line-height: 1.45;
+}
+.plb-tag,
+.plb-chip {
+	display: inline-flex;
+	align-items: center;
+	gap: 4px;
+	max-width: 100%;
+	padding: 1px 7px;
+	border-radius: 999px;
+	background: rgba(42, 20, 64, 0.065);
+	color: #574d69;
+	font-size: 11px;
+	font-weight: 600;
+}
+.plb-tag.is-good,
+.plb-chip.is-good {
+	background: #dcf5e6;
+	color: #17603f;
+}
+.plb-tag.is-warn,
+.plb-chip.is-warn {
+	background: #fff0cb;
+	color: #7a4b00;
+}
+.plb-tag.is-bad,
+.plb-chip.is-bad {
+	background: #ffe1de;
+	color: #98241d;
+}
+.plb-chip img {
+	width: 15px;
+	height: 15px;
+	object-fit: contain;
+}
+.plb-btn,
+.plb-pick {
+	display: inline-flex;
+	flex: none;
+	align-items: center;
+	justify-content: center;
+	gap: 5px;
+	max-width: 100%;
+	min-height: 34px;
+	padding: 0 11px;
+	border: 0;
+	border-radius: 10px;
+	background: rgba(42, 20, 64, 0.06);
+	color: #3b3150;
+	font-size: 12px;
+	font-weight: 600;
+	line-height: 1.25;
+	cursor: pointer;
+	transition: background-color 0.14s;
+}
+.plb-btn img,
+.plb-pick img {
+	width: 17px;
+	height: 17px;
+	object-fit: contain;
+}
+.plb-btn:hover,
+.plb-pick:hover {
+	background: rgba(42, 20, 64, 0.11);
+}
+.plb-btn:focus-visible,
+.plb-pick:focus-visible {
+	outline: 2px solid #7c5cff;
+	outline-offset: 1px;
+}
+.plb-btn:disabled,
+.plb-pick:disabled {
+	opacity: 0.45;
+	cursor: default;
+}
+.plb-btn.is-gold {
+	background: #ffe7a6;
+	color: #5e3a00;
+}
+.plb-btn.is-gold:hover {
+	background: #ffdc82;
+}
+.plb-btn.is-main {
+	background: #2a1440;
+	color: #fff8e6;
+}
+.plb-btn.is-main:hover {
+	background: #43285f;
+}
+.plb-btn.is-link {
+	min-height: 32px;
+	padding: 0 6px;
+	background: none;
+	color: #6f6880;
+}
+.plb-pick.is-on {
+	background: #ffe7a6;
+	box-shadow: inset 0 0 0 1.5px #2a1440;
+	color: #2a1440;
+}
+.plb-pick.is-good {
+	background: #dcf5e6;
+	box-shadow: inset 0 0 0 1.5px #1f8a5b;
+	color: #17603f;
+}
+.plb-pick.is-bad {
+	background: #ffe1de;
+	box-shadow: inset 0 0 0 1.5px #d6362c;
+	color: #98241d;
+}
+.plb-done {
+	display: inline-flex;
+	flex: none;
+	align-items: center;
+	gap: 5px;
+	color: #2b7a57;
+	font-size: 11.5px;
+	font-weight: 600;
+}
+.plb em {
+	font-style: normal;
+}
+.plb-done em,
+.plb-coin {
+	padding: 0 6px;
+	border-radius: 999px;
+	background: #ffe7a6;
+	color: #5e3a00;
+	font-size: 11px;
+	font-weight: 700;
+}
+.plb-meter {
+	display: flex;
+	flex: none;
+	width: 100%;
+	height: 5px;
+	overflow: hidden;
+	border-radius: 999px;
+	background: rgba(42, 20, 64, 0.09);
+}
+.plb-meter > * {
+	display: block;
+	height: 100%;
+	border-radius: 999px;
+	background: #f4b526;
+	transition: width 0.25s;
+}
+.plb-list {
+	display: flex;
+	flex-direction: column;
+	gap: 6px;
+	margin: 0;
+	padding: 0;
+	list-style: none;
+}
+.plb-item {
+	display: flex;
+	flex-wrap: wrap;
+	align-items: center;
+	gap: 6px 9px;
+	min-width: 0;
+	margin: 0;
+	padding: 8px 9px;
+	border-radius: 11px;
+	background: rgba(42, 20, 64, 0.035);
+}
+.plb-item a {
+	color: inherit;
+	text-decoration: underline;
+	text-underline-offset: 2px;
+}
+.plb-grow {
+	display: flex;
+	flex: 1 1 180px;
+	flex-direction: column;
+	gap: 2px;
+	min-width: 0;
+	overflow-wrap: anywhere;
+}
+.plb-input {
+	flex: 1 1 180px;
+	min-width: 0;
+	min-height: 34px;
+	padding: 0 10px;
+	border: 1px solid rgba(42, 20, 64, 0.16);
+	border-radius: 10px;
+	background: #fff;
+	color: inherit;
+	font-size: 12.5px;
+}
+.dark .plb {
+	background: rgba(255, 255, 255, 0.035);
+	box-shadow: inset 0 0 0 1px rgba(255, 255, 255, 0.09);
+	color: #e9e5f1;
+}
+.dark .plb small,
+.dark .plb-note,
+.dark .plb-btn.is-link {
+	color: #a7a0b6;
+}
+.dark .plb-tag,
+.dark .plb-chip {
+	background: rgba(255, 255, 255, 0.08);
+	color: #cbc4d9;
+}
+.dark .plb-tag.is-good,
+.dark .plb-chip.is-good,
+.dark .plb-pick.is-good {
+	background: rgba(52, 211, 153, 0.15);
+	color: #86e5bd;
+}
+.dark .plb-tag.is-warn,
+.dark .plb-chip.is-warn {
+	background: rgba(255, 200, 61, 0.15);
+	color: #f7d47b;
+}
+.dark .plb-tag.is-bad,
+.dark .plb-chip.is-bad,
+.dark .plb-pick.is-bad {
+	background: rgba(248, 113, 113, 0.17);
+	color: #fcaca6;
+}
+.dark .plb-btn,
+.dark .plb-pick {
+	background: rgba(255, 255, 255, 0.08);
+	color: #e0dbea;
+}
+.dark .plb-btn:hover,
+.dark .plb-pick:hover {
+	background: rgba(255, 255, 255, 0.14);
+}
+.dark .plb-btn.is-link {
+	background: none;
+}
+.dark .plb-btn.is-gold,
+.dark .plb-pick.is-on,
+.dark .plb-done em,
+.dark .plb-coin {
+	background: rgba(255, 200, 61, 0.2);
+	color: #ffdd8a;
+}
+.dark .plb-pick.is-on {
+	box-shadow: inset 0 0 0 1.5px rgba(255, 200, 61, 0.55);
+}
+.dark .plb-btn.is-main {
+	background: #ffd66b;
+	color: #2a1440;
+}
+.dark .plb-done {
+	color: #7fdcb4;
+}
+.dark .plb-meter {
+	background: rgba(255, 255, 255, 0.1);
+}
+.dark .plb-item {
+	background: rgba(255, 255, 255, 0.04);
+}
+.dark .plb-input {
+	border-color: rgba(255, 255, 255, 0.14);
+	background: rgba(0, 0, 0, 0.2);
+}
+/* one line with the sticker, when there is nothing to unfold */
+.plb.is-row {
+	flex-flow: row wrap;
+	align-items: center;
+	gap: 6px 9px;
+}
+.plb-dot {
+	display: inline-block;
+	flex: none;
+	width: 8px;
+	height: 8px;
+	border-radius: 999px;
+	background: #6aa5e8;
+}
+.plb-dot.is-high {
+	background: #e0473c;
+}
+.plb-dot.is-medium {
+	background: #eba31c;
+}
+.plb-dot.is-low {
+	background: #57b98a;
+}
+button.plb-item {
+	width: 100%;
+	border: 0;
+	color: inherit;
+	font-size: inherit;
+	text-align: left;
+	cursor: pointer;
+}
+button.plb-item:hover {
+	background: rgba(42, 20, 64, 0.07);
+}
+.dark button.plb-item:hover {
+	background: rgba(255, 255, 255, 0.08);
+}

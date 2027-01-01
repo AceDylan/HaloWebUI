@@ -1,7 +1,7 @@
 /**
  * 多模型讨论 · 金句捕手 (QuoteCatch):
  * While models speak in `/discuss/[id]`, lets the user pin up to 3 standout arguments
- * ("⭐ 押进结论") from finished turns. Once the moderator concludes, runs pure client-side
+ * ("押金句") from finished turns. Once the moderator concludes, runs pure client-side
  * keyword/phrase overlap matching to show which pinned views made it into the final conclusion,
  * offers a 1-tap follow-up prompt into the discussion input for unadopted points (never auto-sends),
  * and tracks quote-spotting accuracy in `orbit_state`.

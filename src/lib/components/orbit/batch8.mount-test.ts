@@ -13,7 +13,7 @@ vi.mock('svelte-sonner', () => ({
 	toast: { success: vi.fn(), error: vi.fn(), info: vi.fn(), warning: vi.fn() }
 }));
 
-const clipboard = vi.hoisted(() => ({ copyToClipboard: vi.fn(async () => true) }));
+const clipboard = vi.hoisted(() => ({ copyToClipboard: vi.fn(async (_text: string) => true) }));
 vi.mock('$lib/utils/clipboard', () => ({
 	copyToClipboard: clipboard.copyToClipboard
 }));
@@ -62,6 +62,7 @@ beforeAll(async () => {
 beforeEach(() => {
 	localStorage.clear();
 	sessionStorage.clear();
+	localStorage.setItem('halo.play.open.pilot-license-bar', '1');
 	localStorage.token = 'tok';
 	stores.user.set({ id: 'batch8-u', role: 'admin', name: 'Tester' } as never);
 	stores.settings.set({ playLayer: true } as never);
@@ -270,8 +271,8 @@ describe('batch 8 mount tests', () => {
 		});
 		app = new Taste({ target: document.body, props: { leave: vi.fn() } });
 		await sleep();
-		const ops = q('[data-halo-taste-ops]')?.textContent || '';
-		expect(ops).toContain('剧本配方打磨');
+		const ops = q('[data-halo-taste-played]')?.textContent || '';
+		expect(ops).toContain('剧本与配方打磨台');
 		expect(ops).toContain('机舱工具连招');
 		expect(ops).toContain('尘封星库考古');
 		expect(ops).toContain('无线电对讲舱');

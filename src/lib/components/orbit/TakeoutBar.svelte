@@ -144,7 +144,7 @@
 		{:else if packed && !packed.settled}
 			<div class="tk-packed" data-halo-takeout-packed>
 				<span>
-					🍱 已装船（{packed.route === 'risky' ? '冒险近路' : '稳妥快线'} · {packed.prepMode === 'larder' ? '鲜鱼现配' : '厨房现做'}）
+					已装船（{packed.route === 'risky' ? '冒险近路' : '稳妥快线'} · {packed.prepMode === 'larder' ? '鲜鱼现配' : '厨房现做'}）
 				</span>
 				{#if active.runId}
 					<small>等 {active.pilotName} 交报告开补给箱时自动结算，也可现在先交单</small>

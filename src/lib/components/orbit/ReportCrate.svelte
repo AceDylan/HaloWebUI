@@ -86,7 +86,7 @@
 					{#each loot.parts as part}<b><img src={artUrl(`part-${part}`)} alt="零件" />{partOf(part)?.name}</b>{/each}
 					{#if loot.candy}<b><img src={artUrl('icon-candy')} alt="星糖" />+{loot.candy}</b>{/if}
 				</span>
-				<small>{crate.planets ? `路过 ${crate.planets} 颗星球，沿途捡到 ${planetCoins(crate)}` : `${crew[crate.who].name} 的${nameOfCrate(crate)}，收好了`}{#if stamp}<br />邮票「{stamp.name}」贴进集邮册了{/if}{#if takeoutSettled}<br />🍱 便当送达：带回「{takeoutSettled.specialty.name}」+{takeoutSettled.coins} 星币、好感 +{takeoutSettled.heart}{/if}</small>
+				<small>{crate.planets ? `路过 ${crate.planets} 颗星球，沿途捡到 ${planetCoins(crate)}` : `${crew[crate.who].name} 的${nameOfCrate(crate)}，收好了`}{#if stamp}<br />邮票「{stamp.name}」贴进集邮册了{/if}{#if takeoutSettled}<br />便当送达：带回「{takeoutSettled.specialty.name}」+{takeoutSettled.coins} 星币、好感 +{takeoutSettled.heart}{/if}</small>
 			</div>
 			<button type="button" class="go" on:click={() => launch('wardrobe')}>有 {coinsOf($save).toLocaleString('en-US')} 星币</button>
 		{:else}

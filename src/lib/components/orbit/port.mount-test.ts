@@ -254,13 +254,13 @@ describe('新开的七处', () => {
 		stores.config.set({ features: {} } as any);
 		await sleep(10);
 		expect(Array.from(document.querySelectorAll('[data-halo-play]')).map((el: any) => el.getAttribute('data-halo-play'))).toEqual([
+			'hunt',
 			'blind-chat',
 			'blind-answer',
 			'card',
 			'side',
 			'check',
 			'dig',
-			'hunt',
 			'bingo',
 			'xrev',
 			'intel',

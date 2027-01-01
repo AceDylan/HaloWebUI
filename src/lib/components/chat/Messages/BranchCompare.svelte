@@ -21,7 +21,8 @@
 	import { getModelChatDisplayName } from '$lib/utils/model-display';
 	import { playOn } from '$lib/components/orbit/on';
 	import { blindOrder } from '$lib/components/orbit/blind';
-	import ChatBlindBar, { type BlindChoiceItem } from '$lib/components/orbit/ChatBlindBar.svelte';
+	import type { BlindChoiceItem } from '$lib/components/orbit/blind';
+	import ChatBlindBar from '$lib/components/orbit/ChatBlindBar.svelte';
 
 	export let history: CompareHistory;
 	export let messageId: string;

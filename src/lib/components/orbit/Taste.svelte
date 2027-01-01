@@ -9,34 +9,11 @@
 	import { artUrl } from './art';
 	import { towerProfileOf } from './auto-tower';
 	import { FAVOURITE, nameOfModel, tasteList, type TasteOf } from './blind';
-	import { sortStatsOf } from './chat-sort';
-	import { patrolStatsOf } from './cron-fleet';
-	import { scoutStatsOf } from './digest-scout';
-	import { medicStatsOf } from './fault-doctor';
-	import { sweepStatsOf } from './inbox-sweep';
 	import { INTEL_TAGS, intelProfileOf } from './intel-officer';
-	import { vaultStatsOf } from './memory-vault';
 	import { leftToday } from './perk';
-	import { auditStatsOf } from './plan-audit';
 	import { plays } from './plays';
-	import { forgeStatsOf } from './prompt-forge';
-	import { quoteProfileOf } from './quote-catch';
 	import { reviewStatsOf } from './review-score';
 	import { save } from './save';
-	import { verifyStatsOf } from './selection-verify';
-	import { inspectStatsOf } from './ship-inspect';
-	import { craftStatsOf } from './toolbox-craft';
-	import { clapperStatsOf } from './video-clapper';
-	import { logbookStatsOf } from './voyage-log';
-	import { sourceStatsOf } from './web-scout';
-	import { cargoStatsOf } from './cargo-audit';
-	import { debriefStatsOf } from './mission-debrief';
-	import { archiveDigStatsOf } from './archive-dig';
-	import { licenseStatsOf } from './pilot-license';
-	import { prepStatsOf } from './prep-polish';
-	import { deckStatsOf } from './prompt-deck';
-	import { radioStatsOf } from './radio-deck';
-	import { chainStatsOf } from './tool-chain';
 
 	/** out of the port, to the page of a play */
 	export let leave: () => void;
@@ -60,57 +37,12 @@
 	$: list = knownModels($models as Parameters<typeof knownModels>[0], $modelsStatus);
 	$: pages = new Set(['chat', ...libraryDestinations($config, $user, list).map((d) => d.key), ...(teamsDestination($config, $user, list) ? ['teams'] : [])]);
 	$: open = plays.filter((play) => pages.has(play.page));
+	$: played = open.filter((play) => play.told($save));
+	$: unmet = open.filter((play) => !play.told($save));
 	$: reviewBoard = reviewStatsOf($save);
 	$: intelProfile = intelProfileOf($save);
 	$: favIntelMeta = intelProfile.favoriteTag ? INTEL_TAGS.find((t) => t.key === intelProfile.favoriteTag) : null;
 	$: towerProfile = towerProfileOf($save);
-	$: quoteProfile = quoteProfileOf($save);
-	$: inspectStats = inspectStatsOf($save);
-	$: patrolStats = patrolStatsOf($save);
-	$: clapperStats = clapperStatsOf($save);
-	$: scoutStats = scoutStatsOf($save);
-	$: sortStats = sortStatsOf($save);
-	$: auditStats = auditStatsOf($save);
-	$: sweepStats = sweepStatsOf($save);
-	$: medicStats = medicStatsOf($save);
-	$: forgeStats = forgeStatsOf($save);
-	$: vaultStats = vaultStatsOf($save);
-	$: sourceStats = sourceStatsOf($save);
-	$: verifyStats = verifyStatsOf($save);
-	$: cargoStats = cargoStatsOf($save);
-	$: craftStats = craftStatsOf($save);
-	$: debriefStats = debriefStatsOf($save);
-	$: logbookStats = logbookStatsOf($save);
-	$: prepStats = prepStatsOf($save);
-	$: chainStats = chainStatsOf($save);
-	$: archiveDigStats = archiveDigStatsOf($save);
-	$: radioStats = radioStatsOf($save);
-	$: licenseStats = licenseStatsOf($save);
-	$: deckStats = deckStatsOf($save);
-	$: hasOpsRecords =
-		quoteProfile.runs > 0 ||
-		inspectStats.runs > 0 ||
-		patrolStats.days > 0 ||
-		clapperStats.runs > 0 ||
-		scoutStats.runs > 0 ||
-		sortStats.moved > 0 ||
-		auditStats.runs > 0 ||
-		sweepStats.days > 0 ||
-		medicStats.fixed > 0 ||
-		forgeStats.mixes > 0 ||
-		vaultStats.handoffs > 0 ||
-		sourceStats.runs > 0 ||
-		verifyStats.runs > 0 ||
-		cargoStats.days > 0 ||
-		craftStats.runs > 0 ||
-		debriefStats.runs > 0 ||
-		logbookStats.runs > 0 ||
-		prepStats.runs > 0 ||
-		chainStats.runs > 0 ||
-		archiveDigStats.runs > 0 ||
-		radioStats.runs > 0 ||
-		licenseStats.months > 0 ||
-		deckStats.runs > 0;
 
 	function go(href: string) {
 		leave();
@@ -158,7 +90,7 @@
 						{/each}
 					</ol>
 				{:else}
-					<p>让 Claude / Codex / AGY 互相复核报告后，点一下报告底部的评价按钮，这里就会累计审稿战绩。</p>
+					<p>让 Claude、Codex、AGY 互相复核报告后，在报告底部点一下评价，这里就会记战绩。</p>
 				{/if}
 			</section>
 
@@ -167,19 +99,19 @@
 				{#if intelProfile.runs > 0}
 					<p class="intel-stat">
 						已参与 <b>{intelProfile.runs}</b> 次搜证，共标记 <b>{intelProfile.picks}</b> 份资料，引用命中率 <b>{intelProfile.hitRate}%</b>
-						{#if favIntelMeta} · 最常用「{favIntelMeta.icon} {favIntelMeta.label}」{/if}。
+						{#if favIntelMeta} · 最常用「{favIntelMeta.label}」{/if}。
 					</p>
 					<ol>
 						{#each INTEL_TAGS as meta (meta.key)}
 							<li>
-								<b>{meta.icon} {meta.label}</b>
+								<b>{meta.label}</b>
 								<small>{intelProfile.tags[meta.key]} 次</small>
 								<span class="g-bar"><i style:width={`${intelProfile.picks ? Math.round((intelProfile.tags[meta.key] / intelProfile.picks) * 100) : 0}%`}></i></span>
 							</li>
 						{/each}
 					</ol>
 				{:else}
-					<p>精答联网探测信标时，点开星点贴上 ⭐ 官方 / 🔍 重点 / ⚠️ 存疑 标记，答完这里会记下你的情报眼光。</p>
+					<p>精答查网页时，点开星点贴上「官方」「重点」或「存疑」，答完这里会记下你看得准不准。</p>
 				{/if}
 			</section>
 		</div>
@@ -209,178 +141,50 @@
 						</ol>
 					{/if}
 				{:else}
-					<p>使用自动分流时猜一下会派给哪个工作台，或给结果点一下「派得准 / 该换方式」，这里会累计你的调度默契。</p>
-				{/if}
-			</section>
-
-			<section class="g-card" aria-label="巡检与眼光记录" data-halo-taste-ops>
-				<h3>巡检 · 验船与金句记录</h3>
-				{#if hasOpsRecords}
-					<ol>
-						{#if quoteProfile.runs > 0}
-							<li>
-								<b>⭐ 讨论金句捕手</b>
-								<small>{quoteProfile.runs} 场 · 押 {quoteProfile.picks} 条 · 采纳 {quoteProfile.hitRate}%</small>
-								<span class="g-bar"><i style:width={`${quoteProfile.hitRate}%`}></i></span>
-							</li>
-						{/if}
-						{#if inspectStats.runs > 0}
-							<li>
-								<b>🛡️ 协作验船安检</b>
-								<small>验船 {inspectStats.runs} 次 · {inspectStats.files} 个文件 · 标疑 {inspectStats.flagged} 处</small>
-							</li>
-						{/if}
-						{#if clapperStats.runs > 0}
-							<li>
-								<b>🎬 片场导演验片</b>
-								<small>验片 {clapperStats.runs} 部 · 核对 {clapperStats.checks} 项 · 返工 {clapperStats.fixes} 处</small>
-							</li>
-						{/if}
-						{#if patrolStats.days > 0}
-							<li>
-								<b>🛸 定时航线巡舱</b>
-								<small>累计打卡 {patrolStats.days} 天{#if patrolStats.alerts > 0} · 发现异常 {patrolStats.alerts} 次{/if}</small>
-							</li>
-						{/if}
-						{#if scoutStats.runs > 0}
-							<li>
-								<b>📰 链接情报拆包</b>
-								<small>拆包 {scoutStats.runs} 份 · 精选 {scoutStats.picks} 条干货</small>
-							</li>
-						{/if}
-						{#if sortStats.moved > 0}
-							<li>
-								<b>🗂️ 对话分拣整理</b>
-								<small>已分拣 {sortStats.moved} 条 · 最高连击 x{sortStats.bestStreak || 1}</small>
-							</li>
-						{/if}
-						{#if auditStats.runs > 0}
-							<li>
-								<b>📋 出征沙盘体检</b>
-								<small>点兵 {auditStats.runs} 次 · 标出隐患 {auditStats.flagged} 处</small>
-							</li>
-						{/if}
-						{#if sweepStats.days > 0}
-							<li>
-								<b>🧹 舰桥清舱值班</b>
-								<small>清零打卡 {sweepStats.days} 天</small>
-							</li>
-						{/if}
-						{#if medicStats.fixed > 0}
-							<li>
-								<b>🩺 星舰急诊排障</b>
-								<small>完成排障 {medicStats.fixed} 次</small>
-							</li>
-						{/if}
-						{#if forgeStats.mixes > 0}
-							<li>
-								<b>🎨 暗房配方与盲盒</b>
-								<small>调色 / 拆盒 {forgeStats.mixes} 次</small>
-							</li>
-						{/if}
-						{#if vaultStats.handoffs > 0}
-							<li>
-								<b>🔋 记忆舱安全换舱</b>
-								<small>无损换舱 {vaultStats.handoffs} 次</small>
-							</li>
-						{/if}
-						{#if sourceStats.runs > 0}
-							<li>
-								<b>📡 联网信源雷达</b>
-								<small>质检 {sourceStats.runs} 组 · 采信 {sourceStats.trusted} · 存疑 {sourceStats.doubted}</small>
-							</li>
-						{/if}
-						{#if verifyStats.runs > 0}
-							<li>
-								<b>🔍 选句证物官</b>
-								<small>核验 {verifyStats.runs} 处{#if verifyStats.bugs > 0} · 揪出偏差 {verifyStats.bugs} 处{/if}</small>
-							</li>
-						{/if}
-						{#if cargoStats.days > 0}
-							<li>
-								<b>📦 星港货舱盘点</b>
-								<small>巡检 {cargoStats.days} 天 · 整理 {cargoStats.touched} 份文件</small>
-							</li>
-						{/if}
-						{#if craftStats.runs > 0}
-							<li>
-								<b>🛠️ 星港维修工坊</b>
-								<small>加工 {craftStats.runs} 次 · 图鉴 {craftStats.toolsLit}/{craftStats.totalTools}{#if craftStats.savedKb > 0} · 减重 {craftStats.savedKb} KB{/if}</small>
-							</li>
-						{/if}
-						{#if debriefStats.runs > 0}
-							<li>
-								<b>🏆 远征结案授勋</b>
-								<small>授勋 {debriefStats.runs} 次{#if debriefStats.sCount > 0} · S 级 {debriefStats.sCount} 次{/if}</small>
-							</li>
-						{/if}
-						{#if logbookStats.runs > 0}
-							<li>
-								<b>📖 航线黑匣子</b>
-								<small>归档 {logbookStats.runs} 条长对话 · 定位 {logbookStats.jumps} 个航点</small>
-							</li>
-						{/if}
-						{#if prepStats.runs > 0}
-							<li>
-								<b>✨ 剧本配方打磨</b>
-								<small>评价 {prepStats.runs} 次 · 采纳率 {prepStats.acceptRate}%</small>
-							</li>
-						{/if}
-						{#if chainStats.runs > 0}
-							<li>
-								<b>⚡ 机舱工具连招</b>
-								<small>签收 {chainStats.runs} 轮 · 核对 {chainStats.steps} 步</small>
-							</li>
-						{/if}
-						{#if archiveDigStats.runs > 0}
-							<li>
-								<b>🏺 尘封星库考古</b>
-								<small>考古 {archiveDigStats.runs} 次{#if archiveDigStats.recalled > 0} · 召回 {archiveDigStats.recalled} 条{/if}</small>
-							</li>
-						{/if}
-						{#if radioStats.runs > 0}
-							<li>
-								<b>📻 无线电对讲舱</b>
-								<small>通联 {radioStats.runs} 次 · {radioStats.turns} 轮</small>
-							</li>
-						{/if}
-						{#if licenseStats.months > 0}
-							<li>
-								<b>🪪 星舰驾驶执照</b>
-								<small>签注 {licenseStats.months} 个月 · 最高 Lv.{licenseStats.maxLevel || 1}</small>
-							</li>
-						{/if}
-						{#if deckStats.runs > 0}
-							<li>
-								<b>🃏 指令卡组工坊</b>
-								<small>抽卡试跑 {deckStats.runs} 次</small>
-							</li>
-						{/if}
-					</ol>
-				{:else}
-					<p>在讨论台押金句、协作台验船、视频片场埋检查点、定时台巡舱或链接要点拆包后，战绩会汇集到这里。</p>
+					<p>用自动分流时猜一下会派去哪，或点一下「派得准 / 该换方式」，这里会记下你猜得准不准。</p>
 				{/if}
 			</section>
 		</div>
 
+		{#if played.length}
+			<section class="g-card" aria-label="干活时玩过的" data-halo-taste-played>
+				<h3>干活时玩过的</h3>
+				<ul class="plays">
+					{#each played as play (play.id)}
+						{@const left = leftToday($save, play.kind)}
+						<li class="play" data-halo-play={play.id}>
+							<img src={artUrl(play.icon)} alt="" />
+							<div>
+								<b>{play.name}</b>
+								<em>{play.told($save)}</em>
+								<small>{play.when}</small>
+								{#if left !== Infinity}<small class="left">{left ? `今天还有 ${left} 次有星币` : '今天的星币领完了，照样能玩'}</small>{/if}
+							</div>
+							<button type="button" class="g-btn is-small" aria-label={`去${play.name}的地方`} on:click={() => go(play.href)}>去看看</button>
+						</li>
+					{/each}
+				</ul>
+			</section>
+		{/if}
+
 		<section class="g-card" aria-label="干活时会碰到的玩法">
-			<h3>干活时会碰到的</h3>
-			<ul>
-				{#each open as play (play.id)}
-					{@const left = leftToday($save, play.kind)}
-					{@const told = play.told($save)}
-					<li class="play" data-halo-play={play.id}>
-						<img src={artUrl(play.icon)} alt="" />
-						<div>
-							<b>{play.name}</b>
-							{#if told}<em>{told}</em>{/if}
-							<small>{play.when}</small>
-							{#if left !== Infinity}<small class="left">{left ? `今天还有 ${left} 次有星币` : '今天的星币领完了，照样能玩'}</small>{/if}
-						</div>
-						<button type="button" class="g-btn is-small" aria-label={`去${play.name}的地方`} on:click={() => go(play.href)}>去看看</button>
-					</li>
-				{/each}
-			</ul>
+			<details open={!played.length}>
+				<summary><h3>干活时会碰到的</h3><span>还有 {unmet.length} 种没玩过，机会到了自己会出现</span></summary>
+				<ul class="plays">
+					{#each unmet as play (play.id)}
+						{@const left = leftToday($save, play.kind)}
+						<li class="play" data-halo-play={play.id}>
+							<img src={artUrl(play.icon)} alt="" />
+							<div>
+								<b>{play.name}</b>
+								<small>{play.when}</small>
+								{#if left !== Infinity}<small class="left">{left ? `今天还有 ${left} 次有星币` : '今天的星币领完了，照样能玩'}</small>{/if}
+							</div>
+							<button type="button" class="g-btn is-small" aria-label={`去${play.name}的地方`} on:click={() => go(play.href)}>去看看</button>
+						</li>
+					{/each}
+				</ul>
+			</details>
 		</section>
 	</div>
 </div>
@@ -431,13 +235,31 @@
 		margin: 6px 0 2px;
 		color: var(--soft);
 	}
+	summary {
+		display: flex;
+		flex-wrap: wrap;
+		align-items: baseline;
+		gap: 0 10px;
+		cursor: pointer;
+	}
+	summary h3 {
+		display: inline;
+	}
+	summary span {
+		color: var(--soft);
+		font-size: 13px;
+	}
+	.plays {
+		display: grid;
+		grid-template-columns: repeat(auto-fill, minmax(min(320px, 100%), 1fr));
+		gap: 0 22px;
+		margin-top: 6px;
+	}
 	.play {
 		display: flex;
 		align-items: center;
 		gap: 12px;
 		padding: 10px 0;
-	}
-	.play + .play {
 		border-top: 2px dashed rgb(42 20 64 / 0.16);
 	}
 	.play img {

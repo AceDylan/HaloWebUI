@@ -250,7 +250,7 @@
 				attention: inbox.attention.length,
 				running: inbox.running.length,
 				ended: inbox.ended.length,
-				unread: [...inbox.attention, ...inbox.running, ...inbox.ended].filter((i) => i.unread).length,
+				unread: [...inbox.running, ...inbox.ended].filter((i) => i.unread).length,
 				failed: inbox.ended.filter((i) => i.status === 'failed').length
 			}
 		: null;

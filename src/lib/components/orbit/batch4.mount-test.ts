@@ -203,7 +203,7 @@ describe('#382 PromptMatch mount', () => {
 		// Simulate fresh image arriving
 		app.$set({ waiting: false });
 		await sleep();
-		expect(target.querySelector('[data-halo-prompt-match-arrived]')?.textContent).toContain('新图已经画好了');
+		expect(target.querySelector('[data-halo-prompt-match-arrived]')?.textContent).toContain('新图画好了');
 	});
 });
 

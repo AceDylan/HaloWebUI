@@ -2,7 +2,7 @@
 	import { onMount, onDestroy, getContext } from 'svelte';
 	import { chatId, chats, mobile, pinnedChats } from '$lib/stores';
 	import { hermesActivityRows } from '$lib/utils/hermes-activity';
-	import { describeBackgroundRun, quietMinutes, runnerModelLabel } from '$lib/utils/run-activity';
+	import { describeBackgroundRun, quietMinutes, runnerModelLabel, runsLong, usualText } from '$lib/utils/run-activity';
 	import { createRunStopper } from '$lib/utils/runner-stop';
 	import { formatToolDuration } from '$lib/utils/tool-call-preview';
 	import RunMark from './RunMark.svelte';
@@ -144,6 +144,9 @@
 					>
 						{run.agent}
 					</span>
+					{#if runsLong(run, now)}
+						<span class="shrink-0 text-amber-700 dark:text-amber-300" title={usualText(run.usual)} data-runner-long>比平时久</span>
+					{/if}
 					<span class="min-w-0 truncate" title={runnerModelLabel(run)} data-runner-model>
 						{runnerModelLabel(run)}
 					</span>

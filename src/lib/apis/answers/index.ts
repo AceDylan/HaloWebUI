@@ -96,6 +96,25 @@ export type DeepQuestion = {
 	/** How many cited facts were noted. */
 	findings: number;
 	missing: string[];
+	/** How often it was looked into again (补查). */
+	digs?: number;
+};
+
+/** 补查: one question of a finished report looked into again; the report changes only once it is done. */
+export type DeepDig = {
+	q: string;
+	status: 'running' | 'done' | 'error' | 'stopped';
+	step?: 'planning' | 'searching' | 'reading' | 'writing' | null;
+	queries: string[];
+	/** New pages so far. */
+	found: number;
+	/** What the report has more; 0: nothing new was found, and it is as it was. */
+	added?: number;
+	/** Nothing is missing any more. */
+	cleared?: boolean;
+	error?: string;
+	startedAt: number;
+	endedAt?: number;
 };
 
 export type DeepRound = {
@@ -118,10 +137,23 @@ export type DeepResearch = {
 	researched: boolean;
 	sections: { key: string; title: string; status: 'waiting' | 'writing' | 'done' }[];
 	spent: { searches: number; seconds: number; tokens: number; providers: Record<string, number> };
-	limits: { questions: number; rounds: number; searches: number; sources: number; seconds: number };
+	limits: {
+		questions: number;
+		rounds: number;
+		searches: number;
+		sources: number;
+		seconds: number;
+		/** 补查 of one question: how often, and what one may take. */
+		digs?: number;
+		dig_searches?: number;
+		dig_sources?: number;
+	};
 	/** What did not go as planned, in words. */
 	notes: string[];
 	resumed: number;
+	/** The last 补查, and every one that changed the report. */
+	dig?: DeepDig | null;
+	digs?: { q: string; at: number; added: number; cleared: boolean; missing: string[]; card?: boolean }[];
 };
 
 export type AnswerRun = {
@@ -160,7 +192,8 @@ export type AnswerRun = {
 };
 
 export type AnswerDetail = {
-	report?: { run_id: string; message_id?: string; chat_id: string } | null;
+	/** ``edition``: how many 补查 the text sent there has in it. */
+	report?: { run_id: string; message_id?: string; chat_id: string; edition?: number } | null;
 	id: string;
 	title: string;
 	folder_id: string | null;
@@ -171,6 +204,8 @@ export type AnswerDetail = {
 	/** Questions asked in the chat after the answer. */
 	followups: number;
 	messageId: string;
+	/** 抽查出处: what was said of its three sentences, and of which writing of the answer */
+	check?: { key: string; verdicts: ('yes' | 'no' | 'unsure')[]; at: number } | null;
 	/** Creating it again returned the run already started for this question. */
 	deduplicated?: boolean;
 };
@@ -282,6 +317,13 @@ export const createAnswer = (
 
 export const getAnswer = (token: string, chatId: string) => request<AnswerDetail>(token, 'GET', `/${id(chatId)}`);
 
+/** 深度研究 keeps more of each page than the run page is sent; by source number. */
+export const getAnswerExcerpts = (token: string, chatId: string) =>
+	request<{ excerpts: Record<string, string> }>(token, 'GET', `/${id(chatId)}/excerpts`);
+
+export const keepAnswerCheck = (token: string, chatId: string, key: string, verdicts: ('yes' | 'no' | 'unsure')[]) =>
+	request<NonNullable<AnswerDetail['check']>>(token, 'POST', `/${id(chatId)}/check`, { key, verdicts });
+
 export const stopAnswer = (token: string, chatId: string, executionId: string) =>
 	request<AnswerDetail & ModeStopReceipt>(token, 'POST', `/${id(chatId)}/stop`, { execution_id: executionId });
 
@@ -290,6 +332,10 @@ export const retryAnswer = (token: string, chatId: string) => request<AnswerDeta
 /** 「开始查」: the questions of a 深度研究 as the user left them. */
 export const confirmAnswer = (token: string, chatId: string, questions: string[]) =>
 	request<AnswerDetail>(token, 'POST', `/${id(chatId)}/confirm`, { questions });
+
+/** 「补查这一题」: one question a finished 深度研究 could not fully answer. */
+export const digAnswer = (token: string, chatId: string, question: string) =>
+	request<AnswerDetail>(token, 'POST', `/${id(chatId)}/dig`, { question });
 
 export const revertAnswerUpgrade = (token: string, chatId: string) => request<AnswerDetail>(token, 'POST', `/${id(chatId)}/revert`);
 
@@ -300,8 +346,8 @@ export const reportBackAnswer = (token: string, chatId: string) => request<Repor
 export const makeAnswerCard = (token: string, chatId: string) =>
 	request<{ card: ModeCard }>(token, 'POST', `/${id(chatId)}/card`);
 
-/** 「生成配图」: the finished answer's picture, drawn in the background. */
-export const makeAnswerPicture = (token: string, chatId: string) =>
-	request<{ run: AnswerRun }>(token, 'POST', `/${id(chatId)}/picture`);
+/** 「生成配图」 / 「重画」 (with what to do differently): the finished answer's picture, drawn in the background. */
+export const makeAnswerPicture = (token: string, chatId: string, wish?: string) =>
+	request<{ run: AnswerRun }>(token, 'POST', `/${id(chatId)}/picture`, wish ? { wish } : undefined);
 
 export const deleteAnswer = (token: string, chatId: string) => request<{ ok: boolean }>(token, 'DELETE', `/${id(chatId)}`);

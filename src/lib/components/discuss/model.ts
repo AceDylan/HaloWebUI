@@ -13,6 +13,7 @@ import type {
 	TurnStatus
 } from '$lib/apis/discussions';
 import { citationEvidence } from './citation-handoff';
+import { aliasesOf, aliasLine, scoreRows, shownScore } from './review-table';
 import { settleSteps, workedSeconds, type RunStep, type Span } from '$lib/components/starcore/run-model';
 
 /** 讨论台: the formats, the seat colours and the reducer for the live events. */
@@ -266,6 +267,10 @@ export const pictureError = (picture: ModeIllustration | null | undefined, nowSe
 	picture?.status === 'generating' && pictureState(picture, nowSeconds) === 'failed'
 		? '配图被中断（服务重启）'
 		: picture?.error || '生图出错';
+
+/** The picture to show: the finished one, or the one before while a new one is drawn. */
+export const pictureUrl = (picture: ModeIllustration | null | undefined, nowSeconds: number = Date.now() / 1000): string =>
+	(pictureState(picture, nowSeconds) === 'ready' ? picture?.url : picture?.before?.url) ?? '';
 
 /** What drawing is at: 「在提炼图上的要点」 / 「在画图」. */
 export const pictureStep = (picture: ModeIllustration | null | undefined) =>
@@ -586,6 +591,9 @@ export const applyEvent = (
 	return { asks: next, stale };
 };
 
+/** 正反辩论: what the moderator's 胜方 line says. */
+export const WINNER: Record<string, string> = { pro: '正方更有道理', con: '反方更有道理', tie: '两边分不出高下' };
+
 /** Partial assistant Markdown can stop in an open fence. Close just that fence in the
  * rendered export so the next speaker and the reference list don't become its code. */
 function speakerMarkdown(text: string, justProse = false) {
@@ -634,20 +642,28 @@ export const discussionMarkdown = (title: string, asks: DiscussAsk[]): string =>
 					const state = turn.status === 'error' && turn.content ? '中途出错' : turnStatusText(turn) || turn.status;
 					out.push(`\n（${state}${turn.error ? '：' + turn.error : ''}${turn.content ? '；发言不完整' : ''}）`);
 				}
+				const aliases = aliasLine(aliasesOf(ask, turn));
+				if (aliases && turn.content) out.push(`\n（${aliases}）`);
 				if (turn.content) {
 					out.push('\n' + speakerMarkdown(turn.content));
 					bodies.push(turn.content);
 				}
 			}
 			for (const note of (ask.interjections ?? []).filter((note) => note.afterRound === round)) {
-				out.push(`\n**你插话**\n\n${note.text}`);
+				out.push(`\n**${note.card ? '你举牌' : '你插话'}**\n\n${note.text}`);
 				bodies.push(note.text);
 			}
 		}
+		const scored = scoreRows(ask);
+		if (scored.length)
+			out.push(
+				`\n### 评审打的分\n\n${scored.map((row) => `- ${row.seat.label}：平均 ${shownScore(row.average)}（${row.by.map((one) => `${one.label} 给 ${shownScore(one.score)}`).join('，')}）`).join('\n')}`
+			);
 		const conclusion = ask.conclusion;
 		if (conclusion) {
 			const state = conclusion.status === 'done' ? '' : ' · 未完成';
 			out.push(`\n### 主持人结论（${conclusion.name}${state}）`);
+			if (conclusion.winner) out.push(`\n> ${WINNER[conclusion.winner]}`);
 			if (conclusion.content) {
 				out.push('\n' + speakerMarkdown(conclusion.content));
 				bodies.push(conclusion.content);

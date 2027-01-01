@@ -962,7 +962,7 @@ def _start_over(rn: Runner, slug: str, conn: Any, task_id: str, run_row: int, *,
     from . import handoff
 
     team = read_team(slug) or {}
-    _set_run_meta(conn, run_row, {"runner_phase": "failed"})
+    _set_run_meta(conn, run_row, {"runner_phase": "failed", "session_lost": True})
     append_event(conn, task_id, "halo_runner", {"phase": "session_lost", "runner": rn.name, "text":
                  f"原来的会话续不上了（{redact(failure, 160) or '会话不存在'}），改由 {rn.name} 开新会话，按交接摘要接着做"}, run_id=run_row)
     path = handoff.write(slug, conn, team, task_id, taken_from=rn.name, given_to=rn.name, why="原来的会话续不上", row=run_row)

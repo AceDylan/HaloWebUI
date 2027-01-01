@@ -2,11 +2,12 @@
 	import { afterUpdate, createEventDispatcher, onDestroy, onMount } from 'svelte';
 	import { toast } from 'svelte-sonner';
 
-	import type { DiscussSeat, DiscussTurn, ResearchSource } from '$lib/apis/discussions';
+	import type { DiscussCard, DiscussSeat, DiscussTurn, ResearchSource } from '$lib/apis/discussions';
 	import { copyToClipboard } from '$lib/utils';
 	import ReportMarkdown from '$lib/components/teams/ReportMarkdown.svelte';
 	import { now } from '$lib/components/teams/clock';
 	import SeatAvatar from './SeatAvatar.svelte';
+	import { CARDS } from './cards';
 	import { STANCE_LABEL, linkCitations, seconds, tokens, turnStatusText } from './model';
 
 	/** One seat's turn in one round. */
@@ -18,8 +19,19 @@
 	/** Offer 重试 on a failed / stopped turn (only once the question has settled). */
 	export let canRetry = false;
 	export let retrying = false;
+	/** 举牌: the cards can be raised at this turn now */
+	export let canRaise = false;
+	/** the ones that were, and who answers them */
+	export let raised: { card: DiscussCard; by: 'next' | 'moderator' }[] = [];
+	export let raising = false;
+	/** 蒙眼挑: this answer can be picked as the best one */
+	export let canPick = false;
+	/** …and was */
+	export let picked = false;
+	/** 独立评审: who the letters in this reviewer's words stand for */
+	export let aliases = '';
 
-	const dispatch = createEventDispatcher<{ retry: string }>();
+	const dispatch = createEventDispatcher<{ retry: string; raise: DiscussCard; pick: void }>();
 
 	// Streaming text repaints at most every 120 ms: five cards re-rendering Markdown on every
 	// socket batch is heavy on phones.
@@ -111,6 +123,7 @@
 						style="background: hsl({hue} 85% 58% / 0.1)">{seat?.role}</span
 					>
 				{/if}
+				{#if picked}<span class="dc-picked" data-discuss-picked>你挑的</span>{/if}
 				{#if turn.stance && turn.status === 'done'}
 					<span
 						class="shrink-0 rounded-full bg-gray-500/10 px-1.5 py-px text-2xs font-medium {turn.stance.kind === 'disagree'
@@ -144,6 +157,7 @@
 		{#if turn.imagesDropped}
 			<p class="mb-1.5 text-2xs text-amber-600 dark:text-amber-300" data-discuss-images-dropped>这个模型没能看图，按文字讨论</p>
 		{/if}
+		{#if aliases}<p class="mb-1.5 text-2xs leading-relaxed text-gray-500 dark:text-gray-400" data-discuss-aliases>{aliases}</p>{/if}
 		{#if turn.retry && turn.status === 'waiting'}
 			<p class="mb-1.5 text-2xs leading-relaxed text-amber-600 dark:text-amber-300" title={turn.retry.error ?? ''} data-discuss-retry-wait={turn.id}>
 				{statusText}，会自动接着说
@@ -193,9 +207,9 @@
 		</div>
 	</div>
 
-	{#if turn.status === 'done' && turn.content}
-		<footer class="flex items-center gap-1 px-2.5 pb-2">
-			{#if long}
+	{#if (turn.status === 'done' && turn.content) || canRaise || raised.length}
+		<footer class="flex flex-wrap items-center gap-1 px-2.5 pb-2">
+			{#if long && !live}
 				<button
 					type="button"
 					class="rounded-lg px-2 py-1 text-[11.5px] font-medium text-gray-500 hover:bg-gray-500/10 hover:text-gray-800 dark:text-gray-400 dark:hover:text-gray-100"
@@ -203,12 +217,36 @@
 					aria-expanded={expanded}>{expanded ? '收起' : '展开全部'}</button
 				>
 			{/if}
-			<button
-				type="button"
-				class="ml-auto rounded-lg px-2 py-1 text-[11.5px] text-gray-400 hover:bg-gray-500/10 hover:text-gray-700 dark:hover:text-gray-200"
-				on:click={copy}
-				aria-label="复制 {seat?.label ?? ''} 的发言">复制</button
-			>
+			{#each CARDS as { card, label } (card)}
+				{@const up = raised.some((one) => one.card === card)}
+				{#if up || canRaise}
+					<button
+						type="button"
+						class="dc-raise"
+						aria-pressed={up}
+						disabled={up || raising}
+						title={up ? '' : '马上交给下一轮的发言和主持人'}
+						on:click={() => dispatch('raise', card)}
+						data-discuss-raise={card}>{up ? '✓ ' : ''}{label}</button
+					>
+				{/if}
+			{/each}
+			{#if turn.status === 'done' && turn.content}
+				<button
+					type="button"
+					class="ml-auto rounded-lg px-2 py-1 text-[11.5px] text-gray-400 hover:bg-gray-500/10 hover:text-gray-700 dark:hover:text-gray-200"
+					on:click={copy}
+					aria-label="复制 {seat?.label ?? ''} 的发言">复制</button
+				>
+			{/if}
+			{#if raised.length}
+				<p class="w-full px-1 text-2xs text-gray-500 dark:text-gray-400" data-discuss-raised role="status">
+					{raised.some((one) => one.by === 'next') ? '已交给下一轮，主持人也会看到' : '主持人会在结论里回应'}
+				</p>
+			{/if}
+			{#if canPick}
+				<button type="button" class="dc-pick" on:click={() => dispatch('pick')} data-discuss-pick={turn.seat}>挑这个</button>
+			{/if}
 		</footer>
 	{/if}
 </article>

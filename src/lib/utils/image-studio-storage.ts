@@ -55,6 +55,8 @@ export type GalleryImage = {
 	teamId?: string;
 	/** 'hermes' for a picture Hermes made (utils/hermes_image_gallery.py). */
 	source?: string;
+	/** Drawn in a 对比: which row and where in it (read; the server adds how the row ended). */
+	compare?: { row: string; slot: number; model: string };
 	/** The title of the chat it was made in, as listed now (routers/image_studio.py); never stored. */
 	chatTitle?: string;
 };
@@ -161,6 +163,8 @@ export const normalizeGalleryImages = (raw: unknown, now: number = Date.now()): 
 		if (tags.length) image.tags = tags;
 		const album = asText(item.album);
 		if (album) image.album = album;
+		const compare = asRecord(item.compare);
+		if (compare && asText(compare.row)) image.compare = { ...compare, row: asText(compare.row), slot: Number(compare.slot) || 0, model: asText(compare.model) };
 		const chatId = asText(item.chatId);
 		if (chatId) image.chatId = chatId;
 		const teamId = asText(item.teamId);

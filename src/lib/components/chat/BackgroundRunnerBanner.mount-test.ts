@@ -223,6 +223,18 @@ describe('BackgroundRunnerBanner', () => {
 		expect(button().textContent.trim()).toBe('停止');
 	});
 
+	it('says how long its tasks usually take, and that this one is longer', async () => {
+		const stores = await mount();
+		const line = () => target.querySelector('[data-halo-background-runner-time]').textContent;
+		expect(line()).not.toContain('平时');
+		stores.hermesBackgroundRuns.set([{ ...RUN, usual: { low: 480, high: 1200, long: 1500 } }]);
+		await sleep(10);
+		expect(line()).toContain('已运行 10 分钟（平时 8 到 20 分钟） · 第 12 步');
+		stores.hermesBackgroundRuns.set([{ ...RUN, usual: { low: 60, high: 180, long: 240 } }]);
+		await sleep(10);
+		expect(line()).toContain('已运行 10 分钟（比平时久，平时 1 到 3 分钟）');
+	});
+
 	it('says when a runner has gone quiet', async () => {
 		const stores = await mount();
 		expect(target.querySelectorAll('[data-halo-background-runner-quiet]').length).toBe(0);

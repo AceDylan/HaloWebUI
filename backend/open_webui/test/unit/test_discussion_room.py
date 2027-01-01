@@ -187,6 +187,45 @@ def test_review_round_two_is_anonymous():
     assert "score from 1 to 10" in text
 
 
+@pytest.mark.parametrize("line,scores", [
+    ("评分：A 8，B 6", {"s1": 8, "s3": 6}),
+    ("**评分：** A：8 分；B：6.5 分", {"s1": 8, "s3": 6.5}),
+    ("Scores: A 8/10, B 10/10.", {"s1": 8, "s3": 10}),
+    ("打分：A（7），B（9）", {"s1": 7, "s3": 9}),
+    ("评分：A 8，C 9，B 12", {"s1": 8}),  # no answer C, and nothing is worth 12
+])
+def test_a_reviews_score_line_is_taken_out_and_kept_by_seat(line, scores):
+    letters = room.review_letters([{"id": "s1"}, {"id": "s2"}, {"id": "s3"}], "s2")
+    assert letters == {"s1": "A", "s3": "B"}
+    body = "A 的论据更全，评分：见最后。\nB 漏了备份。"
+    assert room.take_scores(f"{body}\n\n{line}\n", letters) == (body, scores)
+
+
+def test_a_review_without_scores_is_left_alone():
+    letters = {"s1": "A"}
+    assert room.take_scores("A 说得对，给 8 分。", letters) == ("A 说得对，给 8 分。", {})
+    assert room.take_scores("评分：都不错", letters) == ("评分：都不错", {})
+    assert room.take_scores("", letters) == ("", {})
+
+
+def test_the_moderator_is_told_who_the_letters_are_and_gets_the_scores_by_name():
+    setup = _setup(mode="review", seats=("a", "b", "c"), moderator="c")
+    script = {"a": [["A1"], ["A 好。\n\n评分：A 8，B 5"]], "b": [["B1"], ["都行。\n\n评分：A 6，B 7"]], "c": [["C1"], ["没有分数"], ["## 结论\n好"]]}
+    live, _, calls, _ = _live(setup, script)
+    asyncio.run(live.run())
+    second = [t for t in live.ask["turns"] if t["round"] == 2]
+    # A is b for the first reviewer and a for the second
+    assert [t.get("scores") for t in second] == [{"s2": 8, "s3": 5}, {"s1": 6, "s3": 7}, None]
+    assert second[0]["content"] == "A 好。"
+    asked = calls[3][1]
+    assert "「评分：A 8，B 6」".strip("「」") in asked[0]["content"] and "评分" not in calls[0][1][0]["content"]
+    told = calls[-1][1][1]["content"]
+    assert "- a: A = b, B = c; scores given: b 8, c 5" in told
+    assert "- b: A = a, B = c; scores given: a 6, c 7" in told and "- c: A = a, B = b\n" in told + "\n"
+    # no other format has letters
+    assert "letters" not in room.build_conclusion_messages(setup=_setup(), ask=_ask(_setup()), history=[])[1]["content"]
+
+
 def test_interjections_reach_later_rounds_and_the_moderator():
     setup = _setup()
     ask = _ask(setup)
@@ -1267,6 +1306,92 @@ def test_a_roundtable_that_agrees_at_once_is_concluded_without_a_second_round():
     assert ask["rounds"] == 1 and ask["glance"]["points"] == []
     assert [model for model, _ in calls] == ["a", "b", "c", "c"]
     assert "A1" in calls[2][1][1]["content"] and "B1" in calls[2][1][1]["content"]
+
+
+def test_a_raised_card_gets_the_round_it_was_promised_even_when_everyone_agrees():
+    setup = _setup(rounds=3, moderator="c")
+    script = {
+        "a": [["A1"], ["A2\n立场：同意"], ["A3\n立场：同意"]],
+        "b": [["B1"], ["B2\n立场：同意"], ["B3\n立场：同意"]],
+        "c": [["## 结论\n好"]],
+    }
+    note = {"text": "对 a 第 2 轮的发言：没说服我", "afterRound": 2, "at": 1}
+    for raised, rounds in (({}, 2), ({"turnId": "r2-a", "card": "doubt"}, 3)):
+        live, _, calls, _ = _live(setup, script)
+        live.ask["interjections"] = [{**note, **raised}]
+        asyncio.run(live.run())
+        assert live.ask["round"] == rounds, raised
+        # the next round has it, and the moderator in any case
+        assert ("没说服我" in str(calls[4])) and "没说服我" in str(calls[-1])
+
+
+SEATS = [
+    {"id": "s1", "model": "m1", "name": "gpt-5", "label": "gpt-5", "role": ""},
+    {"id": "s2", "model": "m2", "name": "gpt-5.5", "label": "gpt-5.5", "role": "架构师"},
+    {"id": "s3", "model": "m3", "name": "claude", "label": "claude·怀疑派", "role": "怀疑派"},
+]
+
+
+@pytest.mark.parametrize("line,best", [
+    ("最佳：gpt-5", "s1"),
+    ("**最佳：** gpt-5.5（架构师）", "s2"),
+    ("最佳: GPT-5.5，因为它给了数字", "s2"),
+    ("> 最佳：「claude·怀疑派」。", "s3"),
+    ("Best: claude", "s3"),
+    ("最佳：分不出", "tie"),
+    ("Best: tie", "tie"),
+    ("最佳：那个说得最全的", None),
+    ("最佳：gpt-5.5 和 claude", "s2"),  # the longer name of two
+])
+def test_the_best_line_is_taken_out_and_read(line, best):
+    body = "## 结论\n用 Postgres。最佳：不是这里\n\n## 下一步\n- 备份"
+    assert room.take_best(f"{body}\n\n{line}\n", SEATS) == (body, best)
+
+
+def test_a_conclusion_without_the_best_line_is_left_alone():
+    body = "## 结论\n最佳：gpt-5 在中间提到\n\n## 下一步\n- 备份"
+    assert room.take_best(body, SEATS) == (body, None)
+    assert room.take_best("", SEATS) == ("", None)
+
+
+def test_only_a_blind_question_asks_the_moderator_for_the_best_answer():
+    script = {"a": [["A1"]], "b": [["B1"]], "c": [["## 结论\n好\n\n最佳：b"]]}
+    setup = _setup(mode="compare", rounds=1, moderator="c")
+    live, _, calls, _ = _live(setup, script)
+    asyncio.run(live.run())
+    # as it always was: nothing asked for, nothing taken out
+    assert "最佳" not in str(calls[-1]) and live.ask["conclusion"]["content"].endswith("最佳：b") and "best" not in live.ask["conclusion"]
+    live, _, calls, _ = _live(setup, script)
+    live.ask["blind"] = True
+    asyncio.run(live.run())
+    assert "「最佳：名字」" in calls[-1][1][0]["content"]
+    assert live.ask["conclusion"]["content"] == "## 结论\n好" and live.ask["conclusion"]["best"] == "s2"
+
+
+@pytest.mark.parametrize("line,winner", [
+    ("胜方：正方", "pro"),
+    ("**胜方：** 反方，因为它给了数字。", "con"),
+    ("Winner: tie", "tie"),
+    ("胜方：分不出", "tie"),
+    ("胜方：正方和反方各有道理", None),
+])
+def test_the_winner_line_of_a_debate_is_taken_out_and_read(line, winner):
+    body = "## 结论\n看规模。胜方：不是这里\n\n## 下一步\n- 试一周"
+    assert room.take_winner(f"{body}\n\n{line}\n") == (body, winner)
+    assert room.take_winner(body) == (body, None)
+
+
+def test_only_a_debate_with_two_sides_is_asked_who_won():
+    script = {"a": [["A1"]], "b": [["B1"]], "c": [["## 结论\n看规模\n\n胜方：反方"]]}
+    live, _, calls, _ = _live(_setup(mode="debate", rounds=1, moderator="c"), script)
+    asyncio.run(live.run())
+    assert "「胜方：正方」" in calls[-1][1][0]["content"]
+    assert live.ask["conclusion"]["content"] == "## 结论\n看规模" and live.ask["conclusion"]["winner"] == "con"
+    renamed = _setup(mode="debate", rounds=1, moderator="c", roles={0: "保守派", 1: "激进派"})
+    for setup in (renamed, _setup(rounds=1, moderator="c")):
+        live, _, calls, _ = _live(setup, script)
+        asyncio.run(live.run())
+        assert "胜方" not in str(calls[-1]) and "winner" not in live.ask["conclusion"]
 
 
 def test_a_second_round_is_about_the_points_the_moderator_found_open():

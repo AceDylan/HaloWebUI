@@ -1095,6 +1095,28 @@ def test_a_finished_answer_is_done_with_its_text_alone(env, monkeypatch):
     assert sent and sent[-1] == run["answer"]["content"]
 
 
+def test_what_was_said_of_the_sources_is_kept_for_the_other_devices(env):
+    async def scenario():
+        created = await _ask(env)
+        await _settle(created["id"])
+        return created["id"]
+
+    chat_id = asyncio.run(scenario())
+    detail = lambda: asyncio.run(api.get_answer(chat_id, USER))  # noqa: E731
+    assert detail()["check"] is None
+
+    def say(key, *verdicts):
+        return asyncio.run(api.keep_check(chat_id, api.CheckForm(key=key, verdicts=list(verdicts)), USER))
+
+    assert say("m:1", "yes")["verdicts"] == ["yes"]
+    assert say("m:1", "yes", "no")["verdicts"] == ["yes", "no"]
+    # a device that is behind does not take it back; another writing of the answer starts anew
+    assert say("m:1", "no")["verdicts"] == ["yes", "no"] == detail()["check"]["verdicts"]
+    assert say("m:2", "unsure")["verdicts"] == ["unsure"] == detail()["check"]["verdicts"]
+    with pytest.raises(HTTPException):
+        asyncio.run(api.keep_check(chat_id, api.CheckForm(key="m:2", verdicts=["yes"]), SimpleNamespace(id="someone", role="user")))
+
+
 def test_a_picture_is_drawn_when_asked_for(env, monkeypatch):
     from open_webui.utils import mode_illustrate, work_activity
 
@@ -1133,6 +1155,17 @@ def test_a_picture_is_drawn_when_asked_for(env, monkeypatch):
     assert states[0] == "generating" and states[-1] == "ready"
     # the chat view gets the new content too
     assert {"type": "chat:completion", "data": {"content": message["content"]}} in env.events
+
+    async def again_with_a_wish():
+        started = await api.make_picture(env.request, chat_id, USER, api.PictureForm(wish="字少一点"))
+        await mode_illustrate.settle()
+        return started["run"]["illustration"]
+
+    started = asyncio.run(again_with_a_wish())
+    assert started["wish"] == "字少一点" and started["before"]["url"] == run["illustration"]["url"]
+    assert len(gallery) == 2 and drawn[1][1].endswith("字少一点")
+    after = asyncio.run(api.get_answer(chat_id, USER))["run"]["illustration"]
+    assert after["status"] == "ready" and "before" not in after
 
 
 def test_a_picture_needs_a_finished_answer_and_image_generation(env, monkeypatch):

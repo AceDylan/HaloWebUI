@@ -2,6 +2,7 @@
 
 import asyncio
 import json
+from types import SimpleNamespace
 
 import pytest
 
@@ -15,6 +16,7 @@ NOW = 1_798_720_000
 def data_dir(tmp_path, monkeypatch):
     monkeypatch.setattr(runner_voyages, "DATA_DIR", tmp_path)
     monkeypatch.setattr(runner_voyages.time, "time", lambda: NOW)
+    monkeypatch.setattr(runner_voyages, "_usual", None)
     return tmp_path
 
 
@@ -188,3 +190,57 @@ def test_how_long_a_voyage_took_stays_and_comes_back_for_those_that_lost_it(monk
     before = path.read_text(encoding="utf-8")
     runner_voyages.record(rows, full=True, days=90)
     assert path.read_text(encoding="utf-8") == before
+
+
+def test_how_long_a_task_usually_takes_comes_from_the_latest_finished_ones(monkeypatch):
+    day = 86400
+    rows = [run(f"c{i}", at=NOW - i, agent="codex", duration_s=seconds) for i, seconds in enumerate([300, 480, 600, 900, 1200, 6000])]
+    rows += [run(f"r{i}", at=NOW - i, agent="reclaude", duration_s=60) for i in range(4)]  # too few to say
+    rows += [run(f"o{i}", at=NOW - 91 * day - i, agent="offiagy", duration_s=60) for i in range(9)]  # too long ago
+    rows += [run(f"n{i}", at=NOW - i, agent="agy") for i in range(9)]  # nothing known of them
+    assert runner_voyages.usual() == {}  # no log yet
+    runner_voyages.record(rows, full=True)
+    assert runner_voyages.usual() == {"codex": {"low": 510, "high": 1125, "long": 3600}}
+    # the page asks every few seconds: the log is read again only when it changed
+    monkeypatch.setattr(runner_voyages, "_load", lambda: pytest.fail("read again"))
+    assert runner_voyages.usual()["codex"]["low"] == 510
+
+
+def test_running_tasks_say_it_and_ask_for_a_fresh_log_once_a_day(monkeypatch):
+    runner_voyages.record([run(f"c{i}", at=NOW - i, agent="codex", duration_s=600) for i in range(6)], full=True)
+    asked = []
+
+    async def voyages(request, user):
+        asked.append(user.id)
+        raise HermesSessionsError(502, "连不上 Hermes")
+
+    monkeypatch.setattr(hermes_jobs, "voyages", voyages)
+    monkeypatch.setattr(hermes_jobs, "_asked_usual_at", 0.0)
+    admin, member = SimpleNamespace(id="u1", role="admin"), SimpleNamespace(id="u2", role="user")
+    running = [{"run_id": "x", "agent": "codex"}, {"run_id": "y", "agent": "someone"}]
+
+    def rows(user, runs=running):
+        async def go():
+            found = await hermes_jobs.with_usual(None, user, runs)
+            await asyncio.sleep(0)
+            return found
+
+        return asyncio.run(go())
+
+    assert rows(admin) == [{**running[0], "usual": {"low": 600, "high": 600, "long": 600}}, running[1]]
+    assert asked == []  # the log is from today
+    monkeypatch.setattr(runner_voyages, "stale", lambda: True)
+    monkeypatch.setattr(hermes_jobs, "_asked_usual_at", 0.0)
+    assert rows(admin, []) == [] and asked == []
+    assert rows(member)[0]["usual"] and asked == []  # only who may ask Hermes for it
+    assert rows(admin)[0]["usual"] and rows(admin)[0]["usual"] and asked == ["u1"]  # once, and never in the way
+    monkeypatch.setattr(runner_voyages, "usual", lambda: 1 / 0)
+    assert rows(member) == running
+
+
+def test_a_log_is_stale_after_a_day(monkeypatch):
+    assert runner_voyages.stale()
+    runner_voyages.record([run("a")], full=True)
+    assert not runner_voyages.stale()
+    monkeypatch.setattr(runner_voyages.time, "time", lambda: NOW + 2 * 86400)
+    assert runner_voyages.stale()

@@ -34,7 +34,15 @@ ROOT_SECONDS = 180 * 86400
 MIN_SYNC_DAYS = 3
 SYNC_OVERLAP_DAYS = 2
 SYNC_STAMP_SECONDS = 3600
+# 「平时 8 到 20 分钟」: from an agent's latest finished tasks, once there are enough to say so.
+USUAL_DAYS = 90
+USUAL_RUNS = 40
+USUAL_LEAST = 5
+# ... from a log no older than this while tasks are running (``stale``).
+USUAL_STALE_SECONDS = 86400
 _lock = threading.Lock()
+# the log as it was last read for ``usual``: (the file's mtime, when, what it said)
+_usual: Optional[tuple[int, float, dict]] = None
 
 
 def _path() -> Path:
@@ -217,6 +225,50 @@ async def remember(runs: list[dict], full: bool, *, days: Optional[int] = None) 
     except Exception as e:
         log.warning("voyage log not updated: %r", e)
         return False
+
+
+def _at_share(rows: list[float], share: float) -> float:
+    """The value *share* of the way through the sorted *rows*."""
+    place = (len(rows) - 1) * share
+    low = math.floor(place)
+    high = min(low + 1, len(rows) - 1)
+    return rows[low] + (rows[high] - rows[low]) * (place - low)
+
+
+def usual() -> dict[str, dict]:
+    """How long each agent's tasks take: ``{agent: {"low", "high", "long"}}`` in seconds, the middle
+    half of the latest ones, and what nine in ten stay under. An agent with too few is left out.
+    Read again only when the log has changed: the page asks every few seconds."""
+    global _usual
+    now = time.time()
+    try:
+        stamp = _path().stat().st_mtime_ns
+    except OSError:
+        return {}
+    if _usual and _usual[0] == stamp and now - _usual[1] < SYNC_STAMP_SECONDS:
+        return _usual[2]
+    with _lock:
+        rows = sorted(_load()["voyages"].values(), key=lambda v: v["at"], reverse=True)
+    took: dict[str, list[float]] = {}
+    for row in rows:
+        seconds = _number(row.get("duration_s"))
+        mine = took.setdefault(str(row.get("agent") or ""), [])
+        if seconds and seconds > 0 and row["at"] > now - USUAL_DAYS * 86400 and len(mine) < USUAL_RUNS:
+            mine.append(float(seconds))
+    found = {
+        agent: {name: round(_at_share(sorted(mine), share)) for name, share in (("low", 0.25), ("high", 0.75), ("long", 0.9))}
+        for agent, mine in took.items()
+        if agent and len(mine) >= USUAL_LEAST
+    }
+    _usual = (stamp, now, found)
+    return found
+
+
+def stale() -> bool:
+    """Whether the log was last brought up to date more than a day ago (or never)."""
+    with _lock:
+        synced_at = _number(_load().get("synced_at"))
+    return synced_at is None or not 0 <= time.time() - synced_at < USUAL_STALE_SECONDS
 
 
 def listing() -> list[dict]:

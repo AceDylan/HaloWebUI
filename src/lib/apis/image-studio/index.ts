@@ -97,6 +97,42 @@ export const setGalleryAlbum = (token: string, id: string, album: AlbumId) =>
 		body: JSON.stringify({ album })
 	}).then(parseJsonResponse<boolean>);
 
+/** 对比, picked blind: which of the pictures shown was the best (`won`: none when nothing was). */
+export const keepComparePick = (
+	token: string,
+	row: string,
+	shown: { id: string; model: string }[],
+	won: string | null,
+	end: 'won' | 'tie' | 'none' | 'peek'
+) =>
+	fetch(`${IMAGE_STUDIO_API_BASE_URL}/compare-picks`, {
+		method: 'POST',
+		headers: headers(token, true),
+		body: JSON.stringify({ row, shown, won, end })
+	}).then(parseJsonResponse<{ kept: number }>);
+
+/** A 对比 put together again from the gallery (backend utils/image_compares.py). `end`: the place
+ * picked, or how it ended otherwise (`gone`: the one picked was deleted); null: not picked yet. */
+export type KeptCompare = {
+	row: string;
+	at: number;
+	prompt: string;
+	end: number | 'tie' | 'none' | 'peek' | 'gone' | null;
+	pictures: { id: string; url: string; size: string; label: string; model: string; slot: number }[];
+};
+/** The newest ones, or the one named. */
+export const getKeptCompares = (token: string, row = '') =>
+	fetch(`${IMAGE_STUDIO_API_BASE_URL}/compares${row ? `?row=${encodeURIComponent(row)}` : ''}`, { headers: headers(token) }).then(
+		parseJsonResponse<{ rows: KeptCompare[] }>
+	);
+
+/** A theme whose pictures of one model were mostly picked. */
+export type ImageTaste = { album: AlbumId; name: string; model: string; shown: number; won: number };
+export const getImageTaste = (token: string) =>
+	fetch(`${IMAGE_STUDIO_API_BASE_URL}/taste`, { headers: headers(token) }).then(
+		parseJsonResponse<{ themes: ImageTaste[] }>
+	);
+
 export const upsertImageStudioItems = async (
 	token: string,
 	items: ImageStudioItemForm[]

@@ -259,6 +259,7 @@ HaloWebUI sends `X-Halo-Owner: <user id>`; a team recorded for another owner is 
 | `POST /v1/halo-teams/{id}/changes/rollback` | take what the team released back out: a revert on the base branch, push, CI, deploy, verify (202 async); a cut-off one goes on from there |
 | `POST /v1/halo-teams/{id}/quota/decide` `{action: wait|retry|switch|keep|terminate, holds?: [{task_id, hold_id}], runner?, scope?: task|round, model?, check_minutes?}` | what to do with tasks paused for quota; 409 when decided elsewhere |
 | `GET /v1/halo-teams/quota/holds`, `GET /v1/halo-teams/quota/runners` | every quota pause of the owner's teams; what is left on each runner's account |
+| `GET /v1/halo-teams/records` | 战绩: per executor and kind of work (`step:<role>` / `kind:<kind>`) over the owner's boards: the last 20, how many a first review let through, how many finished without a failed attempt, the median time, and which ones (track_record.py; only told, nothing is picked by it) |
 | `GET|PUT /v1/halo-teams/quota-policy` | what happens when quota runs out |
 | `POST /v1/halo-teams/groups/{plan,check,acceptance}` | one plan over several repositories, an edited one checked again, the plan of the joint acceptance (`runner` picks who checks) |
 | `POST /v1/halo-teams/{id}/changes/auto-deploy` `{enabled: bool}` | toggle automatic push/deploy/cleanup after completion and acceptance |

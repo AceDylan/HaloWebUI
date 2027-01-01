@@ -13,6 +13,8 @@
 	import PipelineStrip from './deck/PipelineStrip.svelte';
 	import { backupOf, pausesOnFail, planPipeline, runLine, stepRunOf, strategyOf } from './deck/deck';
 	import StrategyLine from './deck/StrategyLine.svelte';
+	import TrackRecord from './TrackRecord.svelte';
+	import { groupOf } from './track-record';
 	import {
 		avatarKind,
 		canCritiquePlan,
@@ -571,6 +573,7 @@
 									>
 								{/if}
 							</div>
+							<TrackRecord executor={d.actual ?? member.executor} group={groupOf(member, plan)} label={kindLabel(member.kind)} />
 							{#if stepSet(member, d.actual ?? member.executor) || pausesOnFail(member)}
 								{@const set = stepSet(member, d.actual ?? member.executor)}
 								<div class="mt-1.5 flex min-w-0 flex-wrap items-center gap-x-2 gap-y-1 text-2xs" data-plan-step-run>

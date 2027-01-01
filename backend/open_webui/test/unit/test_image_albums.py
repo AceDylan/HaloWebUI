@@ -110,3 +110,78 @@ def test_a_model_that_fails_changes_nothing(monkeypatch):
         state=SimpleNamespace(MODELS={"m": {}}),
     )
     assert asyncio.run(image_albums.ask_model(request, None, [("a", {"prompt": "猫"})])) is None
+
+
+def _pick(user_id: str, client: TestClient, n: int, won: str, prompt: str = "白衣剑客御剑"):
+    a, b = f"{won}-{prompt[:2]}-{n}-a", f"{won}-{prompt[:2]}-{n}-b"
+    _file(user_id, (a, prompt), (b, prompt))
+    other = "gemini" if won == "gpt" else "gpt"
+    shown = [{"id": a, "model": won}, {"id": b, "model": other}]
+    return client.post("/api/v1/image-studio/compare-picks", json={"row": f"row-{won}-{prompt[:2]}-{n}", "shown": shown, "won": a})
+
+
+def test_what_is_picked_blind_is_counted_by_theme_and_says_so_only_when_it_is_clear():
+    user = "taste-user"
+    client = _client(user)
+    taste = lambda: client.get("/api/v1/image-studio/taste").json()["themes"]  # noqa: E731
+    assert taste() == []
+    for n in range(7):
+        assert _pick(user, client, n, "gpt").json() == {"kept": 2}
+    assert taste() == []  # seven rows are too few
+    assert _pick(user, client, 7, "gemini").status_code == 200
+    assert taste() == [{"album": "sword", "name": "仙侠剑客", "model": "gpt", "shown": 8, "won": 7}]
+    # another theme is counted on its own, and another account sees nothing of it
+    _pick(user, client, 0, "gemini", "一只橘猫")
+    assert [row["album"] for row in taste()] == ["sword"]
+    assert _client("taste-other").get("/api/v1/image-studio/taste").json() == {"themes": []}
+
+
+def _row_of(user_id: str, row: str, at: int, *names: str, **more):
+    for slot, name in enumerate(names):
+        data = {"id": name, "url": f"/api/v1/files/{name}/content", "prompt": f"提示词 {row}", "model": name.upper(), "size": "1024x1024",
+                "createdAt": at, "compare": {"row": row, "slot": slot, "model": f"m-{name}"}, **more}
+        ImageStudioItems.upsert_items(user_id, [ImageStudioItemForm(id=name, kind="gallery", data=data)])
+
+
+def test_a_comparison_is_put_together_again_from_the_gallery():
+    user = "compare-user"
+    client = _client(user)
+    rows = lambda query="": client.get(f"/api/v1/image-studio/compares{query}").json()["rows"]  # noqa: E731
+    assert rows() == []
+    _row_of(user, "r1", 1_700_000_000_000, "gpt1", "gem1", "agy1")
+    _row_of(user, "r2", 1_700_000_500_000, "gpt2", "gem2")
+    _row_of(user, "r3", 1_700_000_900_000, "gpt3")  # the others failed: nothing to compare
+    _file(user, ("plain", "和对比无关 compare"))
+    found = rows()
+    assert [(r["row"], r["end"], r["prompt"]) for r in found] == [("r2", None, "提示词 r2"), ("r1", None, "提示词 r1")]
+    assert [(p["slot"], p["label"], p["model"]) for p in found[1]["pictures"]] == [(0, "GPT1", "m-gpt1"), (1, "GEM1", "m-gem1"), (2, "AGY1", "m-agy1")]
+    # not picked yet: counted for no theme
+    assert image_albums.taste([{"album": "pets", "compare": {"row": str(n), "slot": 0, "model": "a"}} for n in range(20)]) == []
+
+    def pick(row, names, **form):
+        shown = [{"id": n, "model": f"m-{n}"} for n in names]
+        assert client.post("/api/v1/image-studio/compare-picks", json={"row": row, "shown": shown, **form}).status_code == 200
+
+    pick("r1", ("gpt1", "gem1", "agy1"), won="gem1", end="won")
+    pick("r2", ("gpt2", "gem2"), end="peek")
+    assert [(r["row"], r["end"]) for r in rows()] == [("r2", "peek"), ("r1", 1)]
+    assert "won" not in ImageStudioItems.get_item(user, "gpt2").data["compare"]
+    assert ImageStudioItems.get_item(user, "gem1").data["compare"] == {"row": "r1", "slot": 1, "model": "m-gem1", "won": True, "end": "won"}
+    assert [r["row"] for r in rows("?row=r1")] == ["r1"]
+    # the one picked is deleted: the rest still says it was settled
+    ImageStudioItems.delete_item_by_id_and_user_id("gem1", user)
+    assert rows("?row=r1")[0]["end"] == "gone"
+    assert _client("compare-other").get("/api/v1/image-studio/compares").json() == {"rows": []}
+
+
+def test_a_pick_changes_only_the_users_own_pictures_and_nothing_else_about_them():
+    user = "taste-own"
+    _file(user, ("own-1", "一只橘猫"), ("own-2", "一只橘猫"))
+    _file("taste-someone", ("own-1", "一只橘猫"))
+    client = _client(user)
+    shown = [{"id": "own-1", "model": "gpt"}, {"id": "gone", "model": "gemini"}]
+    assert client.post("/api/v1/image-studio/compare-picks", json={"row": "r", "shown": shown, "won": None}).json() == {"kept": 1}
+    mine = ImageStudioItems.get_item(user, "own-1").data
+    assert mine["compare"] == {"row": "r", "model": "gpt", "won": False} and mine["prompt"] == "一只橘猫"
+    assert "compare" not in ImageStudioItems.get_item("taste-someone", "own-1").data
+    assert client.post("/api/v1/image-studio/compare-picks", json={"row": "r", "shown": shown[:1], "won": None}).status_code == 422

@@ -40,6 +40,8 @@ const api = vi.hoisted(() => ({
 	applyHermesModelSync: vi.fn()
 }));
 vi.mock('$lib/apis/hermes', () => api);
+const teams = vi.hoisted(() => ({ getTeamRecords: vi.fn() }));
+vi.mock('$lib/apis/teams', async (original) => ({ ...((await original()) as object), ...teams }));
 vi.mock('$lib/apis/haloclaw', () => ({ getHaloClawConfig: vi.fn(async () => ({})) }));
 vi.mock('svelte-sonner', () => ({ toast: { success: vi.fn(), error: vi.fn() } }));
 
@@ -130,6 +132,8 @@ beforeEach(async () => {
 		...clone(fixture.preview.default)
 	}));
 	api.saveHermesWorkStrategy.mockImplementation(async () => response());
+	teams.getTeamRecords.mockResolvedValue({ records: null });
+	(await import('$lib/components/teams/track-record')).forgetRecords();
 });
 
 afterEach(() => {
@@ -140,6 +144,21 @@ afterEach(() => {
 });
 
 describe('/work strategy editor', () => {
+	it('an open step says how its executor did at that step', async () => {
+		const strategy = response().strategy!;
+		const dev = strategy.steps.dev as { seat?: string; runner?: string };
+		const runner = dev.seat ? strategy.seats.find((s) => s.id === dev.seat)!.runner : dev.runner!;
+		teams.getTeamRecords.mockResolvedValue({
+			min: 8, recent: 20,
+			records: [{ executor: runner, group: 'step:dev', label: '后端 / 全栈开发', runs: 12, judged: 12, first_pass: 9, clean: 12, median: 1080, items: [] }]
+		});
+		const root = await mount();
+		expect(!!root.querySelector('[data-track-record]')).toBe(false); // closed rows stay as they are
+		click(row(root, 'work-step:dev')!, '.ws-row-sum');
+		const line = await waitFor(() => row(root, 'work-step:dev')!.querySelector('[data-track-record]'), 'record');
+		expect(text(line)).toContain('最近 12 次，一次过审 9 次，通常 18 分钟');
+	});
+
 	it('shows the editor for a strategy gateway and the old card for an older one', async () => {
 		const root = await mount();
 		expect(root.querySelector('[data-jump="work"]')).toBeFalsy();

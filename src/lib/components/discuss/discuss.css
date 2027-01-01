@@ -333,6 +333,91 @@
 		border-color 0.2s ease,
 		color 0.2s ease;
 }
+/* 举牌 under a turn: a thumb's height, since it is pressed while the next round is about to start */
+.dc-raise {
+	min-height: 40px;
+	padding: 0 11px;
+	border-radius: 999px;
+	box-shadow: inset 0 0 0 1px var(--surface-border-strong);
+	font-size: 12.5px;
+	font-weight: 600;
+	touch-action: manipulation;
+}
+.dc-raise[aria-pressed='true'] {
+	background: rgb(107 114 128 / 0.14);
+	box-shadow: none;
+}
+.dc-raise:disabled:not([aria-pressed='true']) {
+	opacity: 0.5;
+}
+
+/* 蒙眼挑 */
+.dc-pick,
+.dc-blind button {
+	min-height: 44px;
+	border-radius: 12px;
+	font-size: 13.5px;
+	font-weight: 700;
+	touch-action: manipulation;
+}
+.dc-pick {
+	width: 100%;
+	margin-top: 2px;
+	background: #ffc83d;
+	box-shadow: inset 0 0 0 2px #2a1440;
+	color: #2a1440;
+}
+.dc-picked {
+	flex: none;
+	padding: 1px 7px;
+	border-radius: 999px;
+	background: #ffc83d;
+	color: #2a1440;
+	font-size: 11px;
+	font-weight: 700;
+}
+.dc-blind {
+	display: flex;
+	flex-wrap: wrap;
+	align-items: center;
+	gap: 8px 14px;
+	padding: 12px 14px;
+	border-radius: 16px;
+	background: var(--surface-base);
+	box-shadow: inset 0 0 0 1px var(--surface-border-strong);
+}
+.dark .dc-blind {
+	background: var(--surface-raised);
+}
+.dc-blind p {
+	min-width: 0;
+	flex: 1 1 15rem;
+	margin: 0;
+	color: var(--color-gray-500);
+	font-size: 12.5px;
+	line-height: 1.5;
+}
+.dc-blind p b {
+	display: block;
+	color: hsl(var(--tm-ink));
+	font-size: 14px;
+	font-weight: 650;
+}
+.dc-blind-go {
+	display: flex;
+	flex: none;
+	gap: 8px;
+}
+.dc-blind button {
+	white-space: nowrap;
+	padding: 0 16px;
+	box-shadow: inset 0 0 0 1px var(--surface-border-strong);
+	font-weight: 650;
+}
+.dc-blind button:disabled {
+	opacity: 0.6;
+}
+
 button.dc-chip:hover:not(:disabled) {
 	border-color: hsl(var(--tm-line-strong));
 	color: hsl(var(--tm-ink));

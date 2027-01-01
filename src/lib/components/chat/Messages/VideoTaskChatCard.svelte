@@ -70,6 +70,12 @@
 		schedule();
 	};
 
+	// 找茬 is played in the video workbench's player
+	const hunt = async (event: CustomEvent<VideoTask>) => {
+		const { goto } = await import('$app/navigation');
+		void goto(`/workspace/videos?task=${encodeURIComponent(event.detail.chatId)}&hunt=1`);
+	};
+
 	$: interactive = !messageId || !task?.cardMessageId || task.cardMessageId === messageId;
 
 	// the first key is the one the card opened with; changes close together are read once
@@ -111,6 +117,6 @@
 
 {#if task}
 	<div class="my-2">
-		<VideoTaskCard {task} where="chat" {stopping} {interactive} on:stop={stop} on:updated={updated} />
+		<VideoTaskCard {task} where="chat" {stopping} {interactive} on:stop={stop} on:updated={updated} on:hunt={hunt} />
 	</div>
 {/if}

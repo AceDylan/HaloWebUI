@@ -2,10 +2,10 @@
 	// Everything ever caught, swimming together, and the coins visitors leave.
 	import { onDestroy, onMount } from 'svelte';
 	import { artUrl, fitCanvas, loadArt } from './art';
-	import { caughtOf, speciesOf, TANK_HOURS, tankCoins, tankRate } from './fishing-data';
+	import { caughtOf, speciesOf, takeTank, TANK_HOURS, tankCoins, tankRate } from './fishing-data';
 	import { drawTank, type Resident } from './fishing-draw';
 	import { hash, seeded } from './rand';
-	import { atLeast, change, earn, num, save } from './save';
+	import { change, num, save } from './save';
 	import { buzz, play } from './sfx';
 
 	export let zone: number;
@@ -24,10 +24,7 @@
 	function collect() {
 		if (waiting < 1) return;
 		const coins = waiting;
-		change((s) => {
-			atLeast(s, 'tank.at', Math.floor(Date.now() / 1000));
-			earn(s, coins);
-		});
+		change((s) => takeTank(s, coins));
 		now = Date.now();
 		play('coin');
 		buzz(30);

@@ -37,6 +37,8 @@
 	import { clearModeDraft, setModeDraft } from '$lib/components/scifi/mode-relay';
 	import { warp } from '$lib/components/scifi/scifi';
 	import { now, timeAgo } from '$lib/components/teams/clock';
+	import { playOn } from '$lib/components/orbit/on';
+	import { BLIND_MODES } from './blind-table';
 	import MemoryToggle from './MemoryToggle.svelte';
 	import SeatAvatar from './SeatAvatar.svelte';
 	import LookBack from './LookBack.svelte';
@@ -75,6 +77,9 @@
 	let smart = true;
 	// 自动匹配助手: each question gets each seat a fitting assistant (on by default)
 	let autoMatch = true;
+	// 蒙眼挑: who wrote which answer stays covered until one is picked (各自回答 / 独立评审)
+	let blind = false;
+	$: mayBlind = $playOn && !smart && BLIND_MODES.includes(mode);
 	let library: LibraryEntry[] = [];
 	let creating = false;
 	// Handed over from a chat (its model menu, its + menu, a reply): the conversation as background
@@ -99,7 +104,7 @@
 		question, background, origin,
 		files: attachments.filter((a) => a.id).map((a) => ({id:a.id!, name:a.name, type:a.image ? 'image' : 'file'})),
 		...(attachments.some(a => a.error && a.id) ? { missingFiles: attachments.filter(a => a.error && a.id).map(a => a.id!) } : {}),
-		options: { mode, seats, rounds, moderator, research, localInspect, autoMatch, smart, memory: useMemory }
+		options: { mode, seats, rounds, moderator, research, localInspect, autoMatch, smart, memory: useMemory, ...(blind ? { blind } : {}) }
 	});
 	afterUpdate(() => {
 		const draft = snapshot();
@@ -120,7 +125,7 @@
 		if (Array.isArray(o.seats)) seats = o.seats.filter((a) => a && modelById(choices,a.model)).slice(0,MAX_SEATS);
 		if (o.moderator && modelById(choices,o.moderator)) moderator = o.moderator;
 		if (typeof o.rounds === 'number' && Number.isInteger(o.rounds)) rounds = Math.max(1,Math.min(MAX_ROUNDS,o.rounds));
-		smart = o.smart === true; autoMatch = o.autoMatch !== false;
+		smart = o.smart === true; autoMatch = o.autoMatch !== false; blind = o.blind === true;
 		restored = false;
 		void tick().then(() => resize());
 	};
@@ -281,6 +286,7 @@
 		research = !(saved?.v >= 2 && saved.research === false);
 		useMemory = saved?.memory !== false;
 		autoMatch = saved?.autoMatch !== false;
+		blind = saved?.blind === true;
 		// models ticked in a chat or named in the link: the user has chosen the table
 		smart = saved?.smart !== false && !handed.length && fromUrl.length < MIN_SEATS;
 		// 「用于讨论」 from the assistant library: the first seat speaks with that assistant
@@ -392,6 +398,7 @@
 						...(s.duty?.trim() ? { duty: s.duty.trim() } : {})
 					})),
 			auto_match: smart || autoMatch,
+			...(mayBlind && blind ? { blind: true } : {}),
 			rounds,
 			moderator,
 			research: research && webSearchEnabled,
@@ -432,7 +439,7 @@
 			attachments.forEach((a) => a.preview && URL.revokeObjectURL(a.preview));
 			attachments = [];
 			try {
-				localStorage.setItem(settingsKey(draftOwner), JSON.stringify({ v: 2, mode, seats, rounds, moderator, research, autoMatch, smart, memory: useMemory }));
+				localStorage.setItem(settingsKey(draftOwner), JSON.stringify({ v: 2, mode, seats, rounds, moderator, research, autoMatch, smart, memory: useMemory, blind }));
 			} catch {
 				// storage unavailable: defaults next time
 			}
@@ -819,6 +826,16 @@
 							自动匹配助手
 						</button>
 						{/if}
+						{#if mayBlind}
+							<button
+								type="button"
+								class="dc-chip"
+								aria-pressed={blind}
+								title="回答先显示成甲、乙、丙，你挑一个最好的，再揭晓是谁写的；结论要挑完才看得到，随时能直接看"
+								on:click={() => (blind = !blind)}
+								data-discuss-blind-toggle>蒙眼挑</button
+							>
+						{/if}
 						{#if webSearchEnabled}
 							<button
 								type="button"
@@ -996,7 +1013,11 @@
 								{#if live}<span class="sc-edge" aria-hidden="true"><i /></span>{/if}
 								<div class="flex shrink-0 -space-x-2">
 									{#each (d.seats ?? []).slice(0, 4) as seat, i}
-										<SeatAvatar model={seat.model} name={seat.label} hue={seatHue(i)} state={live ? 'streaming' : 'idle'} size={22} />
+										{#if d.covered && $playOn}
+											<SeatAvatar model="" name="" state={live ? 'streaming' : 'idle'} size={22} />
+										{:else}
+											<SeatAvatar model={seat.model} name={seat.label} hue={seatHue(i)} state={live ? 'streaming' : 'idle'} size={22} />
+										{/if}
 									{/each}
 								</div>
 								<a href="/discuss/{d.id}" class="min-w-0 flex-1 after:absolute after:inset-0" data-sveltekit-preload-data="off">
@@ -1004,7 +1025,7 @@
 										<span class="truncate text-[14px] font-medium text-gray-900 dark:text-gray-100">{d.title}</span>
 									</div>
 									<div class="mt-0.5 truncate text-xs text-gray-500 dark:text-gray-400">
-										{d.preview || d.question}
+										{d.covered && $playOn ? (live ? d.question : `等你蒙眼挑：${d.question}`) : d.preview || d.question}
 									</div>
 									<div class="sc-row-meta mt-1 flex min-w-0 items-center gap-1.5">
 										<span>{modeSpec(d.mode).label}</span>

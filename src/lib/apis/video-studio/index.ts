@@ -35,6 +35,8 @@ export type LibraryVideo = {
 	cover?: string;
 	coverStatus?: 'generating' | 'ready' | 'failed';
 	coverError?: string;
+	/** 时间码批注 on it (read with the video that is opened) */
+	noteCount?: number;
 };
 
 const headers = (token: string) => ({ Accept: 'application/json', authorization: `Bearer ${token}` });
@@ -70,6 +72,30 @@ export const getVideoCovers = async (token: string, ids: string[]): Promise<Vide
 		rows.push(...batch);
 	}
 	return rows;
+};
+
+/** 时间码批注 of a video as every device shares them (backend utils/video_notes.py): `t` is when a note
+ * was last changed (ms), `gone` the deleted ones, `checked` which of the changes asked for last time
+ * were made. */
+export type VideoNotesState = {
+	rows: { id: string; at: number; text: string; t: number }[];
+	gone: Record<string, number>;
+	checked: Record<string, { ok: boolean; t: number }>;
+};
+export const getVideoNotes = async (token: string, id: string): Promise<VideoNotesState> =>
+	fetch(`${VIDEO_STUDIO_API_BASE_URL}/items/${encodeURIComponent(id)}/notes`, { headers: headers(token) }).then(
+		parseJsonResponse<VideoNotesState>
+	);
+/** Merged into what is kept; the whole comes back. */
+export const putVideoNotes = async (token: string, id: string, notes: VideoNotesState): Promise<VideoNotesState> => {
+	const body = JSON.stringify(notes);
+	return fetch(`${VIDEO_STUDIO_API_BASE_URL}/items/${encodeURIComponent(id)}/notes`, {
+		method: 'PUT',
+		headers: jsonHeaders(token),
+		body,
+		// the last change still goes out when the page closes; a browser takes no more than 64 KB that way
+		keepalive: body.length < 20_000
+	}).then(parseJsonResponse<VideoNotesState>);
 };
 
 export type Deleted = { deleted: boolean | number; freed: number; videos?: number };
@@ -151,6 +177,8 @@ export const getMusicPage = async (token: string, q = '', before: string | null 
 		.then(parseJsonResponse<{ items: MusicFile[]; next: string | null }>);
 };
 
+/** What a finished version was asked to change (再改一版), word for word, and the files it is. */
+export type VideoAsked = { text: string; at: number; fileIds: string[] };
 export type VideoFinding = { at: number; end: number; sure: boolean; text: string; version: string };
 
 /** A video the workbench started (backend utils/video_tasks.py): its chat, as it stands now. */
@@ -213,6 +241,8 @@ export type VideoTask = {
 		checked: string;
 		fileIds: string[];
 	} | null;
+	/** done: what this version was asked to change (null: the first one, or asked in other words). */
+	asked?: VideoAsked | null;
 	/** The task shows 画面小样 first: sample (before the go-ahead) or batch (after it); null: no samples. */
 	samplePhase?: 'sample' | 'batch' | null;
 	/** background, but its runner is out of quota and goes on by itself once it resets

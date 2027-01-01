@@ -5,8 +5,9 @@
 	import { slide } from 'svelte/transition';
 	import { artUrl } from './art';
 	import { launch } from './launch';
-	import { MISSION_ALL_COINS, MISSION_COINS, missionDone, missionFar, missionMark, missionsOf, missionStreak, takeMission, type Mission } from './orbit';
+	import { MISSION_ALL_COINS, MISSION_COINS, missionDone, missionFar, missionMark, missionsNow, missionStreak, takeMission, type Mission } from './orbit';
 	import { dayKey } from './rand';
+	import { offerVideoDay } from './review-day';
 	import { change, closeSave, openSave, save, today } from './save';
 	import { buzz, play, setMuted } from './sfx';
 	import { loadToday, startMission, todayCounts } from './today';
@@ -20,7 +21,7 @@
 	let wide = localStorage.getItem(OPEN_KEY) === '1';
 	let day = dayKey();
 
-	$: missions = missionsOf(day, tasks);
+	$: missions = missionsNow($save, day, tasks);
 	$: done = missions.map((m) => missionDone($save, m, $todayCounts));
 	$: claimed = missions.map((_, i) => today($save, missionMark(i)) > 0);
 	$: count = missions.filter((_, i) => done[i] || claimed[i]).length;
@@ -31,10 +32,13 @@
 	const look = () => {
 		if (document.hidden) return;
 		day = dayKey();
-		void loadToday(60_000);
+		void loadToday(60_000).then(() => offerVideoDay(tasks));
 	};
 	onMount(() => {
-		void Promise.all([openSave(owner), loadToday(20_000)]).finally(() => (ready = true));
+		void Promise.all([openSave(owner), loadToday(20_000)]).finally(() => {
+			ready = true;
+			void offerVideoDay(tasks);
+		});
 		document.addEventListener('visibilitychange', look);
 		return () => {
 			document.removeEventListener('visibilitychange', look);
@@ -77,7 +81,7 @@
 				{#each missions as m, i}
 					<li class:is-done={done[i] || claimed[i]}>
 						<img src={artUrl(m.icon)} alt="" />
-						<span class="text"><b>{m.text}</b><small>{m.real ? m.how : `星港里的小游戏 · ${Math.min(m.need, missionFar($save, m, $todayCounts))}/${m.need}`}</small></span>
+						<span class="text"><b>{m.text}</b><small>{m.game ? `星港里的小游戏 · ${Math.min(m.need, missionFar($save, m, $todayCounts))}/${m.need}` : m.how}</small></span>
 						{#if claimed[i]}<span class="state">领了</span>
 						{:else if done[i]}<span class="state">做完了</span>
 						{:else}<button type="button" on:click={() => go(m)}>去做</button>{/if}

@@ -153,3 +153,50 @@ def test_a_slow_or_failed_condense_still_draws_the_picture(monkeypatch):
     assert drawn == ["# 结论\n用 Postgres。"]
     assert entry["status"] == "ready" and entry["url"] == "/api/v1/files/p/content"
     assert [c.get("step") for c in changes][:2] == ["condense", "draw"]
+
+
+def test_drawing_again_keeps_the_picture_there_was_until_the_new_one_is_ready(monkeypatch):
+    from open_webui.utils import image_studio_record
+
+    asked, drawn, kept = [], [], []
+
+    async def condense(request, user, model_id, text, metadata):
+        asked.append(text)
+        return "标题：X"
+
+    async def draw(request, user, template, content):
+        drawn.append(content)
+        if len(drawn) == 2:
+            raise mi.IllustrateError("生图没有返回图片")
+        return {"url": f"/api/v1/files/new{len(drawn)}/content", "model": "gpt-image", "template": "手绘信息图", "prompt": content, "size": "auto"}
+
+    monkeypatch.setattr(mi, "condense", condense)
+    monkeypatch.setattr(mi, "draw", draw)
+    monkeypatch.setattr(mi, "picture_template", lambda user_id: None)
+    monkeypatch.setattr(image_studio_record, "record_chat_images_in_studio", lambda *a, **k: None)
+
+    def go(before, wish=None):
+        changes = []
+
+        async def on_change(entry):
+            changes.append(entry)
+
+        again = mi.redraw(before, wish)
+        entry = asyncio.run(mi._illustrate(None, SimpleNamespace(id="u1"), "c1", "m1", "# 结论", "m", "answer", on_change, None, again))
+        kept.append([(mi.shown_url(one), mi.with_picture("正文", one).split("\n")[0]) for one in changes[:-1]])
+        return entry
+
+    first = {"status": "ready", "url": "/old", "template": "旧模板", "model": "m0", "startedAt": 1, "endedAt": 2}
+    done = go(first, "  字少一点，\n不要蓝底 ")
+    assert asked[0].endswith("字少一点， 不要蓝底") and "# 结论" in asked[0]
+    assert drawn[0].startswith("标题：X") and "照它来画）：字少一点， 不要蓝底" in drawn[0]
+    # shown meanwhile, on the page and in the chat
+    assert set(kept[0]) == {("/old", "![配图](/old)")}
+    assert done["status"] == "ready" and done["url"] == "/api/v1/files/new1/content" and "before" not in done
+    # one that fails leaves the picture there was, and says why
+    lost = go(done)
+    assert asked[1] == "# 结论" and "照它来画" not in drawn[1]
+    assert (lost["status"], lost["url"], lost["error"], lost["endedAt"]) == ("ready", done["url"], "生图没有返回图片", done["endedAt"])
+    # cut off by a restart while drawing: the one before is still the one to go back to
+    assert mi.redraw({"status": "generating", "startedAt": 1, "before": {"url": "/old"}}) == {"before": {"url": "/old"}}
+    assert mi.redraw({"status": "failed", "error": "x"}) == {} == mi.redraw(None)

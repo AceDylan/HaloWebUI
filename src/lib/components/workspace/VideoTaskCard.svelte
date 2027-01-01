@@ -32,7 +32,7 @@
 	/** Takes answers (画面小样, a question, 再改一版, 继续 / 换 X 接手); off on a chat's older cards of the same task. */
 	export let interactive = true;
 
-	const dispatch = createEventDispatcher<{ stop: VideoTask; delete: VideoTask; again: VideoTask; updated: VideoTask }>();
+	const dispatch = createEventDispatcher<{ stop: VideoTask; delete: VideoTask; again: VideoTask; updated: VideoTask; hunt: VideoTask }>();
 
 	// a failed or stopped task can start over from what was asked (no resume: a fresh task)
 	$: canAgain = (task.state === 'failed' || task.state === 'stopped') && !!task.again?.idea?.trim();
@@ -236,7 +236,7 @@
 				</div>
 			{/if}
 			{#if interactive}
-				<VideoTaskReply {task} on:updated={(event) => dispatch('updated', event.detail)} />
+				<VideoTaskReply {task} on:updated={(event) => dispatch('updated', event.detail)} on:hunt={(event) => dispatch('hunt', event.detail)} />
 			{/if}
 		</svelte:fragment>
 	</RunConsole>

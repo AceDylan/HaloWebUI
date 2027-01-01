@@ -89,7 +89,8 @@
 		<div class="halo-runner-info min-w-0 flex-1">
 			<div class="flex min-w-0 items-baseline gap-1.5 tabular-nums">
 				<span class="halo-runner__name font-display shrink-0">{runnerLabel(run.agent)}</span>
-				<span class="truncate text-gray-500 dark:text-gray-400"
+				<!-- on a phone it wraps: how long it usually takes is what one looks for -->
+				<span class="min-w-0 text-gray-500 sm:truncate dark:text-gray-400" data-halo-background-runner-time
 					>{describeBackgroundRun(run, now).split(' · ').slice(1).join(' · ') || '刚开始'}<span
 						class="max-sm:hidden">{' · '}后台进行中，做完报告发到这里</span
 					></span

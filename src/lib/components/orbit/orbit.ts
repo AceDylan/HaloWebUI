@@ -210,7 +210,7 @@ type GameMission = Mission & { game: NonNullable<Mission['game']> };
 type Plain = Omit<GameMission, 'icon'>;
 
 /** What counts is what the features themselves keep: backend/open_webui/utils/orbit_today.py. */
-const realPool: Array<Mission & { real: RealCount }> = [
+const realPool: Mission[] = [
 	{ key: 'redraw', real: 'redraw', need: 1, icon: 'icon-redraw', text: '把一张旧图改一版', how: '图库里点开一张，选「以此图改一版」', href: '/workspace/images?tab=gallery' },
 	{ key: 'draw', real: 'draw', need: 1, icon: 'icon-album', text: '画一张新图', how: '生图工作台或对话里画的都算', href: '/workspace/images' },
 	{ key: 'ask', real: 'ask', need: 1, icon: 'icon-trophy', text: '用精答问一个问题', how: '它会挑最合适的助手来答', href: '/answer' },
@@ -218,6 +218,9 @@ const realPool: Array<Mission & { real: RealCount }> = [
 	{ key: 'task', real: 'task', need: 1, icon: 'icon-crate', text: '派一件后台任务并做完', how: '做完的报告下面就有补给箱', href: '/', input: '/officlaude ' },
 	{ key: 'paper', real: 'paper', need: 1, icon: 'icon-paper', text: '拿一份文件或截图提问', how: '拖进输入框，或点左边的 +', href: '/' },
 	{ key: 'voice', real: 'voice', need: 1, icon: 'icon-mic', text: '和 AI 用嘴聊两句', how: '输入框右边的实时语音', href: '/' },
+	// these two are kept by the save, as the plays they are (perk.ts)
+	{ key: 'check-n', need: 1, icon: 'icon-book', text: '抽查一份精答', how: '联网查过资料的，答案下面有「抽查出处」', href: '/answer' },
+	{ key: 'blind-n', need: 1, icon: 'icon-mirror', text: '蒙着名字挑一次', how: '讨论选「各自回答」，打开「蒙眼挑」；生图的「对比」也算', href: '/discuss' },
 	{ key: 'old', real: 'old', need: 1, icon: 'bld-scope-0', text: '接着聊一场一周前的对话', how: '在左边历史里翻一场，接着问一句', href: '/' }
 ];
 
@@ -287,6 +290,36 @@ export function missionsOf(day: string, tasks = true): Mission[] {
 	const rand = seeded(hash(`mission.${day}`));
 	const game = pick(pick(Object.values(gamePool), rand), rand);
 	return [...shuffle(realPool.filter((m) => tasks || m.real !== 'task'), rand).slice(0, 2), { ...game, icon: gameIcons[game.game] }];
+}
+
+/** 审一部视频: on some days it takes the place of one of the two, once there is a finished video nobody
+ * has watched. Which days is settled by the day; that it did is kept with the day's counters, so that
+ * the three stay the same on every device and after it was watched. */
+const VIDEO_MISSION: Mission = {
+	key: 'vid',
+	need: 1,
+	icon: 'feat-film',
+	text: '审一部做好的视频',
+	how: '从视频库打开一部，从头看完，哪里不对就按一下',
+	href: '/workspace/videos?tab=library'
+};
+const VIDEO_DAY = 'mission.vid';
+/** The place it would take; null on the days it is not asked for (as often as any other of the pool). */
+export const videoSlot = (day: string): number | null => {
+	const roll = Math.floor(seeded(hash(`video.${day}`))() * (realPool.length + 1));
+	return roll < 2 ? roll : null;
+};
+export const takesVideo = (s: OrbitSave, day: string) => (s.day[day]?.[VIDEO_DAY] ?? 0) > 0;
+/** To be used inside `change`. */
+export const giveVideoDay = (s: OrbitSave) => {
+	if (!today(s, VIDEO_DAY)) addToday(s, VIDEO_DAY);
+};
+/** The day's three as they stand in this save. */
+export function missionsNow(s: OrbitSave, day: string, tasks = true): Mission[] {
+	const list = missionsOf(day, tasks);
+	const slot = takesVideo(s, day) ? videoSlot(day) : null;
+	if (slot !== null) list[slot] = VIDEO_MISSION;
+	return list;
 }
 
 export const missionFar = (save: OrbitSave, m: Mission, counts: TodayCounts) => (m.real ? (counts[m.real] ?? 0) : today(save, m.key));

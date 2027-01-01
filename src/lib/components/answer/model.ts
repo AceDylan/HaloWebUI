@@ -1,5 +1,5 @@
 // 精答工作台: labels, the stages a run goes through, and live socket events applied to a run.
-import type { AnswerPart, AnswerRun, AnswerStatus, AnswerSummary, AssistantAction, DeepQuestion, DeepResearch } from '$lib/apis/answers';
+import type { AnswerPart, AnswerRun, AnswerStatus, AnswerSummary, AssistantAction, DeepDig, DeepQuestion, DeepResearch } from '$lib/apis/answers';
 import { pictureElapsed, pictureState, pictureStep } from '$lib/components/discuss/model';
 import { settleSteps, workedSeconds, type RunStep, type RunStepState, type Span } from '$lib/components/starcore/run-model';
 
@@ -41,6 +41,25 @@ export const statusLabel = (status: AnswerStatus, deep: unknown) =>
 
 /** A question's heading: the short one when it has one. */
 export const questionTitle = (q: DeepQuestion) => q.title || q.text.replace(/[？?]+$/, '');
+
+/** What a finished 深度研究 could not fully answer. None for one from before 补查, until the page is read again. */
+export const openQuestions = (deep: DeepResearch): DeepQuestion[] =>
+	deep.limits.digs ? deep.questions.filter((q) => q.status === 'thin' || q.missing.length) : [];
+
+export const digStep = (dig: DeepDig): string => {
+	const found = dig.found ? `，找到 ${dig.found} 个新网页` : '';
+	if (dig.step === 'writing') return '在重写这一节和结论';
+	if (dig.step === 'reading') return `在读网页${found}`;
+	if (dig.step === 'searching') return `在搜${dig.queries.slice(-2).map((text) => `「${text}」`).join('')}${found}`;
+	return '在想再搜什么';
+};
+
+export const digResult = (dig: DeepDig): string => {
+	if (dig.status === 'stopped') return '的补查停下了，报告没动';
+	if (dig.status === 'error') return `没补查成：${dig.error ?? '出错了'}。报告没动`;
+	if (!dig.added) return `又搜了 ${dig.queries.length} 次，还是没查到，报告没动`;
+	return `${dig.cleared ? '查清了' : '补上了一些，还没全查清'}，新加 ${dig.added} 个网页，其他几节一字没动`;
+};
 
 const PROVIDERS: Record<string, string> = { baidu: '百度', exa: 'Exa', zhipu: '智谱', 'zhipu-mcp': '智谱', gemini: 'Gemini', tavily: 'Tavily' };
 

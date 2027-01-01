@@ -26,7 +26,8 @@ const studio = vi.hoisted(() => ({
 	upsertImageStudioItems: vi.fn(),
 	getGalleryAlbums: vi.fn(),
 	sortGalleryAlbums: vi.fn(),
-	setGalleryAlbum: vi.fn()
+	setGalleryAlbum: vi.fn(),
+	getImageTaste: vi.fn()
 }));
 vi.mock('$lib/apis/image-studio', () => ({ ...studio, ALBUM_NAMES: { pets: '萌宠', land: '风景' } }));
 vi.mock('$lib/utils/reliable-upload', () => ({ uploadFileReliably: vi.fn() }));
@@ -107,6 +108,7 @@ beforeEach(() => {
 	studio.getImageStudioItems.mockResolvedValue([]);
 	studio.getImageStudioItemPage.mockResolvedValue({ items: [], next: null });
 	studio.getGalleryAlbums.mockResolvedValue({ albums: [], unsorted: 0 });
+	studio.getImageTaste.mockResolvedValue({ themes: [] });
 	studio.upsertImageStudioItems.mockResolvedValue([]);
 	studio.fileImageGeneration.mockImplementation(async (_token, _runId, items) => ({ created: true, items }));
 	studio.titleImageStudioItems.mockResolvedValue({ title: '', ids: [] });

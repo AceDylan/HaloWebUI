@@ -214,7 +214,7 @@ def _trim_rows(db, user_id: str, kind: str, keep: int) -> list[str]:
     return ids
 
 
-def _patch_data_field(db, key: str, value: str | bool):
+def _patch_data_field(db, key: str, value: str | bool | dict):
     """Merge one studio-owned field into the current row inside UPDATE, never a stale copy."""
     if db.get_bind().dialect.name == "postgresql":
         return cast(ImageStudioItem.data, JSONB).op("||")(literal({key: value}, type_=JSONB))
@@ -388,6 +388,53 @@ class ImageStudioItemsTable:
             )
             db.commit()
             return count == 1
+
+    def set_compare_picks(self, user_id: str, picks: dict[str, dict]) -> int:
+        """Keep on each picture of a 对比 how it did when picked blind (utils/image_albums.py taste);
+        its place in the row, written when it was filed, stays."""
+        with get_db() as db:
+            count = 0
+            rows = (
+                db.query(ImageStudioItem.id, ImageStudioItem.data)
+                .filter(ImageStudioItem.user_id == user_id, ImageStudioItem.kind == "gallery", ImageStudioItem.id.in_(picks))
+                .all()
+            )
+            filed = {row.id: (row.data or {}).get("compare") for row in rows}
+            for item_id, pick in picks.items():
+                was = filed.get(item_id)
+                if isinstance(was, dict) and was.get("row") == pick["row"]:
+                    pick = {**was, **pick}
+                count += (
+                    db.query(ImageStudioItem)
+                    .filter_by(user_id=user_id, id=item_id, kind="gallery")
+                    .update({ImageStudioItem.data: _patch_data_field(db, "compare", pick)}, synchronize_session=False)
+                )
+            db.commit()
+            return count
+
+    def set_video_notes(self, user_id: str, item_id: str, notes: dict) -> bool:
+        """The notes on a library video (utils/video_notes.py); its other fields stay as they are now."""
+        with get_db() as db:
+            count = (
+                db.query(ImageStudioItem)
+                .filter_by(user_id=user_id, id=item_id, kind="video")
+                .update({ImageStudioItem.data: _patch_data_field(db, "notes", notes)}, synchronize_session=False)
+            )
+            db.commit()
+            return count == 1
+
+    def compare_pictures(self, user_id: str, row: Optional[str] = None, limit: int = 120) -> list[tuple[str, dict, int]]:
+        """The newest gallery pictures that were drawn in a 对比: id, data, when (epoch seconds)."""
+        with get_db() as db:
+            query = db.query(ImageStudioItem.id, ImageStudioItem.data, ImageStudioItem.created_at).filter_by(
+                user_id=user_id, kind="gallery"
+            )
+            if row:
+                query = query.filter(ImageStudioItem.data["compare"]["row"].as_string() == row)
+            else:
+                query = query.filter(cast(ImageStudioItem.data, Text).like('%"compare"%'))
+            found = query.order_by(ImageStudioItem.created_at.desc(), ImageStudioItem.id.desc()).limit(limit).all()
+            return [(item.id, item.data or {}, item.created_at) for item in found]
 
     def gallery_data(self, user_id: str) -> list[tuple[str, dict]]:
         """Every gallery picture's id and data, newest first."""

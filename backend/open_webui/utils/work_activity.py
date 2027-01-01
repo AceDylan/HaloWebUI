@@ -78,10 +78,13 @@ def _desks(user_id: str) -> list[dict]:
             if getattr(live, "user_id", None) != user_id:
                 continue
             run = (live.run if kind == "answer" else live.ask) or {}
-            started = run.get("startedAt")
+            # 补查 of a finished 深度研究: it started now, not with the report
+            dig = (run.get("deep") or {}).get("dig") if kind == "answer" and run.get("status") == "done" else None
+            started = (dig or run).get("startedAt")
             rows.append({"kind": kind, "id": chat_id, "chat_id": chat_id, "href": paths[kind] + chat_id,
                          "title": _question(run.get("question")), "stop_ref": task_ids.get(getattr(live, "task", None)),
-                         "started_at": started / 1000 if started else time.time(), "state": "running"})
+                         "started_at": started / 1000 if started else time.time(), "state": "running",
+                         **({"note": "补查中"} if dig else {})})
     # a finished answer / conclusion whose picture is being drawn (asked for) stays here until it is drawn
     shown = {row["id"] for row in rows}
     for chat_id, drawing in list(DRAWING.items()):

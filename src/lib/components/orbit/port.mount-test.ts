@@ -12,8 +12,8 @@ const day = () => {
 };
 const now = Date.now() / 1000;
 const empty = () => ({ n: {} as Record<string, number>, lo: {}, own: [] as string[], day: {} as Record<string, Record<string, number>>, pref: { mute: true }, doc: {} as Record<string, { v: string; at: number }>, at: 1 });
-const api = vi.hoisted(() => ({ getOrbitState: vi.fn(), saveOrbitState: vi.fn(), getRunnerVoyages: vi.fn(), listHermesJobs: vi.fn(), getOrbitToday: vi.fn() }));
-const studio = vi.hoisted(() => ({ getImageStudioItemPage: vi.fn(), setGalleryFavorite: vi.fn() }));
+const api = vi.hoisted(() => ({ getOrbitState: vi.fn(), saveOrbitState: vi.fn(), getRunnerVoyages: vi.fn(), listHermesJobs: vi.fn(), getOrbitToday: vi.fn(), getOrbitTotals: vi.fn() }));
+const studio = vi.hoisted(() => ({ getImageStudioItemPage: vi.fn(), setGalleryFavorite: vi.fn(), getGalleryAlbums: vi.fn(), getImageTaste: vi.fn() }));
 const nav = vi.hoisted(() => ({ goto: vi.fn() }));
 vi.mock('$lib/apis/hermes', () => api);
 vi.mock('$lib/apis/image-studio', () => studio);
@@ -34,6 +34,13 @@ const press = async (text: string) => {
 	await sleep(20);
 };
 
+/** one of the day's three as done: by what the server finds, or by the save's own count */
+const doneToday = (m: { real?: string; key: string; need: number }) => {
+	if (m.real) return void api.getOrbitToday.mockResolvedValue({ [m.real]: m.need });
+	const answer = api.getOrbitState.getMockImplementation() as () => Promise<ReturnType<typeof empty>>;
+	api.getOrbitState.mockImplementation(async () => ({ ...(await answer()), day: { [day()]: { [m.key]: m.need } } }));
+};
+
 async function open(place: string, more: Record<string, unknown> = {}) {
 	const stores = await import('$lib/stores');
 	stores.user.set({ id: 'u1', role: 'admin' } as any);
@@ -50,6 +57,7 @@ beforeEach(() => {
 	const g = globalThis as any;
 	g.localStorage.clear?.();
 	g.localStorage.token = 'tok';
+	g.localStorage.removeItem('port.v1.u1');
 	g.requestAnimationFrame = (run: (t: number) => void) => setTimeout(() => run(performance.now()), 16);
 	g.cancelAnimationFrame = clearTimeout;
 	// what this small DOM lacks is put on each element as it is made
@@ -91,6 +99,9 @@ beforeEach(() => {
 	});
 	api.listHermesJobs.mockReset().mockResolvedValue([]);
 	api.getOrbitToday.mockReset().mockResolvedValue({});
+	api.getOrbitTotals.mockReset().mockResolvedValue({});
+	studio.getImageTaste.mockReset().mockResolvedValue({ themes: [] });
+	studio.getGalleryAlbums.mockReset().mockResolvedValue({ albums: [], unsorted: 0 });
 	studio.getImageStudioItemPage.mockReset().mockResolvedValue({ items: [], next: null });
 });
 afterEach(() => {
@@ -112,12 +123,55 @@ describe('星港', () => {
 	});
 	it('pays a finished mission and does not pay it again', async () => {
 		const { missionsOf } = await import('./orbit');
-		const [first] = missionsOf(day());
-		api.getOrbitToday.mockResolvedValue({ [first.real!]: 1 });
+		doneToday(missionsOf(day())[0]);
 		await open('port');
 		await press('120');
 		expect(q('.g-money').textContent).toContain('620');
 		expect(q('.mission .got').textContent).toBe('领了');
+	});
+	it('lists what waits in all its rooms, hands it out at once and never twice', async () => {
+		const { missionsOf } = await import('./orbit');
+		studio.getGalleryAlbums.mockResolvedValue({ albums: [{ id: 'pets', name: '萌宠', count: 20, recent: [] }], unsorted: 0 });
+		api.getOrbitState.mockResolvedValue({ ...empty(), n: { 'coin.in': 500, 'base.at': now - 10 * 3600, 'lv.dock': 3, 'al.pets': 1 }, own: ['st.011', 'st.010'] });
+		doneToday(missionsOf(day())[0]);
+		await open('port');
+		await sleep(40);
+		const card = () => q('[data-halo-waits]');
+		const text = card().textContent.replace(/\s+/g, ' ');
+		expect(text).toMatch(/奖章\d 枚/); // 灯塔看守 in bronze, and what the hour and the day give
+		for (const one of ['补给箱2 个', '今日三件事1 件', '新邮票', '星港升级1 级', '画册整页1 页', '攒下的收入']) expect(text).toContain(one);
+		expect(q('.dress .num').textContent).toMatch(/^\d+$/);
+		const { get } = await import('svelte/store');
+		const { save } = await import('./save');
+		const had = get(save).n['coin.in'];
+		q('[data-halo-waits-all]').click();
+		await sleep(20);
+		const s = get(save);
+		expect(s.own).toEqual(expect.arrayContaining(['ft.port.0', 'port.3']));
+		expect(s.n['al.pets']).toBe(2); // and with it nothing is left, whatever that won
+		expect(s.n['crate.n']).toBe(2);
+		expect(s.day[day()]['real.0']).toBe(1);
+		const sheet = q('[role=dialog][aria-label="收下的奖励"]').textContent;
+		expect(sheet).toContain('样都收下了');
+		expect(sheet).toContain(`+${Math.round(s.n['coin.in'] - had)}`);
+		// 120 for the mission, 30 the medal, 200 the port, 80 the page, and what the crates and the hours brought
+		expect(s.n['coin.in'] - had).toBeGreaterThan(430);
+		await press('好');
+		expect(!!card()).toBe(false);
+		expect(!!q('.dress .num')).toBe(false);
+	});
+	it('needs no card for what the hall shows anyway', async () => {
+		api.getRunnerVoyages.mockResolvedValue({ live: true, running: [], voyages: [{ id: 'r1', agent: 'officlaude', at: now - 90, title: '写周报', duration_s: 60 }] });
+		const { stampsOf } = await import('./stamps');
+		const { tripsOf } = await import('./deeds');
+		const own = [...stampsOf(tripsOf([{ id: 'r1', agent: 'officlaude', at: now - 90, duration_s: 60 }])).values()].map((one) => `st.${one.id}`);
+		const { feats } = await import('./feats');
+		// what the hour and the day give a medal for was fetched
+		api.getOrbitState.mockResolvedValue({ ...empty(), own: [...own, ...feats.map((f) => `ft.${f.id}.0`)] });
+		await open('port');
+		await sleep(40);
+		expect(document.body.textContent).toContain('写周报');
+		expect(!!q('[data-halo-waits]')).toBe(false);
 	});
 	it('says when a task ended while playing, and leads to its report', async () => {
 		const stores = await open('fishing');
@@ -172,6 +226,37 @@ describe('新开的七处', () => {
 		await sleep(20);
 		expect(q('.g-money').textContent).toContain(String(500 + got));
 		expect(button('攒着呢').disabled).toBe(true);
+	});
+	it('shows whom one picks and every play this account can meet, and leads to where it is', async () => {
+		const { hash } = await import('./rand');
+		const id = (model: string) => hash(model).toString(36);
+		api.getOrbitState.mockResolvedValue({
+			...empty(),
+			n: { [`taste.i.${id('m1')}.p`]: 9, [`taste.i.${id('m1')}.w`]: 7, [`taste.i.${id('m2')}.p`]: 9, 'perk.hunt': 2, 'hunt.hit': 5, 'hunt.mine': 1 },
+			day: { [day()]: { 'check-n': 2 } },
+			doc: { 'taste.names': { v: JSON.stringify({ [id('m1')]: 'Gemini 生图', [id('m2')]: 'GPT 生图' }), at: 1 } }
+		});
+		studio.getImageTaste.mockResolvedValue({ themes: [{ album: 'pets', name: '萌宠', model: 'm1', shown: 9, won: 7 }] });
+		const stores = await open('port');
+		stores.config.set({ features: { enable_image_generation: true, enable_agent_teams: true } } as any);
+		await press('我的眼光');
+		await until('干活时会碰到的');
+		await sleep(20);
+		const text = document.body.textContent!.replace(/\s+/g, ' ');
+		expect(text).toContain('Gemini 生图 9 次里挑中 7 次');
+		expect(text.indexOf('Gemini 生图')).toBeLessThan(text.indexOf('GPT 生图'));
+		expect(text).toContain('画「萌宠」多半挑 Gemini 生图');
+		expect(document.querySelectorAll('[data-halo-play]').length).toBe(8);
+		expect(q('[data-halo-play="hunt"]').textContent).toContain('审过 2 部，一起找到 5 处，只有你看出来 1 处');
+		expect(q('[data-halo-play="check"]').textContent).toContain('今天的星币领完了，照样能玩');
+		expect(q('[data-halo-play="bet"]').textContent).not.toContain('今天还有');
+		// what this account cannot open is not promised
+		stores.config.set({ features: {} } as any);
+		await sleep(10);
+		expect(Array.from(document.querySelectorAll('[data-halo-play]')).map((el: any) => el.getAttribute('data-halo-play'))).toEqual(['blind-answer', 'card', 'side', 'check', 'dig', 'hunt']);
+		q('[aria-label="去辩论先选边的地方"]').click();
+		expect(nav.goto).toHaveBeenLastCalledWith('/discuss');
+		expect(closed).toBe(1);
 	});
 	it('turns runs of scheduled tasks into goods, and never writes to a task', async () => {
 		api.listHermesJobs.mockResolvedValue([

@@ -804,8 +804,9 @@ def _report(chat_id: str, run_id: str, content: str, *, parent: str, at: int, ke
                    "content": content, "done": True})
 
 
-def _answer_round(chat_id: str, key: str, *, parent: str, at: int, run: dict | None = None, done: bool = True, **extra):
-    _add(chat_id, {"id": f"{key}-u", "parentId": parent, "role": "user", "timestamp": at, "content": "回答"})
+def _answer_round(chat_id: str, key: str, *, parent: str, at: int, run: dict | None = None, done: bool = True,
+                  said: str = "回答", **extra):
+    _add(chat_id, {"id": f"{key}-u", "parentId": parent, "role": "user", "timestamp": at, "content": said})
     _add(chat_id, {"id": key, "parentId": f"{key}-u", "role": "assistant", "timestamp": at, "done": done,
                    "model": "hermes.hermes-agent", **({"hermes_run": run} if run else {}), **extra})
 
@@ -1151,6 +1152,33 @@ def test_the_automatic_review_of_a_delivery_is_read_into_the_task_for_that_round
     clean = video_tasks._review("## 自动审片\n\n未发现需要返工的问题。\n\n已查：停滞。", [])
     assert clean == {"findings": [], "checked": "已查：停滞。", "fileIds": []}
     assert video_tasks._review("做好了，没有审片", []) is None
+
+
+def test_a_new_version_says_what_it_was_asked_to_change():
+    run, user = "20261230-150000-abababab", "vt-asked"
+    chat, at = _runner_task(user, run)
+    record_video(user, file_id="as-1", name="番茄.mp4", size=10, content_type="video/mp4", chat_id=chat.id,
+                 created_at_ms=(at + 60) * 1000)
+    _report(chat.id, run, "✅ 做好了\n[番茄.mp4](/api/v1/files/as-1/content)", parent="r1", at=at + 60, key="s1")
+    assert video_tasks.get_task(user, chat.id)["asked"] is None  # the first version
+    want = "- [ ] 视频「番茄.mp4」 · 0:12.5（文件 as-1）：字幕错\n补充要求：快一点"
+    first = f"{run}-a1"
+    _answer_round(chat.id, "r2", parent="s1-r", at=at + 120, said=video_tasks.reply_prompt("again", want), run={
+        "dispatch": "officlaude", "runner_run_id": first, "continued_from": run, "fast_dispatch": True})
+    assert video_tasks.get_task(user, chat.id)["asked"] is None  # still being made
+    record_video(user, file_id="as-2", name="番茄 2.mp4", size=11, content_type="video/mp4", chat_id=chat.id,
+                 created_at_ms=(at + 300) * 1000)
+    _report(chat.id, first, "✅ 改好了\n[番茄 2.mp4](/api/v1/files/as-2/content)", parent="r2", at=at + 300, key="d1")
+    asked = video_tasks.get_task(user, chat.id)["asked"]
+    assert asked["text"] == want and asked["fileIds"] == ["as-2"]
+    # a later version that was asked for in other words is not held against the old list
+    _answer_round(chat.id, "r3", parent="d1-r", at=at + 400, said="封面换成蓝色的", run={
+        "dispatch": "officlaude", "runner_run_id": f"{run}-a2", "continued_from": first, "fast_dispatch": True})
+    record_video(user, file_id="as-3", name="番茄 3.mp4", size=12, content_type="video/mp4", chat_id=chat.id,
+                 created_at_ms=(at + 500) * 1000)
+    _report(chat.id, f"{run}-a2", "✅ 好了\n[番茄 3.mp4](/api/v1/files/as-3/content)", parent="r3", at=at + 500, key="d2")
+    done = video_tasks.get_task(user, chat.id)
+    assert done["state"] == "done" and done["asked"] is None
 
 
 def test_a_sample_without_a_table_or_clip_reads_as_before():

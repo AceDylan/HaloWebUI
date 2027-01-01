@@ -547,6 +547,8 @@ class LiveAnswer:
     prefetch_started: Optional[int] = None
     prefetch_started_mono: Optional[float] = None
     progress_buffer: dict = field(default_factory=dict)
+    # where its status stands, for a stop (补查 of a finished report has one of its own)
+    state_key = "run"
 
     async def send(self, kind: str, **data):
         self.version += 1
@@ -912,7 +914,7 @@ def start_live(live: LiveAnswer) -> LiveAnswer:
     task_id, task = create_task(live.run_all(), id=f"answer-{live.chat_id}", owner_id=live.user_id, kind="answer")
     live.run["executionId"] = task_id
     live.task = task
-    task.add_done_callback(lambda t: settle_cancelled(LIVE, live, live.run, t))
+    task.add_done_callback(lambda t: settle_cancelled(LIVE, live, getattr(live, live.state_key), t))
     return live
 
 
@@ -920,4 +922,4 @@ async def stop_live(chat_id: str) -> bool:
     """Compatibility for Task Inbox: only a terminal local worker is acknowledged."""
     from open_webui.utils.mode_stop import request_stop
 
-    return await request_stop(LIVE, chat_id, "run") in {"stopped", "ended"}
+    return await request_stop(LIVE, chat_id, getattr(LIVE.get(chat_id), "state_key", "run")) in {"stopped", "ended"}

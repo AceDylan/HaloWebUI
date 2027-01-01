@@ -2253,6 +2253,19 @@ def test_a_quota_decision_goes_to_hermes_and_the_list_follows(hermes):
     assert late.status_code == 409 and "Telegram" in late.json()["detail"]
 
 
+
+def test_the_track_record_is_the_users_own_and_absent_with_an_old_plugin(hermes):
+    client = _client("u-record")
+    mine = _paused_team(client, hermes, "u-record")
+    row = {"executor": "codex", "group": "step:dev", "runs": 2, "items": [{"team_id": mine, "key": "T1"}, {"team_id": "deleted", "key": "T1"}]}
+    hermes.responses[("GET", "/records")] = {"records": [row], "min": 8, "recent": 20}
+    body = client.get("/api/v1/teams/records").json()
+    assert (body["min"], body["recent"], [i["open"] for i in body["records"][0]["items"]]) == (8, 20, [True, False])
+    assert next(c for c in hermes.calls if c[2] == "/records")[0] == "u-record"  # Hermes counts this user's teams only
+    hermes.fail[("GET", "/records")] = teams_utils.TeamsError(404, "team not found", uncertain=False)
+    assert client.get("/api/v1/teams/records").json() == {"records": None}
+
+
 def test_what_one_account_stopped_is_listed_over_the_users_teams_only(hermes):
     client = _client("u-holds")
     mine = _paused_team(client, hermes, "u-holds")

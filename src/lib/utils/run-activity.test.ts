@@ -2,6 +2,8 @@ import { describe, expect, it } from 'vitest';
 
 import {
 	describeBackgroundRun,
+	runsLong,
+	usualText,
 	extractToolCallTokens,
 	formatRunDuration,
 	summarizeRunActivity
@@ -51,5 +53,21 @@ describe('run activity summary', () => {
 		expect(describeBackgroundRun({ agent: 'agy', started_at: 10 }, 10 + 3660)).toBe(
 			'agy · 已运行 1 小时 1 分钟'
 		);
+	});
+
+	it('says how long it usually takes, and when it is clearly longer', () => {
+		const usual = { low: 480, high: 1210, long: 1500 };
+		const at = (minutes: number) => describeBackgroundRun({ agent: 'codex', started_at: 1000, step: 9, usual }, 1000 + minutes * 60);
+		expect(at(12)).toBe('codex · 已运行 12 分钟（平时 8 到 20 分钟） · 第 9 步');
+		expect(at(25)).not.toContain('比平时久');
+		expect(at(26)).toBe('codex · 已运行 26 分钟（比平时久，平时 8 到 20 分钟） · 第 9 步');
+		expect(at(0)).toBe('codex · 刚开始（平时 8 到 20 分钟） · 第 9 步');
+		expect(usualText({ low: 5, high: 40, long: 50 })).toBe('平时不到 1 分钟');
+		expect(usualText({ low: 20, high: 70, long: 90 })).toBe('平时 1 分钟左右');
+		expect(usualText({ low: 2000, high: 9000, long: 12000 })).toBe('平时 0.6 到 2.5 小时');
+		expect([usualText(null), usualText(undefined)]).toEqual(['', '']);
+		// a run of seconds is not long because it took twice as many
+		expect(runsLong({ started_at: 1000, usual: { low: 5, high: 10, long: 12 } }, 1100)).toBe(false);
+		expect(runsLong({ started_at: null, usual }, 99999)).toBe(false);
 	});
 });

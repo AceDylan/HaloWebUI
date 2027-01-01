@@ -441,6 +441,8 @@ export type HermesBackgroundRun = RunnerModel & {
 	last_activity: string;
 	updated_at: number;
 	title?: string | null;
+	/** how long this agent's tasks usually take, in seconds: the middle half, and what nine in ten stay under */
+	usual?: { low: number; high: number; long: number };
 };
 
 /** Other work, including Hermes before registration and video tasks between reports. */

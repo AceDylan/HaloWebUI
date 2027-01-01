@@ -9,6 +9,7 @@ type DiscussionOptions = {
 	rounds?: number;
 	moderator?: string;
 	autoMatch?: boolean;
+	blind?: boolean;
 	research?: boolean;
 };
 type RepeatLayout = DiscussionOptions & {

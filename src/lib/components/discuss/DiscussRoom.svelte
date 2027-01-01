@@ -24,8 +24,12 @@
 		stopDiscussion,
 		undoSeatAssistant,
 		type DiscussAsk,
+		type DiscussCard,
+		type DiscussSideNote,
+		type DiscussTurn,
 		makeDiscussionCard,
 		makeDiscussionPicture,
+		pickDiscussionAnswer,
 		type Discussion
 	} from '$lib/apis/discussions';
 	import { copyToClipboard } from '$lib/utils';
@@ -51,6 +55,12 @@
 	import SeatAssistants from './SeatAssistants.svelte';
 	import SeatAvatar from './SeatAvatar.svelte';
 	import TurnCard from './TurnCard.svelte';
+	import { playOn } from '$lib/components/orbit/on';
+	import { canPick, coverAsk, isCovered } from './blind-table';
+	import { aliasesOf, aliasLine } from './review-table';
+	import { hasSides } from '$lib/components/orbit/debate';
+	import ReviewScores from './ReviewScores.svelte';
+	import { MAX_NOTES, answeredBy, cardable, cardsOpen, cardText, raisedAt } from './cards';
 	import {
 		applyEvent,
 		askActivity,
@@ -109,6 +119,12 @@
 	$: delivered = Boolean(last?.origin?.chatId && sent);
 	$: awaitingDelivery = Boolean(last?.origin?.chatId && last.status === 'done' && !delivered);
 	$: deliveryLabel = delivered ? '已完成 · 已送达' : awaitingDelivery ? '已完成 · 待送达' : '';
+
+	// 蒙眼挑: what is shown of a question whose names are still covered is a copy without them
+	$: picks = discussion?.picks ?? {};
+	$: sides = discussion?.sides ?? {};
+	$: hidden = new Set($playOn ? asks.filter((a) => isCovered(a, !!picks[a.id])).map((a) => a.id) : []);
+	$: shownAsks = hidden.size ? asks.map((a) => (hidden.has(a.id) ? coverAsk(a) : a)) : asks;
 
 	$: liveNow = !!last && isLive(last.status);
 	$: concluding = last?.status === 'concluding';
@@ -336,8 +352,8 @@
 			// unless the state event of a newer step got here first
 			if ((now.card?.startedAt ?? 0) <= (out.card.startedAt ?? 0)) setAsk({ ...now, card: out.card });
 		},
-		picture: async () => {
-			setAsk((await makeDiscussionPicture(localStorage.token, chatId, ask.id)).ask);
+		picture: async (wish?: string) => {
+			setAsk((await makeDiscussionPicture(localStorage.token, chatId, ask.id, wish)).ask);
 		}
 	});
 
@@ -364,6 +380,59 @@
 		follow = true;
 		await tick();
 		scrollToBottom();
+	};
+
+	// 举牌: one press under a turn, sent at once (there is hardly a pause between two rounds)
+	let raising = '';
+	const raise = async (target: DiscussAsk, turn: DiscussTurn, card: DiscussCard) => {
+		if (raising || !target.executionId) return;
+		raising = turn.id;
+		const text = cardText(target, turn, card);
+		// 圆桌讨论 skips round 2 when everyone agrees after round 1, unless there is something to answer
+		const keepsRound =
+			target.mode === 'roundtable' && target.round === 1 && target.rounds > 1 && !target.interjections.some((note) => note.afterRound >= 1);
+		try {
+			const { interjections } = await interjectDiscussion(localStorage.token, chatId, text, target.id, target.executionId, { turnId: turn.id, card });
+			const held = asks.find((a) => a.id === target.id);
+			if (interjections && held) setAsk({ ...held, interjections });
+			if (keepsRound) toast.info('已交给下一轮。大家意见一致时本来会省掉第二轮，你举了牌就照常开，会多用一轮的额度');
+		} catch (e: unknown) {
+			const error = e as { status?: number; message?: string };
+			if (error?.status === 409) {
+				// too late for this question: kept as a follow-up, sent only if one wants to
+				const line = text.replace('请在下一轮先', '请先').replace('请在结论里', '请');
+				input = input.trim() ? `${input.trimEnd()}\n${line}` : line;
+				heldFollowup = true;
+				toast.info('来不及交给下一轮了，这句话放进了追问框，要不要发由你定');
+				await load();
+				await tick();
+				resizeInput();
+			} else toast.error(error?.message || '没送出去，请再按一次');
+		} finally {
+			raising = '';
+		}
+	};
+
+	const noteSide = (askId: string, note: DiscussSideNote) => {
+		if (discussion) discussion = { ...discussion, sides: { ...sides, [askId]: note } };
+	};
+	// 蒙眼挑: one pick for each question, on every device; not being able to keep it must not keep
+	// the conclusion away
+	let picking = false;
+	const pickAnswer = async (askId: string, pick: string) => {
+		if (picking) return;
+		picking = true;
+		let note = { pick, at: Date.now() };
+		try {
+			note = await pickDiscussionAnswer(localStorage.token, chatId, askId, pick);
+		} catch {
+			toast.warning('这次没存上，换个设备打开会再问一遍');
+		} finally {
+			picking = false;
+		}
+		// nothing jumps: what is on screen stays where it is, the names come out
+		watched = watched.add(askId);
+		if (discussion) discussion = { ...discussion, picks: { ...picks, [askId]: note } };
 	};
 
 	const stop = async (target: DiscussAsk) => {
@@ -468,14 +537,14 @@
 
 	const copyAll = async () => {
 		showMenu = false;
-		if (await copyToClipboard(discussionMarkdown(title, asks))) toast.success('已复制整个讨论（Markdown）');
+		if (await copyToClipboard(discussionMarkdown(title, shownAsks))) toast.success('已复制整个讨论（Markdown）');
 		else toast.error('复制失败，可以在菜单里下载 Markdown 文件');
 	};
 
 	const downloadAll = () => {
 		showMenu = false;
 		const a = document.createElement('a');
-		const url = URL.createObjectURL(new Blob([discussionMarkdown(title, asks)], { type: 'text/markdown;charset=utf-8' }));
+		const url = URL.createObjectURL(new Blob([discussionMarkdown(title, shownAsks)], { type: 'text/markdown;charset=utf-8' }));
 		a.href = url;
 		a.download = `${(title || '讨论').replace(/[\\/:*?"<>|]+/g, ' ').trim().slice(0, 100) || '讨论'}.md`;
 		a.click();
@@ -673,18 +742,18 @@
 				</div>
 			{:else}
 				<AutoRouteNotice mode="discuss" targetId={chatId} />
-				{#each asks as ask, ai (ask.id)}
+				{#each shownAsks as ask, ai (ask.id)}
 					{@const spec = modeSpec(ask.mode)}
 					{@const rounds = roundsOf(ask)}
 					{@const maxRound = rounds.length ? rounds[rounds.length - 1].round : 0}
 					{@const isLast = ai === asks.length - 1}
 					{@const folded = !isLast && !openedConsoles.has(ask.id)}
 					{@const askSteps = stepsOf(ask, isLast, $now)}
-					{@const concluded = ask.status === 'done' && !watched.has(ask.id)}
+					{@const concluded = ask.status === 'done' && !watched.has(ask.id) && !hidden.has(ask.id)}
 					{@const conclusionProps = {
 						ask,
 						next:
-							ask === last && settled
+							isLast && settled
 								? {
 										chat: continueInChat,
 										answer: toAnswer,
@@ -693,7 +762,7 @@
 										hermes: canHandOff ? openHermes : null
 									}
 								: null,
-						rewrite: ask === last && canConclude ? conclude : null,
+						rewrite: isLast && canConclude ? conclude : null,
 						finish: ask.status === 'done' ? finishFor(ask) : null,
 						outcome: outcomes[ask.id] ?? null,
 						busy
@@ -806,7 +875,7 @@
 											<SeatAvatar
 												model={seat.model}
 												name={seat.label}
-												hue={seatHue(si)}
+												hue={hidden.has(ask.id) ? 226 : seatHue(si)}
 												state={speaking ? (speaking.thinking && !speaking.content ? 'thinking' : 'streaming') : latest?.status === 'error' ? 'error' : latest ? 'done' : 'waiting'}
 												size={18}
 											/>
@@ -906,8 +975,29 @@
 						{#if !folded}
 							<ClarifyCard {chatId} {ask} />
 						{/if}
+						{#if !concluded && $playOn && $user?.id && hasSides(ask)}
+							{#await import('$lib/components/orbit/DebateSide.svelte') then { default: DebateSide }}
+								<DebateSide {ask} {chatId} owner={$user.id} note={sides[ask.id]} onNote={(note) => noteSide(ask.id, note)} />
+							{:catch}<!-- an old page after an update -->{/await}
+						{/if}
 						{#if concluded}
 							<ConclusionCard {...conclusionProps} />
+							<ReviewScores {ask} />
+							{#if $playOn && $user?.id && hasSides(ask) && sides[ask.id]}
+								{#await import('$lib/components/orbit/DebateSide.svelte') then { default: DebateSide }}
+									<DebateSide {ask} {chatId} owner={$user.id} note={sides[ask.id]} onNote={(note) => noteSide(ask.id, note)} />
+								{:catch}<!-- an old page after an update -->{/await}
+							{/if}
+							{#if $playOn && $user?.id && ask.blind && picks[ask.id] && !hidden.has(ask.id)}
+								{#await import('$lib/components/orbit/BlindVote.svelte') then { default: BlindVote }}
+									<BlindVote {ask} owner={$user.id} note={picks[ask.id]} />
+								{:catch}<!-- an old page after an update -->{/await}
+							{/if}
+							{#if ask.conclusion?.status === 'done' && (ask.interjections ?? []).some((note) => note.card)}
+								{#await import('./CardReview.svelte') then { default: CardReview }}
+									<CardReview {ask} owner={$user?.id ?? ''} />
+								{:catch}<!-- an old page after an update -->{/await}
+							{/if}
 							{#if adaptText(ask.adapt)}
 								<p class="text-[11.5px] text-gray-500 dark:text-gray-400" data-discuss-adapt={ask.adapt?.kind}>{adaptText(ask.adapt)}</p>
 							{/if}
@@ -923,7 +1013,7 @@
 							<ResearchPanel research={ask.research} />
 						{/if}
 
-						{#if (!isLast || concluded) && !openedAsks.has(ask.id)}
+						{#if ((!isLast && !hidden.has(ask.id)) || concluded) && !openedAsks.has(ask.id)}
 							<button
 								type="button"
 								class="dc-chip w-fit"
@@ -933,7 +1023,7 @@
 								看讨论过程：{rounds.length} 轮 · {ask.turns.length} 段发言{#if ask.turns.some((t) => t.status === 'error')} · 有没说完的{/if}
 							</button>
 						{:else}
-						{#if !isLast || concluded}
+						{#if (!isLast && !hidden.has(ask.id)) || concluded}
 							<button type="button" class="dc-chip w-fit" on:click={(e) => toggleAsk(ask.id, e)}>收起发言</button>
 						{/if}
 						{#each rounds as { round, turns } (round)}
@@ -950,10 +1040,18 @@
 										<TurnCard
 											{turn}
 											seat={ask.seats[si]}
-											hue={seatHue(si)}
+											hue={hidden.has(ask.id) ? 226 : seatHue(si)}
+											canPick={hidden.has(ask.id) && turn.status === 'done' && canPick(ask)}
+											aliases={aliasLine(aliasesOf(ask, turn))}
+											picked={round === 1 && !hidden.has(ask.id) && $playOn && picks[ask.id]?.pick === turn.seat}
+											on:pick={() => pickAnswer(ask.id, turn.seat)}
 											sources={ask.research?.status === 'done' ? ask.research.sources : []}
 											canRetry={ai === asks.length - 1 && settled}
 											retrying={retrying === turn.id}
+											canRaise={isLast && cardsOpen(ask) && cardable(turn) && (ask.interjections ?? []).length < MAX_NOTES}
+											raised={raisedAt(ask, turn.id).map((note) => ({ card: note.card ?? 'doubt', by: answeredBy(ask, note.afterRound) }))}
+											raising={!!raising}
+											on:raise={(e) => raise(ask, turn, e.detail)}
 											on:retry={(e) => retry(e.detail)}
 										/>
 									{/each}
@@ -961,7 +1059,7 @@
 								{#each ask.interjections.filter((x) => x.afterRound === round) as note}
 									<div class="flex justify-end">
 										<p class="max-w-[85%] rounded-2xl rounded-br-md bg-gray-900 px-3.5 py-2 text-xsm text-white dark:bg-gray-100 dark:text-gray-900">
-											<span class="mr-1 opacity-60">你插话</span>{note.text}
+											<span class="mr-1 opacity-60">{note.card ? '你举牌' : '你插话'}</span>{note.text}
 										</p>
 									</div>
 								{/each}
@@ -982,19 +1080,48 @@
 							{#each Array.from({ length: Math.max(0, ask.rounds - maxRound) }, (_, k) => maxRound + k + 1) as round}
 								<div class="dc-round-head opacity-50">
 									<span class="tm-eyebrow">第 {round} 轮</span>
-									<span class="text-xs text-gray-500">{spec.roundName(round, ask.rounds)} · 等上一轮说完</span>
+									<span class="text-xs text-gray-500">{spec.roundName(round, ask.rounds)} · {hidden.has(ask.id) && ask.round >= round ? '挑完再看' : '等上一轮说完'}</span>
 								</div>
 							{/each}
 						{/if}
 
-						{#if !concluded}
+						{#if hidden.has(ask.id)}
+							<div class="dc-blind" data-discuss-blind={canPick(ask) ? 'ready' : 'waiting'}>
+								{#if canPick(ask)}
+									<p>
+										<b>哪个回答最好？</b>在那一段下面点「挑这个」，名字就出来。{ask.conclusion?.status === 'done' ? '结论已经写好，挑完就能看。' : ''}
+									</p>
+								{:else}
+									<p><b>名字先盖着</b>都答完以后，挑一个你觉得最好的，再看是谁写的。</p>
+								{/if}
+								<div class="dc-blind-go">
+									{#if canPick(ask)}
+										<button type="button" disabled={picking} on:click={() => pickAnswer(ask.id, 'tie')} data-discuss-blind-tie>分不出</button>
+									{/if}
+									<button type="button" disabled={picking} on:click={() => pickAnswer(ask.id, 'peek')} data-discuss-blind-peek
+										>{ask.conclusion?.status === 'done' ? '直接看结论' : '直接看名字'}</button
+									>
+								</div>
+							</div>
+						{:else if !concluded}
+							{#if $playOn && $user?.id && ask.blind && picks[ask.id] && !hidden.has(ask.id)}
+								{#await import('$lib/components/orbit/BlindVote.svelte') then { default: BlindVote }}
+									<BlindVote {ask} owner={$user.id} note={picks[ask.id]} />
+								{:catch}<!-- an old page after an update -->{/await}
+							{/if}
 							{#if adaptText(ask.adapt)}
 								<p class="text-center text-[11.5px] text-gray-500 dark:text-gray-400" data-discuss-adapt={ask.adapt?.kind}>
 									{adaptText(ask.adapt)}
 								</p>
 							{/if}
 
+							<ReviewScores {ask} />
 							<ConclusionCard {...conclusionProps} />
+							{#if ask.conclusion?.status === 'done' && (ask.interjections ?? []).some((note) => note.card)}
+								{#await import('./CardReview.svelte') then { default: CardReview }}
+									<CardReview {ask} owner={$user?.id ?? ''} />
+								{:catch}<!-- an old page after an update -->{/await}
+							{/if}
 						{/if}
 
 					</section>

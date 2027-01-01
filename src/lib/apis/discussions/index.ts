@@ -104,6 +104,9 @@ export type ModeIllustration = {
 	startedAt?: number;
 	endedAt?: number;
 	seconds?: number;
+	/** 「重画」: the picture there was, shown until the new one is ready; what was wanted different. */
+	before?: { url: string; template?: string; model?: string; endedAt?: number };
+	wish?: string;
 };
 
 /** 结论卡片: the HTML card designed for a finished conclusion / answer (utils/mode_card.py). */
@@ -170,6 +173,8 @@ export type DiscussTurn = {
 	lookup?: { query: string; status?: ResearchLookup['status'] | 'skipped'; added?: number } | null;
 	/** 圆桌讨论 after round 1: where the seat stands (its 立场 line) */
 	stance?: DiscussStance | null;
+	/** 独立评审 round 2: the score this reviewer gave each other answer, by seat */
+	scores?: Record<string, number>;
 };
 
 export type DiscussStance = { kind: 'agree' | 'partial' | 'disagree'; text: string };
@@ -198,6 +203,10 @@ export type DiscussConclusion = {
 	usage?: DiscussUsage;
 	startedAt?: number | null;
 	endedAt?: number | null;
+	/** 蒙眼挑: whose first answer the moderator found best (a seat, or 'tie'); absent when it did not say */
+	best?: string;
+	/** 正反辩论: which side the moderator found argued better; absent when it did not say */
+	winner?: 'pro' | 'con' | 'tie';
 	/** The moderator rejected the attached images; it concluded from the text only. */
 	imagesDropped?: boolean;
 	retry?: DiscussRetry | null;
@@ -207,6 +216,10 @@ export type DiscussConclusion = {
 
 export type AskStatus = 'running' | 'concluding' | 'done' | 'stopped' | 'error' | 'interrupted';
 
+/** What the user said while it ran. `turnId` and `card`: a card raised at one turn (举牌). */
+export type DiscussCard = 'doubt' | 'source';
+export type DiscussInterjection = { text: string; afterRound: number; at: number; turnId?: string; card?: DiscussCard };
+
 /** One question asked in a discussion and everything said about it. */
 /** The user's Hermes 画像 (`source: 'profile'`) and saved memories (设置 → 记忆), given to the models of a run. */
 export type KnownMemory = { id: string; text: string; pinned?: boolean; source?: 'profile' };
@@ -215,6 +228,8 @@ export type DiscussAsk = {
 	id: string;
 	/** Each worker has its own identity even if it resumes this same ask. Absent on old records. */
 	executionId?: string;
+	/** 蒙眼挑: who wrote what stays covered until the user picked (`Discussion.picks`) */
+	blind?: boolean;
 	/** seats (or the moderator) whose model was gone when this question ran again: who took over */
 	swaps?: string[];
 	userMessageId: string;
@@ -229,7 +244,7 @@ export type DiscussAsk = {
 	status: AskStatus;
 	round: number;
 	turns: DiscussTurn[];
-	interjections: { text: string; afterRound: number; at: number }[];
+	interjections: DiscussInterjection[];
 	conclusion: DiscussConclusion;
 	previousConclusions: { content: string; endedAt?: number | null }[];
 	/** Admin-only read-only local evidence collected via Hermes before round 1. */
@@ -277,6 +292,10 @@ export type Discussion = {
 	running: boolean;
 	/** 「后来怎么样」, by question */
 	outcomes?: Record<string, DiscussOutcomeNote>;
+	/** 蒙眼挑, by question */
+	picks?: Record<string, DiscussPickNote>;
+	/** 先选边 of a 正反辩论, by question */
+	sides?: Record<string, DiscussSideNote>;
 	/** Creating it again returned the discussion already started for this question. */
 	deduplicated?: boolean;
 };
@@ -301,9 +320,19 @@ export type DiscussionSummary = {
 	question: string;
 	preview: string;
 	round?: number;
+	/** 蒙眼挑: nobody picked yet, so the list names no one */
+	covered?: boolean;
 	/** 结论配图 of the last conclusion: whether it is still being drawn. */
 	picture?: Pick<ModeIllustration, 'status' | 'startedAt'> | null;
 };
+
+/** 蒙眼挑: the seat picked before the names were shown; tie: none was clearly better; peek: the names
+ * were asked for first. */
+export type DiscussPickNote = { pick: string; at: number };
+
+/** 先选边: where one stood before the conclusion and after it, and who changed one's mind (a seat,
+ * or 'none' of them). */
+export type DiscussSideNote = { before?: 'pro' | 'con' | 'unsure'; after?: 'pro' | 'con' | 'unsure'; by?: string; at: number };
 
 /** How a conclusion turned out: 照做了，挺好 / 照做了，不理想 / 没照它做 / 还没定 / 别问这条. */
 export type DiscussOutcome = 'good' | 'bad' | 'no' | 'later' | 'skip';
@@ -374,6 +403,8 @@ export const createDiscussion = (
 		auto_match?: boolean;
 		/** 主持人安排: no seats; the moderator chooses the format, rounds and seats. */
 		smart?: boolean;
+		/** 蒙眼挑 (各自回答 / 独立评审): the names stay covered until one answer is picked. */
+		blind?: boolean;
 	}
 ) => request<Discussion>(token, 'POST', '/', form);
 
@@ -387,11 +418,33 @@ export const askDiscussion = (token: string, chatId: string, question: string, r
 export type DiscussLookBack = { id: string; ask_id: string; title: string; question: string; preview: string; updated_at: number };
 export const getDiscussionLookBack = (token: string) =>
 	request<{ item: DiscussLookBack | null }>(token, 'GET', '/look-back');
+export const pickDiscussionAnswer = (token: string, chatId: string, askId: string, pick: string) =>
+	request<DiscussPickNote>(token, 'POST', `/${id(chatId)}/pick`, { ask_id: askId, pick });
+export const keepDiscussionSide = (
+	token: string,
+	chatId: string,
+	askId: string,
+	when: 'before' | 'after',
+	side: 'pro' | 'con' | 'unsure',
+	by?: string
+) => request<DiscussSideNote>(token, 'POST', `/${id(chatId)}/side`, { ask_id: askId, when, side, ...(by ? { by } : {}) });
 export const noteDiscussionOutcome = (token: string, chatId: string, askId: string, value: DiscussOutcome) =>
 	request<DiscussOutcomeNote>(token, 'POST', `/${id(chatId)}/outcome`, { ask_id: askId, value });
 
-export const interjectDiscussion = (token: string, chatId: string, text: string, askId: string, executionId: string) =>
-	request<{ ok: boolean }>(token, 'POST', `/${id(chatId)}/interject`, { text, ask_id: askId, execution_id: executionId });
+export const interjectDiscussion = (
+	token: string,
+	chatId: string,
+	text: string,
+	askId: string,
+	executionId: string,
+	raised?: { turnId: string; card: DiscussCard }
+) =>
+	request<{ ok: boolean; interjections?: DiscussInterjection[] }>(token, 'POST', `/${id(chatId)}/interject`, {
+		text,
+		ask_id: askId,
+		execution_id: executionId,
+		...(raised ? { turn_id: raised.turnId, card: raised.card } : {})
+	});
 
 /** One tap on an option of 「开聊前先问一句」. */
 export const answerDiscussion = (
@@ -448,9 +501,9 @@ export const reportBackDiscussion = (token: string, chatId: string, askId?: stri
 export const makeDiscussionCard = (token: string, chatId: string, askId?: string) =>
 	request<{ card: ModeCard }>(token, 'POST', `/${id(chatId)}/card`, askId ? { ask_id: askId } : {});
 
-/** 「生成配图」: a conclusion's picture (the last question's unless `askId`), drawn in the background. */
-export const makeDiscussionPicture = (token: string, chatId: string, askId?: string) =>
-	request<{ ask: DiscussAsk }>(token, 'POST', `/${id(chatId)}/picture`, askId ? { ask_id: askId } : {});
+/** 「生成配图」 / 「重画」: a conclusion's picture (the last question's unless `askId`), drawn in the background. */
+export const makeDiscussionPicture = (token: string, chatId: string, askId?: string, wish?: string) =>
+	request<{ ask: DiscussAsk }>(token, 'POST', `/${id(chatId)}/picture`, { ...(askId ? { ask_id: askId } : {}), ...(wish ? { wish } : {}) });
 
 export const deleteDiscussion = (token: string, chatId: string) =>
 	request<{ ok: boolean }>(token, 'DELETE', `/${id(chatId)}`);

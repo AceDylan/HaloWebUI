@@ -11,6 +11,8 @@ const api = vi.hoisted(() => ({
 	askDiscussion: vi.fn(),
 	interjectDiscussion: vi.fn(),
 	answerDiscussion: vi.fn(),
+	pickDiscussionAnswer: vi.fn(),
+	keepDiscussionSide: vi.fn(),
 	stopDiscussion: vi.fn(),
 	concludeDiscussion: vi.fn(),
 	continueDiscussion: vi.fn(),
@@ -20,6 +22,8 @@ const api = vi.hoisted(() => ({
 	reportBackDiscussion: vi.fn()
 }));
 vi.mock('$lib/apis/discussions', () => api);
+const orbit = vi.hoisted(() => ({ getOrbitState: vi.fn(), saveOrbitState: vi.fn(), getOrbitToday: vi.fn() }));
+vi.mock('$lib/apis/hermes', () => orbit);
 const nav = vi.hoisted(() => ({ goto: vi.fn() }));
 vi.mock('$app/navigation', () => nav);
 vi.mock('dompurify', () => ({ default: { sanitize: (html: unknown) => String(html ?? '') } }));
@@ -102,6 +106,8 @@ beforeEach(() => {
 	Object.values(api).forEach((fn: any) => fn.mockReset());
 	Object.values(toasts).forEach((fn: any) => fn.mockReset());
 	nav.goto.mockReset();
+	orbit.getOrbitState.mockReset().mockResolvedValue({ n: {}, lo: {}, own: [], day: {}, pref: { mute: true }, doc: {}, at: 1 });
+	orbit.saveOrbitState.mockReset().mockImplementation(async (_t: string, s: unknown) => s);
 	stores.models.set([
 		{ id: 'a.gpt-chat', name: 'gpt-chat', selection_id: 'm-a' },
 		{ id: 'b.claude-chat', name: 'claude-chat', selection_id: 'm-b' },
@@ -605,6 +611,222 @@ describe('DiscussRoom', () => {
 		expect(api.askDiscussion.mock.calls[0].slice(1, 3)).toEqual(['chat1', '那备份呢？']);
 		expect(target.textContent).toContain('追问 1');
 	}, 90000);
+	it('举牌: one press under a turn goes to the next round, and is looked back on after the conclusion', async () => {
+		const first = { id: 'r1-s1', round: 1, seat: 's1', status: 'done', content: '用 Postgres，省心。' };
+		const ask = { ...runningAsk(), turns: [first, { id: 'r1-s2', round: 1, seat: 's2', status: 'streaming', content: '才写' }] };
+		api.getDiscussion.mockResolvedValue(discussion(ask));
+		stores.user.set({ id: 'u1', role: 'user' });
+		const note = { text: '对 gpt-chat 第 1 轮的发言：没说服我。', afterRound: 1, at: 1, turnId: 'r1-s1', card: 'doubt' };
+		api.interjectDiscussion.mockResolvedValue({ ok: true, interjections: [note] });
+		const target = await mount();
+		const card = (id: string, kind: string) => target.querySelector(`[data-discuss-turn="${id}"] [data-discuss-raise="${kind}"]`);
+		await until(() => !!card('r1-s1', 'doubt'));
+		// two lines in, nobody can judge it yet
+		expect(card('r1-s2', 'doubt')).toBeFalsy();
+		card('r1-s1', 'doubt').click();
+		await until(() => card('r1-s1', 'doubt').getAttribute('aria-pressed') === 'true');
+		expect(api.interjectDiscussion.mock.calls[0].slice(1)).toEqual([
+			'chat1', '对 gpt-chat 第 1 轮的发言：没说服我。请在下一轮先回应这一点，给出依据，或者改口。', 'ask1', 'worker1', { turnId: 'r1-s1', card: 'doubt' }
+		]);
+		expect(toasts.info.mock.calls[0][0]).toContain('会多用一轮的额度');
+		expect(target.querySelector('[data-discuss-raised]').textContent).toContain('已交给下一轮');
+		expect(card('r1-s1', 'source').disabled).toBe(false);
+		expect(target.textContent).toContain('你举牌');
+		// the moderator is writing: no more cards, the raised one stays
+		emit({ askId: 'ask1', kind: 'state', ask: { ...ask, status: 'concluding', round: 2, interjections: [note], turns: [first, { ...first, id: 'r2-s1', round: 2, content: '依据是它的事务。' }] } });
+		await until(() => !card('r1-s1', 'source'));
+		expect(card('r1-s1', 'doubt').disabled).toBe(true);
+		expect(target.querySelector('[data-discuss-cards]')).toBeFalsy();
+		emit({
+			askId: 'ask1', kind: 'state',
+			ask: { ...ask, status: 'done', endedAt: Date.now(), round: 2, interjections: [note], turns: [first, { ...first, id: 'r2-s1', round: 2, content: '依据是它的事务。' }], conclusion: { status: 'done', content: '## 结论\n用 Postgres', model: 'm-b', name: 'claude-chat' } }
+		});
+		await until(() => !!target.querySelector('[data-discuss-cards] button'));
+		const review = target.querySelector('[data-discuss-cards]');
+		expect(review.textContent).toContain('你举了 1 次牌');
+		review.querySelector('button').click();
+		await until(() => review.textContent.includes('依据是它的事务'));
+		expect(review.textContent).toContain('gpt-chat 第 1 轮');
+		(Array.from(review.querySelectorAll('.say button')) as HTMLElement[])[0].click();
+		await until(() => review.textContent.includes('+40'));
+		expect(review.textContent).toContain('1 次说服你了');
+		// changing one's mind pays nothing more
+		(Array.from(review.querySelectorAll('.say button')) as HTMLElement[])[1].click();
+		await sleep(40);
+		expect(review.textContent).toContain('0 次说服你了');
+		const { get } = await import('svelte/store');
+		const { coinsOf, save } = await import('$lib/components/orbit/save');
+		expect(coinsOf(get(save))).toBe(40);
+		stores.user.set(undefined);
+	});
+
+	it('举牌 too late goes into the follow-up box, and 各自回答 has no cards', async () => {
+		const spoken = { id: 'r1-s1', round: 1, seat: 's1', status: 'done', content: '用 Postgres，省心。' };
+		api.getDiscussion.mockResolvedValue(discussion({ ...runningAsk(), rounds: 1, turns: [spoken] }));
+		api.interjectDiscussion.mockRejectedValueOnce({ status: 409, message: '主持人正在总结；结束后可以追问' });
+		const target = await mount();
+		await until(() => !!target.querySelector('[data-discuss-raise="source"]'));
+		target.querySelector('[data-discuss-raise="source"]').click();
+		await until(() => target.querySelector('[data-discuss-input]').value !== '');
+		expect(target.querySelector('[data-discuss-input]').value).toBe('对 gpt-chat 第 1 轮的发言：要出处。请说清关键说法有没有来源。');
+		expect(api.askDiscussion).not.toHaveBeenCalled();
+		app.$destroy();
+		app = null;
+		api.getDiscussion.mockResolvedValue(discussion({ ...runningAsk(), mode: 'compare', rounds: 1, turns: [spoken] }));
+		const other = await mount();
+		await until(() => !!other.querySelector('[data-discuss-turn="r1-s1"]'));
+		expect(other.querySelector('[data-discuss-raise]')).toBeFalsy();
+	});
+
+	describe('蒙眼挑', () => {
+		const turn = (seat: string, content: string, more: object = {}) => ({
+			id: `r1-${seat}`, round: 1, seat, status: 'done', content, startedAt: 1000, endedAt: seat === 's1' ? 8000 : 31000, usage: { completion_tokens: seat === 's1' ? 777 : 1234 }, ...more
+		});
+		const done = (more: object = {}) => ({
+			...runningAsk(), blind: true, mode: 'compare', rounds: 1, status: 'done', endedAt: Date.now(),
+			turns: [turn('s1', '用 Postgres。'), turn('s2', '用 MongoDB。')],
+			conclusion: { status: 'done', content: '## 结论\n听 claude-chat 的', model: 'm-b', name: 'claude-chat', best: 's2' },
+			...more
+		});
+		const open = async (ask: object, more: object = {}) => {
+			api.getDiscussion.mockResolvedValue({ ...discussion(ask as ReturnType<typeof runningAsk>), ...more });
+			stores.user.set({ id: 'u1', role: 'user' });
+			const target = await mount();
+			await until(() => !!target.querySelector('[data-discuss-turn="r1-s1"]'));
+			return target;
+		};
+		const html = () => document.body.innerHTML;
+		afterEach(() => {
+			stores.user.set(undefined);
+			stores.settings.set({});
+		});
+
+		it('shows no name, time or conclusion before a pick, then says who wrote it and what the moderator thought', async () => {
+			api.pickDiscussionAnswer.mockImplementation(async (_t: string, _c: string, _a: string, pick: string) => ({ pick, at: Date.now() }));
+			const target = await open(done());
+			expect(html()).not.toMatch(/gpt-chat|claude-chat|怀疑派|"m-[ab]"|777|1234|\b7s|30s|听 /);
+			const letters = (Array.from(target.querySelectorAll('[data-discuss-turn] header')) as HTMLElement[]).map((h) => h.textContent!.trim());
+			expect(letters).toEqual(['甲', '乙']);
+			expect(target.querySelector('[data-discuss-blind]').getAttribute('data-discuss-blind')).toBe('ready');
+			expect(target.textContent).toContain('结论已经写好，挑完就能看');
+			target.querySelector('[data-discuss-pick="s1"]').click();
+			await until(() => html().includes('你挑的是 gpt-chat 写的'));
+			expect(api.pickDiscussionAnswer.mock.calls[0].slice(1)).toEqual(['chat1', 'ask1', 's1']);
+			const vote = target.querySelector('[data-halo-blind-vote]').textContent.replace(/\s+/g, ' ');
+			expect(vote).toContain('主持人更看好 claude-chat');
+			expect(vote).toMatch(/[甲乙] gpt-chat/);
+			expect(vote).toContain('+30');
+			// nothing folded away under one's finger
+			expect(target.querySelector('[data-discuss-turn="r1-s1"] [data-discuss-picked]')).toBeTruthy();
+			expect(target.querySelector('[data-discuss-conclusion="done"]').textContent).toContain('听 claude-chat 的');
+			expect(target.querySelector('[data-discuss-pick]')).toBeFalsy();
+			const { get } = await import('svelte/store');
+			const { save } = await import('$lib/components/orbit/save');
+			const { tasteOf } = await import('$lib/components/orbit/blind');
+			expect([tasteOf(get(save), 'd', 'm-a'), tasteOf(get(save), 'd', 'm-b')]).toEqual([{ shown: 1, won: 1 }, { shown: 1, won: 0 }]);
+		});
+		it('waits for every answer, and the names can be asked for at any time', async () => {
+			api.pickDiscussionAnswer.mockRejectedValue(new Error('offline'));
+			const target = await open(done({ status: 'running', endedAt: null, conclusion: { status: 'waiting', content: '', model: 'm-b', name: 'claude-chat' }, turns: [turn('s1', '用 Postgres。'), turn('s2', '才写', { status: 'streaming', endedAt: null })] }));
+			expect(target.querySelector('[data-discuss-blind]').getAttribute('data-discuss-blind')).toBe('waiting');
+			expect(target.querySelector('[data-discuss-pick]')).toBeFalsy();
+			expect(html()).not.toMatch(/gpt-chat|claude-chat/);
+			target.querySelector('[data-discuss-blind-peek]').click();
+			// not kept on the server, but never in the way
+			await until(() => html().includes('gpt-chat'));
+			expect(toasts.warning.mock.calls[0][0]).toContain('没存上');
+			expect(target.querySelector('[data-halo-blind-vote]')).toBeFalsy();
+		});
+		it('covers nothing that was picked on another device, that cannot be picked, or with 游戏点缀 off', async () => {
+			const names = async (ask: object, more: object = {}) => {
+				await open(ask, more);
+				const shown = html().includes('gpt-chat') && !document.querySelector('[data-discuss-blind]');
+				app.$destroy();
+				app = null;
+				document.body.innerHTML = '';
+				return shown;
+			};
+			const running = { ...done(), conclusion: { status: 'done', content: '## 结论\n好', model: 'm-b', name: 'claude-chat' }, status: 'error' };
+			expect(await names(running, { picks: { ask1: { pick: 'peek', at: Date.now() } } })).toBe(true);
+			expect(await names({ ...running, turns: [turn('s1', '用 Postgres。'), turn('s2', '', { status: 'error' })] })).toBe(true);
+			stores.settings.set({ playLayer: false });
+			expect(await names(running)).toBe(true);
+			stores.settings.set({});
+			expect(await names(running)).toBe(false);
+			expect(await names({ ...running, blind: undefined })).toBe(true);
+		});
+	});
+
+	it('独立评审 says who A and B are and puts the scores in one place, but not while the names are covered', async () => {
+		const turn = (round: number, seat: string, content: string, more: object = {}) => ({ id: `r${round}-${seat}`, round, seat, status: 'done', content, ...more });
+		const ask = {
+			...runningAsk(), mode: 'review', status: 'done', endedAt: Date.now(),
+			turns: [turn(1, 's1', '用 Postgres。'), turn(1, 's2', '用 MongoDB。'), turn(2, 's1', 'A 漏了备份。', { scores: { s2: 6 } }), turn(2, 's2', 'A 说得对。', { scores: { s1: 9 } })],
+			conclusion: { status: 'done', content: '## 结论\n好', model: 'm-b', name: 'claude-chat' }
+		};
+		api.getDiscussion.mockResolvedValue(discussion(ask as unknown as ReturnType<typeof runningAsk>));
+		const target = await mount();
+		await until(() => !!target.querySelector('[data-discuss-scores]'));
+		const rows = (Array.from(target.querySelectorAll('[data-discuss-scores] li')) as HTMLElement[]).map((li) => li.textContent!.replace(/\s+/g, ' ').trim());
+		expect(rows).toEqual(['gpt-chat 9 claude-chat 给 9', 'claude-chat 6 gpt-chat 给 6']);
+		target.querySelector('[data-discuss-unfold]').click();
+		await until(() => !!target.querySelector('[data-discuss-turn="r2-s1"]'));
+		expect(target.querySelector('[data-discuss-turn="r2-s1"] [data-discuss-aliases]').textContent).toBe('这里的 A 是 claude-chat');
+		expect(target.querySelector('[data-discuss-turn="r1-s1"] [data-discuss-aliases]')).toBeFalsy();
+		app.$destroy();
+		app = null;
+		document.body.innerHTML = '';
+		api.getDiscussion.mockResolvedValue(discussion({ ...ask, blind: true } as unknown as ReturnType<typeof runningAsk>));
+		const covered = await mount();
+		await until(() => !!covered.querySelector('[data-discuss-blind]'));
+		expect(covered.querySelector('[data-discuss-scores]')).toBeFalsy();
+		expect(document.body.innerHTML).not.toMatch(/gpt-chat|claude-chat/);
+	});
+
+	it('正反辩论 asks where one stands before it and after it, and says who changed one\'s mind', async () => {
+		const sided = [{ ...seats[0], role: '正方' }, { ...seats[1], role: '反方' }];
+		const turn = (round: number, seat: string) => ({ id: `r${round}-${seat}`, round, seat, status: 'done', content: '说过了' });
+		const running = { ...runningAsk(), mode: 'debate', rounds: 2, seats: sided, turns: [turn(1, 's1'), turn(1, 's2')] };
+		const note: Record<string, unknown> = { at: Date.now() };
+		api.keepDiscussionSide.mockImplementation(async (_t: string, _c: string, _a: string, when: string, side: string, by?: string) => ({ ...Object.assign(note, { [when]: side }, by ? { by } : {}) }));
+		stores.user.set({ id: 'u1', role: 'user' });
+		try {
+			api.getDiscussion.mockResolvedValue(discussion(running as unknown as ReturnType<typeof runningAsk>));
+			const target = await mount();
+			await until(() => !!target.querySelector('[data-halo-side="before"]'));
+			target.querySelector('[data-halo-side-pick="pro"]').click();
+			await until(() => !!target.querySelector('[data-halo-side="wait"]'));
+			expect(target.querySelector('[data-halo-side-pick="pro"]').getAttribute('aria-pressed')).toBe('true');
+			app.$destroy();
+			app = null;
+			document.body.innerHTML = '';
+			const over = { ...running, status: 'done', endedAt: Date.now(), conclusion: { status: 'done', content: '## 结论\n好', model: 'm-b', name: 'claude-chat', winner: 'con' } };
+			api.getDiscussion.mockResolvedValue({ ...discussion(over as unknown as ReturnType<typeof runningAsk>), sides: { ask1: { ...note } } });
+			const later = await mount();
+			await until(() => !!later.querySelector('[data-halo-side="after"]'));
+			expect(later.querySelector('[data-discuss-winner]').textContent).toBe('反方更有道理');
+			later.querySelector('[data-halo-side-pick="con"]').click();
+			await until(() => !!later.querySelector('[data-halo-side="who"]'));
+			later.querySelector('[data-halo-side-by="s2"]').click();
+			await until(() => !!later.querySelector('[data-halo-side="done"]'));
+			const said = later.querySelector('[data-halo-side]').textContent.replace(/\s+/g, ' ');
+			expect(said).toContain('你从「偏正方」变成「偏反方」，是 claude-chat 说动的');
+			expect(said).toContain('主持人判反方更有道理');
+			expect(said).toContain('+30');
+			app.$destroy();
+			app = null;
+			document.body.innerHTML = '';
+			// the verdict is no game: it stays when the play layer is off
+			stores.settings.set({ playLayer: false });
+			const plain = await mount();
+			await until(() => !!plain.querySelector('[data-discuss-winner]'));
+			expect(plain.querySelector('[data-halo-side]')).toBeFalsy();
+		} finally {
+			stores.user.set(undefined);
+			stores.settings.set({});
+		}
+	});
+
 	it('retains an interjection draft when another device advanced the question', async () => {
 		const old = runningAsk();
 		const newer = { ...old, id: 'ask2', executionId: 'worker2' };

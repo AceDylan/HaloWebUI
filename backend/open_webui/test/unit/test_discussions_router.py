@@ -123,6 +123,7 @@ def _create(env, **overrides):
         moderator=overrides.pop("moderator", "c"),
         context=overrides.pop("context", None),
         client_key=overrides.pop("client_key", None),
+        blind=overrides.pop("blind", False),
     )
     return api.create_discussion(env.request, form, USER)
 
@@ -278,6 +279,134 @@ def test_interject_stop_then_conclude_and_continue(env):
     # the stopped round 2 is run again in full, then a fresh conclusion
     assert [(t["round"], t["status"]) for t in ask["turns"]] == [(1, "done"), (1, "done"), (2, "done"), (2, "done")]
     assert ask["previousConclusions"]
+
+
+def test_a_card_raised_at_a_turn_is_kept_with_it_once(env):
+    env.state["delay"] = 0.03
+
+    async def scenario():
+        detail = await _create(env, rounds=2)
+        chat_id = detail["id"]
+        live = room.LIVE[chat_id]
+        for _ in range(200):
+            if live.ask["turns"]:
+                break
+            await asyncio.sleep(0.01)
+        turn = live.ask["turns"][0]["id"]
+        target = _target(detail["asks"][-1]).model_dump()
+
+        def form(**more):
+            return api.InterjectForm(**{"text": "没说服我", "turn_id": turn, "card": "doubt", **target, **more})
+
+        await api.interject(chat_id, form(), USER)
+        await api.interject(chat_id, form(), USER)  # two devices, a double tap
+        await api.interject(chat_id, form(card="source", text="要出处"), USER)
+        said = (await api.interject(chat_id, form(card=None, turn_id=None, text="打字说的"), USER))["interjections"]
+        assert [(n.get("turnId"), n.get("card"), n["text"]) for n in said] == [
+            (turn, "doubt", "没说服我"),
+            (turn, "source", "要出处"),
+            (None, None, "打字说的"),
+        ]
+        assert "turnId" not in said[2]  # typed ones are what they always were
+        with pytest.raises(HTTPException) as cap:
+            await api.interject(chat_id, form(turn_id="r9-s9"), USER)
+        assert cap.value.status_code == 400
+        with pytest.raises(ValueError):
+            form(card="bet")
+        for n in range(room.MAX_INTERJECTIONS - 3):
+            await api.interject(chat_id, form(card=None, text=f"补充 {n}"), USER)
+        with pytest.raises(HTTPException) as cap:
+            await api.interject(chat_id, form(turn_id=live.ask["turns"][1]["id"]), USER)
+        assert cap.value.status_code == 400  # one allowance for both
+        await _stop_shown(detail)
+        return chat_id
+
+    chat_id = asyncio.run(scenario())
+    kept = asyncio.run(api.get_discussion(chat_id, USER))["asks"][0]["interjections"]
+    assert kept[0]["card"] == "doubt" and kept[0]["turnId"]
+
+
+def test_a_blind_pick_is_kept_once_and_the_list_names_no_one_before_it(env):
+    async def scenario():
+        detail = await _create(env, mode="compare", blind=True)
+        await _settle(detail["id"])
+        return detail
+
+    detail = asyncio.run(scenario())
+    chat_id, ask = detail["id"], detail["asks"][0]
+    assert ask["blind"] is True and detail["picks"] == {}
+
+    def row():
+        return asyncio.run(api.list_discussions(USER))["items"][0]
+
+    assert row()["covered"] is True and "blind" not in row()
+
+    def pick(what, ask_id=ask["id"]):
+        return asyncio.run(api.keep_pick(chat_id, api.PickForm(ask_id=ask_id, pick=what), USER))
+
+    for what, ask_id, status in (("s9", ask["id"], 400), ("s1", "nobody", 404)):
+        with pytest.raises(HTTPException) as cap:
+            pick(what, ask_id)
+        assert cap.value.status_code == status
+    first = pick("s1")
+    assert first["pick"] == "s1"
+    assert pick("s2") == first  # another device, a moment later
+    assert asyncio.run(api.get_discussion(chat_id, USER))["picks"] == {ask["id"]: first}
+    assert "covered" not in row()
+
+
+def test_where_one_stands_in_a_debate_is_kept_before_and_after_it(env):
+    async def scenario():
+        detail = await _create(env, mode="debate")
+        early = await api.keep_side(detail["id"], api.SideForm(ask_id=detail["asks"][0]["id"], when="before", side="unsure"), USER)
+        await _settle(detail["id"])
+        return detail, early
+
+    detail, early = asyncio.run(scenario())
+    chat_id, ask_id = detail["id"], detail["asks"][0]["id"]
+    assert detail["sides"] == {} and early["before"] == "unsure"
+
+    def side(**form):
+        return asyncio.run(api.keep_side(chat_id, api.SideForm(**{"ask_id": ask_id, "when": "after", "side": "con", **form}), USER))
+
+    for form, status in (({"when": "before"}, 409), ({"by": "s9"}, 400), ({"ask_id": "nobody"}, 404)):
+        with pytest.raises(HTTPException) as cap:
+            side(**form)
+        assert cap.value.status_code == status
+    assert side()["after"] == "con"
+    moved = side(by="s2")
+    assert {k: moved[k] for k in ("before", "after", "by")} == {"before": "unsure", "after": "con", "by": "s2"}
+    assert asyncio.run(api.get_discussion(chat_id, USER))["sides"] == {ask_id: moved}
+    # not moved after all: nobody did it
+    assert "by" not in side(side="unsure", by="s2")
+
+
+def test_one_who_took_no_side_first_is_not_asked_again_and_other_formats_have_none(env):
+    async def scenario(mode):
+        detail = await _create(env, mode=mode)
+        await _settle(detail["id"])
+        return detail
+
+    for mode, status in (("debate", 409), ("roundtable", 404)):
+        detail = asyncio.run(scenario(mode))
+        with pytest.raises(HTTPException) as cap:
+            asyncio.run(api.keep_side(detail["id"], api.SideForm(ask_id=detail["asks"][0]["id"], when="after", side="pro"), USER))
+        assert cap.value.status_code == status
+
+
+@pytest.mark.parametrize("extra", [{}, {"mode": "roundtable", "blind": True}, {"mode": "compare"}])
+def test_other_discussions_are_never_covered(env, extra):
+    async def scenario():
+        detail = await _create(env, **extra)
+        await _settle(detail["id"])
+        return detail
+
+    detail = asyncio.run(scenario())
+    assert "blind" not in detail["asks"][0]
+    assert "covered" not in asyncio.run(api.list_discussions(USER))["items"][0]
+    with pytest.raises(HTTPException) as cap:
+        asyncio.run(api.keep_pick(detail["id"], api.PickForm(ask_id=detail["asks"][0]["id"], pick="s1"), USER))
+    assert cap.value.status_code == 404
 
 
 def test_a_question_cut_off_by_a_restart_reads_as_interrupted(env):

@@ -6,7 +6,7 @@
 	import type { VaultSaveCategory } from '$lib/apis/vault';
 	import { now } from '$lib/components/teams/clock';
 	import { cardFailureText } from '$lib/utils/html-card';
-	import { cardDesigning, cardHtml, pictureError, pictureState } from './model';
+	import { cardDesigning, cardHtml, pictureError, pictureState, pictureUrl } from './model';
 
 	/**
 	 * 「生成 HTML 卡片」 / 「生成配图」 / 「存进笔记库」 for a finished answer (精答) or conclusion (讨论台):
@@ -45,6 +45,8 @@
 	$: cardFailed = !designing && (card?.status === 'failed' || card?.status === 'skipped');
 	$: picture = pictureState(illustration, $now);
 	$: drawing = startingPicture || picture === 'generating';
+	// one that is there is drawn again from under it (ConclusionPicture)
+	$: shown = !!pictureUrl(illustration, $now);
 
 	const run = async (which: 'card' | 'picture') => {
 		if (which === 'card') {
@@ -108,7 +110,7 @@
 		{designing ? '正在排版卡片…' : cardFailed ? '重试 HTML 卡片' : '生成 HTML 卡片'}
 	</button>
 {/if}
-{#if show !== 'save' && pictureAllowed && picture !== 'ready'}
+{#if show !== 'save' && pictureAllowed && !shown}
 	<button
 		type="button"
 		class="dc-chip {picture === 'failed' && !drawing ? '!text-amber-700 dark:!text-amber-300' : ''}"

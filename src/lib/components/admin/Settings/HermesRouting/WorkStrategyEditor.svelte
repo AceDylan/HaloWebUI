@@ -419,6 +419,7 @@
 					{#each MAIN_ROWS as row (row.key)}
 						<WorkRefRow
 							jump="work-step:{row.key}"
+							role={row.key}
 							title={STRATEGY_STEP_LABELS[row.key]}
 							hint={STEP_HINTS[row.key]}
 							ref={profile.steps[row.key]}
@@ -437,6 +438,7 @@
 							<WorkRefRow
 								sub
 								jump="work-sub:{sub}"
+								role={sub}
 								title={SUBSTEP_INFO[sub].label}
 								hint={SUBSTEP_INFO[sub].hint}
 								ref={profile.substeps[sub]}
@@ -478,6 +480,7 @@
 				<div class="ws-rows">
 					<WorkRefRow
 						jump="work-step:review"
+						role="review"
 						title="最终审阅"
 						hint={STEP_HINTS.review}
 						ref={profile.steps.review}
@@ -522,6 +525,7 @@
 						<div class="ws-rows ws-rows-inset">
 							<WorkRefRow
 								jump="work-review:fixer"
+								role="fix"
 								title={profile.review.split === 'separate' && profile.split_dev
 									? '后端修复者'
 									: '修复者'}
@@ -571,6 +575,7 @@
 						<div class="ws-rows ws-rows-inset">
 							<WorkRefRow
 								jump="work-review:fixer_frontend"
+								role="fix_frontend"
 								title="前端修复者"
 								ref={profile.review.fixer_frontend}
 								inherit={{

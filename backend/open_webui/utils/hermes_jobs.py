@@ -248,6 +248,30 @@ async def voyages(request, user) -> dict:
     return await asyncio.shield(task)
 
 
+_asked_usual_at = 0.0
+USUAL_RETRY_SECONDS = 1800
+
+
+async def with_usual(request, user, runs: list[dict]) -> list[dict]:
+    """The background *runs* with how long their agent's tasks usually take. The log it is read from
+    is otherwise brought up to date only by the pages that show it: once a day it is asked for
+    here too, on the side, for whoever may ask Hermes for it. The list never waits for it or fails."""
+    global _asked_usual_at
+    if not runs:
+        return runs
+    try:
+        if user.role == "admin" and time.time() - _asked_usual_at > USUAL_RETRY_SECONDS:
+            _asked_usual_at = time.time()
+            if await asyncio.to_thread(runner_voyages.stale):
+                task = asyncio.create_task(voyages(request, user))
+                task.add_done_callback(lambda done: done.cancelled() or done.exception())
+        usual = await asyncio.to_thread(runner_voyages.usual)
+    except Exception as e:  # noqa: BLE001 — a list without it is still the list
+        log.warning("usual task times not read: %r", e)
+        return runs
+    return [{**run, "usual": usual[run["agent"]]} if run.get("agent") in usual else run for run in runs]
+
+
 def _finite_quota_number(value: Any) -> Optional[float]:
     if isinstance(value, bool) or not isinstance(value, (int, float)):
         return None

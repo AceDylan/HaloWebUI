@@ -23,7 +23,7 @@ from open_webui.models.image_studio import (
     archive_ids,
     image_studio_item_size,
 )
-from open_webui.utils import image_albums
+from open_webui.utils import image_albums, image_compares
 from open_webui.utils.auth import get_admin_user, get_verified_user
 from open_webui.utils.image_inspiration import InspirationLibrary
 from pydantic import BaseModel, Field
@@ -290,6 +290,50 @@ class GalleryAlbumForm(BaseModel):
 async def set_gallery_album(item_id: str, form: GalleryAlbumForm, user=Depends(get_verified_user)):
     """Move a picture to another album. False means the entry no longer exists."""
     return ImageStudioItems.set_gallery_albums(user.id, {item_id: form.album}) == 1
+
+
+class ComparePicture(BaseModel):
+    id: str = Field(min_length=1, max_length=128)
+    model: str = Field(min_length=1, max_length=500)
+
+
+class ComparePicksForm(BaseModel):
+    row: str = Field(min_length=1, max_length=80)
+    shown: list[ComparePicture] = Field(min_length=2, max_length=6)
+    # the id of the one picked; None: nothing was clearly the best
+    won: Optional[str] = Field(default=None, max_length=128)
+    # peek: the names were asked for first, which counts for no model; None: as `won` says
+    end: Optional[Literal["won", "tie", "none", "peek"]] = None
+
+
+@router.get("/compares")
+async def get_compares(row: Optional[str] = Query(default=None, max_length=80), user=Depends(get_verified_user)):
+    """最近的对比: the newest rows with the pictures still in the gallery, or the one named."""
+    found = await asyncio.to_thread(ImageStudioItems.compare_pictures, user.id, row)
+    return {"rows": image_compares.rows(found)}
+
+
+@router.post("/compare-picks")
+async def keep_compare_picks(form: ComparePicksForm, user=Depends(get_verified_user)):
+    """蒙眼选 in 对比: which picture was picked before the names were shown, kept on the pictures
+    themselves so that it can be counted by theme. Says how many of them are still there."""
+    end = form.end or ("won" if form.won else None)
+    picks = {
+        p.id: {
+            "row": form.row, "model": p.model,
+            **({} if end == "peek" else {"won": p.id == form.won}),
+            **({"end": end} if end else {}),
+        }
+        for p in form.shown
+    }
+    return {"kept": await asyncio.to_thread(ImageStudioItems.set_compare_picks, user.id, picks)}
+
+
+@router.get("/taste")
+async def get_image_taste(user=Depends(get_verified_user)):
+    """The themes in which the user mostly picks the same model, blind."""
+    rows = await asyncio.to_thread(ImageStudioItems.gallery_data, user.id)
+    return {"themes": image_albums.taste([data for _, data in rows])}
 
 
 @router.post("/style-extract")

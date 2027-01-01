@@ -241,15 +241,16 @@ async def steer_hermes_run(form_data: HermesSteerForm, user=Depends(get_verified
 
 
 @router.get("/runs")
-async def get_active_hermes_runs(user=Depends(get_verified_user)):
+async def get_active_hermes_runs(request: Request, user=Depends(get_verified_user)):
     """Runs executing now, plus the chats whose run finished and has not been
     opened since — one poll feeds both sidebar indicators."""
     runs = list_active_runs(user.id)
     return {
         "runs": runs,
         "unread": list_unread_chat_ids(user.id),
-        # Background runners (reclaude / codex / agy) started from a chat.
-        "background": list_runner_progress(user.id),
+        # Background runners (reclaude / codex / agy) started from a chat, with how long theirs
+        # usually take.
+        "background": await hermes_jobs.with_usual(request, user, list_runner_progress(user.id)),
         # Everything else at work: chat replies, 精答, 讨论台, 协作台, 自动分流, 生图.
         "work": list_work(user.id, {run["chat_id"] for run in runs}),
     }

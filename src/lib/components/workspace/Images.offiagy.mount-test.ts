@@ -21,7 +21,8 @@ const studio = vi.hoisted(() => ({
 	getImageStudioItems: vi.fn(),
 	importLegacyImageStudioItems: vi.fn(),
 	titleImageStudioItems: vi.fn(async () => ({ ids: [], title: '' })),
-	upsertImageStudioItems: vi.fn()
+	upsertImageStudioItems: vi.fn(),
+	getImageTaste: vi.fn(async () => ({ themes: [] }))
 }));
 vi.mock('$lib/apis/image-studio', () => studio);
 // Every run first checks whose token it is sent with.
@@ -64,6 +65,7 @@ beforeAll(async () => {
 beforeEach(() => {
 	Object.values(images).forEach((fn) => fn.mockReset());
 	Object.values(studio).forEach((fn) => fn.mockReset());
+	studio.getImageTaste.mockResolvedValue({ themes: [] });
 	localStorage.clear();
 	localStorage.token = 't';
 	localStorage.setItem('workspace:image-studio:server-migration:v1', JSON.stringify({ userId: 'u1' }));

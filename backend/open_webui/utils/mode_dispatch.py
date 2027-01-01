@@ -340,9 +340,10 @@ def report_of(kind: str, chat_id: str, run: dict) -> tuple[str, str, str]:
     return notice[:900], content, f"{kind}:{chat_id}:{run.get('id') or ''}"[:128]
 
 
-async def report_back(request, kind: str, chat_id: str, run: dict, *, quiet: bool = False) -> dict:
+async def report_back(request, kind: str, chat_id: str, run: dict, *, quiet: bool = False, edition: int = 0) -> dict:
     """The answer / conclusion of the run in ``chat_id`` into the chat it was dispatched from (once
-    per run). ``quiet``: the user asked for it and is looking (no unread mark, no push)."""
+    per run). ``quiet``: the user asked for it and is looking (no unread mark, no push). ``edition``: the
+    text was changed since (补查 of a 深度研究); each edition goes there once."""
     from open_webui.utils.hermes_notify import HermesNotifyError, show_notification_report
 
     origin = run.get("origin") or {}
@@ -353,6 +354,8 @@ async def report_back(request, kind: str, chat_id: str, run: dict, *, quiet: boo
     notice, content, run_id = report_of(kind, chat_id, run)
     if not content:
         raise ReportError(409, "还没有可以放进对话的内容")
+    if edition:
+        run_id = f"{run_id}:{edition}"
     try:
         result = await show_notification_report(
             request,
@@ -373,7 +376,8 @@ async def report_back(request, kind: str, chat_id: str, run: dict, *, quiet: boo
     from open_webui.utils.team_chats import emit_chat_event
 
     Chats.set_chat_meta_value_by_id(chat_id, "dispatch_report", {
-        "run_id": run.get("id"), "message_id": result.get("assistant_message_id"), "chat_id": origin_id})
+        "run_id": run.get("id"), "message_id": result.get("assistant_message_id"), "chat_id": origin_id,
+        **({"edition": edition} if edition else {})})
     await emit_chat_event(source.user_id, chat_id, kind, {"kind": "delivery"})
     _sessions.pop(chat_id, None)
     return {**({"message_id": result["assistant_message_id"]} if result.get("assistant_message_id") else {}), "chat_id": origin_id, "posted": not result.get("duplicate"), "duplicate": bool(result.get("duplicate"))}

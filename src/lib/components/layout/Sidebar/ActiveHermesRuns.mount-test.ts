@@ -159,6 +159,15 @@ describe('ActiveHermesRuns background row', () => {
 		expect(target.querySelectorAll('[data-halo-hermes-background-row]').length).toBe(0);
 	});
 
+	it('marks a task that takes longer than its kind usually does', async () => {
+		const stores = await mount();
+		expect(target.querySelector('[data-runner-long]')).toBeFalsy();
+		stores.hermesBackgroundRuns.set([{ ...RUN, started_at: Date.now() / 1000 - 1200, usual: { low: 60, high: 300, long: 400 } }]);
+		await sleep(10);
+		expect(target.querySelector('[data-runner-long]').textContent).toBe('比平时久');
+		expect(target.querySelector('[data-halo-hermes-run-state="background"]').getAttribute('title')).toContain('比平时久，平时 1 到 5 分钟');
+	});
+
 	it('keeps the row and says why when the stop fails', async () => {
 		const stores = await mount();
 		api.stopHermesBackgroundRunner.mockRejectedValue('这个后台任务已经结束');

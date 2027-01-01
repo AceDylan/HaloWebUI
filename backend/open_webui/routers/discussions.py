@@ -71,6 +71,8 @@ class CreateForm(BaseModel):
     smart: bool = False
     # the user's Hermes 画像 and saved memories go to the table while their 记忆 switch is on; False: not this time
     memory: bool = True
+    # 蒙眼挑 (各自回答 / 独立评审): who wrote which answer stays covered until the user picked one
+    blind: bool = False
 
 
 class AskForm(BaseModel):
@@ -92,6 +94,9 @@ class StopForm(BaseModel):
 
 class InterjectForm(StopForm):
     text: str
+    # 举牌: the turn these words are about, and which card was raised
+    turn_id: Optional[str] = None
+    card: Optional[Literal["doubt", "source"]] = None
 
 
 class ClarifyForm(StopForm):
@@ -108,6 +113,10 @@ class UndoAssistantForm(BaseModel):
 
 
 _recent = RecentCreates(CHAT_KEY, META_KEY, LIVE)
+# 蒙眼挑: question id → {"pick", "at"}, in the chat's meta (noting it moves nothing in the list)
+PICKS_KEY = "discussion_picks"
+# 先选边 (正反辩论): question id → {"before", "after", "by", "at"}, kept the same way
+SIDES_KEY = "discussion_sides"
 
 
 def _raise(exc: DiscussError):
@@ -145,6 +154,7 @@ def _setup_of(chat) -> dict:
     setup["autoMatch"] = bool(data.get("autoMatch"))
     setup["smart"] = bool(data.get("smart"))
     setup["memory"] = data.get("memory") is not False
+    setup["blind"] = bool(data.get("blind"))
     return setup
 
 
@@ -195,6 +205,8 @@ def _detail(chat_id: str, user) -> dict:
         "folder_id": chat.folder_id,
         "report": (chat.meta or {}).get("dispatch_report"),
         "outcomes": (chat.meta or {}).get("discussion_outcomes") or {},
+        "picks": (chat.meta or {}).get(PICKS_KEY) or {},
+        "sides": (chat.meta or {}).get(SIDES_KEY) or {},
         "updated_at": chat.updated_at,
         "created_at": chat.created_at,
         "setup": _setup_of(chat),
@@ -502,7 +514,9 @@ async def _keep(user, chat_id: str, ask: dict, key: str, entry: dict) -> None:
         await message_card.tell(user.id, chat_id, ask["id"], entry if key == "card" else None, room.stored_content(stored))
 
 
-async def _illustrate(request: Request, user, chat_id: str, ask: dict, held: Optional[dict] = None) -> None:
+async def _illustrate(
+    request: Request, user, chat_id: str, ask: dict, held: Optional[dict] = None, again: Optional[dict] = None
+) -> None:
     """The finished conclusion's picture (utils/mode_illustrate.py): kept on the ask, in the
     chat's message and in the image studio gallery; the room is told as it moves."""
     from open_webui.utils.mode_illustrate import illustrate
@@ -521,6 +535,7 @@ async def _illustrate(request: Request, user, chat_id: str, ask: dict, held: Opt
         still_current=lambda: _artifact_parent(user, chat_id, ask, "illustration") is not None,
         on_change=on_change,
         held=held,
+        again=again,
     )
 
 
@@ -566,8 +581,10 @@ def start_card(user, chat_id: str, ask_id: Optional[str] = None) -> dict:
     return ask["card"]
 
 
-def start_picture(request: Request, user, chat_id: str, ask_id: Optional[str] = None) -> dict:
-    """「生成配图」 for a conclusion: drawn in the background; the question as it stands."""
+def start_picture(
+    request: Request, user, chat_id: str, ask_id: Optional[str] = None, wish: Optional[str] = None
+) -> dict:
+    """「生成配图」 / 「重画」 for a conclusion: drawn in the background; the question as it stands."""
     from open_webui.utils import mode_illustrate
 
     chat, ask = _finished_ask(user, chat_id, ask_id)
@@ -577,9 +594,10 @@ def start_picture(request: Request, user, chat_id: str, ask_id: Optional[str] = 
         # 运行中 shows the discussion while its picture is drawn
         held = mode_illustrate.hold(request, user, chat_id, {
             "kind": "discuss", "title": chat.title or ask.get("question"), "started_at": time.time()})
-        ask["illustration"] = {"status": "generating", "startedAt": room.now_ms(), "requestId": room.new_id()}
+        again = mode_illustrate.redraw(ask.get("illustration"), wish)
+        ask["illustration"] = {"status": "generating", "startedAt": room.now_ms(), "requestId": room.new_id(), **again}
         _persist_ask(chat_id, ask, _setup_of(chat))
-        mode_illustrate.later(_illustrate(request, user, chat_id, ask, held))
+        mode_illustrate.later(_illustrate(request, user, chat_id, ask, held, again))
     return room.public_ask(ask)
 
 
@@ -1279,6 +1297,9 @@ def _summary(row: dict) -> dict:
     elif summary.get("status") in room.RUNNING_STATUSES:
         # marked running with no live task: a restart cut it off (the room settles it on open)
         summary["status"] = "interrupted"
+    blind = summary.pop("blind", None)
+    if blind and blind not in (row["meta"].get(PICKS_KEY) or {}):
+        summary["covered"] = True  # 蒙眼挑: nobody picked yet
     return {
         "id": row["id"],
         "title": row["title"],
@@ -1528,6 +1549,7 @@ async def create_discussion(request: Request, form: CreateForm, user=Depends(get
                 "autoMatch": form.auto_match,
                 "smart": form.smart,
                 "memory": form.memory,
+                "blind": form.blind,
             },
             models_map,
             ambiguous,
@@ -1735,7 +1757,15 @@ async def interject(chat_id: str, form: InterjectForm, user=Depends(get_verified
     if len(items) >= room.MAX_INTERJECTIONS:
         raise HTTPException(status_code=400, detail="这一问的插话已经够多了")
     # said during round N: the participants hear it from round N+1, the moderator always
-    items.append({"text": text, "afterRound": int(live.ask.get("round") or 0), "at": room.now_ms()})
+    item = {"text": text, "afterRound": int(live.ask.get("round") or 0), "at": room.now_ms()}
+    if form.card and form.turn_id:
+        if not any(turn.get("id") == form.turn_id for turn in live.ask.get("turns") or []):
+            raise HTTPException(status_code=400, detail="没有这段发言")
+        # the same card twice (two devices, a double tap) is one card
+        if any((note.get("turnId"), note.get("card")) == (form.turn_id, form.card) for note in items):
+            return {"ok": True, "interjections": items}
+        item.update({"turnId": form.turn_id, "card": form.card})
+    items.append(item)
     await live.send_state()
     return {"ok": True, "interjections": items}
 
@@ -1921,8 +1951,74 @@ async def note_outcome(chat_id: str, form: OutcomeForm, user=Depends(get_verifie
     return entry
 
 
+class PickForm(BaseModel):
+    ask_id: str = Field(max_length=120)
+    # a seat of that question, or: none was clearly better / the names were asked for first
+    pick: str = Field(max_length=40)
+
+
+@router.post("/{chat_id}/pick")
+async def keep_pick(chat_id: str, form: PickForm, user=Depends(get_verified_user)):
+    """蒙眼挑: which answer the user found best before seeing who wrote it. The first pick stands."""
+    chat = _own(chat_id, user)
+    live = LIVE.get(chat_id)
+    asks = _asks_of(chat) + ([live.ask] if live else [])
+    ask = next((a for a in asks if a.get("id") == form.ask_id and a.get("blind")), None)
+    if ask is None:
+        raise HTTPException(status_code=404, detail="没有这个问题")
+    if form.pick not in {"tie", "peek", *(seat.get("id") for seat in ask.get("seats") or [])}:
+        raise HTTPException(status_code=400, detail="没有这个回答")
+    picks = (chat.meta or {}).get(PICKS_KEY) or {}
+    if form.ask_id in picks:
+        return picks[form.ask_id]
+    entry = {"pick": form.pick, "at": room.now_ms()}
+    Chats.set_chat_meta_value_by_id(chat_id, PICKS_KEY, {**picks, form.ask_id: entry})
+    return entry
+
+
+class SideForm(BaseModel):
+    ask_id: str = Field(max_length=120)
+    when: Literal["before", "after"]
+    side: Literal["pro", "con", "unsure"]
+    # who changed the user's mind: a seat of that question, or none of them
+    by: Optional[str] = Field(default=None, max_length=40)
+
+
+@router.post("/{chat_id}/side")
+async def keep_side(chat_id: str, form: SideForm, user=Depends(get_verified_user)):
+    """先选边 of a debate: where the user stands before the conclusion, and again after it. It
+    reaches no model; what was said before cannot be changed once the conclusion is there."""
+    chat = _own(chat_id, user)
+    live = LIVE.get(chat_id)
+    asks = ([live.ask] if live else []) + _asks_of(chat)
+    ask = next((a for a in asks if a.get("id") == form.ask_id and a.get("mode") == "debate"), None)
+    if ask is None:
+        raise HTTPException(status_code=404, detail="没有这场辩论")
+    if form.by and form.by != "none" and form.by not in {seat.get("id") for seat in ask.get("seats") or []}:
+        raise HTTPException(status_code=400, detail="没有这位参与者")
+    sides = (chat.meta or {}).get(SIDES_KEY) or {}
+    entry = dict(sides.get(form.ask_id) or {})
+    concluded = (ask.get("conclusion") or {}).get("status") == "done"
+    if form.when == "before":
+        if concluded:
+            raise HTTPException(status_code=409, detail="结论已经出来了")
+        entry["before"] = form.side
+    elif not concluded or not entry.get("before"):
+        raise HTTPException(status_code=409, detail="听完结论才能再选")
+    else:
+        entry["after"] = form.side
+        entry.pop("by", None)
+        if form.by and form.side != entry["before"]:
+            entry["by"] = form.by
+    entry["at"] = room.now_ms()
+    Chats.set_chat_meta_value_by_id(chat_id, SIDES_KEY, {**sides, form.ask_id: entry})
+    return entry
+
+
 class FinishForm(BaseModel):
     ask_id: Optional[str] = Field(default=None, max_length=120)
+    # 「重画」 of a picture: what should be different this time
+    wish: Optional[str] = Field(default=None, max_length=400)
 
 
 @router.post("/{chat_id}/report-back")
@@ -1960,8 +2056,9 @@ async def make_card(chat_id: str, form: Optional[FinishForm] = None, user=Depend
 @router.post("/{chat_id}/picture")
 async def make_picture(request: Request, chat_id: str, form: Optional[FinishForm] = None,
                        user=Depends(get_verified_user)):
-    """「生成配图」: the conclusion's picture, in the owner's 「手绘万能图」 template."""
-    return {"ask": start_picture(request, user, chat_id, (form or FinishForm()).ask_id)}
+    """「生成配图」 / 「重画」: the conclusion's picture, in the owner's 「手绘万能图」 template."""
+    form = form or FinishForm()
+    return {"ask": start_picture(request, user, chat_id, form.ask_id, form.wish)}
 
 
 @router.delete("/{chat_id}")

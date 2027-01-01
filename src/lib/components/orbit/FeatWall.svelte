@@ -1,6 +1,6 @@
 <script lang="ts">
 	import { artUrl } from './art';
-	import { coinsFor, takeFeats, tierOf, TIERS, waitingCoins, type FeatRow } from './feats';
+	import { artOf, coinsFor, takeFeats, tierOf, TIERS, waitingCoins, type FeatRow } from './feats';
 	import MedalView from './MedalView.svelte';
 	import { change } from './save';
 	import { buzz, play } from './sfx';
@@ -40,7 +40,7 @@
 		{#each known as r (r.feat.id)}
 			{@const next = r.feat.steps[r.won]}
 			<button type="button" class="feat" on:click={() => { open = r.feat.id; play('tap'); }}>
-				<MedalView art={`feat-${r.feat.id}`} tier={r.won ? tierOf(r.feat, r.won - 1) : -1} />
+				<MedalView art={artOf(r.feat)} tier={r.won ? tierOf(r.feat, r.won - 1) : -1} />
 				{#if r.waiting.length}<i aria-label="有奖可领"></i>{/if}
 				<b>{r.feat.name}</b>
 				<span class="g-bar"><i style:width={`${next ? Math.min(100, (r.value / next) * 100) : 100}%`}></i></span>
@@ -53,7 +53,7 @@
 	<div class="wall">
 		{#each secret as r (r.feat.id)}
 			<button type="button" class="feat" on:click={() => { open = r.feat.id; play('tap'); }}>
-				<MedalView art={`feat-${r.feat.id}`} tier={r.won ? 2 : -1} hidden={!r.won} />
+				<MedalView art={artOf(r.feat)} tier={r.won ? 2 : -1} hidden={!r.won} />
 				{#if r.waiting.length}<i aria-label="有奖可领"></i>{/if}
 				<b>{r.won ? r.feat.name : '？？？'}</b>
 				<small>{r.feat.about}</small>
@@ -67,7 +67,7 @@
 	<!-- svelte-ignore a11y-click-events-have-key-events a11y-no-static-element-interactions -->
 	<div class="g-veil" on:click={(e) => e.target === e.currentTarget && (open = '')}>
 		<div class="g-sheet" role="dialog" aria-label={r.won || !r.feat.secret ? r.feat.name : '还没揭开的成就'}>
-			<div class="big"><MedalView art={`feat-${r.feat.id}`} tier={r.won ? tierOf(r.feat, r.won - 1) : -1} hidden={r.feat.secret && !r.won} size={132} /></div>
+			<div class="big"><MedalView art={artOf(r.feat)} tier={r.won ? tierOf(r.feat, r.won - 1) : -1} hidden={r.feat.secret && !r.won} size={132} /></div>
 			<h3>{r.won || !r.feat.secret ? r.feat.name : '？？？'}</h3>
 			{#if r.feat.secret}
 				<p>{r.feat.about}</p>
@@ -77,7 +77,7 @@
 				<ol>
 					{#each r.feat.steps as need, i}
 						<li class:is-won={i < r.won}>
-							<MedalView art={`feat-${r.feat.id}`} tier={i < r.won ? i : -1} size={42} />
+							<MedalView art={artOf(r.feat)} tier={i < r.won ? i : -1} size={42} />
 							<span>{TIERS[i]} · {number(need)} {r.feat.unit}</span>
 							<small>{i >= r.won ? `${coinsFor(r.feat, i)} 星币` : r.waiting.includes(i) ? `可领 ${coinsFor(r.feat, i)}` : '领了'}</small>
 						</li>

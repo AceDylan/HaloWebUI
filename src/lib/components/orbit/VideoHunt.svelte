@@ -10,7 +10,7 @@
 	import { putChanges, shareNotes } from '$lib/utils/video-notes-sync';
 	import { findingLine, noteTime, type VideoReviewNote } from '$lib/utils/video-review-notes';
 	import { artUrl } from './art';
-	import { perkWorth, takePerk } from './perk';
+	import { marked, perkWorth, takePerk } from './perk';
 	import { add, change, closeSave, openSave, save } from './save';
 	import { noteReviewed } from './review-day';
 	import { buzz, play, setMuted } from './sfx';
@@ -134,6 +134,10 @@
 		const coins = watched || hunt.both.length ? huntCoins(hunt) : 0;
 		change((s) => {
 			paid = perkWorth(s, 'hunt', huntId(round), coins);
+			if (coins && !marked(s, 'hunt', huntId(round))) {
+				add(s, 'hunt.hit', hunt.both.length);
+				add(s, 'hunt.mine', hunt.mine.length);
+			}
 			takePerk(s, 'hunt', huntId(round), coins);
 			if (paid) for (const mark of marks) for (const reason of reasonsIn(mark.text)) add(s, `why.${reason.key}`);
 		});

@@ -162,7 +162,9 @@ describe('新对话页的今日三件事', () => {
 		await press('去做');
 		expect(nav.goto).toHaveBeenCalledWith(first.href);
 		const { todayCounts } = await import('./today');
-		todayCounts.set({ [first.real!]: 1, [second.real!]: 3 });
+		todayCounts.set(Object.fromEntries([first, second].flatMap((m) => (m.real ? [[m.real, 3]] : []))));
+		const { addToday, change } = await import('./save');
+		change((s) => [first, second].forEach((m) => !m.real && addToday(s, m.key)));
 		await sleep(10);
 		expect(text()).toContain('今日三件事 2/3');
 		await press('领 240');
@@ -291,6 +293,9 @@ describe('协作台的闯关条', () => {
 			expect(text()).toContain('押中了，「后端开发」被打回 1 次');
 			await press('收下 60');
 			expect(await balance()).toBe(60);
+			const { num, save } = await import('./save');
+			const { get } = await import('svelte/store');
+			expect([num(get(save), 'perk.bet'), num(get(save), 'bet.hit')]).toEqual([1, 1]);
 			expect(q('[data-halo-bet-line]')).toBeFalsy();
 		});
 		it('keeps the bet when the reminder does not get through, and pays less when it passed at once', async () => {

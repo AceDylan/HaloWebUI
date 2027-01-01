@@ -271,6 +271,10 @@
 			<span><b>{tasks ? '成就墙、集邮册、每周颁奖' : '成就墙'}</b><small>在 HaloWebUI 里真正做过的事，换成奖章{tasks ? '、邮票和奖杯' : ''}</small></span>
 			{#if honors}<em class="num" aria-label={`有 ${honors} 样待领`}>{honors}</em>{/if}
 		</button>
+		<button type="button" class="g-card dress" on:click={() => go('taste')}>
+			<img src={artUrl('bld-scope-0')} alt="" />
+			<span><b>我的眼光</b><small>出图、讨论、精答、审片时会碰到的玩法都在这里，还有你常挑谁</small></span>
+		</button>
 		<button type="button" class="g-card dress" on:click={() => go('wardrobe')}>
 			<img src={artUrl('icon-mirror')} alt="" />
 			<span><b>装扮间</b><small>给 HaloWebUI 里的任务条、头像、启动画面和完成音效换样子</small></span>

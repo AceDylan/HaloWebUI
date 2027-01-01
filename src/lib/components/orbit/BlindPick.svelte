@@ -32,7 +32,7 @@
 	onMount(() => {
 		void openSave(owner).finally(() => {
 			if (!settled) change((s) => {
-				if (!keepPick(s, 'i', row, shown.map((cell) => cell.value), won?.value)) return;
+				if (!keepPick(s, 'i', row, shown.map((cell) => cell.value), won?.value, new Map(shown.map((cell) => [cell.value, cell.label])))) return;
 				paid = perkWorth(s, 'blind', row, BLIND_COINS);
 				takePerk(s, 'blind', row, BLIND_COINS);
 			});

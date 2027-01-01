@@ -7,7 +7,7 @@
 	import { page } from '$app/stores';
 	import { hermesBackgroundRuns, isLastActiveTab, user } from '$lib/stores';
 	import { portLevel } from './base-data';
-	import { coinsFor, featRows, freshFeats, noteFeats, tierOf, TIERS, type FeatNews } from './feats';
+	import { artOf, coinsFor, featRows, freshFeats, noteFeats, tierOf, TIERS, type FeatNews } from './feats';
 	import FeatToast from './FeatToast.svelte';
 	import { crew } from './orbit';
 	import { book, deeds, loadTotals, totals, weeks } from './records';
@@ -98,7 +98,7 @@
 				first && news.length > 1
 					? `以前做过的都算数。点开看成就墙，领 ${coins.toLocaleString('en-US')} 星币`
 					: `${feat.about}${feat.secret ? '' : `，满 ${feat.steps[step].toLocaleString('en-US')} ${feat.unit}`}${news.length > 1 ? `，另外还有 ${news.length - 1} 枚` : ''}。点开领 ${coins} 星币`,
-			art: `feat-${feat.id}`,
+			art: artOf(feat),
 			tier: tierOf(feat, step),
 			place: 'feats'
 		});

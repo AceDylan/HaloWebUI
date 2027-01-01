@@ -679,6 +679,7 @@ describe('抽查出处', () => {
 		expect(text(again, '[data-answer-check-open]')).toContain('抽查过 3 句 · 2 句对不上');
 		const { coinsOf, save } = await import('$lib/components/orbit/save');
 		expect(coinsOf(get(save))).toBe(60);
+		expect([get(save).n['perk.check'], get(save).n['check.no']]).toEqual([1, 2]);
 		stores.user.set(undefined);
 	});
 

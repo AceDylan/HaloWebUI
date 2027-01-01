@@ -2,7 +2,7 @@
  * once for each thing and only a few times a day, so that nobody presses for the coins' sake. */
 import type { OrbitSave } from '$lib/apis/hermes';
 import { hash } from './rand';
-import { addToday, earn, today } from './save';
+import { add, addToday, earn, today } from './save';
 
 export type PerkKind = 'hunt' | 'blind' | 'card' | 'check' | 'bet' | 'dig' | 'side';
 
@@ -31,9 +31,15 @@ export const recent = (at: number | null | undefined, now = Date.now() / 1000) =
 export const perkWorth = (s: OrbitSave, kind: PerkKind, id: string, coins: number) =>
 	marked(s, kind, id) || today(s, `${kind}-n`) >= A_DAY[kind] ? 0 : coins;
 
-/** To be used inside `change`: marks it done, and says what it brought. */
+/** How often more it brings something today; without an end for what each job has but once. */
+export const leftToday = (s: OrbitSave, kind: PerkKind) => Math.max(0, A_DAY[kind] - today(s, `${kind}-n`));
+
+/** To be used inside `change`: marks it done, and says what it brought. `perk.<kind>` counts them for
+ * good, also when the day's coins are gone (not when it was worth none: passed over, not played);
+ * 我的眼光 and the medals read it. */
 export function takePerk(s: OrbitSave, kind: PerkKind, id: string, coins: number): number {
 	const paid = perkWorth(s, kind, id, coins);
+	if (coins && !marked(s, kind, id)) add(s, `perk.${kind}`);
 	mark(s, kind, id);
 	if (paid) {
 		addToday(s, `${kind}-n`);

@@ -6,8 +6,8 @@
 	import Modal from '$lib/components/common/Modal.svelte';
 	import { artUrl } from '$lib/components/orbit/art';
 	import { playOn } from '$lib/components/orbit/on';
-	import { CHECK_COINS, recent, takePerk } from '$lib/components/orbit/perk';
-	import { change, closeSave, openSave, save } from '$lib/components/orbit/save';
+	import { CHECK_COINS, marked, recent, takePerk } from '$lib/components/orbit/perk';
+	import { add, change, closeSave, openSave, save } from '$lib/components/orbit/save';
 	import { buzz, play, setMuted } from '$lib/components/orbit/sfx';
 	import { domainOf } from '$lib/components/discuss/model';
 	import { putInChat } from './to-chat';
@@ -71,6 +71,7 @@
 		if (verdicts.length < items.length || !$playOn || !owner || !recent((endedAt ?? 0) / 1000)) return;
 		void openSave(owner).finally(() => {
 			change((s) => {
+				if (!marked(s, 'check', runKey)) add(s, 'check.no', verdicts.filter((verdict) => verdict === 'no').length);
 				paid = takePerk(s, 'check', runKey, CHECK_COINS);
 			});
 			if (paid) {

@@ -25,6 +25,8 @@ export interface Feat {
 	/** needs background tasks, which only an admin has */
 	crew?: true;
 	secret?: true;
+	/** its picture, when it is one of the port's own things */
+	art?: string;
 }
 
 export const TIERS = ['铜', '银', '金', '彩'];
@@ -32,6 +34,7 @@ const STEP_COINS = [30, 80, 250, 800];
 const SECRET_COINS = 150;
 
 const sumOf = (s: OrbitSave, prefix: string) => Object.entries(s.n).reduce((sum, [key, n]) => sum + (key.startsWith(prefix) ? n : 0), 0);
+export const artOf = (feat: Feat) => feat.art ?? `feat-${feat.id}`;
 const has = (s: OrbitSave, prefix: string) => s.own.some((id) => id.startsWith(prefix));
 const once = (yes: boolean) => (yes ? 1 : 0);
 
@@ -56,6 +59,11 @@ export const feats: Feat[] = [
 	{ id: 'file', name: '资料柜', about: '传过的文件', unit: '份', steps: [50, 500, 1500, 4000], value: (f) => f.totals.files ?? 0 },
 	{ id: 'film', name: '开机', about: '做过的视频', unit: '条', steps: [1, 10, 30, 100], value: (f) => f.totals.films ?? 0 },
 	{ id: 'auto', name: '交给你了', about: '让自动模式挑去处', unit: '次', steps: [10, 50, 200, 500], value: (f) => f.totals.autos ?? 0 },
+	{ id: 'blind', name: '只看作品', about: '蒙着名字挑过', unit: '次', steps: [5, 30, 100, 300], value: (f) => num(f.save, 'perk.blind'), art: 'icon-mirror' },
+	{ id: 'hunt', name: '火眼金睛', about: '和自动审片一起找到的问题', unit: '处', steps: [5, 30, 100, 300], value: (f) => num(f.save, 'hunt.hit'), art: 'bld-scope-0' },
+	{ id: 'check', name: '刨根问底', about: '抽查过出处的精答', unit: '份', steps: [3, 20, 60, 200], value: (f) => num(f.save, 'perk.check'), art: 'icon-paper' },
+	{ id: 'card', name: '边听边举牌', about: '举过牌又回看完的讨论', unit: '场', steps: [3, 15, 50, 150], value: (f) => num(f.save, 'perk.card'), art: 'icon-hand' },
+	{ id: 'bet', name: '料事如神', about: '押中会被打回的那一关', unit: '次', steps: [1, 5, 20, 60], value: (f) => num(f.save, 'bet.hit'), art: 'icon-ticket' },
 	{ id: 'stamps', name: '集邮家', about: '集到的邮票款式', unit: '款', steps: [6, 15, 30, STAMP_KINDS], value: (f) => f.stamps, crew: true },
 	{ id: 'podium', name: '颁奖嘉宾', about: '出席每周颁奖', unit: '次', steps: [1, 4, 12, 52], value: (f) => weeksTaken(f.save), crew: true },
 	{ id: 'port', name: '灯塔看守', about: '星港建筑等级加起来', unit: '级', steps: [3, 12, 32, 66], value: (f) => f.portLevel },
@@ -71,6 +79,7 @@ export const feats: Feat[] = [
 	{ id: 'cake', name: '半岁蛋糕', about: '从第一句话算起', unit: '', steps: [1], value: (f) => once((f.totals.age ?? 0) >= 182), secret: true },
 	{ id: 'lucky', name: '闪光时刻', about: '水里有东西在发光', unit: '', steps: [1], value: (f) => once(Object.keys(f.save.n).some((key) => key.startsWith('shiny.'))), secret: true },
 	{ id: 'paw', name: '有人陪了', about: '它会坐在飞船上', unit: '', steps: [1], value: (f) => once(has(f.save, 'w.pet-')), secret: true },
+	{ id: 'moved', name: '听进去了', about: '另一边也有道理', unit: '', steps: [1], value: (f) => once(num(f.save, 'side.moved') > 0), secret: true, art: 'icon-orb' },
 	{ id: 'rainbow', name: '瓶中彩虹', about: '摘下一枚彩色的奖章', unit: '', steps: [1], value: (f) => once(Object.keys(f.save.lo).some((key) => /^ft\..*\.3$/.test(key))), secret: true }
 ];
 

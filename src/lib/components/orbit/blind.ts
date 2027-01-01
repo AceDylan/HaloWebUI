@@ -3,7 +3,7 @@
 import type { OrbitSave } from '$lib/apis/hermes';
 import { mark, marked } from './perk';
 import { hash, seeded, shuffle } from './rand';
-import { add, num } from './save';
+import { add, docOf, num, write } from './save';
 
 /** Where each of a row's `n` stands while covered: the same for the same row, whatever reloads. */
 export const blindOrder = (row: string, n: number): number[] => shuffle([...Array(n).keys()], seeded(hash(`blind.${row}`)));
@@ -46,10 +46,42 @@ export const tasteOf = (s: OrbitSave, of: TasteOf, model: string) => ({
 
 export const picked = (s: OrbitSave, row: string) => marked(s, 'pick', row);
 
-/** To be used inside `change`: a row counts once. `won`: none when nothing was clearly the best. */
-export function keepPick(s: OrbitSave, of: TasteOf, row: string, shown: string[], won?: string): boolean {
+// The counters are by a short mark of the model; how each was called when it was last shown is kept
+// in one text, so that the page of 我的眼光 can name them without asking anyone.
+const NAMES = 'taste.names';
+const NAMES_KEPT = 80;
+const short = (model: string) => hash(model).toString(36);
+function namesIn(s: OrbitSave): Record<string, string> {
+	try {
+		const kept: unknown = JSON.parse(docOf(s, NAMES) || '{}');
+		return kept && typeof kept === 'object' && !Array.isArray(kept) ? (kept as Record<string, string>) : {};
+	} catch {
+		return {};
+	}
+}
+export const nameOfModel = (s: OrbitSave, model: string) => namesIn(s)[short(model)] ?? '';
+function keepNames(s: OrbitSave, names: ReadonlyMap<string, string>) {
+	const kept = namesIn(s);
+	const more = Object.fromEntries([...names].filter(([, name]) => name).map(([model, name]) => [short(model), name.slice(0, 48)]));
+	if (Object.entries(more).every(([id, name]) => kept[id] === name)) return;
+	write(s, NAMES, JSON.stringify(Object.fromEntries(Object.entries({ ...kept, ...more }).slice(-NAMES_KEPT))));
+}
+
+/** Everyone that was shown and is known by name, whom one picks most often first. */
+export function tasteList(s: OrbitSave, of: TasteOf): { key: string; name: string; shown: number; won: number }[] {
+	return Object.entries(namesIn(s))
+		.map(([id, name]) => ({ key: id, name, shown: num(s, `taste.${of}.${id}.p`), won: num(s, `taste.${of}.${id}.w`) }))
+		.filter((row) => row.shown > 0)
+		.sort((a, b) => b.won / b.shown - a.won / a.shown || b.shown - a.shown || (a.key < b.key ? -1 : 1));
+}
+
+/** To be used inside `change`: a row counts once. `won`: none when nothing was clearly the best.
+ * `names`: how each model is called on the page. */
+export function keepPick(s: OrbitSave, of: TasteOf, row: string, shown: string[], won?: string, names?: ReadonlyMap<string, string>): boolean {
 	if (picked(s, row)) return false;
 	mark(s, 'pick', row);
+	add(s, `blind.${of}`);
+	if (names) keepNames(s, names);
 	for (const model of new Set(shown)) add(s, `${key(of, model)}.p`);
 	if (won) add(s, `${key(of, won)}.w`);
 	return true;

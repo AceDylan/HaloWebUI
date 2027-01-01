@@ -9,6 +9,7 @@ import {
 	missionDone, missionsOf, missionStreak, pilotLevel, pilotOf, planetCoins, takeCrates, takeMission
 } from './orbit';
 import { CRATES_FROM, reportHasCrate } from './pilots';
+import { takePerk } from './perk';
 import { dayKey } from './rand';
 import { add, atLeast, buy, change, closeSave, coinsOf, earn, emptySave, mergeSave, openSave, own, save, stockOf } from './save';
 import { get } from 'svelte/store';
@@ -70,18 +71,24 @@ describe('真任务换来的东西', () => {
 	});
 	it('asks for two real things and one game a day, the same all day, and for every one in time', () => {
 		const days = Array.from({ length: 90 }, (_, i) => missionsOf(`day ${i}`));
-		expect(days.every((d) => d.length === 3 && d.filter((m) => m.real).length === 2 && d[2].game)).toBe(true);
+		expect(days.every((d) => d.length === 3 && d.filter((m) => !m.game && m.href).length === 2 && d[2].game)).toBe(true);
 		expect(days.every((d) => new Set(d.map((m) => m.key)).size === 3)).toBe(true);
-		expect(new Set(days.flat().map((m) => m.game ?? m.real)).size).toBe(18);
+		expect(new Set(days.flat().map((m) => m.game ?? m.key)).size).toBe(20);
 		expect(missionsOf('2027-01-01')).toEqual(missionsOf('2027-01-01'));
 		// an account without background tasks is never asked to send one
 		expect(Array.from({ length: 90 }, (_, i) => missionsOf(`day ${i}`, false)).flat().some((m) => m.real === 'task')).toBe(false);
 	});
 	it('counts a real thing by what the server found, and rewards each of the three once', () => {
-		const [real] = missionsOf('2027-01-01');
+		const real = Array.from({ length: 30 }, (_, i) => missionsOf(`day ${i}`)).flat().find((m) => m.real)!;
 		const s = emptySave();
 		expect(missionDone(s, real, {})).toBe(false);
 		expect(missionDone(s, real, { [real.real!]: 1 })).toBe(true);
+		// a play is counted by the save itself, whatever the server found
+		const play = Array.from({ length: 90 }, (_, i) => missionsOf(`day ${i}`)).flat().find((m) => m.key === 'check-n')!;
+		expect(missionDone(s, play, { ask: 9 })).toBe(false);
+		takePerk(s, 'check', 'run-1', 60);
+		expect(missionDone(s, play, {})).toBe(true);
+		s.n = {};
 		expect([takeMission(s, 0), takeMission(s, 0), takeMission(s, 1), takeMission(s, 2), takeMission(s, 2)]).toEqual([false, false, false, true, false]);
 		expect(coinsOf(s)).toBe(3 * MISSION_COINS + MISSION_ALL_COINS);
 	});

@@ -210,7 +210,7 @@ type GameMission = Mission & { game: NonNullable<Mission['game']> };
 type Plain = Omit<GameMission, 'icon'>;
 
 /** What counts is what the features themselves keep: backend/open_webui/utils/orbit_today.py. */
-const realPool: Array<Mission & { real: RealCount }> = [
+const realPool: Mission[] = [
 	{ key: 'redraw', real: 'redraw', need: 1, icon: 'icon-redraw', text: '把一张旧图改一版', how: '图库里点开一张，选「以此图改一版」', href: '/workspace/images?tab=gallery' },
 	{ key: 'draw', real: 'draw', need: 1, icon: 'icon-album', text: '画一张新图', how: '生图工作台或对话里画的都算', href: '/workspace/images' },
 	{ key: 'ask', real: 'ask', need: 1, icon: 'icon-trophy', text: '用精答问一个问题', how: '它会挑最合适的助手来答', href: '/answer' },
@@ -218,6 +218,9 @@ const realPool: Array<Mission & { real: RealCount }> = [
 	{ key: 'task', real: 'task', need: 1, icon: 'icon-crate', text: '派一件后台任务并做完', how: '做完的报告下面就有补给箱', href: '/', input: '/officlaude ' },
 	{ key: 'paper', real: 'paper', need: 1, icon: 'icon-paper', text: '拿一份文件或截图提问', how: '拖进输入框，或点左边的 +', href: '/' },
 	{ key: 'voice', real: 'voice', need: 1, icon: 'icon-mic', text: '和 AI 用嘴聊两句', how: '输入框右边的实时语音', href: '/' },
+	// these two are kept by the save, as the plays they are (perk.ts)
+	{ key: 'check-n', need: 1, icon: 'icon-book', text: '抽查一份精答', how: '联网查过资料的，答案下面有「抽查出处」', href: '/answer' },
+	{ key: 'blind-n', need: 1, icon: 'icon-mirror', text: '蒙着名字挑一次', how: '讨论选「各自回答」，打开「蒙眼挑」；生图的「对比」也算', href: '/discuss' },
 	{ key: 'old', real: 'old', need: 1, icon: 'bld-scope-0', text: '接着聊一场一周前的对话', how: '在左边历史里翻一场，接着问一句', href: '/' }
 ];
 

@@ -11,7 +11,7 @@
 	import { crew } from './orbit';
 	import { BET_COINS, marked, takePerk } from './perk';
 	import { raidOf, raidPaid, raidPays, spoilsOf, takeSpoils, type RaidStage } from './raid';
-	import { change, closeSave, openSave, save } from './save';
+	import { add, change, closeSave, openSave, save } from './save';
 	import { buzz, play, setMuted } from './sfx';
 	import { calm } from './ui';
 
@@ -95,7 +95,11 @@
 		if (!end || end.kind === 'void') return;
 		const coins = BET_COINS[end.kind];
 		setMuted($save.pref.mute === true);
-		change((s) => takePerk(s, 'bet', teamId, coins));
+		const hit = end.kind === 'hit';
+		change((s) => {
+			if (hit && !marked(s, 'bet', teamId)) add(s, 'bet.hit');
+			takePerk(s, 'bet', teamId, coins);
+		});
 		play('coin');
 		buzz(30);
 	}

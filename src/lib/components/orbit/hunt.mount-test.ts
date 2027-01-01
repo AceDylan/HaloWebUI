@@ -175,6 +175,7 @@ describe('找茬审片', () => {
 		expect([updated.mock.calls.length, closed.mock.calls.length]).toEqual([1, 1]);
 		const { coins, still, s } = await savedNow();
 		expect([coins, still]).toEqual([75, 1]);
+		expect([s.n['perk.hunt'], s.n['hunt.hit']]).toEqual([1, 1]);
 		// watched: one of 今日三件事 on the days that ask for it
 		expect(Object.values(s.day as Record<string, Record<string, number>>)[0].vid).toBe(1);
 	});
@@ -184,6 +185,7 @@ describe('找茬审片', () => {
 		await press('直接看答案');
 		expect(text()).toContain('这次一处都没撞上');
 		expect((await savedNow()).coins).toBe(0);
+		expect((await savedNow()).s.n['perk.hunt']).toBeUndefined();
 		studio.replyVideoTask.mockRejectedValue({ status: 409, detail: 'busy' });
 		await press('再改一版');
 		expect(toasts.error).toHaveBeenCalledWith('这一版已经在改了，你的标记还留着');

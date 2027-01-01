@@ -2,10 +2,11 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
 
 vi.mock('$lib/apis/hermes', () => ({ getOrbitState: vi.fn(), saveOrbitState: vi.fn() }));
 
-import { blindEnded, blindOrder, endBlind, favourite, keepPick, tasteOf } from './blind';
-import { BLIND_COINS, marked, perkWorth, recent, takePerk } from './perk';
+import { blindEnded, blindOrder, endBlind, favourite, keepPick, nameOfModel, tasteList, tasteOf } from './blind';
+import { BLIND_COINS, leftToday, marked, perkWorth, recent, takePerk } from './perk';
+import { plays } from './plays';
 import { dayKey } from './rand';
-import { coinsOf, emptySave, mergeSave } from './save';
+import { coinsOf, emptySave, mergeSave, num } from './save';
 
 const kept = new Map<string, string>();
 beforeEach(() => {
@@ -82,5 +83,34 @@ describe('蒙眼选', () => {
 		expect([favourite(s, 'i', 'm1'), favourite(s, 'i', 'm2')]).toEqual([true, false]); // 7 of 8, six ahead
 		for (let i = 0; i < 5; i++) keepPick(s, 'i', `q${i}`, ['m1', 'm3'], 'm3');
 		expect(favourite(s, 'i', 'm1')).toBe(false); // 7 of 13
+	});
+});
+
+describe('我的眼光', () => {
+	it('names whom one picks, the most often picked first, from the save alone', () => {
+		const s = emptySave();
+		const names = new Map([['a', 'Gemini'], ['b', 'GPT 生图'], ['c', '']]);
+		keepPick(s, 'i', 'r1', ['a', 'b', 'c'], 'b', names);
+		keepPick(s, 'i', 'r2', ['a', 'b'], 'b', names);
+		keepPick(s, 'i', 'r3', ['a', 'b'], 'a', names);
+		keepPick(s, 'i', 'r3', ['a', 'b'], 'a', names);
+		expect(tasteList(s, 'i').map((row) => [row.name, row.won, row.shown])).toEqual([['GPT 生图', 2, 3], ['Gemini', 1, 3]]);
+		expect(tasteList(s, 'd')).toEqual([]);
+		expect([nameOfModel(s, 'b'), nameOfModel(s, 'c'), num(s, 'blind.i')]).toEqual(['GPT 生图', '', 3]);
+		// called otherwise by now
+		keepPick(s, 'i', 'r4', ['a'], undefined, new Map([['a', 'Gemini 3']]));
+		expect(nameOfModel(s, 'a')).toBe('Gemini 3');
+		// a damaged text: the names come back with the next pick
+		s.doc['taste.names'] = { v: '[', at: 1 };
+		expect(tasteList(s, 'i')).toEqual([]);
+	});
+	it('counts a play for good, paid or not, and says what is left of the day', () => {
+		const s = emptySave();
+		expect([leftToday(s, 'check'), leftToday(s, 'hunt')]).toEqual([2, Infinity]);
+		for (const id of ['a', 'b', 'c', 'c']) takePerk(s, 'check', id, 60);
+		expect([num(s, 'perk.check'), leftToday(s, 'check'), num(s, 'coin.in')]).toEqual([3, 0, 120]);
+		const check = plays.find((one) => one.id === 'check')!;
+		expect(check.told(emptySave())).toBe('');
+		expect(check.told(s)).toBe('抽查过 3 份，揪出 0 句对不上');
 	});
 });

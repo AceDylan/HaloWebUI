@@ -29,7 +29,7 @@
 			change((s) => {
 				if (!recent(note.at / 1000)) return;
 				const shown = answersOf(ask).map((turn) => ask.seats.find((seat) => seat.id === turn.seat)?.model ?? '');
-				if (!keepPick(s, 'd', ask.id, shown.filter(Boolean), won?.model)) return;
+				if (!keepPick(s, 'd', ask.id, shown.filter(Boolean), won?.model, new Map(ask.seats.map((seat) => [seat.model, seat.name || seat.label])))) return;
 				paid = perkWorth(s, 'blind', ask.id, BLIND_COINS);
 				takePerk(s, 'blind', ask.id, BLIND_COINS);
 			});

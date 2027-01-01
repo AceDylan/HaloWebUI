@@ -28,7 +28,8 @@
 		wardrobe: () => import('./Wardrobe.svelte'),
 		feats: () => import('./Honor.svelte'),
 		stamps: () => import('./Honor.svelte'),
-		awards: () => import('./Honor.svelte')
+		awards: () => import('./Honor.svelte'),
+		taste: () => import('./Taste.svelte')
 	};
 	/** one room with three tabs: going from one to another does not enter it anew */
 	const honor = (to: Place) => to === 'feats' || to === 'stamps' || to === 'awards';
@@ -159,6 +160,8 @@
 						<svelte:component this={room.default} {fleet} voyages={admin ? $voyages : []} {go} />
 					{:else if place === 'alchemy'}
 						<svelte:component this={room.default} {use} canReturn={!!onUse} />
+					{:else if place === 'taste'}
+						<svelte:component this={room.default} leave={() => box.close()} />
 					{:else if honor(place)}
 						<svelte:component this={room.default} {place} {go} />
 					{:else if place === 'squad' || place === 'wardrobe'}

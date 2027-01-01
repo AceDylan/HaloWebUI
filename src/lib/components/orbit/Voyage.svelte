@@ -133,7 +133,7 @@
 		<Fly setup={flight} {bonus} on:end={onEnd} on:again={() => flight && fly(flight.mode)} on:leave={() => (flight = null)} />
 	{/key}
 {:else}
-	<div class="menu" style:--sky={`url(${artUrl(tab === 'map' ? skyArt(chapter) : 'space-2')})`}>
+	<div class="menu" style:--wall={`url(${artUrl(tab === 'map' ? skyArt(chapter) : 'space-2')})`}>
 		<div class="g-tabs">
 			<button type="button" aria-pressed={tab === 'map'} on:click={() => (tab = 'map')}>出航</button>
 			<button type="button" aria-pressed={tab === 'hangar'} on:click={() => (tab = 'hangar')}>机库{#if affordable}<i aria-label="有能升级的"></i>{/if}</button>
@@ -278,7 +278,7 @@
 		min-height: 0;
 		overflow: auto;
 		overscroll-behavior: contain;
-		background: var(--sky) center / 620px;
+		background: var(--wall) center / 620px;
 	}
 	.grid {
 		display: grid;

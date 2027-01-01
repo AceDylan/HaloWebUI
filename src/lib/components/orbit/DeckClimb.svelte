@@ -71,7 +71,7 @@
 	</div>
 	<div class="where"><b>第 {run.act + 1} 界 · {world.name}</b><small>{run.row < 0 ? '挑一条路出发' : `第 ${run.row + 1} 层`}{run.heat ? ` · 危险 ${run.heat}` : ''}</small></div>
 	<div class="g-roll" bind:this={road}>
-		<div class="map" style:--sky={`url(${artUrl(world.id === 'space' ? 'space-1' : `bg-${world.id}`)})`}>
+		<div class="map" style:--wall={`url(${artUrl(world.id === 'space' ? 'space-1' : `bg-${world.id}`)})`}>
 			<div class="lanes">
 				<svg viewBox="0 0 100 100" preserveAspectRatio="none" aria-hidden="true">{#each lines as l}<line x1={l.x1} y1={l.y1} x2={l.x2} y2={l.y2} class:on={l.on} vector-effect="non-scaling-stroke" />{/each}</svg>
 				<button type="button" class="stop is-boss" class:is-open={onMap && open.includes(-1)} style:left="50%" style:top={`${Y(ROWS - 0.1)}%`} disabled={!onMap || !open.includes(-1)} aria-label="首领" on:click={() => did(() => enter(run, -1), 'boss')}><img src={artUrl(artFor('boss'))} alt="" /></button>
@@ -232,7 +232,7 @@
 	}
 	.map {
 		position: relative;
-		background: linear-gradient(rgba(255, 241, 217, 0.5), rgba(255, 241, 217, 0.5)), var(--sky) center / cover;
+		background: linear-gradient(rgba(255, 241, 217, 0.5), rgba(255, 241, 217, 0.5)), var(--wall) center / cover;
 	}
 	.lanes {
 		position: relative;

@@ -247,7 +247,7 @@
 	$: start = (width - (step * (cards.length - 1) + w)) / 2;
 </script>
 
-<div class="fight" style:--sky={`url(${artUrl(world.id === 'space' ? 'space-2' : `bg-${world.id}`)})`}>
+<div class="fight" style:--wall={`url(${artUrl(world.id === 'space' ? 'space-2' : `bg-${world.id}`)})`}>
 	<div class="tops">
 		<div class="relics" aria-label="宝物">
 			{#each run.relics as id (id)}<button type="button" title={`${relicOf(id).name}：${relicOf(id).about}`} aria-label={relicOf(id).name} on:click={() => (look = { name: relicOf(id).name, st: {}, note: relicOf(id).about })}><img src={artUrl(`rl-${id}`)} alt="" /></button>{/each}
@@ -353,7 +353,7 @@
 		flex: 1;
 		flex-direction: column;
 		min-height: 0;
-		background: var(--sky) center 20% / cover;
+		background: var(--wall) center 20% / cover;
 		overflow: hidden;
 	}
 	.tops {

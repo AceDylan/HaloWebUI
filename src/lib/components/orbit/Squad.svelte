@@ -513,7 +513,7 @@
 		{/if}
 	</div>
 {:else}
-	<div class="g-roll menu" style:--sky={`url(${artUrl('space-3')})`}>
+	<div class="g-roll menu" style:--wall={`url(${artUrl('space-3')})`}>
 		<div class="grid">
 			<section class="g-card front">
 				<div class="line-up" aria-hidden="true">{#each [1, 3, 0, 8, 5] as i}<img src={artUrl(`squad-${i}`)} alt="" />{/each}</div>
@@ -607,7 +607,7 @@
 		font-style: normal;
 	}
 	.menu {
-		background: var(--sky) center / 620px;
+		background: var(--wall) center / 620px;
 	}
 	.grid {
 		display: grid;

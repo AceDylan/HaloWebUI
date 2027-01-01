@@ -165,7 +165,7 @@
 	</nav>
 	<div class="wrap" class:is-map={tab === 'map'}>
 		{#if tab === 'map'}
-			<div class="map" style:--sky={`url(${artUrl('space-0')})`}>
+			<div class="map" style:--wall={`url(${artUrl('space-0')})`}>
 				<div class="disc">
 					<svg viewBox="0 0 100 100" aria-hidden="true">
 						{#each routes as r (r.id)}
@@ -260,7 +260,7 @@
 		overflow: hidden;
 		border: 3px solid var(--ink);
 		border-radius: 22px;
-		background: var(--sky) center / cover;
+		background: var(--wall) center / cover;
 		padding-top: 10px;
 	}
 	.disc {

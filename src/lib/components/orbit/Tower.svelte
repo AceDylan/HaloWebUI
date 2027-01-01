@@ -94,7 +94,7 @@
 		<Defend {setup} bonus={masterBonus($save, 'tower')} open={arsenal} kept={resumed} on:end={onEnd} on:again={() => setup && begin(setup.mode)} on:leave={leave} />
 	{/key}
 {:else}
-	<div class="g-roll menu" style:--sky={`url(${artUrl(`space-${maps[at].sky}`)})`}>
+	<div class="g-roll menu" style:--wall={`url(${artUrl(`space-${maps[at].sky}`)})`}>
 		<div class="g-tabs">
 			<button type="button" aria-pressed={tab === 'map'} on:click={() => (tab = 'map')}>布防</button>
 			<button type="button" aria-pressed={tab === 'lab'} on:click={() => (tab = 'lab')}>炮塔研究</button>
@@ -178,7 +178,7 @@
 
 <style>
 	.menu {
-		background: var(--sky) center / 620px;
+		background: var(--wall) center / 620px;
 	}
 	.grid {
 		display: grid;

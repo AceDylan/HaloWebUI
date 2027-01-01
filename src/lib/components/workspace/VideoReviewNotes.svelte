@@ -14,6 +14,7 @@
 		type VideoReviewNote as Note
 	} from '$lib/utils/video-review-notes';
 	import { pressedTwice, REASONS } from '$lib/utils/video-hunt';
+	import { editChatDraft } from '$lib/utils/chat-draft';
 	import { replyVideoTask, type LibraryVideo, type VideoTask } from '$lib/apis/video-studio';
 
 	export let owner: string;
@@ -152,23 +153,12 @@
 		busy = true;
 		let saved = false;
 		try {
-			const legacy = `chat-input-${video.chatId}`;
-			const key = `${legacy}::${owner}`;
-			const raw = localStorage.getItem(key);
-			if (!raw && localStorage.getItem(legacy)) {
+			const done = editChatDraft(video.chatId, owner, (prompt) => appendRevisionLines(prompt, revisionLines(chosen, video)));
+			if (done === 'old') {
 				toast.warning('原对话有旧草稿，请先打开一次原对话以保留草稿，再带入批注');
 				return;
 			}
-			const draft = JSON.parse(raw ?? '{}');
-			if (
-				!draft ||
-				typeof draft !== 'object' ||
-				Array.isArray(draft) ||
-				(draft.prompt != null && typeof draft.prompt !== 'string')
-			)
-				throw new Error('invalid draft');
-			draft.prompt = appendRevisionLines(draft.prompt ?? '', revisionLines(chosen, video));
-			localStorage.setItem(key, JSON.stringify(draft));
+			if (done === 'failed') throw new Error('invalid draft');
 			saved = true;
 			await goto(`/c/${encodeURIComponent(video.chatId)}`);
 		} catch {

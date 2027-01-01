@@ -874,6 +874,14 @@ async def get_answer(chat_id: str, user=Depends(get_verified_user)):
     return _detail(chat_id, user)
 
 
+@router.get("/{chat_id}/excerpts")
+async def source_excerpts(chat_id: str, user=Depends(get_verified_user)):
+    """抽查出处 in 深度研究: what was kept of each page, which the progress events leave out."""
+    run = _stored_run(_own(chat_id, user)) or {}
+    sources = (run.get("research") or {}).get("sources") or []
+    return {"excerpts": {str(source.get("n")): source.get("excerpt") or "" for source in sources}}
+
+
 @router.post("/{chat_id}/stop")
 async def stop_answer(chat_id: str, form: StopForm, user=Depends(get_verified_user)):
     chat = _own(chat_id, user)

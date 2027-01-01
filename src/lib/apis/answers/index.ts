@@ -282,6 +282,10 @@ export const createAnswer = (
 
 export const getAnswer = (token: string, chatId: string) => request<AnswerDetail>(token, 'GET', `/${id(chatId)}`);
 
+/** 深度研究 keeps more of each page than the run page is sent; by source number. */
+export const getAnswerExcerpts = (token: string, chatId: string) =>
+	request<{ excerpts: Record<string, string> }>(token, 'GET', `/${id(chatId)}/excerpts`);
+
 export const stopAnswer = (token: string, chatId: string, executionId: string) =>
 	request<AnswerDetail & ModeStopReceipt>(token, 'POST', `/${id(chatId)}/stop`, { execution_id: executionId });
 

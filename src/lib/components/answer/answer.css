@@ -269,3 +269,39 @@
 		transition: none;
 	}
 }
+
+/* 抽查出处 at the end of an answer */
+.ad-check {
+	display: flex;
+	width: 100%;
+	align-items: center;
+	gap: 10px;
+	margin-top: 18px;
+	padding: 8px 14px 8px 10px;
+	border-radius: 16px;
+	background: var(--surface-base);
+	box-shadow: inset 0 0 0 1px var(--surface-border-strong);
+	text-align: left;
+}
+.dark .ad-check {
+	background: var(--surface-raised);
+}
+.ad-check img {
+	flex: none;
+	width: 38px;
+	height: 38px;
+	object-fit: contain;
+}
+.ad-check b,
+.ad-check small {
+	display: block;
+	line-height: 1.45;
+}
+.ad-check b {
+	font-size: 13.5px;
+	font-weight: 650;
+}
+.ad-check small {
+	color: var(--color-gray-500);
+	font-size: 12px;
+}

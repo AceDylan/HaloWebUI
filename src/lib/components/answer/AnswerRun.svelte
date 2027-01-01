@@ -48,6 +48,9 @@
 	import ConclusionPicture from '$lib/components/discuss/ConclusionPicture.svelte';
 	import ConclusionBody from '$lib/components/discuss/ConclusionBody.svelte';
 	import FinishChips from '$lib/components/discuss/FinishChips.svelte';
+	import { artUrl } from '$lib/components/orbit/art';
+	import { playOn } from '$lib/components/orbit/on';
+	import { pickChecks, verdictsOf, type Verdict } from './source-check';
 	import { cardDesigning, linkCitations, modelById, pictureStep, retryText, seconds, tokens } from '$lib/components/discuss/model';
 	import AssistantAvatar from './AssistantAvatar.svelte';
 	import DeepPanel from './DeepPanel.svelte';
@@ -220,6 +223,17 @@
 		const calm = window.matchMedia?.('(prefers-reduced-motion: reduce)').matches;
 		document.getElementById(id)?.scrollIntoView({ behavior: calm ? 'auto' : 'smooth', block: 'start' });
 	};
+	// 抽查出处: three sentences of the finished answer, beside the pages they cite
+	$: checkKey = `${run?.id ?? ''}:${run?.executionId ?? answer?.endedAt ?? ''}`;
+	$: checks = answerState === 'done' && run?.status === 'done' && !liveNow ? pickChecks(answer?.content ?? '', sources, checkKey) : [];
+	let checking = false;
+	let checked: Verdict[] = [];
+	$: checked = checks.length ? verdictsOf(checkKey) : [];
+	$: checkLabel = !checked.length
+		? '抽查 3 句'
+		: checked.length < checks.length
+			? `抽查 3 句 · 还有 ${checks.length - checked.length} 句`
+			: `抽查过 3 句${checked.includes('no') ? ` · ${checked.filter((v) => v === 'no').length} 句对不上` : ''}`;
 	$: canRevert = !!assistant && assistant.action === 'update' && !assistant.reverted && !liveNow;
 	$: teamsEnabled = !!$config?.features?.enable_agent_teams;
 	$: studioAllowed = !!$config?.features?.enable_image_generation && ($user?.role === 'admin' || !!($user as any)?.permissions?.features?.image_generation);
@@ -737,6 +751,9 @@
 				{:else if run.research}
 					<ResearchPanel research={run.research} />
 				{/if}
+				{#if checks.length}
+					<button type="button" class="dc-chip -mt-3 min-h-10 w-fit" on:click={() => (checking = true)} data-answer-check-open>{checkLabel}</button>
+				{/if}
 
 				{#if deep ? answer?.content || run.status === 'answering' : assistant || answer?.content}
 					<section
@@ -829,6 +846,12 @@
 							{:else}
 								<p class="pt-1 text-sm text-gray-500 dark:text-gray-500">没有回答</p>
 							{/if}
+							{#if checks.length && $playOn}
+								<button type="button" class="ad-check" on:click={() => (checking = true)} data-answer-check-card>
+									<img src={artUrl('icon-glass')} alt="" />
+									<span><b>{checked.length < checks.length ? '抽查 3 句，看看出处对不对得上' : checkLabel}</b><small>{checked.length < checks.length ? '左边是它写的，右边是网页摘录，不用额度' : '点开再看一遍小结'}</small></span>
+								</button>
+							{/if}
 						</div>
 					</section>
 				{/if}
@@ -864,6 +887,22 @@
 		</div>
 	{/if}
 </div>
+
+{#if checking && checks.length}
+	{#await import('./SourceCheck.svelte') then { default: SourceCheck }}
+		<SourceCheck
+			bind:show={checking}
+			items={checks}
+			verdicts={checked}
+			runKey={checkKey}
+			{chatId}
+			owner={$user?.id ?? ''}
+			endedAt={run?.endedAt}
+			fetchMore={!!deep}
+			on:change={(event) => (checked = event.detail)}
+		/>
+	{:catch}<!-- an old page after an update -->{/await}
+{/if}
 
 <ConfirmDialog
 	bind:show={showDelete}

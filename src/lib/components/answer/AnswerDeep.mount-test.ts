@@ -16,7 +16,8 @@ const api = vi.hoisted(() => ({
 	deleteAnswer: vi.fn(),
 	makeAnswerCard: vi.fn(),
 	makeAnswerPicture: vi.fn(),
-	reportBackAnswer: vi.fn()
+	reportBackAnswer: vi.fn(),
+	getAnswerExcerpts: vi.fn()
 }));
 vi.mock('$lib/apis/answers', () => api);
 vi.mock('$lib/services/models', () => ({ refreshModels: vi.fn(async () => []) }));
@@ -236,7 +237,8 @@ describe('深度研究', () => {
 
 	it('the finished report has its contents, linked sources and the usual ways on', async () => {
 		const done = researching();
-		const report = '## 结论\n\n值得装 [1]。\n\n## 价格走势\n\n在降 [1]。\n\n### 细节\n\n……\n\n## 电芯区别\n\n看循环寿命 [2]。';
+		const report = '## 结论\n\n以现在的电价来看值得装 [1]。\n\n## 价格走势\n\n一年里降了 18% 左右 [1]。\n\n### 细节\n\n……\n\n## 电芯区别\n\n主要看循环寿命有多长 [2]。';
+		api.getAnswerExcerpts.mockResolvedValue({ excerpts: { '1': '摘录的后半段：一年里降了 18%。', '2': '循环寿命。' } });
 		api.getAnswer.mockResolvedValue(
 			detail({
 				...done,
@@ -265,5 +267,11 @@ describe('深度研究', () => {
 		// what it read is one line above the report, closed
 		expect(target.querySelector('[data-deep-panel]')!.hasAttribute('open')).toBe(false);
 		expect(textOf(target, '[data-answer-followup]')).toContain('到对话里继续追问');
+		// 抽查出处 reads the rest of what was kept of each page: the run has only its start
+		expect(api.getAnswerExcerpts).not.toHaveBeenCalled();
+		target.querySelector<HTMLButtonElement>('[data-answer-check-open]')!.click();
+		await until(() => !!document.querySelector('[data-answer-check]'));
+		expect(api.getAnswerExcerpts).toHaveBeenCalledWith('t', 'chat1');
+		await until(() => document.querySelector('[data-answer-check]')!.textContent!.includes('摘录的后半段'));
 	});
 });

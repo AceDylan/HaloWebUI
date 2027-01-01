@@ -14,9 +14,12 @@ const api = vi.hoisted(() => ({
 	deleteAnswer: vi.fn(),
 	makeAnswerCard: vi.fn(),
 	makeAnswerPicture: vi.fn(),
-	reportBackAnswer: vi.fn()
+	reportBackAnswer: vi.fn(),
+	getAnswerExcerpts: vi.fn()
 }));
 vi.mock('$lib/apis/answers', () => api);
+const orbit = vi.hoisted(() => ({ getOrbitState: vi.fn(), saveOrbitState: vi.fn(), getOrbitToday: vi.fn() }));
+vi.mock('$lib/apis/hermes', () => orbit);
 const service = vi.hoisted(() => ({ refreshModels: vi.fn(async () => []) }));
 vi.mock('$lib/services/models', () => service);
 const nav = vi.hoisted(() => ({ goto: vi.fn() }));
@@ -108,6 +111,8 @@ beforeEach(() => {
 	Object.values(toasts).forEach((fn: any) => fn.mockReset());
 	service.refreshModels.mockClear();
 	nav.goto.mockReset();
+	orbit.getOrbitState.mockReset().mockResolvedValue({ n: {}, lo: {}, own: [], day: {}, pref: { mute: true }, doc: {}, at: 1 });
+	orbit.saveOrbitState.mockReset().mockImplementation(async (_t: string, s: unknown) => s);
 	stores.models.set([{ id: 'f.claude-chat', name: 'claude-chat', selection_id: 'm-claude' }]);
 	stores.config.set({ features: { enable_agent_teams: true } } as any);
 	stores.socket.set(fakeSocket() as any);
@@ -584,3 +589,92 @@ it('asks before saving an illustrated revision from the finished answer', async 
 		fetcher.mockRestore();
 	}
 }, 30000);
+
+describe('抽查出处', () => {
+	const page = (n: number, excerpt: string) => ({ n, title: `网页 ${n}`, url: `https://p${n}.example/a`, excerpt });
+	const content = ['第一年出货量增长 37%，创下新高 [1]。', '均价在 3,999 元上下浮动 [2]。', '第三年回落到 90 万台 [9]。'].join('\n');
+	const finished = (over: object = {}) =>
+		created({
+			status: 'done',
+			endedAt: Date.now(),
+			answer: { status: 'done', content, startedAt: 1000, endedAt: 9000 },
+			research: { status: 'done', queries: [], sources: [page(1, '去年出货量增长了 35%，创下新高。'), page(2, '目前均价为 3999 元。')] },
+			...over
+		});
+	const dialog = () => document.querySelector('[data-answer-check]') as HTMLElement;
+	const press = (sel: string) => (dialog().querySelector(sel) as HTMLElement).click();
+	const words = () => dialog().textContent!.replace(/\s+/g, ' ');
+
+	it('one judges first, is told about the figures afterwards, and takes what is wrong into the chat unsent', async () => {
+		stores.user.set({ id: 'u1', role: 'user' });
+		localStorage.setItem('chat-input-chat1::u1', JSON.stringify({ prompt: '已有草稿', files: [{ id: 'x' }] }));
+		api.getAnswer.mockResolvedValue(detail(finished(), { running: false }));
+		const target = await mount();
+		await until(() => !!target.querySelector('[data-answer-check-open]'));
+		expect(text(target, '[data-answer-check-open]')).toBe('抽查 3 句');
+		expect(target.querySelector('[data-answer-check-card]')).toBeTruthy();
+		(target.querySelector('[data-answer-check-open]') as HTMLElement).click();
+		await until(() => !!dialog());
+		expect(words()).toContain('第一年出货量增长 37%，创下新高。');
+		expect(words()).toContain('去年出货量增长了 35%');
+		expect(words()).not.toContain('没找到');
+		expect(Array.from(dialog().querySelectorAll('mark')).map((m) => m.textContent)).toContain('年出货量增长');
+		window.dispatchEvent(Object.assign(new Event('keydown', { cancelable: true }), { key: '2' }));
+		await until(() => !!dialog().querySelector('[data-answer-check-hint]'));
+		expect(words()).toContain('这句里的 37% 在摘录里没找到');
+		press('[data-answer-check-next]');
+		await sleep(20);
+		press('[data-answer-check-say="yes"]');
+		await sleep(20);
+		expect(words()).not.toContain('没找到');
+		press('[data-answer-check-next]');
+		await sleep(20);
+		// a number no page has is said at once: that is a finding by itself
+		expect(words()).toContain('编号 [9] 没有对应的网页');
+		press('[data-answer-check-say="no"]');
+		await sleep(20);
+		press('[data-answer-check-next]');
+		await until(() => words().includes('+60'));
+		expect(words()).toContain('对得上 1 句，对不上 2 句，看不出 0 句');
+		press('[data-answer-check-chat]');
+		await until(() => nav.goto.mock.calls.length > 0);
+		expect(nav.goto).toHaveBeenCalledWith('/c/chat1');
+		const draft = JSON.parse(localStorage.getItem('chat-input-chat1::u1')!);
+		expect(draft.files).toEqual([{ id: 'x' }]);
+		expect(draft.prompt).toMatch(/^已有草稿\n\n我抽查了你标的出处[\s\S]*1\. 「第一年出货量增长 37%，创下新高。」（出处 \[1\] 网页 1）\n2\. 「第三年回落到 90 万台。」（出处 \[9\]，这个编号没有对应的网页）$/);
+		await until(() => text(target, '[data-answer-check-open]').includes('2 句对不上'));
+		// the page opened again: the same three, and no second reward
+		app.$destroy();
+		document.body.innerHTML = '';
+		const again = await mount();
+		await until(() => !!again.querySelector('[data-answer-check-open]'));
+		expect(text(again, '[data-answer-check-open]')).toContain('抽查过 3 句 · 2 句对不上');
+		const { coinsOf, save } = await import('$lib/components/orbit/save');
+		expect(coinsOf(get(save))).toBe(60);
+		stores.user.set(undefined);
+	});
+
+	it('works without coins when 游戏点缀 is off, and is not there without sources or while it is written', async () => {
+		stores.settings.set({ playLayer: false });
+		try {
+			api.getAnswer.mockResolvedValue(detail(finished({ executionId: 'w2' }), { running: false }));
+			const target = await mount();
+			await until(() => !!target.querySelector('[data-answer-check-open]'));
+			expect(target.querySelector('[data-answer-check-card]')).toBeFalsy();
+			app.$destroy();
+			document.body.innerHTML = '';
+			for (const over of [{ research: null }, { status: 'answering', answer: { status: 'streaming', content } }]) {
+				api.getAnswer.mockResolvedValue(detail(finished(over), { running: false }));
+				const other = await mount();
+				await until(() => !!other.querySelector('[data-answer-answer]'));
+				await sleep(30);
+				expect(other.querySelector('[data-answer-check-open]')).toBeFalsy();
+				app.$destroy();
+				document.body.innerHTML = '';
+			}
+			app = null;
+		} finally {
+			stores.settings.set({});
+		}
+	});
+});

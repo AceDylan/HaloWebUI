@@ -531,6 +531,19 @@ def test_a_failed_section_keeps_the_ones_before_it_and_a_stopped_run_is_left_alo
 # --- the history ---------------------------------------------------------------------------------
 
 
+def test_the_kept_excerpts_are_read_apart_from_the_run(lab):
+    chat_id = asyncio.run(_research(lab))
+    sent = {str(s["n"]): s["excerpt"] for s in _run(chat_id)["research"]["sources"]}
+    kept = asyncio.run(api.source_excerpts(chat_id, USER))["excerpts"]
+    assert kept.keys() == sent.keys()
+    assert all(kept[n].startswith(sent[n]) for n in sent)
+    assert all(len(text) <= deep.PAGE_EXCERPT_CHARS for text in sent.values())
+    assert max(len(text) for text in kept.values()) > 0
+    with pytest.raises(HTTPException) as cap:
+        asyncio.run(api.source_excerpts(chat_id, SimpleNamespace(id="someone-else", role="user")))
+    assert cap.value.status_code == 404
+
+
 def test_the_history_can_show_deep_research_alone(lab):
     async def scenario():
         lab.env.state["plan"] = CREATE_PLAN

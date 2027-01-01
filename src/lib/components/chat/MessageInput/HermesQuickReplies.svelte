@@ -14,6 +14,10 @@
 	import type { RunQuestion } from '$lib/utils/run-questions';
 	import RunQuestionCard from './RunQuestionCard.svelte';
 	import { readSuggestionDraft, saveSuggestionDraft } from '$lib/utils/suggestion-drafts';
+	import { artUrl } from '$lib/components/orbit/art';
+	import { playOn } from '$lib/components/orbit/on';
+	import { pilotOf } from '$lib/components/orbit/pilots';
+	import Speaker from '$lib/components/orbit/Speaker.svelte';
 
 	/** From hermesQuickReplies: what to offer under the run's report. */
 	export let replies: HermesQuickReply[] = [];
@@ -90,6 +94,14 @@
 		: replies;
 	$: handed = doer ? `让 ${dispatchLabel(doer)} ` : '';
 
+	/** With the games' touches on, the pilot who wrote the report offers the list in person. */
+	$: who = $playOn ? pilotOf(runner) : -1;
+	const offers = [
+		'能接着做的我列好了，你挑，我来做。',
+		'收工前又看到这几处，要修就勾上。',
+		'路上发现了这些好东西，想去哪个？'
+	];
+
 	const addressed = (text: string, to: string, run: string) =>
 		to ? hermesHandoffText(to, run, text) : text;
 
@@ -152,13 +164,25 @@
 				onSend={(text) => send({ label: '', text }, true)}
 			/>
 		{:else if replies.length > 0 || suggestions.length > 0}
+			{#if who >= 0 && suggestions.length > 0}
+				<Speaker {who}>{offers[who]}</Speaker>
+			{/if}
 			<div class="flex min-w-0 flex-wrap items-center gap-1.5">
-				<span
-					class="inline-flex items-center gap-1.5 rounded-full bg-gray-500/10 px-2 py-0.5 text-[11px] font-medium text-gray-600 dark:bg-white/[0.07] dark:text-gray-300"
-				>
-					<span class="size-1.5 rounded-full bg-primary-500/80" aria-hidden="true"></span>
-					接着上次 · {runner}
-				</span>
+				{#if who < 0 || suggestions.length === 0}
+					<span
+						class="inline-flex items-center gap-1.5 rounded-full bg-gray-500/10 py-0.5 pr-2 text-[11px] font-medium text-gray-600 dark:bg-white/[0.07] dark:text-gray-300 {who >=
+						0
+							? 'pl-0.5'
+							: 'pl-2'}"
+					>
+						{#if who >= 0}
+							<img class="size-5 rounded-full object-cover" src={artUrl(`face-${who}`)} alt="" />
+						{:else}
+							<span class="size-1.5 rounded-full bg-primary-500/80" aria-hidden="true"></span>
+						{/if}
+						接着上次 · {runner}
+					</span>
+				{/if}
 				{#if suggestions.length > 0}
 					<button
 						type="button"
@@ -201,7 +225,10 @@
 						{#each suggestions as item (item.n)}
 							<li>
 								<label
-									class="quick-reply flex min-h-8 cursor-pointer items-start gap-2 rounded-lg px-2 py-1.5 text-sm leading-5 transition hover:bg-gray-500/10 has-checked:bg-primary-500/8"
+									class="quick-reply flex min-h-8 cursor-pointer items-start gap-2 text-sm leading-5 transition hover:bg-gray-500/10 has-checked:bg-primary-500/8 {who >=
+									0
+										? 'rounded-xl border border-[var(--surface-border-strong)] px-3 py-2 has-checked:border-primary-500/60'
+										: 'rounded-lg px-2 py-1.5'}"
 								>
 									<input
 										type="checkbox"
@@ -211,7 +238,12 @@
 										on:change={(event) => tick(item.n, event.currentTarget.checked)}
 									/>
 									<span class="min-w-0 flex-1 break-words text-gray-800 dark:text-gray-100">
-										<span class="font-medium">{item.n}. {item.title}</span>{#if item.detail}<span
+										<span class="font-medium">{item.n}. {item.title}</span>{#if who >= 0 && item.on}<span
+												class="ml-1.5 inline-block rounded-full bg-primary-500/12 px-1.5 py-px text-[11px] font-medium text-primary-700 dark:bg-primary-400/15 dark:text-primary-300"
+												>推荐</span
+											>{/if}{#if who >= 0 && item.detail}<span
+												class="mt-0.5 block text-xs text-gray-500 dark:text-gray-400">{item.detail}</span
+											>{:else if item.detail}<span
 												class="text-gray-500 dark:text-gray-400">：{item.detail}</span
 											>{/if}
 									</span>
@@ -245,7 +277,12 @@
 									? '换人接手：带上选中的条目、补充要求和原报告'
 									: '接着写这份报告的那次任务做'}
 								disabled={sending}
-								on:click={() => choose(to)}>{dispatchLabel(to || runner)}</button
+								on:click={() => choose(to)}
+								>{#if who >= 0 && pilotOf(to || runner) >= 0}<img
+										class="-ml-1 mr-1 size-5 rounded-full object-cover"
+										src={artUrl(`face-${pilotOf(to || runner)}`)}
+										alt=""
+									/>{/if}{dispatchLabel(to || runner)}</button
 							>
 						{/each}
 						<span class="ml-auto px-1 text-[11px] text-gray-500 dark:text-gray-400">

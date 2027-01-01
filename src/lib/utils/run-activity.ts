@@ -79,6 +79,15 @@ export const describeBackgroundRun = (
 };
 
 
+// The reporter posts every few minutes (at least every 3); twice that without a word means the
+// runner may be stuck rather than working.
+const STALE_AFTER_SECONDS = 7 * 60;
+/** Minutes without news, once they are too many; 0 before. */
+export const quietMinutes = (run: { updated_at: number }, nowSeconds: number): number => {
+	const quiet = nowSeconds - Number(run.updated_at || 0);
+	return run.updated_at && quiet > STALE_AFTER_SECONDS ? Math.floor(quiet / 60) : 0;
+};
+
 /** A runner uses its own settings, independent of the Hermes composer. */
 export const runnerModelLabel = (run: RunnerModel): string => {
 	const model = run.model?.trim();

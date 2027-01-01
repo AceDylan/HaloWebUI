@@ -25,6 +25,8 @@ const REPORT = `QUESTION:
 3. 放哪个目录？`;
 
 const mount = async (report = REPORT, runId = 'run-1') => {
+	// the rules of answering, on the plain card; a pilot asking one by one is orbit/honor.mount-test
+	(await import('$lib/stores')).settings.set({ playLayer: false } as never);
 	const { default: Card } = await import('./RunQuestionCard.svelte');
 	target = document.createElement('div');
 	document.body.appendChild(target);
@@ -113,6 +115,8 @@ describe('RunQuestionCard', () => {
 			await mount('QUESTION: 怎么做？\n- A. 保留（推荐）\n- B. 清理');
 			expect(inputs()).toEqual([]);
 			expect(target.querySelector('[role="status"]')?.textContent).toContain('已选：保留');
+			// in full and before the buttons: what is confirmed may be a release
+			expect(target.querySelector('[role="status"]')?.className).toMatch(/order-first(?!.*truncate)/);
 			expect(button('确认并继续').disabled).toBe(false);
 			button('打开选项').click();
 			await tick();

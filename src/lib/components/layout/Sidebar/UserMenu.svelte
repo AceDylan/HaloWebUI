@@ -17,10 +17,12 @@
 		showSidebar,
 		user
 	} from '$lib/stores';
-	import { Bookmark as BookmarkIcon, MessageSquareWarning } from 'lucide-svelte';
+	import { Bookmark as BookmarkIcon, Medal, MessageSquareWarning } from 'lucide-svelte';
 	import { fade } from 'svelte/transition';
 	import Tooltip from '$lib/components/common/Tooltip.svelte';
 	import { userSignOut } from '$lib/apis/auths';
+	import { playOn } from '$lib/components/orbit/on';
+	import { launch } from '$lib/components/orbit/launch';
 	import { askBookmarks } from '$lib/utils/bookmark-presence';
 	import { isHermesAgentModel } from '$lib/utils/hermes';
 	import { pageFeedbackHref, readPageState } from '$lib/utils/page-feedback';
@@ -160,6 +162,25 @@
 						<BookmarkIcon class="size-5" strokeWidth={1.5} />
 					</div>
 					<div class=" self-center truncate">收藏</div>
+				</button>
+			{/if}
+
+			{#if $playOn}
+				<button
+					class="flex rounded-md py-2 px-3 w-full hover:bg-gray-50 dark:hover:bg-gray-800 transition"
+					data-halo-user-menu-item="feats"
+					on:click={() => {
+						show = false;
+						if ($mobile) {
+							showSidebar.set(false);
+						}
+						void launch('feats');
+					}}
+				>
+					<div class=" self-center mr-3">
+						<Medal class="size-5" strokeWidth={1.5} />
+					</div>
+					<div class=" self-center truncate">成就墙</div>
 				</button>
 			{/if}
 

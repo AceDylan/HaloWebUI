@@ -206,10 +206,16 @@
 		</section>
 	</div>
 
-	<button type="button" class="g-card dress" on:click={() => go('wardrobe')}>
-		<img src={artUrl('icon-mirror')} alt="" />
-		<span><b>装扮间</b><small>给 HaloWebUI 里的任务条、头像、启动画面和完成音效换样子</small></span>
-	</button>
+	<div class="two">
+		<button type="button" class="g-card dress" on:click={() => go('feats')}>
+			<img src={artUrl('icon-trophy')} alt="" />
+			<span><b>{tasks ? '成就墙、集邮册、每周颁奖' : '成就墙'}</b><small>在 HaloWebUI 里真正做过的事，换成奖章{tasks ? '、邮票和奖杯' : ''}</small></span>
+		</button>
+		<button type="button" class="g-card dress" on:click={() => go('wardrobe')}>
+			<img src={artUrl('icon-mirror')} alt="" />
+			<span><b>装扮间</b><small>给 HaloWebUI 里的任务条、头像、启动画面和完成音效换样子</small></span>
+		</button>
+	</div>
 	<section class="crew" aria-label="船员">
 		{#each crew as c, i}
 			{@const n = fleet.tasks[i]}

@@ -9,6 +9,8 @@
 	import XMark from '../../icons/XMark.svelte';
 	import TaskWindowButton from '../TaskWindowButton.svelte';
 	import ActiveHermesRunsList from './ActiveHermesRunsList.svelte';
+	import RunMark from './RunMark.svelte';
+	import { playOn } from '$lib/components/orbit/on';
 
 	const i18n = getContext('i18n');
 
@@ -31,6 +33,8 @@
 		$hermesActivityRows.runs.length +
 		$hermesActivityRows.background.length +
 		$hermesActivityRows.work.length;
+	// whose ship stands for them all in the rail
+	$: first = $hermesActivityRows.background[0];
 	// Nothing left to show (the last run finished and was opened elsewhere).
 	$: if (showPopup && runningCount === 0 && unreadCount === 0) {
 		showPopup = false;
@@ -70,6 +74,9 @@
 						: $i18n.t('Finished, not yet opened')}
 				data-halo-hermes-runs-rail
 			>
+				{#if $playOn}
+					<RunMark agent={first?.agent} kind={$hermesActivityRows.work[0]?.kind} badge={false} size={24} />
+				{:else}
 				<Bolt
 					className="size-5 {approvalCount > 0
 						? 'text-amber-600 dark:text-amber-400'
@@ -78,6 +85,7 @@
 							: 'text-emerald-600 dark:text-emerald-400'}"
 					strokeWidth="2"
 				/>
+				{/if}
 				<span
 					class="absolute -top-0.5 -right-0.5 flex h-4 min-w-4 items-center justify-center rounded-full px-1 text-2xs font-semibold leading-none text-white {approvalCount >
 					0

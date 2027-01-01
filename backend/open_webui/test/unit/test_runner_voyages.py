@@ -37,7 +37,7 @@ def test_a_chain_is_one_voyage_and_belongs_to_its_first_success():
     assert runner_voyages.listing() == [{
         # the report of run "b" is where its crate stands
         "id": "a", "run": "b", "agent": "offiagy", "at": NOW + 1, "duration_s": 9.5, "tool_calls": 3,
-        "project": "HaloWebUI", "title": "修舰桥"}]
+        "project": "HaloWebUI", "title": "修舰桥", "later": ["b", "c"]}]
 
 
 def test_voyages_outlive_the_runs_and_a_chain_that_lost_its_middle_is_not_counted_again():
@@ -167,3 +167,24 @@ def test_concurrent_voyage_requests_share_one_hermes_sync(monkeypatch):
     results = asyncio.run(go())
     assert calls == 1
     assert all([v["id"] for v in r["voyages"]] == ["a"] and r["live"] for r in results)
+
+
+def test_how_long_a_voyage_took_stays_and_comes_back_for_those_that_lost_it(monkeypatch, data_dir):
+    monkeypatch.setattr(runner_voyages, "DETAILED", 1)
+    rows = [run("a", at=NOW - 50, title="旧", duration_s=700, tool_calls=12), run("b", at=NOW, title="新", duration_s=5)]
+    path = data_dir / runner_voyages.FILE
+    # as the log was before its numbers were kept for good
+    path.write_text(json.dumps({
+        "voyages": {"a": {"agent": "officlaude", "at": NOW - 50}, "gone": {"agent": "codex", "at": NOW - 99}},
+        "roots": {}, "synced_at": NOW,
+    }), encoding="utf-8")
+    assert runner_voyages.sync_days(90) == 90
+    runner_voyages.record(rows, full=True, days=90)
+    found = {v["id"]: v for v in runner_voyages.listing()}
+    assert found["a"] == {"id": "a", "agent": "officlaude", "at": NOW - 50, "duration_s": 700, "tool_calls": 12}
+    assert "duration_s" not in found["gone"]
+    # asked for once
+    assert runner_voyages.sync_days(90) == runner_voyages.MIN_SYNC_DAYS
+    before = path.read_text(encoding="utf-8")
+    runner_voyages.record(rows, full=True, days=90)
+    assert path.read_text(encoding="utf-8") == before

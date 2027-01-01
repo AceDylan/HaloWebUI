@@ -976,12 +976,14 @@ export type RunnerVoyage = {
 	id: string;
 	agent: string;
 	at: number;
+	duration_s?: number;
+	tool_calls?: number;
 	/** only the latest voyages carry these; `run`: the one that succeeded, when not `id` itself */
 	run?: string;
 	project?: string;
 	title?: string;
-	duration_s?: number;
-	tool_calls?: number;
+	/** further runs of the same task */
+	later?: string[];
 };
 
 /** The fleet's log as the server keeps it: the same on every device, and it outlives the runs.
@@ -1045,6 +1047,21 @@ export const getOrbitToday = async (token: string, since: number): Promise<Today
 	});
 	if (!res.ok) throw await detailOf(res);
 	return (await res.json()).counts as TodayCounts;
+};
+
+/** Everything done in HaloWebUI so far, as its features keep it: the medals of 成就墙 read it. */
+export type OrbitTotals = Record<
+	'chats' | 'days' | 'streak' | 'age' | 'pictures' | 'files' | 'teams' | 'asks' | 'discussions' | 'films' | 'autos',
+	number
+>;
+
+export const getOrbitTotals = async (token: string): Promise<OrbitTotals> => {
+	const offset = -new Date().getTimezoneOffset();
+	const res = await fetch(`${WEBUI_API_BASE_URL}/hermes/orbit-totals?offset=${offset}`, {
+		headers: jsonHeaders(token)
+	});
+	if (!res.ok) throw await detailOf(res);
+	return (await res.json()).totals as OrbitTotals;
 };
 
 // ---- Hermes 模型路由 (main model, fallback chain, sub-agents, auxiliary, media; admin only) ----

@@ -21,10 +21,12 @@ from open_webui.env import DATA_DIR
 log = logging.getLogger(__name__)
 
 FILE = "runner_voyages.json"
-# Only the latest voyages keep what the log page shows of them (project, title, time, tool calls),
-# and which run succeeded when that was not the first one: the report under which its crate stands.
+# Only the latest voyages keep what the log page shows of them (project, title), and which run
+# succeeded when that was not the first one: the report under which its crate stands.
 DETAILED = 120
-DETAILS = ("project", "title", "duration_s", "tool_calls", "run")
+DETAILS = ("project", "title", "run")
+# How long it took and how much was done stay for good: records, stamps and the weekly awards read them.
+NUMBERS = ("duration_s", "tool_calls")
 # Which chain a run belongs to is asked for as long as a run started after it can be listed.
 ROOT_SECONDS = 180 * 86400
 # After the first full seed, incremental syncs only ask Hermes for recent runs so opening the
@@ -40,7 +42,8 @@ def _path() -> Path:
 
 
 def _load() -> dict:
-    """{"voyages": {root run: {agent, at, details}}, "roots": {continuation: [root run, started]}}"""
+    """{"voyages": {root run: {agent, at, numbers, details}}, "roots": {continuation: [root run, started]},
+    "synced_at": when, "numbers": whether all runs Hermes has were read since numbers are kept}"""
     path = _path()
     try:
         book = json.loads(path.read_text(encoding="utf-8"))
@@ -123,12 +126,17 @@ def _add(book: dict, runs: list[dict], full: bool) -> tuple[bool, bool]:
             text = str(row.get(key) or "").strip()[:size]
             if text:
                 told.setdefault(key, text)
-        if row.get("status") != "success" or not row.get("agent") or root in voyages:
+        if row.get("status") != "success" or not row.get("agent"):
             continue
-        voyage = {"agent": str(row["agent"]), "at": row["started_at"]}
-        for key in ("duration_s", "tool_calls"):
-            if _number(row.get(key)) is not None:
-                voyage[key] = row[key]
+        numbers = {key: row[key] for key in NUMBERS if _number(row.get(key)) is not None}
+        if root in voyages:
+            # Until 2027 the numbers of older voyages were dropped: what Hermes still has comes back.
+            kept = voyages[root]
+            if kept["at"] == row["started_at"] and numbers.keys() - kept.keys():
+                voyages[root] = {**numbers, **kept}
+                changed = True
+            continue
+        voyage = {"agent": str(row["agent"]), "at": row["started_at"], **numbers}
         if run_id != root:
             voyage["run"] = run_id
         voyages[root] = {**voyage, **told}
@@ -150,7 +158,7 @@ def sync_days(max_days: int) -> int:
     with _lock:
         book = _load()
     synced_at = _number(book.get("synced_at"))
-    if synced_at is None or not (book["voyages"] or book["roots"]):
+    if synced_at is None or not (book["voyages"] or book["roots"]) or not book.get("numbers"):
         return max_days
     now = time.time()
     if synced_at > now + SYNC_STAMP_SECONDS:
@@ -194,6 +202,8 @@ def record(runs: list[dict], full: bool, *, days: Optional[int] = None) -> bool:
         )
         if stamp:
             book["synced_at"] = int(now)
+        if full and not book.get("numbers"):
+            book["numbers"] = changed = True
         if changed or stamp:
             _trim(book, now)
             _save(book)
@@ -210,7 +220,15 @@ async def remember(runs: list[dict], full: bool, *, days: Optional[int] = None) 
 
 
 def listing() -> list[dict]:
-    """Every voyage, newest first."""
+    """Every voyage, newest first; the latest with the further runs of their chain (``later``): a
+    list of tasks shows a chain under its last run, whose id need not tell the first."""
     with _lock:
-        voyages = _load()["voyages"]
-    return sorted(({"id": k, **v} for k, v in voyages.items()), key=lambda v: v["at"], reverse=True)
+        book = _load()
+    found = sorted(({"id": k, **v} for k, v in book["voyages"].items()), key=lambda v: v["at"], reverse=True)
+    later: dict[str, list[str]] = {}
+    for run_id, (root, _) in book["roots"].items():
+        later.setdefault(root, []).append(run_id)
+    for voyage in found[:DETAILED]:
+        if voyage["id"] in later:
+            voyage["later"] = sorted(later[voyage["id"]])
+    return found

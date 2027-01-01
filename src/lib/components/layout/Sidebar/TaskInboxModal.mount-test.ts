@@ -16,7 +16,8 @@ const api = vi.hoisted(() => ({
 	restoreHidden: vi.fn(), markHermesChatRead:vi.fn(),
 	importHermesSession: vi.fn(),
 	actOnTaskInboxItem: vi.fn(),
-	stopHermesBackgroundRunner: vi.fn()
+	stopHermesBackgroundRunner: vi.fn(),
+	getRunnerVoyages: vi.fn()
 }));
 vi.mock('$lib/apis/hermes', () => api);
 
@@ -586,4 +587,29 @@ it('clears previous results when authentication expires during pagination', asyn
 	document.querySelector<HTMLButtonElement>('[data-inbox-more]')!.click();
 	await until(() => !!document.body.textContent?.includes('登录已过期'));
 	expect(document.body.textContent).not.toContain('私有记录');
+});
+
+it('puts the stamp of a finished task on its row, and none with the games’ touches off', async () => {
+	const stores = await import('$lib/stores');
+	stores.user.set({ id: 'u1', role: 'admin' } as never);
+	const at = Date.now() / 1000 - 600;
+	api.getRunnerVoyages.mockResolvedValue({ live: true, voyages: [{ id: 'v1', run: 'r1', later: ['r1', 'r3'], agent: 'codex', at, duration_s: 300 }] });
+	const row = (run_id: string, status: string) => ({
+		id: `runner-stat:${run_id}`, bucket: 'ended', kind: 'runner', source: 'telegram', title: run_id, status,
+		status_label: '', summary: '', href: null, run_id, timestamp: at
+	});
+	api.getTaskInbox.mockResolvedValue({
+		attention: [], running: [], ended: [row('r3', 'done'), row('r2', 'failed')], hidden: [], // a chain stands under its last run
+		counts: { attention: 0, running: 0, ended: 2 }, source_status: {}
+	});
+	await mount();
+	await until(() => !!document.body.querySelector('[data-halo-task-inbox-stamp]'));
+	expect(document.body.querySelectorAll('[data-halo-task-inbox-stamp]').length).toBe(1);
+	expect(document.body.querySelector('[data-halo-open-stamps]')?.textContent).toContain('集邮册 1/45');
+	stores.settings.set({ playLayer: false } as never);
+	await tick();
+	expect(document.body.querySelector('[data-halo-task-inbox-stamp]')).toBeFalsy();
+	expect(document.body.querySelector('[data-halo-open-stamps]')).toBeFalsy();
+	stores.settings.set({} as never);
+	stores.user.set(undefined);
 });

@@ -1,6 +1,6 @@
 <script lang="ts">
 	import { toast } from 'svelte-sonner';
-	import { onMount, onDestroy, tick, getContext } from 'svelte';
+	import { onMount, onDestroy, tick, getContext, type ComponentType } from 'svelte';
 	import {
 		applyAccent,
 		applyContrast,
@@ -160,6 +160,15 @@
 	$: applyScifi(scifiOn, settingsKnown);
 	// the games' touches: remembered for the start screen, which comes before the settings
 	$: if (settingsKnown) rememberPlay($playOn);
+	// medals and the week's awards, told on any page: looked for once the page is up
+	const WATCH_AFTER_MS = 6000;
+	let featWatch: ComponentType | null = null;
+	let watchTimer: ReturnType<typeof setTimeout> | undefined;
+	$: if (loaded && settingsKnown && $playOn && !watchTimer) {
+		watchTimer = setTimeout(async () => {
+			featWatch = (await import('$lib/components/orbit/FeatWatch.svelte').catch(() => null))?.default ?? null;
+		}, WATCH_AFTER_MS);
+	}
 	// mode-page panels: a light that follows the mouse (scifi-modes.css)
 	let stopSpotlight: (() => void) | null = null;
 	const setSpotlight = (on: boolean) => {
@@ -414,6 +423,7 @@
 	});
 
 	onDestroy(() => {
+		clearTimeout(watchTimer);
 		stopContrastWatch();
 		stopHermesActivityPolling();
 		setSpotlight(false);
@@ -464,6 +474,9 @@
 
 		{#if booting}
 			<BootSequence name={$user?.name ?? ''} on:done={() => (booting = false)} />
+		{/if}
+		{#if featWatch && $playOn && $user?.id}
+			{#key $user.id}<svelte:component this={featWatch} />{/key}
 		{/if}
 		<!-- work handed from one mode to another crosses the screen (handOff → RelayFlash) -->
 		<RelayFlash />

@@ -25,8 +25,15 @@
 		diner: () => import('./Diner.svelte'),
 		cargo: () => import('./Cargo.svelte'),
 		alchemy: () => import('./Alchemy.svelte'),
-		wardrobe: () => import('./Wardrobe.svelte')
+		wardrobe: () => import('./Wardrobe.svelte'),
+		feats: () => import('./Honor.svelte'),
+		stamps: () => import('./Honor.svelte'),
+		awards: () => import('./Honor.svelte')
 	};
+	/** one room with three tabs: going from one to another does not enter it anew */
+	const honor = (to: Place) => to === 'feats' || to === 'stamps' || to === 'awards';
+	let roomOf: Place;
+	$: roomOf = honor(place) ? 'feats' : place;
 	const enter = (to: Place) => rooms[to]?.() ?? Promise.reject(new Error(to));
 
 	export let place: Place = 'port';
@@ -145,13 +152,15 @@
 			{:else if place === 'treasure'}
 				<Treasure {images} {use} canReturn={!!onUse} />
 			{:else}
-				{#await enter(place)}
+				{#await enter(roomOf)}
 					<div class="g-wait"><img src={artUrl('icon-chest')} alt="" /><span>正在过去…</span></div>
 				{:then room}
 					{#if place === 'base'}
 						<svelte:component this={room.default} {fleet} voyages={admin ? $voyages : []} {go} />
 					{:else if place === 'alchemy'}
 						<svelte:component this={room.default} {use} canReturn={!!onUse} />
+					{:else if honor(place)}
+						<svelte:component this={room.default} {place} {go} />
 					{:else if place === 'squad' || place === 'wardrobe'}
 						<svelte:component this={room.default} />
 					{:else}

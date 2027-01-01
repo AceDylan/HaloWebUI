@@ -4,7 +4,7 @@ import { CRATES_FROM, pilotOf } from './pilots';
 import { dayKey, hash, pick, seeded, shuffle } from './rand';
 import { add, addToday, earn, num, today } from './save';
 import type { PartId } from './ship-data';
-import type { Place } from './ui';
+import type { GamePlace } from './ui';
 
 export interface CrewMember {
 	name: string;
@@ -198,7 +198,7 @@ export interface Mission {
 	text: string;
 	icon: string;
 	/** a game: the place, and the counter is the save's */
-	game?: Exclude<Place, 'port' | 'wardrobe'>;
+	game?: GamePlace;
 	/** a real thing: the counter is what the server finds done today; where to do it, and how */
 	real?: RealCount;
 	href?: string;

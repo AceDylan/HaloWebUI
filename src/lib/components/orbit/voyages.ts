@@ -39,7 +39,7 @@ export function loadVoyages(maxAgeMs = 0): Promise<void> {
 			voyagesOffline.set(!answer.live);
 			if (!answer.live && !answer.voyages.length) return;
 			voyages.set(answer.voyages);
-			const slim = answer.voyages.map((v, i) => (i < CRATE_DETAILS ? v : { id: v.id, agent: v.agent, at: v.at }));
+			const slim = answer.voyages.map((v, i) => (i < CRATE_DETAILS ? v : { ...v, run: undefined, later: undefined, project: undefined, title: undefined }));
 			try {
 				localStorage.setItem(localKey(), JSON.stringify(slim));
 			} catch {

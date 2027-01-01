@@ -1574,18 +1574,27 @@
 							<div class="text-sm font-medium">{tr('游戏点缀', 'Game touches')}</div>
 							<p class="mt-1 text-xs leading-5 text-gray-500 dark:text-gray-400">
 								{tr(
-									'任务条上的飞船、报告下面的补给箱、新对话页的今日三件事、图库的画册、协作台的闯关条，对比、讨论和视频里先盖住再揭晓的玩法，以及换上的启动画面和完成音效。只有你按下的按钮才会影响任务；关掉后这些都不出现，边看边标、举牌、抽查出处和补查照样能用，星港也照样能从任务条和图库进去。',
-									'The ship on a running task, the crate under a report, the three things of the day on the new-chat page, the gallery’s albums, the raid of a team, what is covered first and shown later in comparisons, discussions and videos, and the start screen and sound you put on. Only a button you press changes a task. Off hides all of it; marking a video, challenging a speaker, checking sources and looking one question up again stay, and so does the Star Port itself.'
+									'任务条和侧栏里的飞船、队友当面提问、官方额度的燃料舱、报告下面的补给箱和邮票、新对话页的今日三件事、图库的画册、协作台的闯关条、成就和每周颁奖的提醒，对比、讨论和视频里先盖住再揭晓的玩法，以及换上的启动画面和完成音效。只有你按下的按钮才会影响任务；关掉后这些都不出现，边看边标、举牌、抽查出处和补查照样能用，星港也照样能从任务收件箱和图库进去。',
+									'The ships of running tasks, pilots who ask in person, the official quotas as fuel, the crate and the stamp under a report, the three things of the day on the new-chat page, the gallery’s albums, the raid of a team, word of medals and weekly awards, what is covered first and shown later in comparisons, discussions and videos, and the start screen and sound you put on. Only a button you press changes a task. Off hides all of it; marking a video, challenging a speaker, checking sources and looking one question up again stay, and so does the Star Port itself.'
 								)}
 							</p>
 							{#if playLayer}
-								<button
-									type="button"
-									class="workspace-chip mt-2"
-									data-halo-open-wardrobe
-									on:click={async () => (await import('$lib/components/orbit/launch')).launch('wardrobe')}
-									>{tr('打开装扮间', 'Open the wardrobe')}</button
-								>
+								<div class="mt-2 flex flex-wrap gap-2">
+									<button
+										type="button"
+										class="workspace-chip"
+										data-halo-open-wardrobe
+										on:click={async () => (await import('$lib/components/orbit/launch')).launch('wardrobe')}
+										>{tr('打开装扮间', 'Open the wardrobe')}</button
+									>
+									<button
+										type="button"
+										class="workspace-chip"
+										data-halo-open-feats
+										on:click={async () => (await import('$lib/components/orbit/launch')).launch('feats')}
+										>{tr('打开成就墙', 'Open the medals')}</button
+									>
+								</div>
 							{/if}
 						</div>
 						<Switch bind:state={playLayer} />

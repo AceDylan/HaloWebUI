@@ -8,7 +8,7 @@
 	import Dropdown from '$lib/components/common/Dropdown.svelte';
 	import { chatId, hermesBackgroundRuns, runnerSideChat, user } from '$lib/stores';
 	import { hermesHandoffRunners, hermesHandoffText } from '$lib/utils/hermes';
-	import { describeBackgroundRun, runnerModelLabel } from '$lib/utils/run-activity';
+	import { describeBackgroundRun, quietMinutes, runnerModelLabel } from '$lib/utils/run-activity';
 	import { backgroundRunnerLabel as runnerLabel, createRunStopper } from '$lib/utils/runner-stop';
 	import { flyAndScale } from '$lib/utils/transitions';
 
@@ -55,19 +55,12 @@
 	$: flies = (agent: string) => $playOn && !!$user?.id && pilotOf(agent) >= 0;
 	$: runs = $hermesBackgroundRuns.filter((run) => run.chat_id === $chatId);
 
-	// The reporter posts every few minutes (at least every 3); twice that without a
-	// word means the runner may be stuck rather than working.
-	const STALE_AFTER_SECONDS = 7 * 60;
 	// What the runner last reported: its own words ("在做：核对部署…"), or — a runner that
 	// narrates nothing yet — its last tool call ("最近：Bash: npm test"), shown as code.
 	const COMMAND_RE = /^[A-Za-z][\w.-]*(?:#\d+)?:\s/;
 	const describeActivity = (text: string | null | undefined) => {
 		const value = String(text ?? '').trim();
 		return { text: value, command: COMMAND_RE.test(value) };
-	};
-	const quietMinutes = (run: { updated_at: number }, at: number) => {
-		const quiet = at - Number(run.updated_at || 0);
-		return run.updated_at && quiet > STALE_AFTER_SECONDS ? Math.floor(quiet / 60) : 0;
 	};
 </script>
 

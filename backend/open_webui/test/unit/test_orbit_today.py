@@ -99,3 +99,40 @@ def test_counts_read_the_own_records_of_one_user_and_hide_tasks_from_others():
     # asked for a whole month, it looks at a day
     orbit_today._cache.clear()
     assert orbit_today.counts("alice", 0, voyages=True)["task"] == 2
+
+
+def test_totals_read_what_the_features_keep_for_this_user_only():
+    import uuid
+
+    from open_webui.models.agent_teams import AgentTeam
+    from open_webui.models.files import File
+
+    me, other = "orbit-totals-me", "orbit-totals-other"
+    noon = (NOW // 86400 - 3) * 86400 + 12 * 3600
+    with get_db() as db:
+        for i, (who, at, meta) in enumerate([
+            (me, noon, {"answer_desk": {"id": 1}}),
+            (me, noon + 86400, {"auto_route": {"to": "chat"}, "tags": ["x"]}),
+            (me, noon + 86400 + 60, None),
+            (me, noon - 9 * 86400, {"discussion_room": {"id": 2}, "video_task": {"id": 3}}),
+            (other, noon, {"answer_desk": {"id": 1}}),
+        ]):
+            db.add(Chat(id=f"orbit-totals-{i}", user_id=who, title="t", chat={}, meta=meta, created_at=at, updated_at=at))
+        for i, (who, kind) in enumerate([(me, "gallery"), (me, "history"), (other, "gallery")]):
+            db.add(ImageStudioItem(id=f"orbit-totals-{i}", user_id=who, kind=kind, data={}, created_at=NOW, updated_at=NOW))
+        db.add(File(id=str(uuid.uuid4()), user_id=me, filename="a.txt", path="", meta={}, data={}, created_at=NOW, updated_at=NOW))
+        for i, done in enumerate([NOW, None]):
+            db.add(AgentTeam(id=f"orbit-totals-{i}", user_id=me, title="t", goal="g", status="running", phase="p", board="b", created_at=NOW, updated_at=NOW, finished_at=done))
+        db.commit()
+    found = orbit_today.totals(me, 480)
+    assert {k: v for k, v in found.items() if k != "age"} == {
+        "chats": 4, "days": 3, "streak": 2, "pictures": 1, "files": 1, "teams": 1,
+        "asks": 1, "discussions": 1, "films": 1, "autos": 1,
+    }
+    assert found["age"] in (11, 12)
+    assert orbit_today.totals("orbit-totals-nobody", 0)["chats"] == 0
+
+
+def test_the_longest_row_of_days():
+    assert orbit_today.longest_streak(set()) == 0
+    assert orbit_today.longest_streak({5, 1, 2, 3, 9, 10}) == 3

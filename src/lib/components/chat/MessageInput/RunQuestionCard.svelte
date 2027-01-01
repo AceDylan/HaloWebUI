@@ -1,10 +1,14 @@
 <script lang="ts">
+	import { onDestroy } from 'svelte';
 	import {
 		answerQuestionsText,
 		recommendedPicks,
 		type RunQuestion
 	} from '$lib/utils/run-questions';
 	import { readSuggestionDraft, saveSuggestionDraft } from '$lib/utils/suggestion-drafts';
+	import { playOn } from '$lib/components/orbit/on';
+	import { pilotOf } from '$lib/components/orbit/pilots';
+	import Speaker from '$lib/components/orbit/Speaker.svelte';
 
 	/** What the run asked before it can go on (parseRunQuestions on its report). */
 	export let questions: RunQuestion[] = [];
@@ -27,6 +31,12 @@
 		restoredKey = questionsKey;
 		restore(runId, questions);
 	}
+	/** With the games' touches on, the pilot asks in person, one question at a time. */
+	$: who = !embedded && $playOn ? pilotOf(runner) : -1;
+	let page = 0;
+	let seen: number[] = [];
+	$: if (who >= 0 && open && !seen.includes(page)) seen = [...seen, page];
+	$: unseen = who >= 0 && open ? questions.length - seen.length : 0;
 	$: missing = questions.filter((_, i) => !picks[i]?.length && !own[i]?.trim());
 
 	// What was chosen before (typing hides the card, a reload drops the page), else what the run
@@ -37,6 +47,8 @@
 		picks = items.map((item, i) => kept[i].filter((pick) => pick < item.options.length));
 		own = items.map((_, i) => draft.own?.[i] ?? '');
 		note = draft.note ?? '';
+		page = 0;
+		seen = [];
 		open = embedded || (draft.open ?? !window.matchMedia?.('(max-width: 599px)').matches);
 	}
 
@@ -51,6 +63,15 @@
 		if (!questions[index].multi) own[index] = '';
 		saveSuggestionDraft(runId, { picks, own });
 	}
+
+	/** An answer given: on to the next question, once the choice was seen to take. */
+	let turning: ReturnType<typeof setTimeout>;
+	function goOn(index: number) {
+		if (who < 0 || questions[index].multi || index + 1 >= questions.length) return;
+		clearTimeout(turning);
+		turning = setTimeout(() => page === index && (page = index + 1), 320);
+	}
+	onDestroy(() => clearTimeout(turning));
 
 	function write(index: number) {
 		if (!questions[index].multi && own[index].trim()) picks[index] = [];
@@ -70,7 +91,27 @@
 </script>
 
 <div class="flex w-full min-w-0 flex-col gap-2.5" data-halo-run-questions>
-	{#if !embedded}
+	{#if who >= 0}
+		<Speaker {who}>
+			<svelte:fragment slot="side">
+				{#if open && questions.length > 1}
+					<span class="text-xs tabular-nums text-gray-500 dark:text-gray-400">{page + 1}/{questions.length}</span>
+				{/if}
+				<button
+					type="button"
+					class="workspace-chip touch !min-h-8 !py-1"
+					aria-expanded={open}
+					aria-controls="halo-run-questions"
+					on:click={toggle}>{open ? '收起' : '打开选项'}</button
+				>
+			</svelte:fragment>
+			{#if open}
+				{questions[page]?.text}{#if questions[page]?.multi}<span class="ml-1 text-xs font-normal text-gray-500 dark:text-gray-400">（可多选）</span>{/if}
+			{:else}
+				有 {questions.length} 个问题想当面问你
+			{/if}
+		</Speaker>
+	{:else if !embedded}
 	<div class="flex min-w-0 flex-wrap items-center gap-2">
 		<span class="inline-flex min-w-0 items-center gap-1.5 text-sm font-semibold text-gray-900 dark:text-gray-50">
 			<span class="size-2 shrink-0 rounded-full bg-amber-500" aria-hidden="true"></span>
@@ -92,25 +133,33 @@
 		>
 			{#each questions as item, index (item.n)}
 				<fieldset
-					class="min-w-0 space-y-1 rounded-xl border border-[var(--surface-border)] bg-[var(--surface-overlay)]/85 p-2.5 dark:bg-white/[0.025]"
+					class="min-w-0 {who >= 0
+						? ''
+						: 'space-y-1 rounded-xl border border-[var(--surface-border)] bg-[var(--surface-overlay)]/85 p-2.5 dark:bg-white/[0.025]'}"
 					disabled={sending}
+					hidden={who >= 0 && index !== page}
 				>
-					<legend class="float-left mb-1.5 w-full px-0.5 text-sm font-medium leading-5 text-gray-900 dark:text-gray-50">
+					<legend class={who >= 0 ? 'sr-only' : 'float-left mb-1.5 w-full px-0.5 text-sm font-medium leading-5 text-gray-900 dark:text-gray-50'}>
 						{questions.length > 1 ? `${item.n}. ` : ''}{item.text}{#if item.multi}<span
 								class="ml-1 text-xs font-normal text-gray-500 dark:text-gray-400">（可多选）</span
 							>{/if}
 					</legend>
-					<div class="clear-both space-y-1">
+					<div class={who >= 0 ? 'space-y-1.5' : 'clear-both space-y-1'}>
 						{#each item.options as choice, i (i)}
 							<label
-								class="touch flex min-h-8 cursor-pointer items-start gap-2 rounded-lg border border-transparent px-2 py-1.5 text-sm leading-5 transition hover:bg-gray-500/10 has-checked:border-primary-500/25 has-checked:bg-primary-500/10"
+								class="touch flex min-h-8 cursor-pointer items-start gap-2 border text-sm leading-5 transition hover:bg-gray-500/10 {who >= 0
+									? 'rounded-xl border-[var(--surface-border-strong)] bg-[var(--surface-overlay)] px-3 py-2 has-checked:border-primary-500/60'
+									: 'rounded-lg border-transparent px-2 py-1.5 has-checked:border-primary-500/25'} has-checked:bg-primary-500/10"
 							>
 								<input
 									type={item.multi ? 'checkbox' : 'radio'}
 									name={`halo-question-${runId}-${item.n}`}
 									class="mt-0.5 size-4 shrink-0 accent-primary-600"
 									checked={picks[index]?.includes(i)}
-									on:change={() => pick(index, i)}
+									on:change={() => {
+										pick(index, i);
+										goOn(index);
+									}}
 								/>
 								<span class="min-w-0 flex-1 break-words text-gray-800 dark:text-gray-100">
 									<span class="font-medium">{choice.key ? `${choice.key}. ` : ''}{choice.title}</span>{#if choice.on}<span
@@ -138,6 +187,19 @@
 					></textarea>
 				</fieldset>
 			{/each}
+			{#if who >= 0 && questions.length > 1}
+				<div class="flex flex-wrap items-center gap-1.5" role="group" aria-label="第几个问题">
+					{#each questions as item, index (item.n)}
+						<button
+							type="button"
+							class="workspace-chip touch !min-h-8 !py-1 tabular-nums"
+							aria-pressed={index === page}
+							aria-label={`第 ${item.n} 题${missing.includes(item) ? '，还没选' : ''}`}
+							on:click={() => (page = index)}>{item.n}{missing.includes(item) ? '' : ' ✓'}</button
+						>
+					{/each}
+				</div>
+			{/if}
 			<textarea
 				class="workspace-field max-h-28 w-full resize-none"
 				rows="1"
@@ -151,21 +213,36 @@
 		</div>
 	{/if}
 	<div class="flex flex-wrap items-center gap-2">
-		{#each embedded ? [false] : [false, true] as release (release)}
+		{#if unseen}
+			<!-- what is not seen yet may hold a release: nothing is confirmed before -->
 			<button
 				type="button"
-				class="{release ? 'workspace-chip !min-h-8 !py-1' : 'workspace-primary-button !min-h-8 px-3 !py-1 text-xs'} touch"
-				data-release={release ? '' : undefined}
-				title={embedded ? '发给提问的成员，它会接着做' : release ? '发回同一个会话接着做，等于同意按发布流程发布' : '发回同一个会话接着做'}
-				aria-label={embedded ? '就这样回答' : release ? '确认并发布（同意按发布流程发布）' : '确认并继续'}
-				disabled={sending || missing.length > 0}
-				aria-busy={sending}
-				on:click={() => onSend(answerQuestionsText(questions, picks, { release, own, note }))}
-				>{embedded ? (sending ? '发送中…' : '就这样回答') : release ? '确认并发布' : '确认并继续'}</button
+				class="workspace-primary-button touch !min-h-8 px-3 !py-1 text-xs"
+				on:click={() => (page = questions.findIndex((_, i) => !seen.includes(i)))}>下一题</button
 			>
-		{/each}
-		<span class="min-w-0 flex-1 truncate text-xs text-gray-500 dark:text-gray-400" role="status">
-			{#if missing.length}
+		{:else}
+			{#each embedded ? [false] : [false, true] as release (release)}
+				<button
+					type="button"
+					class="{release ? 'workspace-chip !min-h-8 !py-1' : 'workspace-primary-button !min-h-8 px-3 !py-1 text-xs'} touch"
+					data-release={release ? '' : undefined}
+					title={embedded ? '发给提问的成员，它会接着做' : release ? '发回同一个会话接着做，等于同意按发布流程发布' : '发回同一个会话接着做'}
+					aria-label={embedded ? '就这样回答' : release ? '确认并发布（同意按发布流程发布）' : '确认并继续'}
+					disabled={sending || missing.length > 0}
+					aria-busy={sending}
+					on:click={() => onSend(answerQuestionsText(questions, picks, { release, own, note }))}
+					>{embedded ? (sending ? '发送中…' : '就这样回答') : release ? '确认并发布' : '确认并继续'}</button
+				>
+			{/each}
+		{/if}
+		<!-- folded, this is all one sees of the choices: in full, before the buttons, for one may be a release -->
+		<span
+			class="min-w-0 text-xs text-gray-500 dark:text-gray-400 {!open && !missing.length ? 'order-first basis-full leading-5' : 'flex-1 truncate'}"
+			role="status"
+		>
+			{#if unseen}
+				还有 {unseen} 题没看
+			{:else if missing.length}
 				第 {missing.map((item) => item.n).join('、')} 题还没选
 			{:else if !open}
 				已选：{questions.map((item, i) => chosen(item, picks[i] ?? [], own[i] ?? '')).join('；')}

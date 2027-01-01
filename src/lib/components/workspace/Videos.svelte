@@ -123,6 +123,8 @@
 	import { consumeWorkspaceItem } from './search-link';
 	export let linkedItem = '';
 	import VideoReviewNotes from './VideoReviewNotes.svelte';
+	import { playOn } from '$lib/components/orbit/on';
+	import { huntable, huntId } from '$lib/utils/video-hunt';
 	import { videoLaunchNodes } from './video-launch';
 	import { draftHash, readSubmission, replaceSubmission, submissionKey, type VideoSubmission } from './video-submission';
 	import DeckPanel from '$lib/components/teams/deck/DeckPanel.svelte';
@@ -1190,12 +1192,35 @@
 	};
 	$: if (!playerOpen) {
 		playing = null;
+		hunting = null;
 		capturedFrame = null;
 	}
 	const play = (video: LibraryVideo) => {
 		playing = video;
+		hunting = null;
 		capturedFrame = null;
 		playerOpen = true;
+	};
+
+	// 找茬审片 (orbit/VideoHunt.svelte): the version just made, watched by oneself before 自动审片's list
+	let hunting: VideoTask | null = null;
+	let huntPassed = '';
+	const startHunt = (task: VideoTask) => {
+		const one = task.videos.find((v) => task.review?.fileIds.includes(v.fileId)) ?? task.videos[0];
+		if (!one) return;
+		play({ ...one, origin: 'runner', chatId: task.chatId });
+		hunting = task;
+	};
+	$: playingTask = (playing && tasks.find((t) => t.chatId === playing?.chatId)) || null;
+	$: huntOffered =
+		!hunting && $playOn && !!draftOwner && huntable(playingTask) && !!playing &&
+		!!playingTask?.review?.fileIds.includes(playing.fileId) &&
+		(playingTask.endedAt ?? 0) > Date.now() / 1000 - 13 * 86400 && huntPassed !== huntId(playingTask);
+	// 今日三件事 counts a video watched to its end
+	const watchedOut = () => {
+		if (!playing || !$playOn || !draftOwner) return;
+		const { fileId } = playing;
+		void import('$lib/components/orbit/review-day').then((m) => m.noteReviewed(draftOwner, fileId)).catch(() => {});
 	};
 
 	let openingVideo = '';
@@ -1479,9 +1504,23 @@
 		const asked = landing.get('task') ?? '';
 		focusTask = /^[\w-]{1,128}$/.test(asked) ? asked : '';
 		document.addEventListener('visibilitychange', onVisibility);
+		const huntAsked = landing.get('hunt') === '1';
 		void loadTasks().then(async () => {
 			if (!focusTask || destroyed) return;
 			await tick();
+			const made = huntAsked ? tasks.find((t) => t.chatId === focusTask) : null;
+			if (made && $playOn && huntable(made)) {
+				// asked for once: going back or reading the page again must not open it again
+				const url = new URL(window.location.href);
+				url.searchParams.delete('hunt');
+				try {
+					replaceState(url, {});
+				} catch {
+					/* the router is not ready this early: only going back would open it once more */
+				}
+				startHunt(made);
+				return;
+			}
 			document.querySelector(`[data-video-task="${focusTask}"]`)?.scrollIntoView?.({ block: 'center' });
 		});
 
@@ -1723,6 +1762,11 @@
 				class="tm-scroll min-h-[7.5rem] max-h-[60vh] w-full resize-y bg-transparent px-5 pt-4 pb-2 text-base leading-relaxed text-gray-900 outline-none placeholder:text-gray-400 sm:text-[15px] dark:text-gray-100 dark:placeholder:text-gray-500"
 				data-video-idea
 			/>
+			{#if $playOn && draftOwner && !preparing}
+				{#await import('$lib/components/orbit/UsualFix.svelte') then { default: UsualFix }}
+					<UsualFix owner={draftOwner} {idea} on:add={(event) => (idea = idea.trim() ? `${idea.trimEnd()}\n${event.detail}` : event.detail)} />
+				{:catch}<!-- an old page after an update -->{/await}
+			{/if}
 
 			<div class="px-4">
 				<WorkShelf category="video" hasContent={!!idea || !!attachments.length || !!lyrics || !!music}
@@ -2165,6 +2209,7 @@
 							on:delete={(event) => removeTask(event.detail)}
 							on:again={(event) => startAgain(event.detail)}
 							on:updated={(event) => taskUpdated(event.detail)}
+							on:hunt={(event) => startHunt(event.detail)}
 						/>
 					{/each}
 					{#if historyTasks.length}
@@ -2185,7 +2230,7 @@
 						<div id="video-task-history" class="space-y-3" hidden={!showTaskHistory}>
 							{#if showTaskHistory}
 								{#each historyTasks.slice(0, historyShown) as task (task.chatId)}
-									<VideoTaskCard {task} where="studio" deleting={deletingTask === task.chatId} on:delete={(event) => removeTask(event.detail)} on:again={(event) => startAgain(event.detail)} on:updated={(event) => taskUpdated(event.detail)} />
+									<VideoTaskCard {task} where="studio" deleting={deletingTask === task.chatId} on:delete={(event) => removeTask(event.detail)} on:again={(event) => startAgain(event.detail)} on:updated={(event) => taskUpdated(event.detail)} on:hunt={(event) => startHunt(event.detail)} />
 								{/each}
 								{#if historyTasks.length > historyShown}
 									<button type="button" class="sc-opt" data-video-task-more on:click={() => (historyShown += TASKS_SHOWN)}>查看更多已结束任务（{historyShown}/{historyTasks.length}）</button>
@@ -2348,15 +2393,42 @@
 
 {#if playing}
 	<Modal bind:show={playerOpen} size="3xl">
-		<div class="space-y-3 p-1" data-video-player>
+		<div class="space-y-3 p-1" data-video-player data-hunting={hunting ? 'true' : undefined}>
 			<div class="flex items-center justify-between gap-2 px-1">
 				<div class="min-w-0 truncate text-sm font-semibold text-gray-900 dark:text-gray-100">{videoTitle(playing)}</div>
 				<button type="button" class="rounded-lg p-1 text-gray-500 hover:bg-gray-100 dark:hover:bg-gray-800" aria-label="关闭" on:click={() => (playerOpen = false)}>
 					<XMark className="size-4" />
 				</button>
 			</div>
-			<!-- svelte-ignore a11y-media-has-caption -->
-			<video bind:this={player} src={playing.url} poster={videoPoster(playing) || undefined} controls autoplay playsinline class="max-h-[70vh] w-full rounded-xl bg-black" />
+			<div class:is-hunt={!!hunting}>
+				<!-- svelte-ignore a11y-media-has-caption -->
+				<video
+					bind:this={player}
+					src={playing.url}
+					poster={videoPoster(playing) || undefined}
+					controls
+					controlslist={hunting ? 'nofullscreen' : undefined}
+					autoplay
+					playsinline
+					class="max-h-[70vh] w-full rounded-xl bg-black"
+					on:ended={watchedOut}
+				/>
+				{#if hunting && player}
+					{#await import('$lib/components/orbit/VideoHunt.svelte') then { default: VideoHunt }}
+						<VideoHunt
+							owner={draftOwner}
+							video={playing}
+							task={hunting}
+							{player}
+							on:updated={(event) => taskUpdated(event.detail)}
+							on:close={() => (hunting = null)}
+						/>
+					{:catch}
+						<button type="button" class="workspace-secondary-button text-xs" on:click={() => (hunting = null)}>找茬没打开，直接看审片结果</button>
+					{/await}
+				{/if}
+			</div>
+			{#if !hunting}
 			{#if capturedFrame}
 				<div class="flex flex-wrap items-center gap-2.5 rounded-xl border border-emerald-500/30 bg-emerald-50/70 px-3 py-2 text-xs dark:bg-emerald-950/30" data-video-captured-frame>
 					<img src={capturedFrame.url} alt="截取帧" class="size-10 rounded-lg object-cover ring-1 ring-black/10" />
@@ -2378,12 +2450,24 @@
 					</div>
 				</div>
 			{/if}
+			{#if huntOffered && playingTask}
+				{#await import('$lib/components/orbit/HuntGate.svelte') then { default: HuntGate }}
+					<HuntGate
+						owner={draftOwner}
+						round={huntId(playingTask)}
+						count={playingTask.review?.findings.length ?? 0}
+						on:open={() => (huntPassed = playingTask ? huntId(playingTask) : '')}
+						on:hunt={() => (hunting = playingTask)}
+					/>
+				{:catch}<!-- an old page after an update -->{/await}
+			{/if}
 			{#key JSON.stringify([draftOwner, playing.id, playing.fileId])}
 				<VideoReviewNotes
 					owner={draftOwner}
 					video={playing}
 					{player}
-					task={tasks.find((t) => t.chatId === playing?.chatId) ?? null}
+					task={playingTask}
+					folded={huntOffered}
 					on:updated={(event) => taskUpdated(event.detail)}
 				/>
 				{#if $user?.role === 'admin' && playing.chatId}
@@ -2431,6 +2515,7 @@
 					<a class="workspace-secondary-button text-xs" href={playing.url} download={playing.name}>下载</a>
 				</span>
 			</div>
+			{/if}
 		</div>
 	</Modal>
 {/if}
@@ -2470,6 +2555,23 @@
 />
 
 <style>
+	/* 找茬: the button stays in sight under any video; beside it where there is room */
+	.is-hunt video {
+		max-height: 46vh;
+	}
+	.is-hunt {
+		display: grid;
+		gap: 0.75rem;
+	}
+	@media (min-width: 1024px) {
+		.is-hunt {
+			grid-template-columns: minmax(0, 1.7fr) minmax(20rem, 1fr);
+			align-items: start;
+		}
+		.is-hunt video {
+			max-height: 74vh;
+		}
+	}
 	/* the launch pad: the two kinds as bays, the chain under them (the 协作台 launch pad's grammar) */
 	.vs-modes {
 		padding: 0.75rem 0.75rem 0;

@@ -20,11 +20,14 @@
 	} from '$lib/apis/video-studio';
 	import { copyToClipboard } from '$lib/utils';
 	import { findingLine, findingsRequest } from '$lib/utils/video-review-notes';
+	import { huntable, huntId } from '$lib/utils/video-hunt';
+	import { playOn } from '$lib/components/orbit/on';
+	import { user } from '$lib/stores';
 	import ImagePreview from '$lib/components/common/ImagePreview.svelte';
 
 	export let task: VideoTask;
 
-	const dispatch = createEventDispatcher<{ updated: VideoTask }>();
+	const dispatch = createEventDispatcher<{ updated: VideoTask; hunt: VideoTask }>();
 
 	let text = '';
 	let sending: VideoReplyAction | null = null;
@@ -48,7 +51,22 @@
 	// impressions are the user's to pick
 	const FINDINGS_SHOWN = 5;
 	$: review = canAgain ? (task.review ?? null) : null;
-	$: findings = review?.findings ?? [];
+	// 找茬审片 (orbit/HuntGate.svelte): with 游戏点缀 on, the list of a fresh version stays folded until
+	// one has looked for oneself, or asked for it. What the save marks is kept for two weeks only.
+	const HUNT_DAYS = 13;
+	let Gate: typeof import('$lib/components/orbit/HuntGate.svelte').default | null = null;
+	let gateBroken = false;
+	let unfolded = '';
+	$: gated =
+		canAgain && $playOn && !!$user?.id && !gateBroken && huntable(task) &&
+		(task.endedAt ?? 0) > Date.now() / 1000 - HUNT_DAYS * 86400 && unfolded !== huntId(task);
+	const loadGate = () =>
+		void import('$lib/components/orbit/HuntGate.svelte').then(
+			(m) => (Gate = m.default),
+			() => (gateBroken = true)
+		);
+	$: if (gated && !Gate) loadGate();
+	$: findings = gated ? [] : (review?.findings ?? []);
 	let picked: string[] = [];
 	let findingsAll = false;
 	let reviewed = '';
@@ -258,7 +276,20 @@
 			</p>
 		{/if}
 
-		{#if review}
+		{#if gated}
+			{#if Gate}
+				{#key huntId(task)}
+					<svelte:component
+						this={Gate}
+						owner={$user?.id ?? ''}
+						round={huntId(task)}
+						count={review?.findings.length ?? 0}
+						on:open={() => (unfolded = huntId(task))}
+						on:hunt={() => dispatch('hunt', task)}
+					/>
+				{/key}
+			{:else}<p>自动审片找出 {review?.findings.length} 处</p>{/if}
+		{:else if review}
 			<div class="flex flex-wrap items-baseline gap-x-2" data-video-task-review>
 				<span class="font-medium text-gray-900 dark:text-gray-100">自动审片</span>
 				<span class="text-2xs text-gray-500 dark:text-gray-400" title={review.checked}

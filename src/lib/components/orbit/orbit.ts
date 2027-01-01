@@ -289,6 +289,36 @@ export function missionsOf(day: string, tasks = true): Mission[] {
 	return [...shuffle(realPool.filter((m) => tasks || m.real !== 'task'), rand).slice(0, 2), { ...game, icon: gameIcons[game.game] }];
 }
 
+/** 审一部视频: on some days it takes the place of one of the two, once there is a finished video nobody
+ * has watched. Which days is settled by the day; that it did is kept with the day's counters, so that
+ * the three stay the same on every device and after it was watched. */
+const VIDEO_MISSION: Mission = {
+	key: 'vid',
+	need: 1,
+	icon: 'icon-glass',
+	text: '审一部做好的视频',
+	how: '从视频库打开一部，从头看完，哪里不对就按一下',
+	href: '/workspace/videos?tab=library'
+};
+const VIDEO_DAY = 'mission.vid';
+/** The place it would take; null on the days it is not asked for (as often as any other of the pool). */
+export const videoSlot = (day: string): number | null => {
+	const roll = Math.floor(seeded(hash(`video.${day}`))() * (realPool.length + 1));
+	return roll < 2 ? roll : null;
+};
+export const takesVideo = (s: OrbitSave, day: string) => (s.day[day]?.[VIDEO_DAY] ?? 0) > 0;
+/** To be used inside `change`. */
+export const giveVideoDay = (s: OrbitSave) => {
+	if (!today(s, VIDEO_DAY)) addToday(s, VIDEO_DAY);
+};
+/** The day's three as they stand in this save. */
+export function missionsNow(s: OrbitSave, day: string, tasks = true): Mission[] {
+	const list = missionsOf(day, tasks);
+	const slot = takesVideo(s, day) ? videoSlot(day) : null;
+	if (slot !== null) list[slot] = VIDEO_MISSION;
+	return list;
+}
+
 export const missionFar = (save: OrbitSave, m: Mission, counts: TodayCounts) => (m.real ? (counts[m.real] ?? 0) : today(save, m.key));
 export const missionDone = (save: OrbitSave, m: Mission, counts: TodayCounts) => missionFar(save, m, counts) >= m.need;
 

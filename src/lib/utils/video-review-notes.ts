@@ -24,6 +24,12 @@ export function readReviewNotes(raw: string | null): VideoReviewNote[] {
 	});
 }
 
+export const reviewNotesKey = (owner: string, video: { id: string; fileId: string }) =>
+	`halo.videoStudio.notes.v1::${encodeURIComponent(owner)}::${encodeURIComponent(video.id)}::${encodeURIComponent(video.fileId)}`;
+
+/** A place marked while the video went on, and never explained. */
+export const UNSAID = '这里不对，看一下前后几秒';
+
 export const noteTime = (seconds: number) =>
 	`${clockLabel(seconds)}.${Math.floor(seconds * 10) % 10}`;
 
@@ -66,7 +72,7 @@ export function revisionLines(
 		.sort((a, b) => a.at - b.at)
 		.map(
 			(note) =>
-				`- [ ] 视频「${video.name.replace(/[\r\n]+/g, ' ')}」 · ${noteTime(note.at)}（文件 ${video.fileId}）：${note.text.replace(/\n/g, '\n  ')}`
+				`- [ ] 视频「${video.name.replace(/[\r\n]+/g, ' ')}」 · ${noteTime(note.at)}（文件 ${video.fileId}）：${(note.text.trim() ? note.text : UNSAID).replace(/\n/g, '\n  ')}`
 		);
 }
 

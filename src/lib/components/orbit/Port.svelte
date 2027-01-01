@@ -14,7 +14,7 @@
 		missionDone,
 		missionFar,
 		missionMark,
-		missionsOf,
+		missionsNow,
 		missionStreak,
 		nameOfCrate,
 		nextLevelAt,
@@ -61,7 +61,7 @@
 	let bulk: { count: number; loot: Loot } | null = null;
 
 	const day = dayKey();
-	const missions = missionsOf(day, tasks);
+	$: missions = missionsNow($save, day, tasks);
 
 	$: crates = cratesOf(voyages, $save);
 	$: streak = missionStreak($save);
@@ -167,7 +167,7 @@
 					<img src={artUrl(m.icon)} alt="" />
 					<div>
 						<b>{m.text}</b>
-						{#if m.real}<small>{m.how}</small>{:else}<div class="g-bar"><i style:width={`${Math.min(100, (missionFar($save, m, $todayCounts) / m.need) * 100)}%`}></i></div>{/if}
+						{#if !m.game}<small>{m.how}</small>{:else}<div class="g-bar"><i style:width={`${Math.min(100, (missionFar($save, m, $todayCounts) / m.need) * 100)}%`}></i></div>{/if}
 					</div>
 					{#if claimed[i]}
 						<span class="got">领了</span>

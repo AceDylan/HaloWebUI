@@ -1716,7 +1716,7 @@ describe('video drafts and timecoded feedback through the workbench', () => {
 		expect(JSON.parse(sessionStorage.getItem('halo.videoStudio.scriptDraft.v1::u2')!).prepared.original).toBe('经服务端验证的原稿');
 		expect(prepApi.startStudioPrep).not.toHaveBeenCalled();
 	});
-	it('captures playback time before typing, seeks the right version, and only appends to its original chat draft', async () => {
+	it('marks a moment without stopping the video, takes the words afterwards, seeks the right version, and only appends to its original chat draft', async () => {
 		const rows = [video(1,{name:'final.mp4',chatId:'c-1'}),video(2,{name:'final.mp4'})];
 		api.getVideoPage.mockResolvedValue({items: rows, next:null});
 		const page = await mount();
@@ -1731,8 +1731,16 @@ describe('video drafts and timecoded feedback through the workbench', () => {
 		await open(1);
 		const el = player().querySelector('video')!;
 		Object.defineProperty(el,'currentTime',{value:12.7,writable:true});
-		Object.defineProperty(el,'pause',{value:vi.fn()});
+		const pause = vi.fn();
+		Object.defineProperty(el,'pause',{value:pause});
 		click('[data-video-note-capture]');
+		await sleep(5);
+		el.currentTime = 13.2; // a second press for the same thing
+		click('[data-video-note-capture]');
+		await sleep(5);
+		expect(pause).not.toHaveBeenCalled();
+		expect(player().querySelectorAll('[data-video-note-why]')).toHaveLength(1);
+		click('[data-video-note-edit]');
 		await sleep(5);
 		const box = player().querySelector('[data-video-note-editor]') as HTMLTextAreaElement;
 		box.value = '转场太快'; box.dispatchEvent(new Event('input'));
@@ -2160,3 +2168,55 @@ describe('画面小样 and answers from the task card (2026-12-17)', () => {
 	});
 });
 
+describe('找茬审片 in the player', () => {
+	const reviewed = (extra: Record<string, unknown> = {}) =>
+		videoTask({
+			state: 'done',
+			endedAt: Math.floor(Date.now() / 1000) - 60,
+			videos: [video(7)],
+			runner: { runId: 'r', agent: 'codex' },
+			review: { findings: [{ at: 3, end: 4, sure: true, text: '画面静止：结尾', version: '' }], checked: '已查', fileIds: ['f7'] },
+			...extra
+		});
+	const player = () => document.querySelector('[data-video-player]') as HTMLElement;
+	const words = (page: Element) => page.textContent!.replace(/\s+/g, ' ');
+	const button = (root: Element, label: string) =>
+		(Array.from(root.querySelectorAll('[data-halo-hunt-gate] button')) as HTMLElement[]).find((b) => b.textContent!.includes(label))!;
+	const finished = async () => {
+		const page = await mount();
+		if (!page.querySelector('[data-video-task="chat-v1"]')) page.querySelector('[data-video-task-history-toggle]').click();
+		await sleep(10);
+		return page;
+	};
+	beforeEach(() => api.getVideoPage.mockResolvedValue({ items: [], next: null }));
+
+	it('opens from the card with the findings still covered, and 直接看 shows them as before', async () => {
+		api.getVideoTasks.mockResolvedValue([reviewed()]);
+		const page = await finished();
+		const card = page.querySelector('[data-video-task="chat-v1"]');
+		await vi.waitFor(() => expect(card.querySelector('[data-halo-hunt-gate]')).toBeTruthy());
+		expect(words(page)).not.toContain('画面静止：结尾');
+		button(card, '找茬').click();
+		await vi.waitFor(() => expect(player()?.querySelector('[data-halo-hunt-press]')).toBeTruthy());
+		expect(player().getAttribute('data-hunting')).toBe('true');
+		// its answer and the notes stay out of the way while one looks
+		expect(player().querySelector('[data-video-notes]')).toBeFalsy();
+		expect(words(player())).not.toContain('画面静止：结尾');
+		(player().querySelector('button[aria-label="关闭"]') as HTMLElement).click();
+		await sleep(10);
+		expect(player()).toBeFalsy();
+		button(card, '直接看').click();
+		await vi.waitFor(() => expect(words(card)).toContain('画面静止：结尾'));
+	});
+	it('with 游戏点缀 off shows the findings at once and nothing of the play', async () => {
+		stores.settings.set({ playLayer: false });
+		try {
+			api.getVideoTasks.mockResolvedValue([reviewed()]);
+			const page = await finished();
+			expect(words(page)).toContain('画面静止：结尾');
+			expect(page.querySelector('[data-halo-hunt-gate]')).toBeFalsy();
+		} finally {
+			stores.settings.set({});
+		}
+	});
+});

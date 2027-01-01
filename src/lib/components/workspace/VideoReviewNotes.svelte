@@ -9,9 +9,11 @@
 		findingNotes,
 		noteTime,
 		readReviewNotes,
+		reviewNotesKey,
 		revisionLines,
 		type VideoReviewNote as Note
 	} from '$lib/utils/video-review-notes';
+	import { pressedTwice, REASONS } from '$lib/utils/video-hunt';
 	import { replyVideoTask, type LibraryVideo, type VideoTask } from '$lib/apis/video-studio';
 
 	export let owner: string;
@@ -20,10 +22,12 @@
 	/** The 视频工作台 task the video's chat stands for, when the workbench knows it: a finished one
 	 * takes the notes as 再改一版 (nothing is looked up just for opening a video). */
 	export let task: VideoTask | null = null;
+	/** 自动审片's list is folded until one has looked for oneself (找茬): its points are not offered yet. */
+	export let folded = false;
 	const dispatch = createEventDispatcher<{ updated: VideoTask }>();
 	let notes: Note[] = [];
 	let selected: string[] = [];
-	let editing: Note | 'new' | null = null;
+	let editing: Note | null = null;
 	let deleting: Note | null = null;
 	let at: number | undefined;
 	let text = '';
@@ -33,11 +37,10 @@
 	$: taskDone = !!task && !!video.chatId && task.chatId === video.chatId && task.state === 'done';
 	// 自动审片 of the round this version belongs to, not added to the notes yet
 	$: found =
-		task?.review && task.review.fileIds.includes(video.fileId)
+		!folded && task?.review && task.review.fileIds.includes(video.fileId)
 			? findingNotes(task.review.findings, notes, uuid)
 			: [];
-	const key = () =>
-		`halo.videoStudio.notes.v1::${encodeURIComponent(owner)}::${encodeURIComponent(video.id)}::${encodeURIComponent(video.fileId)}`;
+	const key = () => reviewNotesKey(owner, video);
 	const read = () => readReviewNotes(localStorage.getItem(key()));
 	const showRows = (rows: Note[]) => {
 		notes = rows;
@@ -74,13 +77,22 @@
 		selected = ids;
 		manual = '';
 	};
+	// 边看边标: one press keeps the moment and the video goes on; what is wrong is said afterwards
+	let flash = false;
 	const capture = () => {
 		if (!player || !Number.isFinite(player.currentTime)) return;
-		at = Math.max(0, Math.floor(player.currentTime * 10) / 10);
-		text = '';
-		editing = 'new';
-		deleting = null;
-		player.pause?.();
+		const now = Math.max(0, Math.floor(player.currentTime * 10) / 10);
+		flash = true;
+		setTimeout(() => (flash = false), 260);
+		if (pressedTwice(notes, now)) return;
+		const note = { id: uuid(), at: now, text: '' };
+		if (change(null, note)) choose([...selected, note.id]);
+	};
+	const onKey = (event: KeyboardEvent) => {
+		if (event.key.toLowerCase() !== 'm' || event.metaKey || event.ctrlKey || event.altKey || event.repeat) return;
+		if (!owner || editing || busy || (event.target as HTMLElement | null)?.closest?.('input, textarea, select')) return;
+		event.preventDefault();
+		capture();
 	};
 	const edit = (note: Note) => {
 		at = note.at;
@@ -112,14 +124,8 @@
 	};
 	const save = () => {
 		if (!owner || !editing || !validTime || at === undefined || !text.trim()) return;
-		const original = editing === 'new' ? null : editing;
-		const note = {
-			id: original?.id ?? uuid(),
-			at: Math.floor(at * 10) / 10,
-			text: text.trim().slice(0, 1000)
-		};
-		if (change(original, note)) {
-			if (!original) choose([...selected, note.id]);
+		const note = { id: editing.id, at: Math.floor(at * 10) / 10, text: text.trim().slice(0, 1000) };
+		if (change(editing, note)) {
 			editing = null;
 			text = '';
 		}
@@ -221,6 +227,8 @@
 		'rounded-md px-1.5 py-1 text-xs text-gray-500 transition hover:bg-gray-500/10 hover:text-gray-800 disabled:opacity-40 dark:text-gray-400 dark:hover:text-gray-100';
 </script>
 
+<svelte:window on:keydown={onKey} />
+
 <section class="sc-well space-y-2 text-sm" aria-label="时间码批注" data-video-notes>
 	<div class="flex flex-wrap items-center justify-between gap-2">
 		<span class="font-medium">时间码批注</span>
@@ -235,15 +243,17 @@
 					data-video-note-import>加入自动审片的 {found.length} 条</button
 				>
 			{/if}
-			<button
-				type="button"
-				class="workspace-secondary-button text-xs"
-				disabled={!owner || !!editing || busy}
-				on:click={capture}
-				data-video-note-capture>记下当前时间</button
-			>
 		</span>
 	</div>
+	<button
+		type="button"
+		class="vn-press"
+		class:is-hit={flash}
+		title="记下现在的时间，视频不停（键盘 M）"
+		disabled={!owner || !!editing || busy}
+		on:click={capture}
+		data-video-note-capture>这里不对</button
+	>
 	{#if editing}
 		<div class="space-y-2">
 			<label class="flex items-center gap-2 text-xs text-gray-500 dark:text-gray-400"
@@ -315,7 +325,15 @@
 						on:click={() => jump(note.at)}
 						data-video-note-jump>{noteTime(note.at)}</button
 					>
-					<span class="min-w-0 flex-1 basis-40 whitespace-pre-wrap break-words">{note.text}</span>
+					{#if note.text}
+						<span class="min-w-0 flex-1 basis-40 whitespace-pre-wrap break-words">{note.text}</span>
+					{:else}
+						<span class="flex min-w-0 flex-1 basis-56 flex-wrap gap-1.5" data-video-note-why>
+							{#each REASONS as reason (reason.key)}
+								<button type="button" class="sc-opt min-h-9" disabled={busy} on:click={() => change(note, { ...note, text: reason.label })}>{reason.label}</button>
+							{/each}
+						</span>
+					{/if}
 					<span class="ml-auto flex shrink-0 items-center">
 						{#if deleting?.id === note.id}
 							<button
@@ -405,3 +423,25 @@
 			: '这版视频没有关联对话；批注保存在此设备，可以复制清单。'}
 	</p>
 </section>
+
+<style>
+	.vn-press {
+		width: 100%;
+		min-height: 48px;
+		border-radius: 14px;
+		box-shadow: inset 0 0 0 1px var(--surface-border-strong);
+		background: var(--surface-base);
+		font-size: 15px;
+		font-weight: 650;
+		touch-action: manipulation;
+	}
+	:global(.dark) .vn-press {
+		background: var(--surface-raised);
+	}
+	.vn-press.is-hit {
+		background: rgb(2 132 199 / 0.22);
+	}
+	.vn-press:disabled {
+		opacity: 0.5;
+	}
+</style>

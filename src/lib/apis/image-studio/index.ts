@@ -40,6 +40,8 @@ export const getImageStudioItemPage = async (
 		favorites?: boolean;
 		/** the gallery's 来源: workbench / chat / hermes / team (utils/image-gallery.ts) */
 		origin?: string;
+		/** one of the 画册 */
+		album?: AlbumId | '';
 	} = {}
 ): Promise<{ items: ImageStudioServerItem[]; next: string | null }> => {
 	const params = new URLSearchParams({ kind });
@@ -48,12 +50,52 @@ export const getImageStudioItemPage = async (
 	if (opts.q?.trim()) params.set('q', opts.q.trim());
 	if (opts.favorites) params.set('favorites', 'true');
 	if (opts.origin) params.set('origin', opts.origin);
+	if (opts.album) params.set('album', opts.album);
 	const res = await fetch(`${IMAGE_STUDIO_API_BASE_URL}/items/page?${params}`, {
 		method: 'GET',
 		headers: headers(token)
 	}).then(parseJsonResponse<{ items: ImageStudioServerItem[]; next: string | null }>);
 	return { items: Array.isArray(res?.items) ? res.items : [], next: res?.next ?? null };
 };
+
+/** The themes of the gallery's 画册 (backend utils/image_albums.py). */
+export type AlbumId = 'info' | 'sword' | 'pets' | 'people' | 'land' | 'mecha' | 'food' | 'art';
+export const ALBUM_NAMES: Record<AlbumId, string> = {
+	info: '信息图',
+	sword: '仙侠剑客',
+	pets: '猫与萌宠',
+	people: '人物肖像',
+	land: '山河风景',
+	mecha: '科幻机甲',
+	food: '美食小馆',
+	art: '奇想画室'
+};
+export type GalleryAlbum = {
+	id: AlbumId;
+	name: string;
+	count: number;
+	/** the newest ones, as many as a page shows */
+	recent: { id: string; url: string }[];
+};
+
+export const getGalleryAlbums = (token: string) =>
+	fetch(`${IMAGE_STUDIO_API_BASE_URL}/albums`, { headers: headers(token) }).then(
+		parseJsonResponse<{ albums: GalleryAlbum[]; unsorted: number }>
+	);
+
+/** Lets the task model read the themes of the next pictures it has not seen. */
+export const sortGalleryAlbums = (token: string) =>
+	fetch(`${IMAGE_STUDIO_API_BASE_URL}/albums/sort`, { method: 'POST', headers: headers(token) }).then(
+		parseJsonResponse<{ sorted: number; left: number }>
+	);
+
+/** False: the picture is gone. */
+export const setGalleryAlbum = (token: string, id: string, album: AlbumId) =>
+	fetch(`${IMAGE_STUDIO_API_BASE_URL}/items/${encodeURIComponent(id)}/album`, {
+		method: 'PATCH',
+		headers: headers(token, true),
+		body: JSON.stringify({ album })
+	}).then(parseJsonResponse<boolean>);
 
 export const upsertImageStudioItems = async (
 	token: string,
@@ -152,7 +194,7 @@ export const importLegacyImageStudioItems = async (
 export const titleImageStudioItems = async (token: string, ids: string[]) =>
     fetch(`${IMAGE_STUDIO_API_BASE_URL}/items/title`, {
         method: 'POST', headers: headers(token, true), body: JSON.stringify({ ids })
-    }).then(parseJsonResponse<{ title: string; ids: string[] }>);
+    }).then(parseJsonResponse<{ title: string; ids: string[]; album?: string | null }>);
 
 /** 提取画风: the look shared by the user's own pictures, as the text of a 画风 asset card. */
 export const extractImageStyle = async (

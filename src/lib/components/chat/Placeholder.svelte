@@ -1,6 +1,7 @@
 <script lang="ts">
 	import type { Writable } from 'svelte/store';
 	import ContinueWork from './Placeholder/ContinueWork.svelte';
+	import { playOn } from '$lib/components/orbit/on';
 	import { toast } from 'svelte-sonner';
 	import { marked } from 'marked';
 
@@ -9,6 +10,12 @@
 	import { cubicOut } from 'svelte/easing';
 
 	const dispatch = createEventDispatcher();
+
+	// 星港's 今日三件事, once the page itself is up
+	const todayRow = () =>
+		new Promise((ready) =>
+			typeof requestIdleCallback === 'function' ? requestIdleCallback(ready, { timeout: 2500 }) : setTimeout(ready, 800)
+		).then(() => import('$lib/components/orbit/TodayRow.svelte'));
 
 	import {
 		config,
@@ -543,6 +550,11 @@
 	</div>
 	{#if !$temporaryChatEnabled && !$selectedAssistantScene && !activeAssistant}
 		<ContinueWork />
+		{#if $playOn && $user?.id}
+			{#await todayRow() then { default: TodayRow }}
+				<TodayRow owner={$user.id} tasks={$user.role === 'admin'} />
+			{:catch}<!-- an old page after an update -->{/await}
+		{/if}
 		{#if $user?.role==='user' && !prompt}
 			<div class="flex flex-wrap justify-center gap-1 py-2">
 				{#each ['帮我润色这段文字','帮我翻译','总结这个文件','看看这张图片'] as text}

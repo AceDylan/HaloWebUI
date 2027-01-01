@@ -45,8 +45,14 @@ export const save = writable<OrbitSave>(emptySave());
 export const saveSynced = writable(true);
 
 let owner = '';
+/** who has it open: the port's window, a crate under a report, the strip of a running task… */
+let holders = 0;
+let asked: Promise<void> = Promise.resolve();
+let askedAt = 0;
 let timer: ReturnType<typeof setTimeout> | undefined;
 let dirty = false;
+/** how old the server's answer may be before money is handed out by it */
+const STALE_MS = 20_000;
 
 const localKey = () => `port.v1.${owner}`;
 
@@ -76,17 +82,8 @@ async function push(keepalive = false) {
 	}
 }
 
-/** Read this device's copy at once, then the server's; the 2026 version's leftovers are cleared. */
-export async function openSave(user: string): Promise<void> {
-	owner = user;
-	dirty = false;
-	let mine = emptySave();
-	try {
-		mine = mergeSave(mine, JSON.parse(localStorage.getItem(localKey()) || 'null'));
-	} catch {
-		// A damaged copy: the server's is taken instead.
-	}
-	save.set(mine);
+async function pull(user: string): Promise<void> {
+	askedAt = Date.now();
 	try {
 		const remote = await getOrbitState(localStorage.token);
 		if (owner !== user) return;
@@ -97,13 +94,41 @@ export async function openSave(user: string): Promise<void> {
 			if (/^(orbit\.v[123]|treasure)\./.test(key)) localStorage.removeItem(key);
 		}
 	} catch {
-		saveSynced.set(false);
+		askedAt = 0;
+		if (owner === user) saveSynced.set(false);
 	}
 }
 
-export function closeSave() {
+/** Read this device's copy at once, then the server's; the 2026 version's leftovers are cleared.
+ * Each one that opens it closes it again; the first opens, the others join. */
+export function openSave(user: string): Promise<void> {
+	if (owner === user && holders) {
+		holders++;
+		return freshSave();
+	}
+	holders = 1;
+	owner = user;
+	dirty = false;
+	let mine = emptySave();
+	try {
+		mine = mergeSave(mine, JSON.parse(localStorage.getItem(localKey()) || 'null'));
+	} catch {
+		// A damaged copy: the server's is taken instead.
+	}
+	save.set(mine);
+	return (asked = pull(user));
+}
+
+/** What another device did meanwhile: asked for again when the last answer is old. */
+export function freshSave(): Promise<void> {
+	if (owner && Date.now() - askedAt > STALE_MS) asked = pull(owner);
+	return asked;
+}
+
+export function closeSave(user = owner) {
+	if (user !== owner || !holders) return;
 	void push(true);
-	owner = '';
+	if (--holders === 0) owner = '';
 }
 
 /** The one way to change the save. */

@@ -4,7 +4,11 @@ import type { OrbitSave, RunnerVoyage } from '$lib/apis/hermes';
 const api = vi.hoisted(() => ({ getOrbitState: vi.fn(), saveOrbitState: vi.fn() }));
 vi.mock('$lib/apis/hermes', () => api);
 
-import { alloyOf, CRATES_KEPT, cratesOf, fleetOf, flightBonus, lootOf, missionsOf, missionStreak, pilotLevel, pilotOf } from './orbit';
+import {
+	alloyOf, crateOfRun, crateOpened, CRATES_KEPT, cratesOf, fleetOf, flightBonus, lootOf, MISSION_ALL_COINS, MISSION_COINS,
+	missionDone, missionsOf, missionStreak, pilotLevel, pilotOf, planetCoins, takeCrates, takeMission
+} from './orbit';
+import { CRATES_FROM, reportHasCrate } from './pilots';
 import { dayKey } from './rand';
 import { add, atLeast, buy, change, closeSave, coinsOf, earn, emptySave, mergeSave, openSave, own, save, stockOf } from './save';
 import { get } from 'svelte/store';
@@ -24,22 +28,65 @@ describe('真任务换来的东西', () => {
 		expect(flightBonus(fleet, 1)).toBeGreaterThan(flightBonus(fleet, 0));
 	});
 	it('brings one crate a task, keeps the newest, and settles what is inside by the task', () => {
-		const all = [...Array(20).keys()].map((i) => trip(`t${i}`, 'agy', 1000 + i, { duration_s: i === 19 ? 3000 : 20 }));
-		const crates = cratesOf(all, 1002);
+		const since = CRATES_FROM + 60;
+		const all = [...Array(20).keys()].map((i) => trip(`t${i}`, 'agy', since + i, { duration_s: i === 19 ? 3000 : 20 }));
+		const crates = cratesOf(all, emptySave(), since + 100);
 		expect(crates).toHaveLength(CRATES_KEPT);
 		expect(crates.at(-1)).toMatchObject({ id: 't19', size: 2 });
-		expect(cratesOf(all, 1019)).toEqual([]);
 		expect(lootOf(crates[0])).toEqual(lootOf({ ...crates[0] }));
 		expect(lootOf(crates[0]).coins).toBeGreaterThan(20);
+		// two weeks on, the mark of an opened one may be gone: so is the crate
+		expect(cratesOf(all, emptySave(), since + 14 * 86400)).toEqual([]);
 	});
-	it('sends to three games a day, the same all day, and to every one in time', () => {
-		const days = Array.from({ length: 60 }, (_, i) => missionsOf(`day ${i}`));
-		expect(days.every((d) => new Set(d.map((m) => m.game)).size === 3)).toBe(true);
-		expect(new Set(days.flat().map((m) => m.game)).size).toBe(10);
+	it('opens each crate once, wherever it stands, and loses none that started early and ended late', () => {
+		const since = CRATES_FROM + 60;
+		const all = [trip('long', 'codex', since, { tool_calls: 200 }), trip('root', 'officlaude', since + 50, { run: 'root-a1' })];
+		const s = emptySave();
+		expect(crateOfRun(all, { id: 'root-a1', agent: 'officlaude', at: 1 }).id).toBe('root');
+		const got = takeCrates(s, [crateOfRun(all, { id: 'root-a1', agent: 'officlaude', at: 1 })]);
+		expect(coinsOf(s)).toBe(got.coins);
+		expect(crateOpened(s, 'root')).toBe(true);
+		expect(cratesOf(all, s, since + 100).map((c) => c.id)).toEqual(['long']);
+		expect(takeCrates(s, [crateOfRun(all, { id: 'root-a1', agent: 'officlaude', at: 1 })]).coins).toBe(0);
+		expect(coinsOf(s)).toBe(got.coins);
+	});
+	it('takes what was opened up to one moment before as opened, and pays the way flown', () => {
+		const old = [trip('a', 'agy', CRATES_FROM - 50), trip('b', 'agy', CRATES_FROM - 10)];
+		expect(cratesOf(old, { ...emptySave(), n: { 'crate.at': CRATES_FROM - 50 } }, CRATES_FROM).map((c) => c.id)).toEqual(['b']);
+		const near = crateOfRun([trip('x', 'agy', 9, { tool_calls: 14 })], { id: 'x', agent: 'agy', at: 9 });
+		const far = { ...near, planets: 4 };
+		expect(near.planets).toBe(0);
+		expect(lootOf(far).coins - lootOf(near).coins).toBe(planetCoins(far));
+	});
+	it('gives a further round of a task a small parcel, and old or failed reports nothing', () => {
+		const parcel = crateOfRun([], { id: 'r-a2', agent: 'codex', at: 5 });
+		expect(parcel).toMatchObject({ parcel: true, who: 1 });
+		expect(lootOf(parcel).coins).toBeLessThanOrEqual(40);
+		const at = CRATES_FROM + 86400;
+		expect(reportHasCrate('codex', at, at + 3600)).toBe(true);
+		expect(reportHasCrate('codex', at, at + 4 * 86400)).toBe(false);
+		expect(reportHasCrate('codex', CRATES_FROM - 1, CRATES_FROM + 60)).toBe(false);
+		expect(reportHasCrate('somebody', at, at)).toBe(false);
+	});
+	it('asks for two real things and one game a day, the same all day, and for every one in time', () => {
+		const days = Array.from({ length: 90 }, (_, i) => missionsOf(`day ${i}`));
+		expect(days.every((d) => d.length === 3 && d.filter((m) => m.real).length === 2 && d[2].game)).toBe(true);
+		expect(days.every((d) => new Set(d.map((m) => m.key)).size === 3)).toBe(true);
+		expect(new Set(days.flat().map((m) => m.game ?? m.real)).size).toBe(18);
 		expect(missionsOf('2027-01-01')).toEqual(missionsOf('2027-01-01'));
+		// an account without background tasks is never asked to send one
+		expect(Array.from({ length: 90 }, (_, i) => missionsOf(`day ${i}`, false)).flat().some((m) => m.real === 'task')).toBe(false);
+	});
+	it('counts a real thing by what the server found, and rewards each of the three once', () => {
+		const [real] = missionsOf('2027-01-01');
+		const s = emptySave();
+		expect(missionDone(s, real, {})).toBe(false);
+		expect(missionDone(s, real, { [real.real!]: 1 })).toBe(true);
+		expect([takeMission(s, 0), takeMission(s, 0), takeMission(s, 1), takeMission(s, 2), takeMission(s, 2)]).toEqual([false, false, false, true, false]);
+		expect(coinsOf(s)).toBe(3 * MISSION_COINS + MISSION_ALL_COINS);
 	});
 	it('puts a part for the shipyard in every big crate', () => {
-		const crate = (id: string, size: 0 | 1 | 2) => lootOf({ id, who: 0, at: 1, title: '', size }).parts.length;
+		const crate = (id: string, size: 0 | 1 | 2) => lootOf({ id, who: 0, at: 1, title: '', size, planets: 0 }).parts.length;
 		const all = [0, 1, 2].map((size) => Array.from({ length: 200 }, (_, i) => crate(`t${i}`, size as 0 | 1 | 2)).reduce((a, b) => a + b));
 		expect(all[2]).toBe(200);
 		expect(all[1]).toBeGreaterThan(all[0]);
@@ -99,5 +146,22 @@ describe('存档', () => {
 		await openSave('u1');
 		expect(get(save)).toMatchObject({ n: { 'stack.level': 3, 'coin.in': 7 }, own: ['zone.0'] });
 		closeSave();
+	});
+	it('is shared: the second to open it joins, and it closes with the last', async () => {
+		api.getOrbitState.mockResolvedValue({ ...emptySave(), n: { 'coin.in': 70 } });
+		await openSave('u1');
+		change((s) => earn(s, 30));
+		await openSave('u1');
+		// asked once: the answer is fresh, and what was earned meanwhile is not set back
+		expect(api.getOrbitState).toHaveBeenCalledTimes(1);
+		expect(coinsOf(get(save))).toBe(100);
+		closeSave('u1');
+		change((s) => earn(s, 1));
+		closeSave('someone else');
+		closeSave('u1');
+		expect(api.saveOrbitState.mock.calls.at(-1)?.[1].n['coin.in']).toBe(101);
+		api.saveOrbitState.mockClear();
+		closeSave('u1');
+		expect(api.saveOrbitState).not.toHaveBeenCalled();
 	});
 });

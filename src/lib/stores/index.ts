@@ -373,6 +373,8 @@ type Settings = {
 	/** Collapsed sidebar rail expands as an overlay while the pointer rests on it. */
 	sidebarPeekOnHover?: boolean;
 	scifiEffects?: boolean;
+	/** The games' touches on HaloWebUI's own pages (components/orbit/on.ts); on unless turned off. */
+	playLayer?: boolean;
 	/** Per-user opt-in: archive chats idle for `days` days (see utils/chat_auto_archive.py). */
 	chatAutoArchive?: { enabled?: boolean; days?: number; testChats?: boolean };
 	newChatInheritsPreviousState?: boolean;

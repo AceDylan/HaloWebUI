@@ -1,5 +1,6 @@
 <script lang="ts">
 	import { launch } from '$lib/components/orbit/launch';
+	import { playOn } from '$lib/components/orbit/on';
 	import type { i18n as I18n } from 'i18next';
 	import SubmitShortcutHint from '$lib/components/common/SubmitShortcutHint.svelte';
 	import type { Readable } from 'svelte/store';
@@ -104,7 +105,10 @@
 		getImageStudioItems,
 		importLegacyImageStudioItems,
 		upsertImageStudioItems,
-		type ImageStudioLegacyImportResult
+		type ImageStudioLegacyImportResult,
+		setGalleryAlbum,
+		ALBUM_NAMES,
+		type AlbumId
 	} from '$lib/apis/image-studio';
 	import {
 		IMAGE_STUDIO_HISTORY_LIMIT,
@@ -425,7 +429,9 @@
 	let galleryWriteRevision = 0;
 	// 来源: the studio, a chat, Hermes or a team ('' = 全部); filtered by the server like the search
 	let galleryOriginFilter: '' | GalleryOrigin = '';
-	let galleryAsked: { q: string; favorites: boolean; origin: '' | GalleryOrigin } = {
+	// 画册: the theme picked on the shelf over the gallery (orbit/AlbumShelf.svelte); the server filters
+	let galleryAlbum: '' | AlbumId = '';
+	let galleryAsked: { q: string; favorites: boolean; origin: '' | GalleryOrigin; album?: AlbumId } = {
 		q: '',
 		favorites: false,
 		origin: ''
@@ -1407,12 +1413,13 @@
 		}
 	};
 
-	const queueGallerySearch = (q: string, favorites: boolean, origin: '' | GalleryOrigin) => {
-		if (q === galleryAsked.q && favorites === galleryAsked.favorites && origin === galleryAsked.origin)
+	const queueGallerySearch = (q: string, favorites: boolean, origin: '' | GalleryOrigin, album: '' | AlbumId) => {
+		const sameAlbum = album === (galleryAsked.album ?? '');
+		if (q === galleryAsked.q && favorites === galleryAsked.favorites && origin === galleryAsked.origin && sameAlbum)
 			return;
-		// typing waits for a pause; a pick (收藏, 来源) asks at once
-		const delay = favorites !== galleryAsked.favorites || origin !== galleryAsked.origin ? 0 : 300;
-		const asked = { q, favorites, origin };
+		// typing waits for a pause; a pick (收藏, 来源, 画册) asks at once
+		const delay = favorites !== galleryAsked.favorites || origin !== galleryAsked.origin || !sameAlbum ? 0 : 300;
+		const asked = { q, favorites, origin, ...(album ? { album } : {}) };
 		galleryAsked = asked;
 		galleryNext = null;
 		galleryLoadingMore = false;
@@ -1420,7 +1427,18 @@
 		gallerySearchTimer = setTimeout(() => readGalleryPage(asked), delay);
 	};
 	$: if (studioDataLoaded)
-		queueGallerySearch(gallerySearchQuery.trim(), gallerySortBy === 'favorites', galleryOriginFilter);
+		queueGallerySearch(gallerySearchQuery.trim(), gallerySortBy === 'favorites', galleryOriginFilter, $playOn ? galleryAlbum : '');
+
+	const moveToAlbum = async (image: GalleryImage, album: string) => {
+		try {
+			await setGalleryAlbum(localStorage.token, image.id, album as AlbumId);
+			galleryWriteRevision++;
+			galleryImages = galleryImages.filter((item) => item.id !== image.id);
+		} catch (error) {
+			console.warn('Failed to move the picture', error);
+			toast.error('没换成，请再试一次');
+		}
+	};
 
 	const loadMoreGallery = async () => {
 		if (galleryLoadingMore || !galleryNext) return;
@@ -2557,7 +2575,8 @@
 		signedIn: () => get(user)?.id,
 		gone: () => prepDestroyed,
 		filing: startFiling,
-		titled: (ids, title) => {
+		titled: (ids, title, album) => {
+			if (album && $playOn && !document.hidden) toast.success(`收进画册「${album}」`);
 			const titled = new Set(ids);
 			galleryImages = galleryImages.map((img) => (titled.has(img.id) ? { ...img, title } : img));
 			generationHistory = generationHistory.map((item) =>
@@ -5008,6 +5027,22 @@
 					/>
 				</div>
 
+				{#if $playOn && $user?.id}
+					{#await import('$lib/components/orbit/AlbumShelf.svelte') then { default: AlbumShelf }}
+						<AlbumShelf
+							owner={$user.id}
+							bind:picked={galleryAlbum}
+							revision={galleryWriteRevision}
+							onPreview={(id) => {
+								const image = galleryImages.find((item) => item.id === id);
+								if (image) openGalleryPreview(image);
+							}}
+							onDraw={(image) => void redrawGalleryImage(image)}
+							onSorted={() => void readGalleryPage(galleryAsked)}
+						/>
+					{:catch}<!-- an old page after an update -->{/await}
+				{/if}
+
 				<!-- 来源: where the picture was made; the server filters, so the pages stay right -->
 				<div
 					class="mb-4 flex flex-wrap items-center gap-1.5"
@@ -5117,6 +5152,16 @@
 											>
 												{$i18n.t('Open the team')}
 											</a>
+										{/if}
+										{#if $playOn && galleryAlbum}
+											<select
+												class="ml-auto max-w-[7rem] rounded-md bg-transparent py-0.5 text-2xs text-gray-500 dark:text-gray-400"
+												aria-label="换到别的画册"
+												value={galleryAlbum}
+												on:change={(event) => void moveToAlbum(image, event.currentTarget.value)}
+											>
+												{#each Object.entries(ALBUM_NAMES) as [id, name]}<option value={id}>{name}</option>{/each}
+											</select>
 										{/if}
 									</div>
 									<div class="ig-actions mt-auto">

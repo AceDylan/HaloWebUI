@@ -18,7 +18,8 @@ export type Place =
 	| 'shipyard'
 	| 'squad'
 	| 'alchemy'
-	| 'cargo';
+	| 'cargo'
+	| 'wardrobe';
 export const placeNames: Record<Place, string> = {
 	port: '星港',
 	base: '星港建设',
@@ -30,7 +31,8 @@ export const placeNames: Record<Place, string> = {
 	diner: '星海餐厅',
 	cargo: '星际物流',
 	treasure: '图库寻宝',
-	alchemy: '灵感炼金'
+	alchemy: '灵感炼金',
+	wardrobe: '装扮间'
 };
 
 export const clockText = (seconds: number) => {

@@ -8,7 +8,8 @@
 	import './teams.css';
 	import { teamStopNotice } from './stop-receipt';
 	import './deck/deck.css';
-	import { chatId as currentChatId, mobile, showSidebar, WEBUI_NAME } from '$lib/stores';
+	import { chatId as currentChatId, mobile, showSidebar, user, WEBUI_NAME } from '$lib/stores';
+	import { playOn } from '$lib/components/orbit/on';
 	import {
 		approveTeam,
 		cancelTeam,
@@ -1379,6 +1380,20 @@
 					>
 						{#if split || view === 'track'}
 							<div class="orbit-track">
+								{#if $playOn && $user?.id && !replay && tasks.length}
+									{#await import('$lib/components/orbit/RaidStrip.svelte') then { default: RaidStrip }}
+										<RaidStrip
+											{teamId}
+											owner={$user.id}
+											{tasks}
+											{states}
+											layers={team.plan?.layers ?? null}
+											acceptance={conclusionBrief?.status === 'ready' ? acceptance : null}
+											finishedAt={live?.team.completed_at}
+											onPick={selectTask}
+										/>
+									{:catch}<!-- an old page after an update -->{/await}
+								{/if}
 								<MissionTrack
 									{tasks}
 									{states}
@@ -1615,8 +1630,13 @@
 		min-width: 0;
 		min-height: 0;
 	}
+	.orbit[data-split] .orbit-track {
+		display: flex;
+		flex-direction: column;
+	}
 	.orbit[data-split] .orbit-track :global(.mt) {
-		height: 100%;
+		flex: 1;
+		min-height: 0;
 	}
 	.orbit:not([data-split]) .orbit-track :global(.mt-scroll) {
 		overflow: visible;

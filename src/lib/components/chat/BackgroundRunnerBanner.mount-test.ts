@@ -6,7 +6,7 @@ import { installDominoDom } from '$lib/test-support/domino-dom';
 
 installDominoDom('http://localhost/');
 
-const api = vi.hoisted(() => ({ stopHermesBackgroundRunner: vi.fn() }));
+const api = vi.hoisted(() => ({ getOrbitState: vi.fn(async () => ({ n: {}, lo: {}, own: [], day: {}, pref: {}, doc: {}, at: 1 })), saveOrbitState: vi.fn(async (_t: string, s: unknown) => s), stopHermesBackgroundRunner: vi.fn() }));
 const toast = vi.hoisted(() => ({
 	success: vi.fn(),
 	error: vi.fn(),
@@ -66,6 +66,21 @@ afterEach(() => {
 });
 
 describe('BackgroundRunnerBanner', () => {
+	it('shows a known runner as a flight, and only the plain strip when 游戏点缀 is off', async () => {
+		const stores = await mount();
+		stores.user.set({ id: 'u1', role: 'admin' } as never);
+		for (let i = 0; i < 100 && !target.querySelector('[data-halo-flight]'); i++) await sleep(50);
+		expect(target.querySelector('[data-halo-flight]')).toBeTruthy();
+		expect(target.querySelectorAll('[data-halo-background-runner-port]').length).toBe(1);
+		stores.settings.set({ playLayer: false });
+		await sleep(30);
+		expect(target.querySelector('[data-halo-flight]')).toBeFalsy();
+		expect(target.querySelector('[data-halo-background-runner-port]').textContent).toContain('星港');
+		expect(button()).toBeTruthy();
+		stores.settings.set({});
+		stores.user.set(undefined);
+	});
+
 	it('updates the model and effort per runner, including configuration-only and legacy reports', async () => {
 		const stores = await mount();
 		const label = () => target.querySelector('[data-runner-model]').textContent.trim();

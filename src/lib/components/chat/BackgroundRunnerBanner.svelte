@@ -1,10 +1,12 @@
 <script lang="ts">
 	import { launch } from '$lib/components/orbit/launch';
+	import { playOn } from '$lib/components/orbit/on';
+	import { pilotOf } from '$lib/components/orbit/pilots';
 	import { DropdownMenu } from 'bits-ui';
 	import { onDestroy, onMount } from 'svelte';
 
 	import Dropdown from '$lib/components/common/Dropdown.svelte';
-	import { chatId, hermesBackgroundRuns, runnerSideChat } from '$lib/stores';
+	import { chatId, hermesBackgroundRuns, runnerSideChat, user } from '$lib/stores';
 	import { hermesHandoffRunners, hermesHandoffText } from '$lib/utils/hermes';
 	import { describeBackgroundRun, runnerModelLabel } from '$lib/utils/run-activity';
 	import { backgroundRunnerLabel as runnerLabel, createRunStopper } from '$lib/utils/runner-stop';
@@ -49,6 +51,8 @@
 		stopper.dispose();
 	});
 
+	// whose task is shown as a flight (orbit/Flight.svelte)
+	$: flies = (agent: string) => $playOn && !!$user?.id && pilotOf(agent) >= 0;
 	$: runs = $hermesBackgroundRuns.filter((run) => run.chat_id === $chatId);
 
 	// The reporter posts every few minutes (at least every 3); twice that without a
@@ -76,6 +80,18 @@
 		role="status"
 		data-halo-background-runner={run.agent}
 	>
+		{#if flies(run.agent)}
+			<!-- the task as a flight; without it (still loading, or not to be had) the strip is as before -->
+			{#await import('$lib/components/orbit/Flight.svelte') then { default: Flight }}
+				<Flight
+					runId={run.run_id}
+					agent={run.agent}
+					step={run.step}
+					{quiet}
+					owner={$user?.id ?? ''}
+				/>
+			{:catch}<!-- an old page after an update -->{/await}
+		{/if}
 		<span class="halo-runner__ring" aria-hidden="true"><span></span></span>
 		<div class="halo-runner-info min-w-0 flex-1">
 			<div class="flex min-w-0 items-baseline gap-1.5 tabular-nums">
@@ -108,20 +124,22 @@
 			{/if}
 		</div>
 		<div class="runner-actions flex min-w-0 flex-wrap items-center justify-end gap-1">
-			<button
-				type="button"
-				class="halo-runner__stop inline-flex shrink-0 items-center gap-1 rounded-full px-3 py-1 text-xs font-medium text-teal-700 transition max-sm:px-3.5 max-sm:py-2 dark:text-teal-300"
-				data-halo-background-runner-port={run.run_id}
-				title="等 AI 干活时去玩一会儿，做完会在里面提醒你"
-				aria-label="打开星港小游戏"
-				on:click={() => launch('port')}
-			>
-				<svg class="size-3.5" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.6" aria-hidden="true">
-					<path d="M10 3.200c2.300 1.700 3.300 4.300 3.100 7.300l1.900 2.400-3 .600h-4l-3-.600 1.900-2.400C6.700 7.500 7.700 4.900 10 3.200Zm-1.500 12.300L10 17l1.500-1.500" stroke-linecap="round" stroke-linejoin="round" />
-					<circle cx="10" cy="8.300" r="1.300" fill="currentColor" stroke="none" />
-				</svg>
-				<span>星港</span>
-			</button>
+			{#if !flies(run.agent)}<!-- the flight's sky opens it otherwise -->
+				<button
+					type="button"
+					class="halo-runner__stop inline-flex shrink-0 items-center gap-1 rounded-full px-3 py-1 text-xs font-medium text-teal-700 transition max-sm:px-3.5 max-sm:py-2 dark:text-teal-300"
+					data-halo-background-runner-port={run.run_id}
+					title="等 AI 干活时去玩一会儿，做完会在里面提醒你"
+					aria-label="打开星港小游戏"
+					on:click={() => launch('port')}
+				>
+					<svg class="size-3.5" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.6" aria-hidden="true">
+						<path d="M10 3.200c2.300 1.700 3.300 4.300 3.100 7.300l1.900 2.400-3 .600h-4l-3-.600 1.900-2.400C6.700 7.500 7.700 4.900 10 3.200Zm-1.500 12.300L10 17l1.500-1.500" stroke-linecap="round" stroke-linejoin="round" />
+						<circle cx="10" cy="8.300" r="1.300" fill="currentColor" stroke="none" />
+					</svg>
+					<span>星港</span>
+				</button>
+			{/if}
 			<button
 				type="button"
 				class="halo-runner__stop shrink-0 rounded-full px-3 py-1 text-xs font-medium transition max-sm:px-3.5 max-sm:py-2"
@@ -219,6 +237,12 @@
 	}
 	.runner-actions {
 		margin-left: auto;
+	}
+	/* The Fold's outer screen: all five in one row. */
+	@media (max-width: 380px) {
+		.halo-runner__stop {
+			padding-inline: 0.6rem;
+		}
 	}
 	/* The Fold's inner screen is wider than max-sm and still tapped. */
 	@media (hover: none) and (pointer: coarse) {

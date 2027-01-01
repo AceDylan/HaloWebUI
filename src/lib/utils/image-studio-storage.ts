@@ -47,6 +47,8 @@ export type GalleryImage = {
 	createdAt: number;
 	favorite?: boolean;
 	tags?: string[];
+	/** The theme it is filed under (utils/image_albums.py); read, and kept when the picture is saved. */
+	album?: string;
 	// Made in this chat / for this team's result (written by the server, see
 	// utils/image_studio_record.py).
 	chatId?: string;
@@ -157,6 +159,8 @@ export const normalizeGalleryImages = (raw: unknown, now: number = Date.now()): 
 		if (item.favorite === true) image.favorite = true;
 		const tags = asStringList(item.tags);
 		if (tags.length) image.tags = tags;
+		const album = asText(item.album);
+		if (album) image.album = album;
 		const chatId = asText(item.chatId);
 		if (chatId) image.chatId = chatId;
 		const teamId = asText(item.teamId);

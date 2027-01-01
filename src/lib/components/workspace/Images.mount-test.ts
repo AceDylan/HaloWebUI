@@ -23,9 +23,12 @@ const studio = vi.hoisted(() => ({
 	importLegacyImageStudioItems: vi.fn(),
 	titleImageStudioItems: vi.fn(),
 	setGalleryFavorite: vi.fn(),
-	upsertImageStudioItems: vi.fn()
+	upsertImageStudioItems: vi.fn(),
+	getGalleryAlbums: vi.fn(),
+	sortGalleryAlbums: vi.fn(),
+	setGalleryAlbum: vi.fn()
 }));
-vi.mock('$lib/apis/image-studio', () => studio);
+vi.mock('$lib/apis/image-studio', () => ({ ...studio, ALBUM_NAMES: { pets: '萌宠', land: '风景' } }));
 vi.mock('$lib/utils/reliable-upload', () => ({ uploadFileReliably: vi.fn() }));
 const goto = vi.hoisted(() => vi.fn());
 const fileApi = vi.hoisted(() => ({ getFileById: vi.fn() }));
@@ -103,6 +106,7 @@ beforeEach(() => {
 	]);
 	studio.getImageStudioItems.mockResolvedValue([]);
 	studio.getImageStudioItemPage.mockResolvedValue({ items: [], next: null });
+	studio.getGalleryAlbums.mockResolvedValue({ albums: [], unsorted: 0 });
 	studio.upsertImageStudioItems.mockResolvedValue([]);
 	studio.fileImageGeneration.mockImplementation(async (_token, _runId, items) => ({ created: true, items }));
 	studio.titleImageStudioItems.mockResolvedValue({ title: '', ids: [] });
@@ -1216,6 +1220,35 @@ describe('Image studio gallery and history tiles', () => {
 		searchGallery(target, '画');
 		await until(() => studio.getImageStudioItemPage.mock.calls.some((call: unknown[]) => (call[2] as { q?: string } | undefined)?.q === '画'));
 		expect(studio.getImageStudioItemPage).toHaveBeenCalledWith('t', 'gallery', expect.objectContaining({ q: '画', origin: 'chat' }));
+	});
+
+	it('画册: a theme picked over the gallery is filtered by the server, a picture can be moved, and the switch hides it all', async () => {
+		const cat = galleryRow('cat', 2000), sea = galleryRow('sea', 1000);
+		studio.getImageStudioItemPage.mockImplementation(async (_t: string, kind: string, opts: { album?: string } = {}) => ({
+			items: kind !== 'gallery' ? [] : opts.album ? [cat] : [cat, sea],
+			next: null
+		}));
+		const album = (id: string, name: string, row: Row) => ({ id, name, count: 1, recent: [{ id: row.id, url: (row.data as { url: string }).url }] });
+		studio.getGalleryAlbums.mockResolvedValue({ albums: [album('pets', '萌宠', cat), album('land', '风景', sea)], unsorted: 0 });
+		studio.setGalleryAlbum.mockResolvedValue(undefined);
+		const target = await mount();
+		await openTab(target, 'Gallery');
+		await until(() => !!target.querySelector('[data-halo-album="pets"]'));
+		expect(target.querySelector('select[aria-label="换到别的画册"]')).toBeFalsy();
+		(target.querySelector('[data-halo-album="pets"]') as HTMLButtonElement).click();
+		await until(() => !target.querySelector('[data-image-gallery-preview="sea"]'));
+		expect(studio.getImageStudioItemPage).toHaveBeenCalledWith('t', 'gallery', expect.objectContaining({ album: 'pets' }));
+		const move = target.querySelector('select[aria-label="换到别的画册"]') as HTMLSelectElement;
+		move.value = 'land';
+		move.dispatchEvent(new Event('change', { bubbles: true }));
+		await until(() => studio.setGalleryAlbum.mock.calls.length === 1);
+		expect(studio.setGalleryAlbum).toHaveBeenCalledWith('t', 'cat', 'land');
+
+		const { settings } = await import('$lib/stores');
+		settings.update((s) => ({ ...s, playLayer: false }));
+		await until(() => !!target.querySelector('[data-image-gallery-preview="sea"]'));
+		expect(target.querySelector('[data-halo-albums]')).toBeFalsy();
+		settings.update((s) => ({ ...s, playLayer: undefined }));
 	});
 
 	it('再画 puts the prompt, its model and its frame back on the workbench and draws nothing until 生成', async () => {

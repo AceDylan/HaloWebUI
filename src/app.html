@@ -269,6 +269,30 @@
 				<path class="arc" d="M60 17 A43 43 0 1 1 17 60" />
 				<circle class="core" cx="60" cy="60" r="12" />
 			</svg>
+			<!-- 装扮间's start screens (orbit/wear.ts splashOf): "cruise:craft-4", the ship flies round
+			     the mark; "nap:pet-cat", the pet sits on it. Off with 设置 → 界面 → 游戏点缀. -->
+			<script>
+				(() => {
+					try {
+						if (localStorage.getItem('halo.play.on') === '0') return;
+						const worn = /^(cruise|nap):((?:craft|pet)-[a-z0-9]{1,12})$/.exec(
+							localStorage.getItem('halo.wear.splash') || ''
+						);
+						if (!worn) return;
+						const box = document.createElement('div');
+						box.id = 'halo-splash-wear';
+						box.className = worn[1];
+						box.setAttribute('aria-hidden', 'true');
+						const picture = new Image();
+						picture.alt = '';
+						picture.src = '/static/port/' + worn[2] + '.webp';
+						box.append(picture);
+						document.getElementById('splash-screen').append(box);
+					} catch {
+						// no storage: the mark alone
+					}
+				})();
+			</script>
 
 			<div
 				style="
@@ -372,6 +396,35 @@
 		animation: halo-splash-breathe 1.4s ease-in-out infinite;
 	}
 
+	#halo-splash-wear {
+		position: absolute;
+		top: 50%;
+		left: 50%;
+		width: 0;
+		height: 0;
+	}
+
+	#halo-splash-wear img {
+		position: absolute;
+		max-width: none;
+	}
+
+	#halo-splash-wear.cruise {
+		animation: halo-splash-turn 3.6s linear infinite;
+	}
+
+	#halo-splash-wear.cruise img {
+		top: -5.4rem;
+		left: -1.5rem;
+		width: 3rem;
+	}
+
+	#halo-splash-wear.nap img {
+		top: -4.9rem;
+		left: -1.45rem;
+		width: 2.9rem;
+	}
+
 	@keyframes halo-splash-turn {
 		to {
 			transform: rotate(360deg);
@@ -386,7 +439,8 @@
 
 	@media (prefers-reduced-motion: reduce) {
 		#halo-splash .arc,
-		#halo-splash .core {
+		#halo-splash .core,
+		#halo-splash-wear {
 			animation: none;
 		}
 	}

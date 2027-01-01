@@ -1,14 +1,15 @@
 <script lang="ts">
 	import { createEventDispatcher, onDestroy, onMount, type ComponentType } from 'svelte';
 	import { goto } from '$app/navigation';
-	import { getRunnerVoyages, type RunnerVoyage } from '$lib/apis/hermes';
 	import { user } from '$lib/stores';
 	import type { GalleryImage } from '$lib/utils/image-studio-storage';
 	import { artUrl } from './art';
-	import { alloyOf, fleetOf } from './orbit';
+	import { alloyOf, fleetOf, type Mission } from './orbit';
 	import { change, closeSave, coinsOf, openSave, prefer, save, saveSynced } from './save';
 	import { closeSound, play, setMuted } from './sfx';
 	import { holdClose, placeNames, type Place } from './ui';
+	import { startMission } from './today';
+	import { loadVoyages, recallVoyages, voyages, voyagesOffline } from './voyages';
 	import TaskStrip from './TaskStrip.svelte';
 	import Port from './Port.svelte';
 	import Voyage from './Voyage.svelte';
@@ -23,7 +24,8 @@
 		shipyard: () => import('./Shipyard.svelte'),
 		diner: () => import('./Diner.svelte'),
 		cargo: () => import('./Cargo.svelte'),
-		alchemy: () => import('./Alchemy.svelte')
+		alchemy: () => import('./Alchemy.svelte'),
+		wardrobe: () => import('./Wardrobe.svelte')
 	};
 	const enter = (to: Place) => rooms[to]?.() ?? Promise.reject(new Error(to));
 
@@ -33,60 +35,31 @@
 
 	const dispatch = createEventDispatcher();
 	const owner = $user?.id ?? '';
-	const voyagesKey = `port.voyages.${owner}`;
 
 	let box: HTMLDialogElement;
 	let ready = false;
+	const admin = $user?.role === 'admin';
 	// what was known last time, so that levels and alloy do not start from nothing
-	let voyages: RunnerVoyage[] = remembered();
-	let offline = false;
+	if (admin) recallVoyages(owner);
 
 	$: if (box && owner !== ($user?.id ?? '')) box.close();
-	$: fleet = fleetOf(voyages);
+	$: fleet = fleetOf(admin ? $voyages : []);
 	$: coins = coinsOf($save);
 	$: alloy = alloyOf(fleet, $save);
 	$: muted = $save.pref.mute === true;
 	$: setMuted(muted);
 
-	function remembered(): RunnerVoyage[] {
-		try {
-			const kept = JSON.parse(localStorage.getItem(voyagesKey) || '[]');
-			return Array.isArray(kept) && $user?.role === 'admin' ? kept : [];
-		} catch {
-			return [];
-		}
-	}
-	const CRATE_DETAILS = 20;
-	function remember() {
-		const slim = voyages.map((v, i) => (i < CRATE_DETAILS ? v : { id: v.id, agent: v.agent, at: v.at }));
-		try {
-			localStorage.setItem(voyagesKey, JSON.stringify(slim));
-		} catch {
-			// Full storage: it is asked for again next time.
-		}
-	}
-
-	async function loadVoyages() {
-		if ($user?.role !== 'admin') return;
-		try {
-			const answer = await getRunnerVoyages(localStorage.token);
-			offline = !answer.live;
-			if (answer.live || answer.voyages.length) voyages = answer.voyages;
-			remember();
-		} catch {
-			offline = true;
-		}
-	}
+	const news = () => void (admin && loadVoyages());
 
 	onMount(() => {
 		box.showModal();
 		void openSave(owner).finally(() => (ready = true));
-		void loadVoyages();
+		news();
 		return () => box?.close();
 	});
 	onDestroy(() => {
 		holdClose.set(null);
-		closeSave();
+		closeSave(owner);
 		closeSound();
 	});
 
@@ -103,6 +76,10 @@
 		holdClose.set(null);
 		box.close();
 		if (chatId) void goto(`/c/${chatId}`);
+	}
+	function leaveTo(mission: Mission) {
+		box.close();
+		void startMission(mission);
 	}
 	function use(image: GalleryImage) {
 		box.close();
@@ -132,7 +109,7 @@
 			{/if}
 			<h2>{placeNames[place]}</h2>
 			<span class="g-money" title="星币：玩游戏、开补给箱得到"><img src={artUrl('icon-coin')} alt="星币" />{coins.toLocaleString('en-US')}</span>
-			{#if $user?.role === 'admin'}
+			{#if admin}
 				<span class="g-money is-alloy" title="合金：AI 每做完一件真任务得 3 块"><img src={artUrl('icon-alloy')} alt="合金" />{alloy.toLocaleString('en-US')}</span>
 			{/if}
 			<button
@@ -151,8 +128,8 @@
 				<svg viewBox="0 0 20 20" aria-hidden="true"><path d="m5.500 5.500 9 9m0-9-9 9" /></svg>
 			</button>
 		</header>
-		<TaskStrip onOpen={openChat} onFinished={loadVoyages} quiet={place !== 'port'} />
-		{#if ready && (offline || !$saveSynced)}
+		<TaskStrip onOpen={openChat} onFinished={news} quiet={place !== 'port'} />
+		{#if ready && ((admin && $voyagesOffline) || !$saveSynced)}
 			<p class="g-note">{!$saveSynced ? '没连上服务器，进度先记在这台设备上，连上后自动合并。' : '没连上任务记录，补给箱和合金按上次看到的算。'}</p>
 		{/if}
 		<!-- svelte-ignore a11y-autofocus -->
@@ -160,7 +137,7 @@
 			{#if !ready}
 				<div class="g-wait"><img src={artUrl('icon-chest')} alt="" /><span>正在靠岸…</span></div>
 			{:else if place === 'port'}
-				<Port {voyages} {fleet} {go} />
+				<Port voyages={admin ? $voyages : []} {fleet} tasks={admin} {go} {leaveTo} />
 			{:else if place === 'voyage'}
 				<Voyage {fleet} {alloy} />
 			{:else if place === 'fishing'}
@@ -172,10 +149,10 @@
 					<div class="g-wait"><img src={artUrl('icon-chest')} alt="" /><span>正在过去…</span></div>
 				{:then room}
 					{#if place === 'base'}
-						<svelte:component this={room.default} {fleet} {voyages} {go} />
+						<svelte:component this={room.default} {fleet} voyages={admin ? $voyages : []} {go} />
 					{:else if place === 'alchemy'}
 						<svelte:component this={room.default} {use} canReturn={!!onUse} />
-					{:else if place === 'squad'}
+					{:else if place === 'squad' || place === 'wardrobe'}
 						<svelte:component this={room.default} />
 					{:else}
 						<svelte:component this={room.default} {fleet} />

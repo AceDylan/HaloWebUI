@@ -21,9 +21,10 @@ from open_webui.env import DATA_DIR
 log = logging.getLogger(__name__)
 
 FILE = "runner_voyages.json"
-# Only the latest voyages keep what the log page shows of them (project, title, time, tool calls).
+# Only the latest voyages keep what the log page shows of them (project, title, time, tool calls),
+# and which run succeeded when that was not the first one: the report under which its crate stands.
 DETAILED = 120
-DETAILS = ("project", "title", "duration_s", "tool_calls")
+DETAILS = ("project", "title", "duration_s", "tool_calls", "run")
 # Which chain a run belongs to is asked for as long as a run started after it can be listed.
 ROOT_SECONDS = 180 * 86400
 # After the first full seed, incremental syncs only ask Hermes for recent runs so opening the
@@ -128,6 +129,8 @@ def _add(book: dict, runs: list[dict], full: bool) -> tuple[bool, bool]:
         for key in ("duration_s", "tool_calls"):
             if _number(row.get(key)) is not None:
                 voyage[key] = row[key]
+        if run_id != root:
+            voyage["run"] = run_id
         voyages[root] = {**voyage, **told}
         changed = True
     return changed, unresolved

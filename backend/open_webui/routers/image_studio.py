@@ -23,6 +23,7 @@ from open_webui.models.image_studio import (
     archive_ids,
     image_studio_item_size,
 )
+from open_webui.utils import image_albums
 from open_webui.utils.auth import get_admin_user, get_verified_user
 from open_webui.utils.image_inspiration import InspirationLibrary
 from pydantic import BaseModel, Field
@@ -31,6 +32,8 @@ log = logging.getLogger(__name__)
 log.setLevel(SRC_LOG_LEVELS["MAIN"])
 
 router = APIRouter()
+
+AlbumId = Literal["info", "sword", "pets", "people", "land", "mecha", "food", "art"]
 
 
 class ImageStudioUpsertForm(BaseModel):
@@ -106,12 +109,13 @@ async def get_image_studio_item_page(
     q: Optional[str] = None,
     favorites: bool = False,
     origin: Optional[Literal["workbench", "chat", "hermes", "team"]] = None,
+    album: Optional[AlbumId] = None,
     user=Depends(get_verified_user),
 ):
     """One page of the gallery or the history, newest first: the studio shows the first pages and
     reads on as you scroll, however many pictures have piled up. ``q`` searches the prompt, model
     and tags; ``favorites`` keeps the starred pictures; ``origin`` the pictures made in the studio,
-    a chat, Hermes or a team. A picture made in one of the user's chats carries that chat's
+    a chat, Hermes or a team; ``album`` the pictures of one theme. A picture made in one of the user's chats carries that chat's
     current title (``chatTitle``) for its caption."""
     at, _, last_id = str(before or "").partition(":")
     try:
@@ -119,7 +123,7 @@ async def get_image_studio_item_page(
     except ValueError:
         cursor = None
     items, more = ImageStudioItems.page_items(
-        user.id, kind, limit=limit, before=cursor, query=q, favorites=favorites, origin=origin
+        user.id, kind, limit=limit, before=cursor, query=q, favorites=favorites, origin=origin, album=album
     )
     if kind == "gallery":
         items = _with_chat_titles(user.id, items)
@@ -232,7 +236,9 @@ async def title_image_items(request: Request, form: ImageTitleForm, user=Depends
         except Exception:
             log.info("image studio title generation unavailable")
     updated = ImageStudioItems.title_items(user.id, form.ids, title=title, prompt=prompt)
-    return {"title": title, "ids": [row.id for row in updated]}
+    made = next((row for row in updated if row.kind == "gallery"), None)
+    album = image_albums.album_of(made.data) if made else None
+    return {"title": title, "ids": [row.id for row in updated], "album": image_albums.NAMES.get(album)}
 
 
 class GalleryFavoriteForm(BaseModel):
@@ -247,6 +253,43 @@ async def set_gallery_favorite(item_id: str, form: GalleryFavoriteForm, user=Dep
 
 class StyleExtractForm(BaseModel):
     file_ids: list[str] = Field(min_length=1, max_length=4)
+
+
+@router.get("/albums")
+async def get_gallery_albums(user=Depends(get_verified_user)):
+    """画册: how many pictures each theme has, its newest ones, and how many no model has read yet."""
+    rows = await asyncio.to_thread(ImageStudioItems.gallery_data, user.id)
+    return image_albums.summary([data for _, data in rows])
+
+
+_sorting_albums: set[str] = set()
+
+
+@router.post("/albums/sort")
+async def sort_gallery_albums(request: Request, user=Depends(get_verified_user)):
+    """Have the task model read the themes of the next pictures it has not seen. ``left`` is how many
+    still wait, ``sorted`` how many it settled now (0: nothing to ask, or no model to ask)."""
+    rows = await asyncio.to_thread(ImageStudioItems.gallery_data, user.id)
+    unread = [row for row in rows if row[1].get("album") not in image_albums.NAMES]
+    if not unread or user.id in _sorting_albums:
+        return {"sorted": 0, "left": len(unread)}
+    _sorting_albums.add(user.id)
+    try:
+        found = await image_albums.ask_model(request, user, unread[: image_albums.SORT_BATCH])
+    finally:
+        _sorting_albums.discard(user.id)
+    count = await asyncio.to_thread(ImageStudioItems.set_gallery_albums, user.id, found) if found else 0
+    return {"sorted": count, "left": len(unread) - count}
+
+
+class GalleryAlbumForm(BaseModel):
+    album: AlbumId
+
+
+@router.patch("/items/{item_id}/album", response_model=bool)
+async def set_gallery_album(item_id: str, form: GalleryAlbumForm, user=Depends(get_verified_user)):
+    """Move a picture to another album. False means the entry no longer exists."""
+    return ImageStudioItems.set_gallery_albums(user.id, {item_id: form.album}) == 1
 
 
 @router.post("/style-extract")

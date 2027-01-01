@@ -7,33 +7,43 @@
 	import BaseView from './BaseView.svelte';
 	import {
 		CRATES_KEPT,
-		crateNames,
 		cratesOf,
 		crew,
-		lootOf,
 		MISSION_ALL_COINS,
 		MISSION_COINS,
 		missionDone,
+		missionFar,
 		missionsOf,
 		missionStreak,
+		nameOfCrate,
 		nextLevelAt,
 		pilotLevel,
 		ranks,
+		takeCrates,
+		takeMission,
 		type Crate,
 		type Fleet,
-		type Loot
+		type Loot,
+		type Mission
 	} from './orbit';
+	import PilotFace from './PilotFace.svelte';
 	import { dayKey } from './rand';
-	import { add, addToday, atLeast, change, earn, num, save, today } from './save';
+	import { change, num, save, today } from './save';
 	import { buzz, play } from './sfx';
 	import { species } from './fishing-data';
 	import { partOf } from './ship-data';
 	import { maps } from './tower-data';
+	import { loadToday, todayCounts } from './today';
 	import { calm, placeNames, type Place } from './ui';
+	import { wornOf } from './wear';
 
 	export let voyages: RunnerVoyage[];
 	export let fleet: Fleet;
 	export let go: (place: Place) => void;
+	/** whether this account has background tasks */
+	export let tasks = true;
+	/** out of the port, to where a real mission is done */
+	export let leaveTo: (mission: Mission) => void;
 
 	let pier: HTMLElement;
 	let line = '';
@@ -41,6 +51,7 @@
 	let lineLeft: ReturnType<typeof setTimeout>;
 	let now = Date.now();
 	const clock = setInterval(() => (now = Date.now()), 20_000);
+	void loadToday();
 	onDestroy(() => {
 		clearInterval(clock);
 		clearTimeout(lineLeft);
@@ -49,9 +60,9 @@
 	let bulk: { count: number; loot: Loot } | null = null;
 
 	const day = dayKey();
-	const missions = missionsOf(day);
+	const missions = missionsOf(day, tasks);
 
-	$: crates = cratesOf(voyages, num($save, 'crate.at'));
+	$: crates = cratesOf(voyages, $save);
 	$: streak = missionStreak($save);
 	$: claimed = missions.map((_, i) => today($save, `mission.${i}`) > 0);
 	$: allDone = today($save, 'mission.all') > 0;
@@ -95,23 +106,8 @@
 	}
 
 	function bring(list: Crate[]): Loot {
-		const sum: Loot = { coins: 0, shrimp: 0, candy: 0, parts: [] };
-		change((s) => {
-			for (const crate of list) {
-				const loot = lootOf(crate);
-				sum.coins += loot.coins;
-				sum.shrimp += loot.shrimp;
-				sum.candy += loot.candy;
-				sum.parts.push(...loot.parts);
-				atLeast(s, 'crate.at', crate.at);
-				add(s, 'crate.n');
-				addToday(s, 'crate');
-			}
-			earn(s, sum.coins);
-			add(s, 'shrimp.in', sum.shrimp);
-			add(s, 'candy.in', sum.candy);
-			for (const part of sum.parts) add(s, `part.${part}`);
-		});
+		let sum!: Loot;
+		change((s) => (sum = takeCrates(s, list)));
 		play('chest');
 		buzz(40);
 		return sum;
@@ -129,17 +125,8 @@
 	}
 
 	function claim(i: number) {
-		if (claimed[i] || !missionDone($save, missions[i])) return;
-		change((s) => {
-			addToday(s, `mission.${i}`);
-			earn(s, MISSION_COINS);
-			if (missions.every((_, j) => (s.day[day]?.[`mission.${j}`] ?? 0) > 0)) {
-				addToday(s, 'mission.all');
-				add(s, 'mission.days');
-				earn(s, MISSION_ALL_COINS);
-				add(s, 'candy.in');
-			}
-		});
+		if (claimed[i] || !missionDone($save, missions[i], $todayCounts)) return;
+		change((s) => void takeMission(s, i));
 		play('coin');
 		buzz(30);
 	}
@@ -174,11 +161,12 @@
 				<span class="g-tag">{streak ? `连着 ${streak} 天` : '全做完再得一颗星糖'}</span>
 			</div>
 			{#each missions as m, i}
-				{@const done = missionDone($save, m)}
+				{@const done = missionDone($save, m, $todayCounts)}
 				<div class="mission" class:is-claimed={claimed[i]}>
+					<img src={artUrl(m.icon)} alt="" />
 					<div>
 						<b>{m.text}</b>
-						<div class="g-bar"><i style:width={`${Math.min(100, (today($save, m.key) / m.need) * 100)}%`}></i></div>
+						{#if m.real}<small>{m.how}</small>{:else}<div class="g-bar"><i style:width={`${Math.min(100, (missionFar($save, m, $todayCounts) / m.need) * 100)}%`}></i></div>{/if}
 					</div>
 					{#if claimed[i]}
 						<span class="got">领了</span>
@@ -187,7 +175,7 @@
 							<img src={artUrl('icon-coin')} alt="星币" />{MISSION_COINS}
 						</button>
 					{:else}
-						<button type="button" class="g-btn is-small" on:click={() => go(m.game)}>去做</button>
+						<button type="button" class="g-btn is-small" on:click={() => (m.game ? go(m.game) : leaveTo(m))}>去做</button>
 					{/if}
 				</div>
 			{/each}
@@ -205,7 +193,7 @@
 						<img src={artUrl('icon-crate')} alt="" style:--i={i} style:--s={0.8 + crate.size * 0.16} />
 					{/each}
 				</div>
-				<p><b>{crew[crates[0].who].name}</b> 带回来的{crateNames[crates[0].size]}<br /><small class="title">{crates[0].title}</small></p>
+				<p><b>{crew[crates[0].who].name}</b> 带回来的{nameOfCrate(crates[0])}<br /><small class="title">{crates[0].title}</small></p>
 				<div class="acts">
 					<button type="button" class="g-btn is-gold" on:click={openOne}>打开</button>
 					{#if crates.length > 1}<button type="button" class="g-btn" on:click={openAll}>全部打开</button>{/if}
@@ -217,12 +205,16 @@
 		</section>
 	</div>
 
+	<button type="button" class="g-card dress" on:click={() => go('wardrobe')}>
+		<img src={artUrl('icon-mirror')} alt="" />
+		<span><b>装扮间</b><small>给 HaloWebUI 里的任务条、头像、启动画面和完成音效换样子</small></span>
+	</button>
 	<section class="crew" aria-label="船员">
 		{#each crew as c, i}
 			{@const n = fleet.tasks[i]}
 			{@const lv = pilotLevel(n)}
 			<button type="button" class="g-card" style:--tint={c.tint} on:click={() => talk(i)}>
-				<img src={artUrl(`face-${i}`)} alt={c.name} />
+				<span class="pic"><PilotFace who={i} frame={wornOf($save, 'frame', i)} size={68} /></span>
 				<span class="who">
 					<b>{c.name}</b><small>{c.role}</small>
 				</span>
@@ -246,7 +238,7 @@
 		<div class="g-sheet" role="dialog" aria-label="补给箱">
 			<img class="prize" src={artUrl('icon-chest-open')} alt="" />
 			{#if opened}
-				<h3>{crew[opened.crate.who].name} 的{crateNames[opened.crate.size]}</h3>
+				<h3>{crew[opened.crate.who].name} 的{nameOfCrate(opened.crate)}</h3>
 				<p class="title">{opened.crate.title}</p>
 			{:else}
 				<h3>打开了 {bulk?.count} 个补给箱</h3>
@@ -394,6 +386,12 @@
 		gap: 12px;
 		padding: 7px 0;
 	}
+	.mission > img {
+		width: 38px;
+		height: 38px;
+		margin-right: -3px;
+		object-fit: contain;
+	}
 	.mission > div {
 		flex: 1;
 		min-width: 0;
@@ -454,7 +452,7 @@
 	}
 	.crew button {
 		display: grid;
-		grid-template-columns: 62px 1fr;
+		grid-template-columns: 68px 1fr;
 		gap: 4px 10px;
 		align-items: center;
 		background: var(--tint);
@@ -462,13 +460,30 @@
 		text-align: left;
 		cursor: pointer;
 	}
-	.crew img {
+	.pic {
 		grid-row: span 2;
-		width: 62px;
-		height: 62px;
-		border: 3px solid var(--ink);
-		border-radius: 18px;
-		object-fit: cover;
+	}
+	.dress {
+		display: flex;
+		align-items: center;
+		gap: 12px;
+		padding: 8px 14px;
+		background: #ffe3f1;
+		color: var(--ink);
+		text-align: left;
+		cursor: pointer;
+	}
+	.dress img {
+		width: 54px;
+	}
+	.dress > span:nth-child(2) {
+		flex: 1;
+		min-width: 0;
+	}
+	.dress b {
+		display: block;
+		font-size: 16px;
+		font-weight: 900;
 	}
 	.who {
 		display: flex;

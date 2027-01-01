@@ -61,7 +61,7 @@ export type ImageRunsPage = {
 	gone: () => boolean;
 	/** Called before a filing is sent; the result merges it into the gallery and history. */
 	filing: () => (result: FilingResult, archive: ImageArchive) => void;
-	titled: (ids: string[], title: string) => void;
+	titled: (ids: string[], title: string, album?: string | null) => void;
 	archives: () => ImageArchive[];
 	setArchives: (archives: ImageArchive[]) => void;
 	/** The browser could not keep the filing retry: leaving the page would lose it. */
@@ -171,8 +171,8 @@ export const createImageRuns = (page: ImageRunsPage) => {
 					session.token,
 					result.items.map((item) => item.id)
 				)
-					.then(({ ids, title }) => {
-						if (same(session)) page.titled(ids, title);
+					.then(({ ids, title, album }) => {
+						if (same(session)) page.titled(ids, title, album);
 					})
 					.catch(() => {
 						/* Filing is already complete; a title is optional. */

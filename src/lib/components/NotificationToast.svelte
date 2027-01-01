@@ -1,5 +1,6 @@
 <script lang="ts">
 	import { settings, playingNotificationSound, isLastActiveTab } from '$lib/stores';
+	import { playOn } from '$lib/components/orbit/on';
 	import DOMPurify from 'dompurify';
 
 	import { marked } from 'marked';
@@ -23,8 +24,15 @@
 			) {
 				playingNotificationSound.set(true);
 
-				const audio = new Audio(`/audio/notification.mp3`);
-				audio.play().finally(() => {
+				// 装扮间's 完成音效 (orbit/wear.ts SOUND_KEY), made on the spot by the games' sounds
+				const voice = $playOn ? localStorage.getItem('halo.wear.sound') : null;
+				const sound = voice
+					? import('$lib/components/orbit/sfx').then(({ play }) => {
+							play(voice, 1, true);
+							return new Promise((done) => setTimeout(done, 1500));
+						})
+					: new Audio(`/audio/notification.mp3`).play();
+				void sound.finally(() => {
 					playingNotificationSound.set(false);
 				});
 			}

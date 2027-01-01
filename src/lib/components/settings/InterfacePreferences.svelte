@@ -116,6 +116,8 @@
 	let sidebarPeekOnHover = true;
 	// Sci-fi layer: starfield, reactor, neon, opening titles (components/scifi, scifi.css).
 	let scifiEffects = true;
+	// The games' touches on the other pages (components/orbit/on.ts).
+	let playLayer = true;
 	let showUsername = false;
 	let showFeaturedAssistantsOnHome = true;
 	// New-chat orbit: models shown, core included (Placeholder/ModelOrbit.svelte).
@@ -224,6 +226,7 @@
 			widescreenMode: boolean;
 			sidebarPeekOnHover: boolean;
 			scifiEffects: boolean;
+			playLayer: boolean;
 			notificationSound: boolean;
 			userLocation: boolean;
 			hapticFeedback: boolean;
@@ -629,6 +632,7 @@
 			widescreenMode,
 			sidebarPeekOnHover,
 			scifiEffects,
+			playLayer,
 			notificationSound,
 			userLocation,
 			hapticFeedback
@@ -702,6 +706,7 @@
 		widescreenMode = snapshot.widescreenMode;
 		sidebarPeekOnHover = snapshot.sidebarPeekOnHover ?? true;
 		scifiEffects = snapshot.scifiEffects ?? true;
+		playLayer = snapshot.playLayer ?? true;
 		notificationSound = snapshot.notificationSound;
 		userLocation = snapshot.userLocation;
 		hapticFeedback = snapshot.hapticFeedback;
@@ -772,6 +777,7 @@
 		widescreenMode;
 		sidebarPeekOnHover;
 		scifiEffects;
+		playLayer;
 		notificationSound;
 		richTextInput;
 		showFormattingToolbar;
@@ -965,6 +971,7 @@
 				notificationSound,
 				sidebarPeekOnHover,
 				scifiEffects,
+				playLayer,
 				userLocation,
 				hapticFeedback
 			};
@@ -1178,6 +1185,7 @@
 		widescreenMode = $settings?.widescreenMode ?? false;
 		sidebarPeekOnHover = $settings?.sidebarPeekOnHover ?? true;
 		scifiEffects = $settings?.scifiEffects ?? true;
+		playLayer = $settings?.playLayer ?? true;
 		scrollOnBranchChange = $settings?.scrollOnBranchChange ?? true;
 		userLocation = $settings?.userLocation ?? false;
 
@@ -1557,6 +1565,30 @@
 							</p>
 						</div>
 						<Switch bind:state={scifiEffects} />
+					</div>
+				</div>
+
+				<div class="glass-item px-4 py-3">
+					<div class="flex items-start justify-between gap-4">
+						<div class="min-w-0">
+							<div class="text-sm font-medium">{tr('游戏点缀', 'Game touches')}</div>
+							<p class="mt-1 text-xs leading-5 text-gray-500 dark:text-gray-400">
+								{tr(
+									'任务条上的飞船、报告下面的补给箱、新对话页的今日三件事、图库的画册、协作台的闯关条，以及换上的启动画面和完成音效。只是点缀，不影响回答和任务；关掉就全部不出现，星港照样能从任务条和图库进去。',
+									'The ship on a running task, the crate under a report, the three things of the day on the new-chat page, the gallery’s albums, the raid of a team, and the start screen and sound you put on. Decoration only; off hides all of it, while the Star Port itself stays.'
+								)}
+							</p>
+							{#if playLayer}
+								<button
+									type="button"
+									class="workspace-chip mt-2"
+									data-halo-open-wardrobe
+									on:click={async () => (await import('$lib/components/orbit/launch')).launch('wardrobe')}
+									>{tr('打开装扮间', 'Open the wardrobe')}</button
+								>
+							{/if}
+						</div>
+						<Switch bind:state={playLayer} />
 					</div>
 				</div>
 

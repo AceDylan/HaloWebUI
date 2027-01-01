@@ -270,12 +270,16 @@ class ImageStudioItemsTable:
         query: Optional[str] = None,
         favorites: bool = False,
         origin: Optional[str] = None,
+        album: Optional[str] = None,
     ) -> tuple[list[ImageStudioItemModel], bool]:
         """One page of the user's gallery / history, newest first (``created_at``, then id),
         after ``before`` (the last item of the page before); ``query`` matches the prompt, the
         model or a tag, ``favorites`` keeps the starred pictures only, ``origin`` the pictures
-        made there (see gallery_origin). Returns (items, whether more follow). The database
-        narrows by text first; the exact match is checked here."""
+        made there (see gallery_origin), ``album`` those of one theme (utils/image_albums.py).
+        Returns (items, whether more follow). The database narrows by text first; the exact
+        match is checked here."""
+        from open_webui.utils.image_albums import album_of
+
         origin = origin if origin in GALLERY_ORIGINS else None
         limit = max(1, min(int(limit), IMAGE_STUDIO_MAX_ITEMS_PER_REQUEST))
         needle = (query or "").strip().lower()[:200]
@@ -312,6 +316,8 @@ class ImageStudioItemsTable:
                 if needle and not _matches(item.data, needle):
                     continue
                 if origin and gallery_origin(item.data) != origin:
+                    continue
+                if album and album_of(item.data) != album:
                     continue
                 out.append(item)
                 if len(out) > limit:
@@ -382,6 +388,35 @@ class ImageStudioItemsTable:
             )
             db.commit()
             return count == 1
+
+    def gallery_data(self, user_id: str) -> list[tuple[str, dict]]:
+        """Every gallery picture's id and data, newest first."""
+        with get_db() as db:
+            rows = (
+                db.query(ImageStudioItem.id, ImageStudioItem.data)
+                .filter_by(user_id=user_id, kind="gallery")
+                .order_by(ImageStudioItem.created_at.desc(), ImageStudioItem.id.desc())
+                .all()
+            )
+            return [(row.id, row.data or {}) for row in rows]
+
+    def set_gallery_albums(self, user_id: str, albums: dict[str, str]) -> int:
+        """Keep these themes on the user's pictures; one deleted meanwhile stays deleted."""
+        with get_db() as db:
+            count = 0
+            for album in set(albums.values()):
+                ids = [item_id for item_id, name in albums.items() if name == album]
+                count += (
+                    db.query(ImageStudioItem)
+                    .filter(
+                        ImageStudioItem.user_id == user_id,
+                        ImageStudioItem.kind == "gallery",
+                        ImageStudioItem.id.in_(ids),
+                    )
+                    .update({ImageStudioItem.data: _patch_data_field(db, "album", album)}, synchronize_session=False)
+                )
+            db.commit()
+            return count
 
     def title_items(self, user_id: str, ids: list[str], *, title=None, prompt=None):
         """Read bounded owned items, or update just their title without resurrecting deletes."""

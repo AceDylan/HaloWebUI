@@ -976,7 +976,8 @@ export type RunnerVoyage = {
 	id: string;
 	agent: string;
 	at: number;
-	/** only the latest voyages carry these */
+	/** only the latest voyages carry these; `run`: the one that succeeded, when not `id` itself */
+	run?: string;
 	project?: string;
 	title?: string;
 	duration_s?: number;
@@ -1032,6 +1033,18 @@ export const saveOrbitState = async (
 	});
 	if (!res.ok) throw await detailOf(res);
 	return (await res.json()).state as OrbitSave;
+};
+
+/** What was done in HaloWebUI since a moment (utils/orbit_today.py): the day's missions read it. */
+export type RealCount = 'redraw' | 'draw' | 'ask' | 'discuss' | 'task' | 'paper' | 'voice' | 'old';
+export type TodayCounts = Partial<Record<RealCount, number>>;
+
+export const getOrbitToday = async (token: string, since: number): Promise<TodayCounts> => {
+	const res = await fetch(`${WEBUI_API_BASE_URL}/hermes/orbit-today?since=${Math.floor(since)}`, {
+		headers: jsonHeaders(token)
+	});
+	if (!res.ok) throw await detailOf(res);
+	return (await res.json()).counts as TodayCounts;
 };
 
 // ---- Hermes 模型路由 (main model, fallback chain, sub-agents, auxiliary, media; admin only) ----

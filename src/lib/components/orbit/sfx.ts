@@ -1,5 +1,5 @@
 /** The sounds of 星港, made on the spot: no files, quiet, and off with one switch. */
-type Voice = { wave: OscillatorType; from: number; to: number; time: number; gain: number; noise?: number; steps?: number[] };
+type Voice = { wave: OscillatorType; from: number; to: number; time: number; gain: number; noise?: number; steps?: number[]; /** slides through these instead of jumping */ bend?: number[] };
 
 const voices: Record<string, Voice> = {
 	tap: { wave: 'triangle', from: 620, to: 780, time: 0.06, gain: 0.16 },
@@ -24,7 +24,12 @@ const voices: Record<string, Voice> = {
 	bite: { wave: 'square', from: 880, to: 0, time: 0.2, gain: 0.11, steps: [880, 1175] },
 	reel: { wave: 'square', from: 190, to: 210, time: 0.02, gain: 0.03 },
 	match: { wave: 'triangle', from: 659, to: 0, time: 0.24, gain: 0.13, steps: [659, 880, 1175] },
-	snap: { wave: 'triangle', from: 440, to: 880, time: 0.09, gain: 0.15 }
+	snap: { wave: 'triangle', from: 440, to: 880, time: 0.09, gain: 0.15 },
+	// sounds for a finished task (wear.ts)
+	drop: { wave: 'sine', from: 0, to: 0, time: 0.34, gain: 0.3, bend: [420, 1250, 980, 1500] },
+	bell: { wave: 'sine', from: 1568, to: 0, time: 1.3, gain: 0.2, steps: [1568, 2093, 1760, 2637, 2093] },
+	box: { wave: 'triangle', from: 784, to: 0, time: 1.5, gain: 0.2, steps: [784, 1047, 1319, 1175, 1047, 1319, 1568, 1568] },
+	meow: { wave: 'sawtooth', from: 0, to: 0, time: 0.52, gain: 0.1, bend: [430, 760, 820, 640, 380] }
 };
 
 export type SoundName = keyof typeof voices;
@@ -38,9 +43,10 @@ let hiss: AudioBuffer | null = null;
 
 export const setMuted = (value: boolean) => (muted = value);
 
-export function play(name: string, pitch = 1) {
+/** `always`: not a game's sound, so the switch of the games does not hold it back. */
+export function play(name: string, pitch = 1, always = false) {
 	const voice = voices[name];
-	if (muted || !voice || typeof AudioContext === 'undefined') return;
+	if ((muted && !always) || !voice || typeof AudioContext === 'undefined') return;
 	const now = Date.now();
 	if (now - (last[name] ?? 0) < GAP_MS) return;
 	last[name] = now;
@@ -53,6 +59,9 @@ export function play(name: string, pitch = 1) {
 		osc.type = voice.wave;
 		if (voice.steps) {
 			voice.steps.forEach((f, i) => osc.frequency.setValueAtTime(f * pitch, t + (i / voice.steps!.length) * voice.time));
+		} else if (voice.bend) {
+			osc.frequency.setValueAtTime(voice.bend[0] * pitch, t);
+			voice.bend.slice(1).forEach((f, i) => osc.frequency.linearRampToValueAtTime(f * pitch, t + ((i + 1) / (voice.bend!.length - 1)) * voice.time));
 		} else {
 			osc.frequency.setValueAtTime(voice.from * pitch, t);
 			osc.frequency.exponentialRampToValueAtTime(Math.max(20, voice.to * pitch), t + voice.time);

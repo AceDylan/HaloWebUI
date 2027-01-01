@@ -95,7 +95,7 @@ from open_webui.utils.hermes_sessions import (
     stop_background_runner,
     validate_session_id,
 )
-from open_webui.utils import hermes_admin, hermes_jobs, hermes_model_sync, hermes_routing, orbit_state
+from open_webui.utils import hermes_admin, hermes_jobs, hermes_model_sync, hermes_routing, orbit_state, orbit_today
 from open_webui.utils.task_inbox import (
     MAX_ENDED_PAGES,
     DEFAULT_DAYS as INBOX_DEFAULT_DAYS,
@@ -882,6 +882,13 @@ async def put_orbit_state(form_data: OrbitStateForm, user=Depends(get_verified_u
     """合并保存当前用户的星港存档：只增不减，两台设备先后写都不会互相覆盖。"""
     payload = form_data.model_dump(exclude_none=True)
     return {"state": await asyncio.to_thread(orbit_state.update_user_state, user.id, payload)}
+
+
+@router.get("/orbit-today")
+async def get_orbit_today(since: int = Query(ge=0), user=Depends(get_verified_user)):
+    """今日三件事里的真功能各做了几次：从生图、对话、精答、讨论、后台任务已有的记录里数，不另外记。"""
+    found = await asyncio.to_thread(orbit_today.counts, user.id, since, voyages=user.role == "admin")
+    return {"counts": found}
 
 
 def _require_quota_credentials(

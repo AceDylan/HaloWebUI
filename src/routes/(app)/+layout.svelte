@@ -75,6 +75,7 @@
 		trackSpotlight,
 		warp
 	} from '$lib/components/scifi/scifi';
+	import { playOn, rememberPlay } from '$lib/components/orbit/on';
 	import { guardViewTransition } from '$lib/utils/transitions';
 
 	const i18n = getContext('i18n');
@@ -157,6 +158,8 @@
 	$: settingsKnown = initialSettingsLoaded || (loaded && $settingsRevision > 0);
 	$: scifiOn = settingsKnown ? scifiEnabled($settings) : rememberedScifi();
 	$: applyScifi(scifiOn, settingsKnown);
+	// the games' touches: remembered for the start screen, which comes before the settings
+	$: if (settingsKnown) rememberPlay($playOn);
 	// mode-page panels: a light that follows the mouse (scifi-modes.css)
 	let stopSpotlight: (() => void) | null = null;
 	const setSpotlight = (on: boolean) => {

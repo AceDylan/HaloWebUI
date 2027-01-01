@@ -114,6 +114,9 @@
 	import { flyAndScale } from '$lib/utils/transitions';
 	import Dropdown from '$lib/components/common/Dropdown.svelte';
 
+	import { playOn } from '$lib/components/orbit/on';
+	import { reportHasCrate } from '$lib/components/orbit/pilots';
+
 	import Error from './Error.svelte';
 	import HermesErrorRecovery, { showsHermesRecovery } from './HermesErrorRecovery.svelte';
 	import { noticeHermesDownOnSend } from '$lib/stores/hermes-health';
@@ -1355,6 +1358,12 @@
 	$: teamResultId = reportNotice
 		? (describeTeamNotice(reportNotice, parentMessage?.content)?.teamId ?? null)
 		: null;
+	// 星港: the crate this finished task brought lies under its report for a few days.
+	$: crateReport =
+		$playOn && !readOnly && $user?.role === 'admin' && reportNotice?.status === 'success' && message?.done !== false &&
+		reportHasCrate(reportNotice.agent, message?.timestamp ?? 0)
+			? { runId: reportNotice.runId, agent: reportNotice.agent, at: message.timestamp }
+			: null;
 	$: teamReport = teamResultId ? splitTeamReport(message?.content, teamResultId) : null;
 	$: renderedContent = teamReport
 		? teamReport.body
@@ -2054,6 +2063,11 @@
 										{/if}
 										{#if teamResultId && message?.done !== false}
 											<TeamResultBar teamId={teamResultId} />
+										{/if}
+										{#if crateReport && $user?.id}
+											{#await import('$lib/components/orbit/ReportCrate.svelte') then { default: ReportCrate }}
+												<ReportCrate {...crateReport} owner={$user.id} />
+											{:catch}<!-- an old page after an update -->{/await}
 										{/if}
 
 										{#if showContinuationIndicator}

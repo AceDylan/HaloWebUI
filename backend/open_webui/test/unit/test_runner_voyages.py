@@ -35,7 +35,8 @@ def test_a_chain_is_one_voyage_and_belongs_to_its_first_success():
         run("bad", at=float("nan")),
     ], full=True)
     assert runner_voyages.listing() == [{
-        "id": "a", "agent": "offiagy", "at": NOW + 1, "duration_s": 9.5, "tool_calls": 3,
+        # the report of run "b" is where its crate stands
+        "id": "a", "run": "b", "agent": "offiagy", "at": NOW + 1, "duration_s": 9.5, "tool_calls": 3,
         "project": "HaloWebUI", "title": "修舰桥"}]
 
 

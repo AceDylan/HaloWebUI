@@ -12,7 +12,7 @@ const day = () => {
 };
 const now = Date.now() / 1000;
 const empty = () => ({ n: {} as Record<string, number>, lo: {}, own: [] as string[], day: {} as Record<string, Record<string, number>>, pref: { mute: true }, doc: {} as Record<string, { v: string; at: number }>, at: 1 });
-const api = vi.hoisted(() => ({ getOrbitState: vi.fn(), saveOrbitState: vi.fn(), getRunnerVoyages: vi.fn(), listHermesJobs: vi.fn() }));
+const api = vi.hoisted(() => ({ getOrbitState: vi.fn(), saveOrbitState: vi.fn(), getRunnerVoyages: vi.fn(), listHermesJobs: vi.fn(), getOrbitToday: vi.fn() }));
 const studio = vi.hoisted(() => ({ getImageStudioItemPage: vi.fn(), setGalleryFavorite: vi.fn() }));
 const nav = vi.hoisted(() => ({ goto: vi.fn() }));
 vi.mock('$lib/apis/hermes', () => api);
@@ -90,6 +90,7 @@ beforeEach(() => {
 		]
 	});
 	api.listHermesJobs.mockReset().mockResolvedValue([]);
+	api.getOrbitToday.mockReset().mockResolvedValue({});
 	studio.getImageStudioItemPage.mockReset().mockResolvedValue({ items: [], next: null });
 });
 afterEach(() => {
@@ -111,11 +112,11 @@ describe('星港', () => {
 	});
 	it('pays a finished mission and does not pay it again', async () => {
 		const { missionsOf } = await import('./orbit');
-		const first = missionsOf(day())[0];
-		api.getOrbitState.mockResolvedValue({ ...empty(), day: { [day()]: { [first.key]: first.need } } });
+		const [first] = missionsOf(day());
+		api.getOrbitToday.mockResolvedValue({ [first.real!]: 1 });
 		await open('port');
 		await press('120');
-		expect(q('.g-money').textContent).toContain('120');
+		expect(q('.g-money').textContent).toContain('620');
 		expect(q('.mission .got').textContent).toBe('领了');
 	});
 	it('says when a task ended while playing, and leads to its report', async () => {
@@ -151,7 +152,8 @@ describe('新开的七处', () => {
 			['星际造船厂', '零件'],
 			['星海餐厅', '开门'],
 			['星际物流', '每颗星球|这里只读取'],
-			['灵感炼金', '今天的主题']
+			['灵感炼金', '今天的主题'],
+			['装扮间', '任务进行时']
 		]) {
 			await press(door);
 			await until(inside.split('|').at(-1)!);

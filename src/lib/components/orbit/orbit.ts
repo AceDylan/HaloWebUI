@@ -1,7 +1,8 @@
 /** What the games of 星港 share: the crew, what real tasks bring, the day's missions. */
-import type { OrbitSave, RunnerVoyage } from '$lib/apis/hermes';
+import type { OrbitSave, RealCount, RunnerVoyage, TodayCounts } from '$lib/apis/hermes';
+import { CRATES_FROM, pilotOf } from './pilots';
 import { dayKey, hash, pick, seeded, shuffle } from './rand';
-import { num, today } from './save';
+import { add, addToday, earn, num, today } from './save';
 import type { PartId } from './ship-data';
 import type { Place } from './ui';
 
@@ -12,6 +13,8 @@ export interface CrewMember {
 	tint: string;
 	lines: string[];
 }
+
+export { pilotOf };
 
 /** Pictures: static/port/face-<n>.webp, pilot-<n>.webp, ship-<n>.webp */
 export const crew: CrewMember[] = [
@@ -37,11 +40,6 @@ export const crew: CrewMember[] = [
 		lines: ['今晚的星海里有大家伙，我闻到了！', '前面那片云长得像一条鲸鱼，去看看嘛！', '钓鱼要看天气，流星雨那天最好。']
 	}
 ];
-
-export function pilotOf(agent: string): number {
-	const a = (agent || '').toLowerCase();
-	return a.includes('claude') ? 0 : a.includes('codex') ? 1 : a.includes('agy') ? 2 : -1;
-}
 
 /** A pilot's level is work really done: 1 at none, 11 at 100 tasks, 21 at 400. */
 export const pilotLevel = (tasks: number) => 1 + Math.floor(Math.sqrt(Math.max(0, tasks)));
@@ -99,27 +97,52 @@ export interface Crate {
 	at: number;
 	title: string;
 	size: 0 | 1 | 2;
+	/** planets passed on the way, as the strip of the running task counts them */
+	planets: number;
+	/** a further round of a task that has brought its crate: only a small one */
+	parcel?: true;
 }
 export const CRATES_KEPT = 12;
 export const crateNames = ['小补给箱', '补给箱', '大补给箱'];
+export const nameOfCrate = (crate: Crate) => (crate.parcel ? '续航包裹' : crateNames[crate.size]);
+
+/** Steps from one planet to the next: a flight has no known end, so nothing says how much is left. */
+export const LEG_STEPS = 15;
+
+/** Opened crates are marked one by one in the day's counters, which the save keeps for 14 days;
+ * no crate older than this is handed out. Before, everything up to one moment counted as opened. */
+const CRATE_DAYS = 13;
+const markOf = (id: string) => `c.${hash(id).toString(36)}`;
+export const crateOpened = (save: OrbitSave, id: string) => Object.values(save.day).some((row) => row[markOf(id)]);
+
+const crateOf = (v: RunnerVoyage): Crate => {
+	const long = v.duration_s ?? 0;
+	const work = v.tool_calls ?? 0;
+	return {
+		id: v.id,
+		who: pilotOf(v.agent),
+		at: v.at,
+		title: (v.title ?? '').trim() || '一次没留下名字的航程',
+		size: long >= 1500 || work >= 120 ? 2 : long >= 300 || work >= 30 ? 1 : 0,
+		planets: Math.floor(work / LEG_STEPS)
+	};
+};
 
 /** Those not opened yet, oldest first; more than the pier holds are lost. */
-export function cratesOf(voyages: RunnerVoyage[], openedAt: number): Crate[] {
+export function cratesOf(voyages: RunnerVoyage[], save: OrbitSave, now = Date.now() / 1000): Crate[] {
+	const before = Math.min(num(save, 'crate.at'), CRATES_FROM);
 	return voyages
-		.filter((v) => v.at > openedAt + 0.01 && pilotOf(v.agent) >= 0)
+		.filter((v) => v.at > before + 0.01 && v.at > now - CRATE_DAYS * 86400 && pilotOf(v.agent) >= 0 && !crateOpened(save, v.id))
 		.sort((a, b) => a.at - b.at)
 		.slice(-CRATES_KEPT)
-		.map((v) => {
-			const long = v.duration_s ?? 0;
-			const work = v.tool_calls ?? 0;
-			return {
-				id: v.id,
-				who: pilotOf(v.agent),
-				at: v.at,
-				title: (v.title ?? '').trim() || '一次没留下名字的航程',
-				size: long >= 1500 || work >= 120 ? 2 : long >= 300 || work >= 30 ? 1 : 0
-			};
-		});
+		.map(crateOf);
+}
+
+/** A report's own crate: the voyage that ended with this run, or else a small parcel. */
+export function crateOfRun(voyages: RunnerVoyage[], run: { id: string; agent: string; at: number }): Crate {
+	const voyage = voyages.find((v) => (v.run ?? v.id) === run.id);
+	if (voyage) return crateOf(voyage);
+	return { id: run.id, who: pilotOf(run.agent), at: run.at, title: '', size: 0, planets: 0, parcel: true };
 }
 
 export interface Loot {
@@ -130,28 +153,75 @@ export interface Loot {
 	parts: PartId[];
 }
 const SPARES: PartId[] = ['engine', 'core', 'cell', 'laser', 'missile', 'shield', 'drone', 'plate', 'wing', 'gatling', 'repair'];
+const PLANET_COINS = 5;
+const PLANET_COINS_MOST = 60;
+export const planetCoins = (crate: Crate) => Math.min(PLANET_COINS_MOST, crate.planets * PLANET_COINS);
 
 /** What is inside is settled by the task's id: closing the lid and looking again changes nothing. */
 export function lootOf(crate: Crate): Loot {
 	const rand = seeded(hash(crate.id));
+	if (crate.parcel) return { coins: 20 + Math.floor(rand() * 21), shrimp: rand() < 0.15 ? 1 : 0, candy: 0, parts: [] };
 	return {
-		coins: Math.round([45, 90, 170][crate.size] * (0.8 + rand() * 0.5)),
+		coins: Math.round([45, 90, 170][crate.size] * (0.8 + rand() * 0.5)) + planetCoins(crate),
 		shrimp: rand() < 0.3 + crate.size * 0.25 ? 1 + crate.size : 0,
 		candy: rand() < 0.08 + crate.size * 0.12 ? 1 : 0,
 		parts: rand() < [0.12, 0.4, 1][crate.size] ? [pick(SPARES, rand)] : []
 	};
 }
 
-// ---- the day's missions: three games of the port, another three each day ----
+/** To be used inside `change`: what is in them goes to the stores, each crate once. */
+export function takeCrates(s: OrbitSave, list: Crate[]): Loot {
+	const sum: Loot = { coins: 0, shrimp: 0, candy: 0, parts: [] };
+	for (const crate of list) {
+		if (crateOpened(s, crate.id)) continue;
+		const loot = lootOf(crate);
+		sum.coins += loot.coins;
+		sum.shrimp += loot.shrimp;
+		sum.candy += loot.candy;
+		sum.parts.push(...loot.parts);
+		addToday(s, markOf(crate.id));
+		add(s, 'crate.n');
+		addToday(s, 'crate');
+	}
+	earn(s, sum.coins);
+	add(s, 'shrimp.in', sum.shrimp);
+	add(s, 'candy.in', sum.candy);
+	for (const part of sum.parts) add(s, `part.${part}`);
+	return sum;
+}
+
+// ---- the day's missions: two things done in HaloWebUI and one game, others each day ----
 export interface Mission {
-	game: Exclude<Place, 'port'>;
 	/** which of the day's counters it reads */
 	key: string;
 	need: number;
 	text: string;
+	icon: string;
+	/** a game: the place, and the counter is the save's */
+	game?: Exclude<Place, 'port' | 'wardrobe'>;
+	/** a real thing: the counter is what the server finds done today; where to do it, and how */
+	real?: RealCount;
+	href?: string;
+	/** put into the chat's input on arrival */
+	input?: string;
+	how?: string;
 }
+type GameMission = Mission & { game: NonNullable<Mission['game']> };
+type Plain = Omit<GameMission, 'icon'>;
 
-const missionPool: Record<Mission['game'], Mission[]> = {
+/** What counts is what the features themselves keep: backend/open_webui/utils/orbit_today.py. */
+const realPool: Array<Mission & { real: RealCount }> = [
+	{ key: 'redraw', real: 'redraw', need: 1, icon: 'icon-redraw', text: '把一张旧图改一版', how: '图库里点开一张，选「以此图改一版」', href: '/workspace/images?tab=gallery' },
+	{ key: 'draw', real: 'draw', need: 1, icon: 'icon-album', text: '画一张新图', how: '生图工作台或对话里画的都算', href: '/workspace/images' },
+	{ key: 'ask', real: 'ask', need: 1, icon: 'icon-trophy', text: '用精答问一个问题', how: '它会挑最合适的助手来答', href: '/answer' },
+	{ key: 'discuss', real: 'discuss', need: 1, icon: 'icon-table', text: '让讨论台聊一个话题', how: '几个模型各说各的，再给结论', href: '/discuss' },
+	{ key: 'task', real: 'task', need: 1, icon: 'icon-crate', text: '派一件后台任务并做完', how: '做完的报告下面就有补给箱', href: '/', input: '/officlaude ' },
+	{ key: 'paper', real: 'paper', need: 1, icon: 'icon-paper', text: '拿一份文件或截图提问', how: '拖进输入框，或点左边的 +', href: '/' },
+	{ key: 'voice', real: 'voice', need: 1, icon: 'icon-mic', text: '和 AI 用嘴聊两句', how: '输入框右边的实时语音', href: '/' },
+	{ key: 'old', real: 'old', need: 1, icon: 'bld-scope-0', text: '接着聊一场一周前的对话', how: '在左边历史里翻一场，接着问一句', href: '/' }
+];
+
+const gamePool: Record<Plain['game'], Plain[]> = {
 	voyage: [
 		{ game: 'voyage', key: 'run', need: 1, text: '飞完一次远征' },
 		{ game: 'voyage', key: 'kill', need: 800, text: '击落 800 只' },
@@ -199,14 +269,41 @@ const missionPool: Record<Mission['game'], Mission[]> = {
 export const MISSION_COINS = 120;
 export const MISSION_ALL_COINS = 260;
 
-export function missionsOf(day: string): Mission[] {
+const gameIcons: Record<Plain['game'], string> = {
+	voyage: 'ship-0',
+	fishing: 'fish-bluefin',
+	treasure: 'icon-chest',
+	base: 'icon-hammer',
+	tower: 'tower-cannon',
+	diner: 'kit-chef',
+	shipyard: 'icon-blueprint',
+	squad: 'squad-1',
+	alchemy: 'icon-cauldron',
+	cargo: 'cargo-freighter'
+};
+
+/** `tasks`: whether this account has background tasks at all. */
+export function missionsOf(day: string, tasks = true): Mission[] {
 	const rand = seeded(hash(`mission.${day}`));
-	return shuffle(Object.keys(missionPool) as Array<Mission['game']>, rand)
-		.slice(0, 3)
-		.map((game) => pick(missionPool[game], rand));
+	const game = pick(pick(Object.values(gamePool), rand), rand);
+	return [...shuffle(realPool.filter((m) => tasks || m.real !== 'task'), rand).slice(0, 2), { ...game, icon: gameIcons[game.game] }];
 }
 
-export const missionDone = (save: OrbitSave, m: Mission) => today(save, m.key) >= m.need;
+export const missionFar = (save: OrbitSave, m: Mission, counts: TodayCounts) => (m.real ? (counts[m.real] ?? 0) : today(save, m.key));
+export const missionDone = (save: OrbitSave, m: Mission, counts: TodayCounts) => missionFar(save, m, counts) >= m.need;
+
+/** To be used inside `change`: the reward of one of the day's three, once; true when it was the last. */
+export function takeMission(s: OrbitSave, i: number): boolean {
+	if (today(s, `mission.${i}`)) return false;
+	addToday(s, `mission.${i}`);
+	earn(s, MISSION_COINS);
+	if ([0, 1, 2].some((j) => !today(s, `mission.${j}`)) || today(s, 'mission.all')) return false;
+	addToday(s, 'mission.all');
+	add(s, 'mission.days');
+	earn(s, MISSION_ALL_COINS);
+	add(s, 'candy.in');
+	return true;
+}
 
 /** Days in a row, up to today, with all three missions rewarded (as far as the save remembers). */
 export function missionStreak(save: OrbitSave, now = new Date()): number {

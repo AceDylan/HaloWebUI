@@ -1,5 +1,6 @@
 """What one did in HaloWebUI since a moment (the day's start on the device that asks): 星港's 今日三件事
 (src/lib/components/orbit) has two real things a day beside one game, and these are their counters.
+``totals`` is the same over all time, for the medals of its 成就墙 (orbit/feats.ts).
 
 Nothing is recorded for it: each number is read from what the features keep anyway, so a page that
 was closed, another device or a picture drawn from a chat all count, and nothing can be counted twice.
@@ -21,8 +22,12 @@ OLD_CHAT_SECONDS = 7 * 86400
 MAX_CHATS = 200
 CACHE_SECONDS = 15
 
+TOTALS_CACHE_SECONDS = 60
+DAY = 86400
+
 _lock = threading.Lock()
 _cache: dict[str, tuple[float, int, dict[str, int]]] = {}
+_totals: dict[tuple[str, int], tuple[float, dict[str, int]]] = {}
 
 
 def _messages(chat: Any) -> list[dict]:
@@ -110,4 +115,76 @@ def counts(user_id: str, since: int, *, voyages: bool) -> dict[str, int]:
         if len(_cache) > 200:
             _cache.clear()
         _cache[user_id] = (now, since, found)
+    return found
+
+
+def longest_streak(days: set[int]) -> int:
+    """The most days in a row among day numbers."""
+    best = 0
+    for day in days:
+        if day - 1 in days:
+            continue
+        end = day
+        while end + 1 in days:
+            end += 1
+        best = max(best, end - day + 1)
+    return best
+
+
+def _count_totals(user_id: str, offset_s: int) -> dict[str, int]:
+    from sqlalchemy import func
+
+    from open_webui.models.agent_teams import AgentTeam
+    from open_webui.models.chats import Chat
+    from open_webui.models.files import File
+    from open_webui.models.image_studio import ImageStudioItem
+
+    with get_db() as db:
+        # created_at and meta only: the chats themselves are large
+        chats = db.query(Chat.created_at, Chat.meta).filter(Chat.user_id == user_id).all()
+        pictures = (
+            db.query(func.count(ImageStudioItem.id))
+            .filter(ImageStudioItem.user_id == user_id, ImageStudioItem.kind == "gallery")
+            .scalar()
+        )
+        files = db.query(func.count(File.id)).filter(File.user_id == user_id).scalar()
+        teams = (
+            db.query(func.count(AgentTeam.id))
+            .filter(AgentTeam.user_id == user_id, AgentTeam.finished_at.isnot(None))
+            .scalar()
+        )
+    kinds = dict.fromkeys(("answer_desk", "discussion_room", "video_task", "auto_route"), 0)
+    for _, meta in chats:
+        for key in kinds:
+            kinds[key] += bool(isinstance(meta, dict) and meta.get(key))
+    began = [int(at) for at, _ in chats if at]
+    days = {(at + offset_s) // DAY for at in began}
+    return {
+        "chats": len(chats),
+        "days": len(days),
+        "streak": longest_streak(days),
+        "age": int((time.time() - min(began)) // DAY) if began else 0,
+        "pictures": pictures or 0,
+        "files": files or 0,
+        "teams": teams or 0,
+        "asks": kinds["answer_desk"],
+        "discussions": kinds["discussion_room"],
+        "films": kinds["video_task"],
+        "autos": kinds["auto_route"],
+    }
+
+
+def totals(user_id: str, offset_minutes: int) -> dict[str, int]:
+    """``offset_minutes``: how far the clock of the one who asks is ahead of UTC (their days)."""
+    offset_s = max(-14 * 60, min(offset_minutes, 14 * 60)) * 60
+    now = time.time()
+    with _lock:
+        kept = _totals.get((user_id, offset_s))
+        if kept and now - kept[0] < TOTALS_CACHE_SECONDS:
+            return kept[1]
+    found = _count_totals(user_id, offset_s)
+    with _lock:
+        if len(_totals) > 200:
+            _totals.clear()
+        _totals[(user_id, offset_s)] = (now, found)
     return found

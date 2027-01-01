@@ -25,6 +25,8 @@ const REPORT = `QUESTION:
 3. 放哪个目录？`;
 
 const mount = async (report = REPORT, runId = 'run-1') => {
+	// the rules of answering, on the plain card; a pilot asking one by one is orbit/honor.mount-test
+	(await import('$lib/stores')).settings.set({ playLayer: false } as never);
 	const { default: Card } = await import('./RunQuestionCard.svelte');
 	target = document.createElement('div');
 	document.body.appendChild(target);

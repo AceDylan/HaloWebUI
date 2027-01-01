@@ -41,5 +41,6 @@ export function pickWeighted<T>(list: readonly T[], weight: (one: T) => number, 
 /** The day by this device's clock, `offset` days on. */
 export function dayKey(offset = 0, now = new Date()): string {
 	const d = new Date(now.getFullYear(), now.getMonth(), now.getDate() + offset);
-	return d.toLocaleDateString('sv-SE');
+	const two = (n: number) => String(n).padStart(2, '0');
+	return `${d.getFullYear()}-${two(d.getMonth() + 1)}-${two(d.getDate())}`;
 }

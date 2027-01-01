@@ -21,7 +21,7 @@ vi.mock('bits-ui', async () => {
 // The icon barrel is thousands of modules, slower to load than the test may take.
 vi.mock('lucide-svelte', async () => {
 	const { default: PassThrough } = await import('$lib/test-support/PassThrough.svelte');
-	return { Bookmark: PassThrough, MessageSquareWarning: PassThrough };
+	return { Bookmark: PassThrough, MessageSquareWarning: PassThrough, Medal: PassThrough };
 });
 
 const settle = () => new Promise((resolve) => setTimeout(resolve, 150));
@@ -154,5 +154,16 @@ describe('UserMenu', () => {
 		expect(url.searchParams.get('models')).toBe('hermes-agent');
 		expect(url.searchParams.get('q')).toContain('- 项目：HaloWebUI\n- 页面：/');
 		stores.models.set([]);
+	});
+
+	it('leads to the medals while the games’ touches are on', async () => {
+		const { settings } = await import('$lib/stores');
+		const item = () => document.querySelector('[data-halo-user-menu-item="feats"]');
+		await mountMenu();
+		expect(item()?.textContent).toContain('成就墙');
+		settings.set({ playLayer: false } as never);
+		await settle();
+		expect(item()).toBeFalsy();
+		settings.set({} as never);
 	});
 });

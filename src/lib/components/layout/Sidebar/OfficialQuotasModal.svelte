@@ -19,6 +19,9 @@
 		type QuotaWindowLevel
 	} from '$lib/utils/runner-quotas';
 	import Modal from '$lib/components/common/Modal.svelte';
+	import { rememberFuel } from '$lib/components/orbit/fuel';
+	import FuelBay from '$lib/components/orbit/FuelBay.svelte';
+	import { playOn } from '$lib/components/orbit/on';
 	import ArrowPath from '$lib/components/icons/ArrowPath.svelte';
 	import XMark from '$lib/components/icons/XMark.svelte';
 
@@ -59,6 +62,7 @@
 			quotas = data.quotas;
 			fetchedAt = data.fetched_at;
 			hasLoadedOnce = true;
+			rememberFuel($user.id, quotas);
 		} catch (err) {
 			if (seq !== requestSeq) return;
 			error = formatError(err);
@@ -180,7 +184,7 @@
 				</div>
 				<div class="min-w-0">
 					<h2 class="font-display truncate text-[15px] font-semibold leading-snug tracking-tight">
-						官方订阅额度
+						{$playOn ? '燃料舱 · 官方订阅额度' : '官方订阅额度'}
 					</h2>
 					<div
 						class="mt-0.5 flex items-center gap-1.5 text-xs tabular-nums text-gray-500 dark:text-gray-400"
@@ -341,6 +345,8 @@
 						<span>重新查询</span>
 					</button>
 				</div>
+			{:else if $playOn}
+				<FuelBay quotas={orderedQuotas} />
 			{:else}
 				{#each orderedQuotas as quota, qIdx (`${getQuotaMeta(quota).runner}-${qIdx}`)}
 					{@const meta = getQuotaMeta(quota)}

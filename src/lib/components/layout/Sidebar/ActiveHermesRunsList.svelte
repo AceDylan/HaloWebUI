@@ -2,9 +2,10 @@
 	import { onMount, onDestroy, getContext } from 'svelte';
 	import { chatId, chats, mobile, pinnedChats } from '$lib/stores';
 	import { hermesActivityRows } from '$lib/utils/hermes-activity';
-	import { describeBackgroundRun, runnerModelLabel } from '$lib/utils/run-activity';
+	import { describeBackgroundRun, quietMinutes, runnerModelLabel } from '$lib/utils/run-activity';
 	import { createRunStopper } from '$lib/utils/runner-stop';
 	import { formatToolDuration } from '$lib/utils/tool-call-preview';
+	import RunMark from './RunMark.svelte';
 
 	const i18n = getContext('i18n');
 
@@ -87,21 +88,7 @@
 		data-halo-hermes-run-state={run.awaiting_approval ? 'approval' : 'running'}
 		on:click={onNavigate}
 	>
-		{#if run.awaiting_approval}
-			<span class="relative flex h-2 w-2 shrink-0">
-				<span
-					class="absolute inline-flex h-full w-full animate-ping rounded-full bg-amber-400 opacity-75"
-				></span>
-				<span class="relative inline-flex h-2 w-2 rounded-full bg-amber-500"></span>
-			</span>
-		{:else}
-			<span class="relative flex h-2 w-2 shrink-0">
-				<span
-					class="absolute inline-flex h-full w-full animate-ping rounded-full bg-blue-400 opacity-75"
-				></span>
-				<span class="relative inline-flex h-2 w-2 rounded-full bg-blue-500"></span>
-			</span>
-		{/if}
+		<RunMark state={run.awaiting_approval ? 'waiting' : 'running'} />
 		<span class="flex-1 truncate">{run.title ?? $i18n.t('New Chat')}</span>
 		{#if run.awaiting_approval}
 			<span
@@ -127,18 +114,17 @@
 				? 'bg-gray-100 dark:bg-gray-900'
 				: ''}"
 			href="/c/{run.chat_id}"
-			title={run.last_activity
-				? `${describeBackgroundRun(run, now)} · ${run.last_activity}`
-				: describeBackgroundRun(run, now)}
+			title={[
+				describeBackgroundRun(run, now),
+				quietMinutes(run, now) ? `${quietMinutes(run, now)} 分钟没有新进度` : '',
+				run.last_activity
+			]
+				.filter(Boolean)
+				.join(' · ')}
 			data-halo-hermes-run-state="background"
 			on:click={onNavigate}
 		>
-			<span class="relative mt-[0.4375rem] flex h-2 w-2 shrink-0">
-				<span
-					class="absolute inline-flex h-full w-full animate-ping rounded-full bg-blue-400 opacity-60"
-				></span>
-				<span class="relative inline-flex h-2 w-2 rounded-full bg-blue-500"></span>
-			</span>
+			<RunMark agent={run.agent} quiet={quietMinutes(run, now) > 0} size={32} />
 			<!-- Two lines so the title keeps the row's width in a narrow sidebar: title + time, then
 			     runner + model on one truncated line (full text in the tooltip). -->
 			<span class="min-w-0 flex-1">
@@ -196,19 +182,7 @@
 		data-halo-hermes-run-state={row.state === 'waiting' ? 'approval' : 'running'}
 		on:click={onNavigate}
 	>
-		<span class="relative flex h-2 w-2 shrink-0">
-			<span
-				class="absolute inline-flex h-full w-full animate-ping rounded-full opacity-60 {row.state ===
-				'waiting'
-					? 'bg-amber-400'
-					: 'bg-blue-400'}"
-			></span>
-			<span
-				class="relative inline-flex h-2 w-2 rounded-full {row.state === 'waiting'
-					? 'bg-amber-500'
-					: 'bg-blue-500'}"
-			></span>
-		</span>
+		<RunMark kind={row.kind} state={row.state} />
 		<span class="min-w-0 flex-1 truncate">{row.title ?? WORK_LABEL[row.kind] ?? ''}</span>
 		<span
 			class="shrink-0 rounded px-1 py-0.5 text-2xs font-medium {row.state === 'waiting'
@@ -234,7 +208,7 @@
 		data-halo-hermes-run-state="unread"
 		on:click={onNavigate}
 	>
-		<span class="relative inline-flex h-2 w-2 shrink-0 rounded-full bg-emerald-500"></span>
+		<RunMark state="done" />
 		<span class="min-w-0 flex-1 truncate">{chat.title ?? $i18n.t('Chat')}</span>
 		<span class="shrink-0 text-xs text-emerald-700 dark:text-emerald-400">已完成</span>
 	</a>

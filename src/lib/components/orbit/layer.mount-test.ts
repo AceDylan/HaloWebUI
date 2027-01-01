@@ -106,6 +106,7 @@ describe('报告下面的补给箱', () => {
 	it('is the task’s own crate, opened once, and shows the same when looked at again', async () => {
 		api.getRunnerVoyages.mockResolvedValue({ live: true, running: [], voyages: [{ id: 'run', run: 'run-a1', agent: 'officlaude', at: now - 900, duration_s: 900, tool_calls: 62 }] });
 		await report();
+		expect(q('.post')).toBeFalsy();
 		expect(text()).toContain('Claude 带回一个补给箱');
 		expect(text()).toContain('飞过 4 颗星球');
 		q('[aria-label="打开补给箱"]').click();
@@ -113,6 +114,10 @@ describe('报告下面的补给箱', () => {
 		const got = await balance();
 		expect(got).toBeGreaterThan(60);
 		expect(text()).toContain('沿途捡到 20');
+		// and the stamp it brought leads to the book
+		expect(text()).toContain('贴进集邮册了');
+		q('.post').click();
+		expect(opened.launch).toHaveBeenCalledWith('stamps');
 		expect(q('[aria-label="打开补给箱"]')).toBeFalsy();
 		app.$destroy();
 		document.body.innerHTML = '';

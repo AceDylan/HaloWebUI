@@ -1,5 +1,10 @@
 <script lang="ts">
 	import { launch } from '$lib/components/orbit/launch';
+	import { playOn } from '$lib/components/orbit/on';
+	import { book, stampOfRun, stamps } from '$lib/components/orbit/records';
+	import { STAMP_KINDS } from '$lib/components/orbit/stamps';
+	import StampView from '$lib/components/orbit/StampView.svelte';
+	import { loadVoyages, recallVoyages, voyages } from '$lib/components/orbit/voyages';
 	import { runnerModelLabel } from '$lib/utils/run-activity';
 	import StatusChip from '$lib/components/teams/StatusChip.svelte';
 	import { inboxChipStatus } from '$lib/utils/status-chip-map';
@@ -138,6 +143,8 @@
 			if(show && epoch===modalEpoch) void load();
 		}
 	};
+	/** 集邮册: every finished task of an admin brings a stamp */
+	$: collects = $playOn && $user?.role === 'admin';
 	let pageError = false;
 	let stale = false;
 	const load = async (autoPickTab = false, page = endedPage) => {
@@ -184,6 +191,10 @@
 		keyword = ''; hiddenOnly = failedOnly = unreadOnly = false;
 		sourceFilter = 'all';
 		void load(true);
+		if (collects) {
+			recallVoyages($user?.id ?? '');
+			void loadVoyages(60_000);
+		}
 	}
 	$: if (!show && loaded) {
 		loaded = false;
@@ -455,6 +466,12 @@
 				pickTab(tab);
 				hiddenOnly = next;
 			}}>{hiddenOnly ? '✓ ' : ''}已隐藏 {hiddenItems.length}</button>
+			{#if collects}
+				<button class="py-2 text-sky-700 dark:text-sky-300" data-halo-open-stamps on:click={() => {
+					show = false;
+					void launch('stamps');
+				}}>集邮册 {$book.size}/{STAMP_KINDS}</button>
+			{/if}
 			{#if hasFilters}<button class="py-2 text-sky-700 dark:text-sky-300" on:click={clearFilters}>清除筛选</button>{/if}
 			{#if !hiddenOnly && visibleItems.some(i=>i.unread && i.chat_id)}
 				<button disabled={saving || stale} on:click={()=>updateInbox()}>本页标为已读</button>
@@ -685,6 +702,10 @@
 									{/if}
 								</div>
 
+								{#if collects && item.run_id && item.status === 'done'}
+									{@const stamp = stampOfRun($voyages, $stamps, item.run_id)}
+									{#if stamp}<span class="shrink-0 rotate-3 px-1" data-halo-task-inbox-stamp={stamp.id}><StampView {stamp} width="34px" words={false} /></span>{/if}
+								{/if}
 								<span class="mt-0.5 shrink-0 text-xs text-gray-500 dark:text-gray-500">
 									{#if importingId === item.id}
 										<Spinner className="size-3.5" />

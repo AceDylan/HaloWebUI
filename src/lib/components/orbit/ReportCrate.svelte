@@ -9,6 +9,8 @@
 	import { change, closeSave, coinsOf, freshSave, openSave, save } from './save';
 	import { buzz, play, setMuted } from './sfx';
 	import { partOf } from './ship-data';
+	import { stampOfRun, stamps } from './records';
+	import StampView from './StampView.svelte';
 	import { loadVoyages, recallVoyages, voyages } from './voyages';
 	import { wornOf } from './wear';
 
@@ -27,11 +29,13 @@
 	$: opened = crateOpened($save, crate.id);
 	$: loot = lootOf(crate);
 	$: pet = wornOf($save, 'pet');
+	$: stamp = stampOfRun($voyages, $stamps, runId);
 
 	onMount(() => {
 		recallVoyages(owner);
 		void openSave(owner).finally(() => (ready = true));
-		if (crate.parcel) void loadVoyages(60_000);
+		// of an opened one the stamp is wanted: a log some minutes old has it
+		void loadVoyages(crate.parcel ? 60_000 : 10 * 60_000);
 		return () => closeSave(owner);
 	});
 
@@ -60,7 +64,13 @@
 	<!-- it stands inside the message: not its typography, nor its size for pictures (app.css) -->
 	<div class="crate not-prose halo-own-size" class:is-open={opened} class:has-pet={pet && !opened} data-halo-report-crate={crate.id}>
 		{#if opened}
-			<img class="box" class:is-new={justOpened} src={artUrl('icon-chest-open')} alt="" />
+			{#if stamp}
+				<button type="button" class="post" class:is-new={justOpened} title={`邮票「${stamp.name}」，点开看集邮册`} on:click={() => launch('stamps')}>
+					<StampView {stamp} width="46px" words={false} />
+				</button>
+			{:else}
+				<img class="box" class:is-new={justOpened} src={artUrl('icon-chest-open')} alt="" />
+			{/if}
 			<div class="what" aria-live="polite">
 				<span class="loot">
 					<b><img src={artUrl('icon-coin')} alt="星币" />+{loot.coins}</b>
@@ -68,7 +78,7 @@
 					{#each loot.parts as part}<b><img src={artUrl(`part-${part}`)} alt="零件" />{partOf(part)?.name}</b>{/each}
 					{#if loot.candy}<b><img src={artUrl('icon-candy')} alt="星糖" />+{loot.candy}</b>{/if}
 				</span>
-				<small>{crate.planets ? `路过 ${crate.planets} 颗星球，沿途捡到 ${planetCoins(crate)}` : `${crew[crate.who].name} 的${nameOfCrate(crate)}，收好了`}</small>
+				<small>{crate.planets ? `路过 ${crate.planets} 颗星球，沿途捡到 ${planetCoins(crate)}` : `${crew[crate.who].name} 的${nameOfCrate(crate)}，收好了`}{#if stamp}<br />邮票「{stamp.name}」贴进集邮册了{/if}</small>
 			</div>
 			<button type="button" class="go" on:click={() => launch('wardrobe')}>有 {coinsOf($save).toLocaleString('en-US')} 星币</button>
 		{:else}
@@ -165,6 +175,12 @@
 		height: 46px;
 		margin: -4px 0;
 	}
+	.post {
+		flex: none;
+		margin: 3px 4px 3px 2px;
+		transform: rotate(-5deg);
+	}
+	.post.is-new,
 	.box.is-new {
 		animation: crate-pop 0.5s cubic-bezier(0.2, 1.6, 0.4, 1);
 	}
@@ -212,6 +228,7 @@
 	}
 	@media (prefers-reduced-motion: reduce) {
 		.open.is-busy img,
+		.post.is-new,
 		.box.is-new {
 			animation: none;
 		}

@@ -184,6 +184,7 @@ def test_progress_reports_show_as_background_runs_until_the_report(monkeypatch):
         chat_id="c1", run_id="r1", mode="progress", agent="reclaude",
         started_at=1000.0, step=198, last_activity="Bash: npm   test",
         model="claude-example", reasoning_effort="xhigh", model_source="runtime",
+        beats=[{"n": 198, "k": "test", "w": "npm test"}],
     )
     result = asyncio.run(hermes_router.receive_hermes_notification(request, form))
     assert result == {"status": True, "chat_id": "c1", "run_id": "r1", "mode": "progress", "active": True,
@@ -191,6 +192,7 @@ def test_progress_reports_show_as_background_runs_until_the_report(monkeypatch):
     runs = progress.list_runner_progress("u1")
     assert runs[0]["agent"] == "reclaude" and runs[0]["step"] == 198
     assert runs[0]["last_activity"] == "Bash: npm test"
+    assert runs[0]["beats"] == [{"n": 198, "k": "test", "w": "npm test"}]
     assert runs[0]["model"] == "claude-example" and runs[0]["reasoning_effort"] == "xhigh"
     progress.record_runner_progress(chat_id="c1", run_id="r1", step=199)
     assert progress.list_runner_progress("u1")[0]["reasoning_effort"] == "xhigh"
@@ -232,6 +234,33 @@ def test_progress_entries_expire_and_end_on_a_terminal_status(monkeypatch):
     progress.record_runner_progress(chat_id="c1", run_id="r2", now=0)
     progress.record_runner_progress(chat_id="c1", run_id="r2", status="failed", now=1)
     assert progress.list_runner_progress("u1", now=2) == []
+
+
+def test_progress_carries_the_last_steps_one_by_one(monkeypatch):
+    from types import SimpleNamespace
+
+    from open_webui.utils import hermes_runner_progress as progress
+
+    monkeypatch.setattr(progress, "_PROGRESS", {})
+    monkeypatch.setattr(progress.Chats, "get_chat_by_id", lambda chat_id: SimpleNamespace(user_id="u1"))
+    monkeypatch.setattr(progress.Chats, "get_chat_title_by_id", lambda chat_id: "标题")
+    # in order, once each, and nothing that is no step
+    beats = [{"n": 3, "k": "forge", "w": "Battle.svelte\n"}, {"n": 2, "k": "test", "f": 1}, {"n": 2, "k": "what"},
+             {"n": 0, "k": "web"}, {"n": True, "k": "web"}, "x", {"k": "ship"}]
+    assert progress.clean_beats(beats) == [
+        {"n": 2, "k": "other"}, {"n": 3, "k": "forge", "w": "Battle.svelte"}]
+    assert progress.clean_beats([{"n": 2, "k": "test", "w": "y" * 99, "f": 1}]) == [
+        {"n": 2, "k": "test", "w": "y" * 40, "f": True}]
+    assert len(progress.clean_beats([{"n": n, "k": "web"} for n in range(1, 40)])) == progress.BEATS_MAX
+    for nothing in (None, {}, "beats", [], [{"n": "3"}], [{"n": 3.5}]):
+        assert progress.clean_beats(nothing) is None
+
+    form = {"chat_id": "c1", "run_id": "r1"}
+    assert progress.record_runner_progress(**form, step=3)["beats"] == []
+    assert progress.record_runner_progress(**form, step=3, beats=[{"n": 3, "k": "web"}])["beats"] == [{"n": 3, "k": "web"}]
+    # a report without them (an older reporter) keeps the last ones
+    assert progress.record_runner_progress(**form, step=4)["beats"] == [{"n": 3, "k": "web"}]
+    assert progress.list_runner_progress("u1")[0]["beats"] == [{"n": 3, "k": "web"}]
 
 
 def test_a_follow_up_turn_still_needs_a_prompt(monkeypatch):

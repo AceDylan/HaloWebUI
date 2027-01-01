@@ -7154,7 +7154,7 @@
 
 						<!-- Clear of the iPhone home indicator when the page runs edge to edge. -->
 						<div class="relative pb-[max(1rem,env(safe-area-inset-bottom))]">
-							<BackgroundRunnerBanner />
+							<BackgroundRunnerBanner {history} />
 							<AssistantVersionNotice chatId={$chatId} />
 							<ContextHandoffNotice
 								chatId={$chatId}

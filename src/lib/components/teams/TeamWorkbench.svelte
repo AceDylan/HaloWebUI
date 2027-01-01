@@ -9,6 +9,7 @@
 	import { teamStopNotice } from './stop-receipt';
 	import './deck/deck.css';
 	import { chatId as currentChatId, mobile, showSidebar, user, WEBUI_NAME } from '$lib/stores';
+	import { fightFolded } from '$lib/components/orbit/fight-fold';
 	import { playOn } from '$lib/components/orbit/on';
 	import {
 		approveTeam,
@@ -397,6 +398,28 @@
 		return t ? `${t.key} ${t.title}` : '';
 	})();
 	$: if (taskFilter && !tasks.some((t) => t.id === taskFilter)) taskFilter = null;
+	// 游戏点缀: the team as a raid — a fight over the deck while something is under way, its strip
+	// over the track otherwise
+	$: raids = $playOn && !!$user?.id && !replay && tasks.length > 0;
+	$: fighting =
+		running &&
+		!stopped &&
+		(phase !== 'completed' ||
+			deployBrief?.status === 'running' ||
+			acceptance?.status === 'checking' ||
+			(!!conclusionBrief && !['ready', 'failed'].includes(conclusionBrief.status ?? '')));
+	$: raidProps = {
+		teamId,
+		owner: $user?.id ?? '',
+		tasks,
+		states,
+		layers: team?.plan?.layers ?? null,
+		acceptance: conclusionBrief?.status === 'ready' ? acceptance : null,
+		finishedAt: live?.team.completed_at,
+		phase,
+		deploy: deployBrief,
+		onPick: selectTask
+	};
 	const clearFocus = () => {
 		focusId = null;
 		focusSource = null;
@@ -1341,6 +1364,19 @@
 					</section>
 				{/if}
 
+				{#if raids && fighting && !$fightFolded}
+					{#await import('$lib/components/orbit/RaidStrip.svelte') then { default: RaidStrip }}
+						<RaidStrip
+							{...raidProps}
+							big
+							{activity}
+							{needs}
+							onNeed={(id, kind) => void onNeed(new CustomEvent('need', { detail: { id, kind } }))}
+							startedAt={team.approved_at}
+						/>
+					{:catch}<!-- an old page after an update -->{/await}
+				{/if}
+
 				<!-- the view and the time: what the deck below shows, live or at a moment of the replay -->
 				<div class="deck-toolbar dk-panel" data-deck-toolbar>
 					<div class="tm-segment deck-views" role="tablist" aria-label="协作台视图">
@@ -1380,19 +1416,9 @@
 					>
 						{#if split || view === 'track'}
 							<div class="orbit-track">
-								{#if $playOn && $user?.id && !replay && tasks.length}
+								{#if raids && !(fighting && !$fightFolded)}
 									{#await import('$lib/components/orbit/RaidStrip.svelte') then { default: RaidStrip }}
-										<RaidStrip
-											{teamId}
-											owner={$user.id}
-											{tasks}
-											{states}
-											layers={team.plan?.layers ?? null}
-											acceptance={conclusionBrief?.status === 'ready' ? acceptance : null}
-											finishedAt={live?.team.completed_at}
-											{phase}
-											onPick={selectTask}
-										/>
+										<RaidStrip {...raidProps} live={fighting} />
 									{:catch}<!-- an old page after an update -->{/await}
 								{/if}
 								<MissionTrack

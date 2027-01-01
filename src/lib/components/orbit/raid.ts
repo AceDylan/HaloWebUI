@@ -1,12 +1,14 @@
 /** A team's work as a raid: every task is a foe, a review is a guard, and the check against the goal
  * is the last boss. All of it is read off what 协作台 already knows; nothing here changes a team. */
 import type { OrbitSave } from '$lib/apis/hermes';
-import type { Acceptance, LiveTask } from '$lib/apis/teams';
+import type { Acceptance, LiveTask, TeamDeployState } from '$lib/apis/teams';
 import { acceptanceItems } from '$lib/components/teams/acceptance';
 import { noFixNeeded, taskStep } from '$lib/components/teams/deck/deck';
+import { type FightView, skyOf } from './battle';
 import { CRATES_FROM, pilotOf } from './pilots';
 import { hash } from './rand';
 import { add, earn, own } from './save';
+import { BOSS_NAMES, FOE_NAMES } from './voyage-names';
 
 export type StageState = 'ahead' | 'fight' | 'stuck' | 'won';
 export interface RaidStage {
@@ -138,6 +140,86 @@ export function raidOf(teamId: string, tasks: RaidTask[], states: Map<string, St
 		now: stages.find((s) => s.state === 'fight') ?? stages.find((s) => s.state === 'stuck') ?? null,
 		// unaided, after standing up again, after many times
 		stars: met && stages.length ? (healed === 0 ? 3 : healed <= 2 ? 2 : 1) : 0
+	};
+}
+
+/** The release as one more stage behind the raid. It is shown only: stars and spoils are the raid's. */
+export function releaseStage(deploy: TeamDeployState | null | undefined): RaidStage | null {
+	if (!deploy || deploy.status === 'skipped') return null;
+	const steps = (deploy.steps ?? []).filter((s) => s.status !== 'skipped');
+	const done = steps.filter((s) => s.status === 'done').length;
+	const state: StageState = deploy.status === 'succeeded' ? 'won' : deploy.status === 'running' ? 'fight' : 'stuck';
+	return {
+		id: 'release',
+		name: '发布',
+		guard: true,
+		state,
+		hp: state === 'won' ? 0 : steps.length ? 1 - (done / steps.length) * 0.9 : 1,
+		healed: 0,
+		art: `boss-${BOSSES - 2}`,
+		who: -1
+	};
+}
+
+// who stands for a stage (static/port/squad-<n>): by its /work step, else by what it is called
+const CAST: Record<string, number> = {
+	survey: 9, plan: 0, dual_plan: 0, plan_review: 0, design: 5, dev: 1, backend: 11, frontend: 10,
+	fix: 11, fix_frontend: 10, review: 3, codex_review: 3, audit: 3, audit_fix: 11, audit_fix_frontend: 10, ship: 4
+};
+const CALLED: Array<[RegExp, number]> = [
+	[/测试|验证|回归/, 2],
+	[/安全|权限/, 6],
+	[/审|复核|检查/, 3],
+	[/设计|界面|样式|视觉/, 5],
+	[/部署|运维|发布/, 4],
+	[/前端|页面/, 10],
+	[/后端|接口|数据库/, 11],
+	[/数据|统计/, 7],
+	[/规划|方案|架构/, 0],
+	[/调研|资料|搜集|研究|查/, 9]
+];
+const OTHERS = [1, 9, 7, 5];
+export const memberArt = (stage: RaidStage, i: number) => {
+	if (stage.id === 'release') return 'squad-4';
+	if (stage.id === 'accept') return 'squad-8';
+	return `squad-${CAST[stage.step ?? ''] ?? CALLED.find(([re]) => re.test(stage.name))?.[1] ?? OTHERS[i % OTHERS.length]}`;
+};
+
+const PARTY = 4;
+/** Whoever is at it and those beside them, four at most: in the order of the stages. */
+export function partyOf(stages: RaidStage[], nameOf: (stage: RaidStage) => string) {
+	const all = stages.map((stage, i) => ({
+		art: memberArt(stage, i),
+		name: nameOf(stage),
+		state: ({ fight: 'on', stuck: 'stuck', won: 'ok', ahead: 'wait' } as const)[stage.state]
+	}));
+	const at = Math.max(0, stages.findIndex((s) => s.state === 'fight' || s.state === 'stuck'));
+	const party: typeof all = [];
+	// one pilot once, however many stages are theirs: the one at it first, then those next to it
+	for (const i of [at, ...all.map((_, n) => n).sort((a, b) => Math.abs(a - at) - Math.abs(b - at))])
+		if (all[i] && party.length < PARTY && !party.some((one) => one.art === all[i].art)) party.push(all[i]);
+	return party.sort((a, b) => all.indexOf(a) - all.indexOf(b));
+}
+
+const WON = '#9bee78';
+export function raidView(teamId: string, stages: RaidStage[]): FightView {
+	const open = (s: RaidStage) => s.state === 'fight' || s.state === 'stuck';
+	const found = stages.findIndex(open);
+	const ahead = found >= 0 ? found : stages.findIndex((s) => s.state === 'ahead');
+	const at = ahead >= 0 ? ahead : stages.length - 1;
+	const stage = stages[at];
+	const boss = stage.art.startsWith('boss');
+	const n = Number(stage.art.split('-')[1]) || 0;
+	const won = stages.filter((s) => s.state === 'won').length;
+	const foe = { art: stage.art, name: (boss ? BOSS_NAMES : FOE_NAMES)[n], boss };
+	return {
+		key: `${teamId}:${stage.id}`,
+		foe,
+		sky: skyOf(foe, at),
+		planet: (hash(teamId) + at * 5) % FOES,
+		life: stages.map((s) => (s.state === 'won' ? WON : null)),
+		title: `第 ${at + 1} / ${stages.length} 关 · ${stage.name}`,
+		left: won ? `过了 ${won} 关` : ''
 	};
 }
 

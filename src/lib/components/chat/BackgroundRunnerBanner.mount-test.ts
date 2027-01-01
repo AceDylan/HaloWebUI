@@ -6,7 +6,7 @@ import { installDominoDom } from '$lib/test-support/domino-dom';
 
 installDominoDom('http://localhost/');
 
-const api = vi.hoisted(() => ({ getOrbitState: vi.fn(async () => ({ n: {}, lo: {}, own: [], day: {}, pref: {}, doc: {}, at: 1 })), saveOrbitState: vi.fn(async (_t: string, s: unknown) => s), stopHermesBackgroundRunner: vi.fn() }));
+const api = vi.hoisted(() => ({ getOrbitState: vi.fn(async () => ({ n: {}, lo: {}, own: [], day: {}, pref: {}, doc: {}, at: 1 })), saveOrbitState: vi.fn(async (_t: string, s: unknown) => s), stopHermesBackgroundRunner: vi.fn(), getRunnerVoyages: vi.fn(async () => ({ live: true, running: [], voyages: [] })) }));
 const toast = vi.hoisted(() => ({
 	success: vi.fn(),
 	error: vi.fn(),
@@ -78,6 +78,50 @@ describe('BackgroundRunnerBanner', () => {
 		expect(target.querySelector('[data-halo-background-runner-port]').textContent).toContain('星港');
 		expect(button()).toBeTruthy();
 		stores.settings.set({});
+		stores.user.set(undefined);
+	});
+
+	it('is a fight with all five buttons, folds to the strip, and ends with the report', async () => {
+		const stores = await mount();
+		stores.user.set({ id: 'u1', role: 'admin' } as never);
+		const q = (sel: string) => target.querySelector(sel) as HTMLElement;
+		for (let i = 0; i < 100 && !q('[data-halo-battle]'); i++) await sleep(50);
+		stores.hermesBackgroundRuns.set([{ ...RUN, step: 18, last_activity: '在核对 **部署**', model: 'claude-example', beats: [{ n: 18, k: 'test' }] }]);
+		await sleep(20);
+		expect(q('[data-halo-battle]').textContent).toContain('第 18 步 · 再做 12 步打掉');
+		expect(q('.say').textContent).toBe('在核对 部署');
+		expect(q('.halo-runner')).toBeFalsy();
+		expect(q('[data-runner-model]').textContent).toContain('claude-example');
+		for (const name of ['ask', 'add', 'redirect', 'handoff', 'stop', 'port']) expect(target.querySelectorAll(`[data-halo-background-runner-${name}]`).length).toBe(1);
+		// one choice on this device, and back
+		q('[data-halo-battle-fold]').click();
+		await sleep(20);
+		expect(q('[data-halo-battle]')).toBeFalsy();
+		expect(q('[data-halo-flight]')).toBeTruthy();
+		expect(button()).toBeTruthy();
+		expect(localStorage.getItem('halo.fight.fold')).toBe('1');
+		q('[data-halo-battle-unfold]').click();
+		await sleep(20);
+		expect(q('[data-halo-battle]')).toBeTruthy();
+
+		// gone from the list: nothing is said before its report is there
+		stores.hermesBackgroundRuns.set([]);
+		await sleep(20);
+		expect(q('[data-halo-battle], [data-halo-battle-end]')).toBeFalsy();
+		const notice = { id: 'a', role: 'user', content: `[后台任务完成通知] reclaude 运行 ${RUN.run_id} 已结束，状态：success，会话：x。` };
+		const report = { id: 'b', role: 'assistant', parentId: 'a', content: '做完了', timestamp: Math.floor(Date.now() / 1000), done: true };
+		app.$set({ history: { currentId: 'b', messages: { a: notice, b: report } } });
+		for (let i = 0; i < 100 && !q('[data-halo-battle-end]'); i++) await sleep(50);
+		expect(q('[data-halo-battle-end]').getAttribute('data-halo-battle-end')).toBe('won');
+		expect(q('[data-halo-battle-end]').textContent).toContain('打赢 1 关 · 18 步');
+		for (let i = 0; i < 100 && !q('[data-halo-battle-open]'); i++) await sleep(50);
+		q('[data-halo-battle-open]').click();
+		for (let i = 0; i < 100 && q('[data-halo-battle-open]'); i++) await sleep(50);
+		expect(q('[data-halo-battle-end]').textContent).toContain('星币');
+		// the next message is the end of it
+		app.$set({ history: { currentId: 'c', messages: { a: notice, b: report, c: { id: 'c', role: 'user', parentId: 'b', content: '继续' } } } });
+		await sleep(20);
+		expect(q('[data-halo-battle-end]')).toBeFalsy();
 		stores.user.set(undefined);
 	});
 

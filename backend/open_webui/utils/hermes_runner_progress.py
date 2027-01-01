@@ -21,6 +21,9 @@ from open_webui.models.chats import Chats
 PROGRESS_STALE_SECONDS = 20 * 60
 TERMINAL_RUNNER_STATUSES = {"finished", "success", "failed", "error", "cancelled", "stopped"}
 ACTIVITY_MAX_CHARS = 300
+# The last steps one by one, as the page's fight plays them (orbit/battle.ts).
+BEATS_MAX = 16
+BEAT_KINDS = {"scout", "forge", "test", "ship", "web", "other"}
 
 _PROGRESS: dict[str, dict] = {}
 
@@ -29,6 +32,29 @@ def _prune(now: float) -> None:
     for run_id, entry in list(_PROGRESS.items()):
         if now - float(entry.get("updated_at") or 0) > PROGRESS_STALE_SECONDS:
             _PROGRESS.pop(run_id, None)
+
+
+def clean_beats(beats) -> Optional[list]:
+    """The steps of a report that read as steps, oldest first; None when it carries none (an
+    older reporter): a malformed one must not cost the whole report."""
+    if not isinstance(beats, list):
+        return None
+    found = {}
+    for beat in beats[-4 * BEATS_MAX:]:
+        if not isinstance(beat, dict):
+            continue
+        step = beat.get("n")
+        if isinstance(step, bool) or not isinstance(step, int) or step < 1:
+            continue
+        kind = beat.get("k")
+        entry = {"n": step, "k": kind if isinstance(kind, str) and kind in BEAT_KINDS else "other"}
+        what = " ".join(str(beat.get("w") or "").split())[:40]
+        if what:
+            entry["w"] = what
+        if beat.get("f"):
+            entry["f"] = True
+        found[step] = entry
+    return [found[step] for step in sorted(found)][-BEATS_MAX:] or None
 
 
 def _chat_source(chat) -> str:
@@ -49,6 +75,7 @@ def record_runner_progress(
     model: Optional[str] = None,
     reasoning_effort: Optional[str] = None,
     model_source: Optional[str] = None,
+    beats: Optional[list] = None,
     now: Optional[float] = None,
 ) -> Optional[dict]:
     """Store one progress report; returns the entry (None once the run ended
@@ -93,6 +120,7 @@ def record_runner_progress(
         "step": int(step) if step is not None else previous.get("step"),
         "last_activity": " ".join(str(last_activity or "").split())[:ACTIVITY_MAX_CHARS]
         or previous.get("last_activity", ""),
+        "beats": clean_beats(beats) or previous.get("beats") or [],
         "updated_at": now,
     }
     _PROGRESS[run_id] = entry

@@ -154,7 +154,7 @@
 				{#if $playOn}
 					<div class="approval-stage" data-halo-approval-stage>
 						{#if pilot >= 0}
-							<Speaker who={pilot}>
+							<Speaker who={pilot} foe={risk.level === 'high' ? 'boss-3' : risk.level === 'medium' ? 'boss-1' : 'foe-4'}>
 								<svelte:fragment slot="side">
 									<span class="risk-stamp is-{risk.level}" data-halo-approval-risk={risk.level}>
 										{risk.badge} · {risk.label}

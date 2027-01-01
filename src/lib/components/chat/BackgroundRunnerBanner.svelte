@@ -1,60 +1,81 @@
 <script lang="ts">
 	import { launch } from '$lib/components/orbit/launch';
 	import { getPickedSuggestions } from '$lib/components/orbit/bingo';
+	import { fightFolded, foldFight } from '$lib/components/orbit/fight-fold';
 	import { playOn } from '$lib/components/orbit/on';
-	import { pilotOf } from '$lib/components/orbit/pilots';
-	import { DropdownMenu } from 'bits-ui';
+	import { pilotOf, reportHasCrate } from '$lib/components/orbit/pilots';
 	import { onDestroy, onMount } from 'svelte';
-
-	import Dropdown from '$lib/components/common/Dropdown.svelte';
-	import { chatId, hermesBackgroundRuns, runnerSideChat, user } from '$lib/stores';
+	import type { HermesBackgroundRun } from '$lib/apis/hermes';
+	import { chatId, hermesBackgroundRuns, user } from '$lib/stores';
 	import { hermesHandoffRunners, hermesHandoffText } from '$lib/utils/hermes';
 	import { describeBackgroundRun, quietMinutes, runnerModelLabel } from '$lib/utils/run-activity';
-	import { backgroundRunnerLabel as runnerLabel, createRunStopper } from '$lib/utils/runner-stop';
-	import { flyAndScale } from '$lib/utils/transitions';
+	import { backgroundRunnerLabel as runnerLabel } from '$lib/utils/runner-stop';
+	import { endedRun, type EndedRun, type Messages, reportOf } from './run-ended';
+	import { askRunner, composeCommand } from './runner-actions';
+	import RunnerActions from './RunnerActions.svelte';
 
 	// A reclaude / codex / agy runner this chat launched is still working: say
 	// where it is, from its own progress reports, so nobody has to spend a
-	// two-minute hermes turn asking "查看进度".
+	// two-minute hermes turn asking "查看进度". With 游戏点缀 on it is a fight (orbit/Flight.svelte).
+
+	/** the chat's messages: a run's report among them ends its fight */
+	export let history: Messages = null;
+
 	let now = Date.now() / 1000;
 	let clock: ReturnType<typeof setInterval> | null = null;
 
-	// First press arms the button ("确认停止"), a second one within 5 s stops it.
-	let armed: string | null = null;
-	let stopping: string | null = null;
-	const stopper = createRunStopper((state) => ({ armed, stopping } = state));
-	const stop = stopper.press;
-
-	// "补充": a requirement for a run that is still working; hermes keeps it for the run's next
-	// round (gateway/runner_followups.py), so the run need not be stopped to say it.
-	// "改": hermes stops this round and goes on at once in the same session with the new
-	// requirement (gateway/runner_dispatch.py redirect_target), instead of 停止 then 继续.
-	// "换人接手": hermes stops this run and starts the picked runner on its task, with the user's
-	// words, its result and its log (gateway/runner_dispatch.py handoff_source).
-	// All three only fill the input: nothing happens to the run until the message is sent.
-	const compose = (command: string) =>
-		window.dispatchEvent(
-			new CustomEvent('chat:set-input', { detail: { prompt: `${command} `, before: true } })
-		);
-	let choosing: Record<string, boolean> = {};
-
-	// "旁聊": questions about the run that it does not notice, beside the chat.
-	const ask = ({ run_id, agent, chat_id }: { run_id: string; agent: string; chat_id: string }) =>
-		runnerSideChat.update((open) => (open?.run_id === run_id ? null : { run_id, agent, chat_id }));
+	// the fight or the strip: one's choice, and the strip where a keyboard leaves no room
+	const ROOM = 520;
+	let cramped = false;
+	// zoomed in, the same screen shows less of the page: that is no keyboard
+	const measure = () => {
+		const view = window.visualViewport;
+		cramped = (view ? view.height * view.scale : (window.innerHeight ?? ROOM)) < ROOM;
+	};
 
 	onMount(() => {
+		measure();
+		window.visualViewport?.addEventListener('resize', measure);
 		clock = setInterval(() => {
 			now = Date.now() / 1000;
 		}, 15000);
+		return () => window.visualViewport?.removeEventListener('resize', measure);
 	});
 	onDestroy(() => {
 		if (clock) clearInterval(clock);
-		stopper.dispose();
 	});
 
-	// whose task is shown as a flight (orbit/Flight.svelte)
+	// whose task is shown as a flight
 	$: flies = (agent: string) => $playOn && !!$user?.id && pilotOf(agent) >= 0;
 	$: runs = $hermesBackgroundRuns.filter((run) => run.chat_id === $chatId);
+	$: first = runs.find((run) => flies(run.agent))?.run_id;
+
+	// without it (still loading, or not to be had: an old page after an update) the strip is as before
+	let Flight: typeof import('$lib/components/orbit/Flight.svelte').default | null = null;
+	let BattleEnd: typeof import('$lib/components/orbit/BattleEnd.svelte').default | null = null;
+	let asked = false;
+	$: if (first && !asked) {
+		asked = true;
+		void import('$lib/components/orbit/Flight.svelte').then((m) => (Flight = m.default)).catch(() => {});
+		void import('$lib/components/orbit/BattleEnd.svelte').then((m) => (BattleEnd = m.default)).catch(() => {});
+	}
+
+	const handTo = (runId: string) => (runner: string) => composeCommand(hermesHandoffText(runner, runId));
+
+	// --- a run that was here and is over: its report says how it went ---
+	let ended: EndedRun | null = null;
+	let lastRuns: HermesBackgroundRun[] = [];
+	let lastChat = '';
+	$: follow(runs, $chatId);
+	function follow(list: HermesBackgroundRun[], chat: string) {
+		if (chat !== lastChat) ended = null;
+		else ended = endedRun(lastRuns, list, ended);
+		lastChat = chat;
+		lastRuns = list;
+	}
+	$: report = ended && $playOn && $user?.id ? reportOf(history, ended.run) : null;
+	const seeReport = (id: string) =>
+		document.getElementById(`message-${id}`)?.scrollIntoView({ behavior: 'smooth', block: 'start' });
 
 	// What the runner last reported: its own words ("在做：核对部署…"), or — a runner that
 	// narrates nothing yet — its last tool call ("最近：Bash: npm test"), shown as code.
@@ -68,29 +89,42 @@
 {#each runs as run (run.run_id)}
 	{@const quiet = quietMinutes(run, now)}
 	{@const activity = describeActivity(run.last_activity)}
+	{@const flying = Boolean(Flight) && flies(run.agent)}
+	{@const big = flying && run.run_id === first && !$fightFolded && !cramped}
 	<div
-		class="halo-runner mx-auto mb-2 flex w-full max-w-3xl items-center gap-3 rounded-2xl px-3.5 py-2.5 text-xs"
+		class="mx-auto mb-2 flex w-full max-w-3xl items-center gap-3 text-xs {big
+			? 'runner-fight'
+			: 'halo-runner rounded-2xl px-3.5 py-2.5'}"
 		class:is-quiet={quiet > 0}
-		role="status"
+		role={big ? undefined : 'status'}
 		data-halo-background-runner={run.agent}
 	>
-		{#if flies(run.agent)}
-			<!-- the task as a flight; without it (still loading, or not to be had) the strip is as before -->
-			{#await import('$lib/components/orbit/Flight.svelte') then { default: Flight }}
-				<Flight
-					runId={run.run_id}
-					agent={run.agent}
-					step={run.step}
-					{quiet}
-					owner={$user?.id ?? ''}
-					lastActivity={run.last_activity}
-					onAsk={() => ask(run)}
-					onNudge={() => compose(`/${run.agent} 补充 先汇报一下当前卡在哪一步`)}
-					handoffRunners={hermesHandoffRunners(run.agent)}
-					onHandoff={(runner) => compose(hermesHandoffText(runner, run.run_id))}
-				/>
-			{:catch}<!-- an old page after an update -->{/await}
+		{#if flying}
+			<svelte:component
+				this={Flight}
+				runId={run.run_id}
+				agent={run.agent}
+				step={run.step}
+				{quiet}
+				owner={$user?.id ?? ''}
+				lastActivity={run.last_activity}
+				onAsk={() => askRunner(run)}
+				onNudge={() => composeCommand(`/${run.agent} 补充 先汇报一下当前卡在哪一步`)}
+				handoffRunners={hermesHandoffRunners(run.agent)}
+				onHandoff={handTo(run.run_id)}
+				{big}
+				beats={run.beats}
+				startedAt={run.started_at}
+				usual={run.usual}
+				model={runnerModelLabel(run)}
+				onFold={() => foldFight(true)}
+			>
+				<svelte:fragment slot="bar">
+					{#if big}<RunnerActions {run} game />{/if}
+				</svelte:fragment>
+			</svelte:component>
 		{/if}
+		{#if !big}
 		<span class="halo-runner__ring" aria-hidden="true"><span></span></span>
 		<div class="halo-runner-info min-w-0 flex-1">
 			<div class="flex min-w-0 items-baseline gap-1.5 tabular-nums">
@@ -101,6 +135,9 @@
 						class="max-sm:hidden">{' · '}后台进行中，做完报告发到这里</span
 					></span
 				>
+				{#if flying && run.run_id === first && !cramped}
+					<button type="button" class="unfold" data-halo-battle-unfold title="展开成战斗画面" on:click={() => foldFight(false)}>展开战斗</button>
+				{/if}
 			</div>
 			<div class="mt-0.5 break-words text-xs text-gray-700 dark:text-gray-200" data-runner-model>
 				{runnerModelLabel(run)}
@@ -122,22 +159,9 @@
 					{activity.command ? '最近' : '在做'}：{activity.text}
 				</div>
 			{/if}
-			{#if $playOn && $user?.id && (getPickedSuggestions($chatId, { startedAt: run.started_at })?.titles.length ?? 0) >= 2}
-				{#await import('$lib/components/orbit/TaskBingo.svelte') then { default: TaskBingo }}
-					<TaskBingo
-						runId={run.run_id}
-						agent={run.agent}
-						chatId={$chatId}
-						owner={$user.id}
-						liveActivity={run.last_activity ?? ''}
-						startedAt={run.started_at}
-						live={true}
-					/>
-				{:catch}<!-- an old page after an update -->{/await}
-			{/if}
 		</div>
 		<div class="runner-actions flex min-w-0 flex-wrap items-center justify-end gap-1">
-			{#if !flies(run.agent)}<!-- the flight's sky opens it otherwise -->
+			{#if !flying}<!-- the flight's sky opens it otherwise -->
 				<button
 					type="button"
 					class="halo-runner__stop inline-flex shrink-0 items-center gap-1 rounded-full px-3 py-1 text-xs font-medium text-teal-700 transition max-sm:px-3.5 max-sm:py-2 dark:text-teal-300"
@@ -153,91 +177,48 @@
 					<span>星港</span>
 				</button>
 			{/if}
-			<button
-				type="button"
-				class="halo-runner__stop shrink-0 rounded-full px-3 py-1 text-xs font-medium transition max-sm:px-3.5 max-sm:py-2"
-				data-halo-background-runner-ask={run.run_id}
-				title="在旁边问这个任务的事，不影响它执行"
-				aria-label={`旁聊 ${runnerLabel(run.agent)} 的任务，不影响执行`}
-				aria-expanded={$runnerSideChat?.run_id === run.run_id}
-				on:click={() => ask(run)}
-			>
-				旁聊
-			</button>
-			<button
-				type="button"
-				class="halo-runner__stop shrink-0 rounded-full px-3 py-1 text-xs font-medium transition max-sm:px-3.5 max-sm:py-2"
-				data-halo-background-runner-add={run.run_id}
-				title="补充要求，这一轮跑完自动接着做，不用停"
-				aria-label={`给 ${runnerLabel(run.agent)} 补充要求`}
-				on:click={() => compose(`/${run.agent} 补充`)}
-			>
-				补充
-			</button>
-			<button
-				type="button"
-				class="halo-runner__stop shrink-0 rounded-full px-3 py-1 text-xs font-medium transition max-sm:px-3.5 max-sm:py-2"
-				data-halo-background-runner-redirect={run.run_id}
-				title="马上改方向：停下这一轮，在同一个会话里按新要求接着做，已经做过的不丢"
-				aria-label={`让 ${runnerLabel(run.agent)} 马上按新要求改`}
-				on:click={() => compose(`/${run.agent} 改`)}
-			>
-				马上改
-			</button>
-			<Dropdown bind:show={choosing[run.run_id]} side="top" align="end">
-				<button
-					type="button"
-					class="halo-runner__stop shrink-0 rounded-full px-3 py-1 text-xs font-medium transition max-sm:px-3.5 max-sm:py-2"
-					data-halo-background-runner-handoff={run.run_id}
-					title="换一个 runner 接着做：带上你的原话、已有的结果和日志"
-					aria-label={`换人接手 ${runnerLabel(run.agent)} 的任务`}
-					aria-haspopup="menu"
-					aria-expanded={Boolean(choosing[run.run_id])}
-				>
-					换人<span class="max-sm:hidden">接手</span>
-				</button>
-
-				<div slot="content">
-					<DropdownMenu.Content
-						class="z-50 w-56 max-w-[calc(100vw-1.5rem)] rounded-2xl border border-gray-300/30 bg-white px-1.5 py-1.5 shadow-lg dark:border-gray-700/50 dark:bg-gray-850 dark:text-white"
-						sideOffset={8}
-						side="top"
-						align="end"
-						transition={flyAndScale}
-					>
-						<div class="px-3 pt-1.5 pb-1 text-2xs text-gray-500 dark:text-gray-400">
-							选好后填进输入框，发送才会停下 {runnerLabel(run.agent)} 并换人
-						</div>
-						{#each hermesHandoffRunners(run.agent) as runner (runner)}
-							<DropdownMenu.Item
-								class="flex min-h-10 cursor-pointer items-center rounded-xl px-3 py-2 text-sm hover:bg-gray-50 data-[highlighted]:bg-gray-50 dark:hover:bg-gray-800 dark:data-[highlighted]:bg-gray-800"
-								on:click={() => {
-									choosing[run.run_id] = false;
-									compose(hermesHandoffText(runner, run.run_id));
-								}}
-							>
-								<span data-halo-background-runner-handoff-to={runner}>{runnerLabel(runner)}</span>
-							</DropdownMenu.Item>
-						{/each}
-					</DropdownMenu.Content>
-				</div>
-			</Dropdown>
-			<button
-				type="button"
-				class="halo-runner__stop shrink-0 rounded-full px-3 py-1 text-xs font-medium transition max-sm:px-3.5 max-sm:py-2 disabled:opacity-60"
-				class:is-armed={armed === run.run_id}
-				disabled={stopping === run.run_id}
-				data-halo-background-runner-stop={run.run_id}
-				aria-label={armed === run.run_id
-					? `确认停止 ${runnerLabel(run.agent)}`
-					: `停止 ${runnerLabel(run.agent)}`}
-				on:click={() => stop(run)}
-			>
-				{stopping === run.run_id ? '停止中…' : armed === run.run_id ? '确认停止' : '停止'}
-			</button>
+			<RunnerActions {run} />
 		</div>
+		{/if}
+		{#if $playOn && $user?.id && (getPickedSuggestions($chatId, { startedAt: run.started_at })?.titles.length ?? 0) >= 2}
+			<div class="runner-bingo">
+				{#await import('$lib/components/orbit/TaskBingo.svelte') then { default: TaskBingo }}
+					<TaskBingo
+						runId={run.run_id}
+						agent={run.agent}
+						chatId={$chatId}
+						owner={$user.id}
+						liveActivity={run.last_activity ?? ''}
+						startedAt={run.started_at}
+						live={true}
+					/>
+				{:catch}<!-- an old page after an update -->{/await}
+			</div>
+		{/if}
 	</div>
 {/each}
+
+{#if ended && report && BattleEnd}
+	{@const { run, big } = ended}
+	<div class="mx-auto mb-2 w-full max-w-3xl">
+		{#key run.run_id}
+			<svelte:component
+				this={BattleEnd}
+				runId={run.run_id}
+				agent={run.agent}
+				steps={run.step ?? 0}
+				seconds={run.started_at ? Math.max(0, report.at - run.started_at) : 0}
+				won={report.won}
+				at={report.at}
+				owner={$user?.id ?? ''}
+				crated={report.won && $user?.role === 'admin' && reportHasCrate(run.agent, report.at)}
+				scene={big && !$fightFolded && !cramped}
+				onReport={() => seeReport(report?.id ?? '')}
+				on:close={() => (ended = null)}
+			/>
+		{/key}
+	</div>
+{/if}
 
 <style>
 	.halo-runner {
@@ -251,11 +232,27 @@
 	.runner-actions {
 		margin-left: auto;
 	}
-	/* The Fold's outer screen: all five in one row. */
-	@media (max-width: 380px) {
-		.halo-runner__stop {
-			padding-inline: 0.6rem;
-		}
+	.runner-fight {
+		flex-wrap: wrap;
+		row-gap: 0.375rem;
+	}
+	.runner-bingo {
+		flex: 1 0 100%;
+		min-width: 0;
+	}
+	.runner-bingo:empty {
+		display: none;
+	}
+	.unfold {
+		flex: none;
+		min-height: 32px;
+		margin: -8px 0 -8px auto;
+		padding: 0 10px;
+		border-radius: 999px;
+		background: #ffc83d;
+		color: #2a1440;
+		font-size: 11.5px;
+		font-weight: 700;
 	}
 	/* The Fold's inner screen is wider than max-sm and still tapped. */
 	@media (hover: none) and (pointer: coarse) {

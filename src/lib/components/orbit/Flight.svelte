@@ -2,10 +2,15 @@
 	// A background task as a flight: each report of its progress carries the ship a stretch on, from
 	// planet to planet. Passed planets keep a real station log (step + last_activity), and when the
 	// ship lies at anchor (quiet > 0) a rescue bar surfaces quick actions without bypassing safety.
+	// `big`: the same flight as a fight (Battle.svelte), every step a blow; its buttons come by the slot.
 	import { onMount } from 'svelte';
 	import { fade } from 'svelte/transition';
+	import type { HermesBackgroundRun, RunBeat } from '$lib/apis/hermes';
+	import { runsLong, usualText } from '$lib/utils/run-activity';
 	import { backgroundRunnerLabel } from '$lib/utils/runner-stop';
 	import { artUrl } from './art';
+	import { clockOf, remember, runBlows, runView } from './battle';
+	import Battle from './Battle.svelte';
 	import {
 		FLIGHT_PLANETS,
 		planetAt,
@@ -34,6 +39,14 @@
 	export let onNudge: (() => void) | null = null;
 	export let handoffRunners: string[] = [];
 	export let onHandoff: ((runner: string) => void) | null = null;
+	export let big = false;
+	export let beats: RunBeat[] | undefined = undefined;
+	export let startedAt: number | null = null;
+	export let usual: HermesBackgroundRun['usual'] = undefined;
+	/** model and effort, as the strip words them */
+	export let model = '';
+	/** big: back to the strip */
+	export let onFold: (() => void) | null = null;
 
 	let ready = false;
 	let showStops = false;
@@ -42,9 +55,14 @@
 	let rescuedBanner = false;
 	let stops: FlightStop[] = [];
 
+	let now = Date.now() / 1000;
 	onMount(() => {
 		void openSave(owner).finally(() => (ready = true));
-		return () => closeSave(owner);
+		const clock = setInterval(() => big && (now = Date.now() / 1000), 1000);
+		return () => {
+			clearInterval(clock);
+			closeSave(owner);
+		};
 	});
 
 	$: who = pilotOf(agent);
@@ -83,6 +101,33 @@
 	$: expNodes = expeditionNodesOf(runId, steps);
 	$: expPending = expNodes.filter((n) => !isNodeResolved($save, n.id)).length;
 
+	// --- as a fight ---
+	let stage: Battle;
+	let at = -1;
+	const planetOf = (level: number) => planetAt(runId, level);
+	let view = runView(runId, 0, planetOf);
+	$: {
+		remember(runId, beats);
+		view = runView(runId, steps, planetOf);
+	}
+	$: advance(steps);
+	function advance(to: number) {
+		if (big && at >= 0 && to > at) void stage?.strike(runBlows(runId, at, to, planetOf));
+		at = to;
+	}
+	// what it says it is doing; a bare command is no sentence
+	const COMMAND = /^[A-Za-z][\w.-]*(?:#\d+)?:\s/;
+	$: doing = String(lastActivity ?? '').replace(/[`*]{1,3}/g, '').trim();
+	$: saying = quiet
+		? `已经 ${quiet} 分钟没有新进度，可能卡住了`
+		: doing
+			? COMMAND.test(doing) ? `最近：${doing}` : doing
+			: '刚出发，还没有消息';
+	// what is still to be decided on the way flies by as something to tap
+	$: pending = showExpedition ? undefined : expNodes.find((n) => !isNodeResolved($save, n.id));
+	$: met = pending ? { art: pending.icon ?? 'icon-comet', label: `路上遇到「${pending.title}」，点开看`, onOpen: toggleExpedition } : null;
+	$: long = runsLong({ started_at: startedAt, usual }, now);
+
 	function toggleStops() {
 		showStops = !showStops;
 		if (showStops) showExpedition = false;
@@ -98,6 +143,35 @@
 
 {#if who >= 0}
 	<div class="flight-wrap" data-halo-flight={runId}>
+		{#if big}
+			<Battle
+				bind:this={stage}
+				{view}
+				hero={{ pilot: `pilot-${who}`, craft: ship?.art ?? `craft-${who}`, pet: pet?.art }}
+				say={saying}
+				mood={quiet ? 'quiet' : 'fight'}
+				label={`${backgroundRunnerLabel(agent)} 的任务：${view.title}，${view.left}`}
+				{met}
+			>
+				<button slot="who" type="button" class="b-plate" title="换装扮" aria-label={`${backgroundRunnerLabel(agent)}，${model}。换装扮`} on:click={() => launch('wardrobe')}>
+					<PilotFace {who} frame={wornOf($save, 'frame', who)} size={36} />
+					<span>{backgroundRunnerLabel(agent)}{#if model}<small data-runner-model>{model}</small>{/if}</span>
+				</button>
+				<svelte:fragment slot="clock">
+					{#if startedAt}
+						<span class="b-time" class:is-long={long} data-halo-background-runner-time>{clockOf(now - startedAt)}{#if usualText(usual)}<small>{long ? '比平时久 · ' : ''}{usualText(usual)}</small>{/if}</span>
+					{/if}
+				</svelte:fragment>
+				<svelte:fragment slot="side">
+					{#if expNodes.length && !met}
+						<button type="button" class="b-chip" aria-expanded={showExpedition} data-halo-flight-exp-toggle={runId} title="随船探险：沿途随机奇遇与路线抉择" on:click={toggleExpedition}>探险 {expPending || expNodes.length}</button>
+					{/if}
+					<button type="button" class="b-chip" title="边等边去星港玩一会儿" data-halo-background-runner-port={runId} on:click={() => launch('port')}>星港 ›</button>
+					{#if onFold}<button type="button" class="b-chip" aria-label="收成窄条" title="收成窄条" data-halo-battle-fold on:click={onFold}>收起</button>{/if}
+				</svelte:fragment>
+				<svelte:fragment slot="bar"><slot name="bar" /></svelte:fragment>
+			</Battle>
+		{:else}
 		<div class="flight" class:is-quiet={quiet > 0}>
 			<button type="button" class="face" title="换装扮" aria-label={`给 ${crew[who].name} 换装扮`} on:click={() => launch('wardrobe')}>
 				<PilotFace {who} frame={wornOf($save, 'frame', who)} size={46} />
@@ -153,6 +227,7 @@
 				</button>
 			{/if}
 		</div>
+		{/if}
 
 		{#if rescuedBanner && !quiet}
 			<div class="rescue-ok" role="status" data-halo-flight-rescued={runId}>
@@ -162,7 +237,7 @@
 			</div>
 		{/if}
 
-		{#if showStops && stops.length}
+		{#if showStops && stops.length && !big}
 			<div class="stops-panel" data-halo-flight-stops={runId}>
 				<ol class="stop-chips" aria-label="途经站点">
 					{#each stops as stop (stop.leg)}

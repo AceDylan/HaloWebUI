@@ -62,7 +62,7 @@ from the chat itself.
 
 import asyncio
 import logging
-from typing import Literal, Optional
+from typing import Any, Literal, Optional
 
 from fastapi import APIRouter, Depends, HTTPException, Query, Request
 from fastapi import Path as FastAPIPath
@@ -142,6 +142,8 @@ class HermesNotificationForm(BaseModel):
     started_at: Optional[float] = None
     step: Optional[int] = Field(default=None, ge=0)
     last_activity: Optional[str] = Field(default=None, max_length=2000)
+    # its last steps, checked in record_runner_progress
+    beats: Any = None
     model: Optional[str] = Field(default=None, max_length=128)
     reasoning_effort: Optional[str] = Field(default=None, max_length=16)
     model_source: Optional[Literal["runtime", "config"]] = None
@@ -166,6 +168,7 @@ async def receive_hermes_notification(request: Request, form_data: HermesNotific
             started_at=form_data.started_at,
             step=form_data.step,
             last_activity=form_data.last_activity or "",
+            beats=form_data.beats,
             model=form_data.model,
             reasoning_effort=form_data.reasoning_effort,
             model_source=form_data.model_source,

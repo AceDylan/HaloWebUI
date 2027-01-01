@@ -184,6 +184,93 @@ def read_progress(run_dir):
     return step, last
 
 
+# The last steps one by one, for the fight a running task is shown as (HaloWebUI orbit/battle.ts):
+# what kind of step, what it was about, whether it failed. Never the command itself. A kind is read
+# off what is run, not off what is mentioned: "cat deploy.sh" looks something up, it releases nothing.
+BEATS = 16
+_BEAT_RE = re.compile(r"^(?:\d{2}:\d{2}:\d{2}\s+)?\[(tool#(\d+)|tool-result)\]\s*(.*)$")
+_SHELL_RE = re.compile(r"^(?:Bash|shell|运行命令|exec_command|run_command)\s*:\s*|^(?:/bin/)?(?:ba|z)?sh -l?c\s+[\"']?")
+# where a command starts: the line, after ; & | (, or after what only wraps it
+_AT = (r"(?:^|[;&|(\n]\s*|\b(?:do|then|else)\s+)"
+       r"(?:(?:[A-Za-z_]\w*=\S*|env|sudo|time|nohup|npx|timeout\s+\S+|python3?\s+-m|cd\s+\S+\s*(?:;|&&))\s+)*")
+_RELEASES = (
+    (_AT + r"git\s+(?:-C\s+\S+\s+)?push\b", "推送代码"),
+    (_AT + r"(?:ba)?sh\s+\S*deploy\.sh\b", "部署上线"),
+    (_AT + r"docker\s+compose\s+(?:\S+\s+)*?up\b", "部署上线"),
+    (_AT + r"gh\s+(?:run|workflow)\s+(?:watch|view|run|rerun|list)\b", "等构建"),
+    (_AT + r"gh\s+(?:pr|release)\s+(?:create|merge)\b", "提交合并"),
+    (_AT + r"git\s+(?:-C\s+\S+\s+)?(?:commit|tag)\b", "提交代码"),
+    (_AT + r"git\s+(?:-C\s+\S+\s+)?(?:merge|cherry-pick|rebase)\b", "合并代码"),
+    (_AT + r"systemctl\s+(?:--\S+\s+)*(?:restart|reload)\b", "重启服务"),
+)
+_TESTS = (
+    (_AT + r"(?:\S*/)?(?:vitest|jest)\b", "前端单测"),
+    (_AT + r"(?:\S*/)?(?:pytest|unittest)\b|\bpython\S*\s+-m\s+(?:pytest|unittest)\b", "后端单测"),
+    (_AT + r"(?:\S*/)?(?:svelte-check|tsc|mypy)\b", "类型检查"),
+    (_AT + r"(?:\S*/)?(?:ruff|eslint|gofmt|shellcheck)\b|\bnode\s+--check\b", "语法检查"),
+    (_AT + r"(?:npm|pnpm|yarn)\s+(?:run\s+)?(?:test|lint|check)\S*", "跑测试"),
+    (_AT + r"(?:go\s+(?:test|vet)|cargo\s+test|pc-repo)\b", "跑测试"),
+    (r"readonly_web\.py|\bplaywright\b", "看页面"),
+    (r"\bcurl\b[^;|]*/health\b", "健康检查"),
+)
+_EDITS = re.compile(
+    r"^(?:Write|Edit|MultiEdit|NotebookEdit|file_change|edit_file|write_file|apply_patch|改文件|写文件)\b"
+    r"|\bsed\s+(?:-\S+\s+)*-i|\bperl\s+-\w*i|(?:^|\s)(?:cat|tee)\s*>{1,2}\s*[^&\s]|\|\s*tee\s|\bapply_patch\b"
+    r"|write_text\(|\.write\(|\.replace\(|open\([^)]*[\"'][wa]b?[\"']|" + _AT + r"(?:mv|cp|rm|mkdir|touch|chmod|ln)\s")
+_WEB = re.compile(r"^(?:WebSearch|WebFetch|web_search|搜索网页|打开网页|browser)\b|\bhalo-search\b|\bsmart-search\b|\bcurl\b[^;|]*https?://(?!127\.|localhost)")
+_LOOKS = re.compile(
+    r"^(?:Read|Grep|Glob|LS|ToolSearch|read_file|读文件|找文件|搜索代码|列目录|view_image)\b|^mcp\b"
+    r"|\b(?:rg|grep|cat|sed|head|tail|ls|fd|find|wc|jq|awk|diff|stat|du|df|ps|sqlite3|journalctl|identify|ffprobe)\b"
+    r"|\bgit\s+(?:-C\s+\S+\s+)?(?:log|show|diff|status|blame|branch|fetch|ls-files)\b|\bdocker\s+(?:ps|logs|inspect|exec|images)\b"
+    r"|\bvault-archive\.py\b|\.read(?:_text)?\(|\bjson\.load")
+_FILE_RE = re.compile(r"([\w.\-\[\]()+@]+\.(?:svelte|tsx?|jsx?|mjs|py|go|rs|kts?|java|css|html|md|json|ya?ml|toml|sh|sql|txt|log|png|jpe?g|webp|svg|mp4|xlsx?|docx?|pptx?|pdf))(?![\w.])")
+_FAILED_RE = re.compile(r"^(?:ERROR|err(?:or)?|fail(?:ed)?)\b", re.I)
+
+
+def classify_step(text):
+    """('scout' | 'forge' | 'test' | 'ship' | 'web' | 'other', what it was about) of one tool line."""
+    call = _SHELL_RE.sub("", _SHELL_RE.sub("", str(text or "").strip()))  # codex: shell: /bin/bash -lc '…'
+    for rules, kind in ((_RELEASES, "ship"), (_TESTS, "test")):
+        for pattern, name in rules:
+            if re.search(pattern, call):
+                return kind, name
+    files = _FILE_RE.findall(call)
+    name = redact(files[0])[:40] if files else ""
+    if _EDITS.search(call):
+        return "forge", name
+    if _WEB.search(call):
+        return "web", ""
+    if _LOOKS.search(call):
+        return "scout", name
+    return "other", ""
+
+
+def read_beats(run_dir, limit=BEATS):
+    """The last steps, oldest first: [{"n": step, "k": kind, "w": what, "f": 1 when it failed}]."""
+    try:
+        with open(os.path.join(run_dir, "progress.log"), "rb") as handle:
+            handle.seek(0, os.SEEK_END)
+            handle.seek(max(0, handle.tell() - TAIL_BYTES))
+            tail = handle.read().decode("utf-8", "replace")
+    except OSError:
+        return []
+    beats, waiting = [], []
+    for line in tail.splitlines():
+        match = _BEAT_RE.match(line)
+        if not match:
+            continue
+        if match.group(2):
+            kind, what = classify_step(match.group(3))
+            beat = {"n": int(match.group(2)), "k": kind, "w": what}
+            beats.append(beat)
+            waiting.append(beat)
+        elif waiting:  # results come in the order of the calls
+            beat = waiting.pop(0)
+            if _FAILED_RE.match(match.group(3)):
+                beat["f"] = 1
+    return beats[-limit:]
+
+
 def _clock(text):
     """'2026-09-28 04:30:59 +0800' -> '04:30' in that offset (with the date when it is not today there)."""
     try:
@@ -460,6 +547,9 @@ def build_payload(chat_id, run_id, agent, meta, run_dir, *, final=False, model_r
         payload.update((model_reader or RunModel()).read(agent, meta or {}, run_dir))
     if step is not None:
         payload["step"] = step
+        beats = [] if final else read_beats(run_dir)
+        if beats:
+            payload["beats"] = beats
     if final:
         payload["runner_status"] = status
     return payload

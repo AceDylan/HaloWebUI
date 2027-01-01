@@ -430,6 +430,9 @@ export const testNotificationWebhook = async (
 	return await res.json();
 };
 
+/** One step of a background runner: its number, its kind, what it was about, and whether it failed. */
+export type RunBeat = { n: number; k: 'scout' | 'forge' | 'test' | 'ship' | 'web' | 'other'; w?: string; f?: boolean };
+
 /** A background runner (reclaude / codex / agy) as its last progress report described it. */
 export type HermesBackgroundRun = RunnerModel & {
 	run_id: string;
@@ -439,6 +442,8 @@ export type HermesBackgroundRun = RunnerModel & {
 	started_at: number | null;
 	step: number | null;
 	last_activity: string;
+	/** its last steps, oldest first (a reporter from before 2027-01-01 sends none) */
+	beats?: RunBeat[];
 	updated_at: number;
 	title?: string | null;
 	/** how long this agent's tasks usually take, in seconds: the middle half, and what nine in ten stay under */

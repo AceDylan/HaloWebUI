@@ -1651,3 +1651,10 @@ html.halo-scifi .sc-scan {
 		transition: none;
 	}
 }
+
+/* A run shown as a fight (orbit/ModeBattle.svelte): what it does now is said in the scene, so its
+   read-out is not drawn a second time, nor a band that would be left with nothing in it. */
+.sc-stage[data-fight] .sc-tel .sc-cell[data-wide],
+.sc-stage[data-fight] .sc-tel:not(:has(.sc-cell:not([data-wide]))) {
+	display: none;
+}

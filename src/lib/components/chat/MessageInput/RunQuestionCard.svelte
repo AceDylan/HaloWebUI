@@ -6,6 +6,8 @@
 		type RunQuestion
 	} from '$lib/utils/run-questions';
 	import { readSuggestionDraft, saveSuggestionDraft } from '$lib/utils/suggestion-drafts';
+	import { foeAt } from '$lib/components/orbit/battle';
+	import { lastLegOf } from '$lib/components/orbit/flight-log';
 	import { playOn } from '$lib/components/orbit/on';
 	import { pilotOf } from '$lib/components/orbit/pilots';
 	import Speaker from '$lib/components/orbit/Speaker.svelte';
@@ -92,7 +94,7 @@
 
 <div class="flex w-full min-w-0 flex-col gap-2.5" data-halo-run-questions>
 	{#if who >= 0}
-		<Speaker {who}>
+		<Speaker {who} foe={foeAt(runId, lastLegOf(runId)).art}>
 			<svelte:fragment slot="side">
 				{#if open && questions.length > 1}
 					<span class="text-xs tabular-nums text-gray-500 dark:text-gray-400">{page + 1}/{questions.length}</span>
@@ -106,7 +108,7 @@
 				>
 			</svelte:fragment>
 			{#if open}
-				{questions[page]?.text}{#if questions[page]?.multi}<span class="ml-1 text-xs font-normal text-gray-500 dark:text-gray-400">（可多选）</span>{/if}
+				{questions[page]?.text}{#if questions[page]?.multi}<span class="ml-1 text-xs font-normal">（可多选）</span>{/if}
 			{:else}
 				有 {questions.length} 个问题想当面问你
 			{/if}

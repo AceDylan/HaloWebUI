@@ -4,16 +4,16 @@
 	import { onMount } from 'svelte';
 	import { artUrl } from './art';
 	import { launch } from './launch';
-	import { crateOfRun, crateOpened, crew, lootOf, nameOfCrate, planetCoins, takeCrates } from './orbit';
+	import { openCrate } from './open-crate';
+	import { crateOfRun, crateOpened, crew, lootOf, nameOfCrate, planetCoins } from './orbit';
 	import PilotFace from './PilotFace.svelte';
-	import { change, closeSave, coinsOf, freshSave, openSave, save } from './save';
-	import { buzz, play, setMuted } from './sfx';
+	import { closeSave, coinsOf, openSave, save } from './save';
 	import { partOf } from './ship-data';
 	import { stampOfRun, stamps } from './records';
 	import StampView from './StampView.svelte';
 	import { loadVoyages, recallVoyages, voyages } from './voyages';
 	import { wornOf } from './wear';
-	import { getPackedTakeout, settleTakeoutInSave, type TakeoutSettlement } from './takeout-data';
+	import type { TakeoutSettlement } from './takeout-data';
 
 	export let runId: string;
 	export let agent: string;
@@ -21,7 +21,6 @@
 	export let at: number;
 	export let owner: string;
 
-	const WAIT_MS = 2500;
 	let ready = false;
 	let busy = false;
 	let justOpened = false;
@@ -44,25 +43,10 @@
 	async function open() {
 		if (busy || opened) return;
 		busy = true;
-		setMuted($save.pref.mute === true);
-		play('tap');
-		// another device may have opened it, and the log may know this run only now
-		await Promise.race([
-			Promise.all([freshSave(), crate.parcel ? loadVoyages() : null, new Promise((done) => setTimeout(done, 420))]),
-			new Promise((done) => setTimeout(done, WAIT_MS))
-		]);
-		const mine = crateOfRun($voyages, { id: runId, agent, at });
-		const packedTakeout = getPackedTakeout(runId) ?? getPackedTakeout(mine.id);
-		if (!crateOpened($save, mine.id)) {
-			change((s) => {
-				takeCrates(s, [mine]);
-				if (packedTakeout && !packedTakeout.settled) {
-					takeoutSettled = settleTakeoutInSave(s, packedTakeout);
-				}
-			});
+		const done = await openCrate({ id: runId, agent, at });
+		if (done.opened) {
 			justOpened = true;
-			play('chest');
-			buzz(40);
+			takeoutSettled = done.takeout;
 		}
 		busy = false;
 	}

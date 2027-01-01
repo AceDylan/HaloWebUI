@@ -3,6 +3,7 @@
 	import './starcore.css';
 	import { onDestroy } from 'svelte';
 	import { launch } from '$lib/components/orbit/launch';
+	import { fightFolded, foldFight } from '$lib/components/orbit/fight-fold';
 	import { playOn } from '$lib/components/orbit/on';
 	import { user } from '$lib/stores';
 	import RunRail from './RunRail.svelte';
@@ -46,6 +47,13 @@
 	export { className as class };
 
 	$: showPortWait = live && !compact && $playOn && Boolean($user?.id);
+	// with 游戏点缀 a run at work is a fight; its rail stays for whoever does not see the picture
+	let ModeBattle: typeof import('$lib/components/orbit/ModeBattle.svelte').default | null = null;
+	$: if (showPortWait && !ModeBattle)
+		void import('$lib/components/orbit/ModeBattle.svelte')
+			.then((m) => (ModeBattle = m.default))
+			.catch(() => {}); // an old page after an update: the rail, as before
+	$: fights = showPortWait && steps.length > 0 && !dense && !$fightFolded && Boolean(ModeBattle);
 	$: sigil =
 		sigilState ??
 		(live ? 'live' : tone === 'done' || tone === 'arriving' ? 'done' : tone === 'attention' ? 'failed' : 'idle');
@@ -102,9 +110,14 @@
 		{#if $$slots.aside}<div class="sc-aside"><slot name="aside" /></div>{/if}
 	</header>
 	{#if steps.length || telemetry.length || $$slots.default || $$slots.actions || showPortWait}
-		<div class="sc-stage" data-tone={tone} data-live={live ? 'true' : undefined} {...stageAttrs}>
+		<div class="sc-stage" data-tone={tone} data-live={live ? 'true' : undefined} data-fight={fights || undefined} {...stageAttrs}>
 			{#if steps.length}
-				<RunRail {steps} {tone} {kind} size={variant} label={railLabel} hook={railHook} listAttrs={railAttrs} dense={compact || dense} />
+				{#if fights}
+					<svelte:component this={ModeBattle} {kind} seed={`${kind}:${code || title}`} {steps} {telemetry} {tone} label={title} />
+				{/if}
+				<div class:sr-only={fights} class="sc-rail-slot">
+					<RunRail {steps} {tone} {kind} size={variant} label={railLabel} hook={railHook} listAttrs={railAttrs} dense={compact || dense} />
+				</div>
 			{/if}
 			{#if !compact}
 				{#if telemetry.length}<RunTelemetry items={telemetry} />{/if}
@@ -125,6 +138,9 @@
 								</svg>
 								<span>边等边去星港</span>
 							</button>
+							{#if $fightFolded && steps.length && !dense}
+								<button type="button" class="tm-btn-ghost" data-halo-battle-unfold on:click={() => foldFight(false)}>展开战斗</button>
+							{/if}
 						{/if}
 						<slot name="actions" />
 					</div>

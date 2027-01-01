@@ -248,6 +248,39 @@ describe('协作台的闯关条', () => {
 		expect(text()).toContain('战利品已收');
 	});
 
+	it('is a fight of the party while the team works: whoever waits for you, the road on demand, the release last', async () => {
+		const onNeed = vi.fn();
+		const tasks = [task('t1', 1, { member: '阿规', step: 'plan', step_label: '规划' }), task('t2', 2, { member: '阿端', step: 'backend', step_label: '后端开发', parents: ['t1'] })];
+		const at = (two: string) => new Map([['t1', { status: 'done', sub_status: 'done' }], ['t2', { status: two === 'done' ? 'done' : 'running', sub_status: two }]]);
+		await show(() => import('./RaidStrip.svelte'), {
+			teamId: 'team-5', big: true, live: true, tasks, states: at('running'), phase: 'running', onNeed, startedAt: Date.now() / 1000 - 65,
+			activity: new Map([['阿端', { text: '改接口', ts: 5 }]]), needs: new Map()
+		});
+		expect(q('[data-halo-raid-fight]').textContent).toContain('第 2 / 3 关 · 后端开发');
+		expect(q('.say').textContent).toBe('改接口');
+		expect(all('.party li').map((li) => li.className.match(/is-\w+/)?.[0])).toEqual(['is-ok', 'is-on', 'is-wait']);
+		expect(q('[data-halo-raid]')).toBeFalsy();
+		q('[data-halo-raid-road]').click();
+		await sleep(10);
+		expect(all('[data-halo-raid] li')).toHaveLength(3);
+		app.$set({ states: at('waiting_user'), needs: new Map([['t2', { kind: 'reply', text: '用哪个库？' }]]) });
+		await sleep(10);
+		expect(q('.say').textContent).toBe('用哪个库？');
+		expect(q('[data-halo-battle]').dataset.mood).toBe('pause');
+		q('[data-halo-raid-need]').click();
+		expect(onNeed).toHaveBeenCalledWith('t2', 'reply');
+		app.$set({
+			states: at('done'), needs: new Map(), phase: 'completed', acceptance: { status: 'ready', verdict: 'met' }, finishedAt: now + 9e6,
+			deploy: { status: 'running', steps: [{ key: 'ci', label: '等 CI', status: 'running', detail: '7/11' }] }
+		});
+		await sleep(10);
+		expect(q('[data-halo-raid-fight]').textContent).toContain('第 4 / 4 关 · 发布');
+		expect(q('.say').textContent).toBe('等 CI：7/11');
+		// shown only: the spoils are those of the raid
+		await press('结算 315');
+		expect(await balance()).toBe(315);
+	});
+
 	describe('押一关', () => {
 		const loop = (fix: object = {}) => [
 			task('t1', 1, { step: 'dev', step_label: '后端开发' }),

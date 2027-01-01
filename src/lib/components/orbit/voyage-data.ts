@@ -1,4 +1,5 @@
 /** Everything of 远征 that is a table: weapons, chips, foes, chapters, the hangar. */
+import { BOSS_NAMES, FOE_NAMES } from './voyage-names';
 
 export type WeaponId = 'petal' | 'bolt' | 'star' | 'orb' | 'rocket' | 'bubble' | 'laser' | 'comet';
 export type ChipId = 'clover' | 'glass' | 'magnet' | 'armor' | 'sword' | 'heart' | 'boot' | 'book';
@@ -72,25 +73,25 @@ export interface FoeKind {
 
 /** In the order of static/port/foe-<n>.webp */
 export const foeKinds: FoeKind[] = [
-	{ name: '小虫 Bug', hp: 16, speed: 64, hurt: 8, r: 18, xp: 1, way: 'chase' },
-	{ name: '空指针幽灵', hp: 13, speed: 88, hurt: 7, r: 18, xp: 1, way: 'weave' },
-	{ name: '死循环陀螺', hp: 26, speed: 84, hurt: 9, r: 18, xp: 2, way: 'circle' },
-	{ name: '内存泄漏史莱姆', hp: 34, speed: 50, hurt: 9, r: 21, xp: 2, way: 'chase', splits: true },
-	{ name: '弃用蝙蝠', hp: 9, speed: 150, hurt: 6, r: 16, xp: 1, way: 'dive' },
-	{ name: '语法刺球', hp: 56, speed: 40, hurt: 12, r: 21, xp: 3, way: 'chase', bursts: true },
-	{ name: '超时水母', hp: 30, speed: 46, hurt: 8, r: 20, xp: 3, way: 'shoot', shots: 1 },
-	{ name: '竞态螃蟹', hp: 84, speed: 52, hurt: 13, r: 23, xp: 4, way: 'side' },
-	{ name: '脏数据陨石', hp: 130, speed: 34, hurt: 17, r: 25, xp: 5, way: 'chase' },
-	{ name: '正则鱿鱼', hp: 36, speed: 58, hurt: 9, r: 19, xp: 3, way: 'shoot', shots: 3 },
-	{ name: '倒计时炸弹', hp: 22, speed: 100, hurt: 24, r: 19, xp: 3, way: 'fuse' },
-	{ name: '宝箱怪', hp: 150, speed: 92, hurt: 0, r: 23, xp: 0, way: 'flee' }
+	{ name: FOE_NAMES[0], hp: 16, speed: 64, hurt: 8, r: 18, xp: 1, way: 'chase' },
+	{ name: FOE_NAMES[1], hp: 13, speed: 88, hurt: 7, r: 18, xp: 1, way: 'weave' },
+	{ name: FOE_NAMES[2], hp: 26, speed: 84, hurt: 9, r: 18, xp: 2, way: 'circle' },
+	{ name: FOE_NAMES[3], hp: 34, speed: 50, hurt: 9, r: 21, xp: 2, way: 'chase', splits: true },
+	{ name: FOE_NAMES[4], hp: 9, speed: 150, hurt: 6, r: 16, xp: 1, way: 'dive' },
+	{ name: FOE_NAMES[5], hp: 56, speed: 40, hurt: 12, r: 21, xp: 3, way: 'chase', bursts: true },
+	{ name: FOE_NAMES[6], hp: 30, speed: 46, hurt: 8, r: 20, xp: 3, way: 'shoot', shots: 1 },
+	{ name: FOE_NAMES[7], hp: 84, speed: 52, hurt: 13, r: 23, xp: 4, way: 'side' },
+	{ name: FOE_NAMES[8], hp: 130, speed: 34, hurt: 17, r: 25, xp: 5, way: 'chase' },
+	{ name: FOE_NAMES[9], hp: 36, speed: 58, hurt: 9, r: 19, xp: 3, way: 'shoot', shots: 3 },
+	{ name: FOE_NAMES[10], hp: 22, speed: 100, hurt: 24, r: 19, xp: 3, way: 'fuse' },
+	{ name: FOE_NAMES[11], hp: 150, speed: 92, hurt: 0, r: 23, xp: 0, way: 'flee' }
 ];
 
 export const bosses = [
-	{ name: '千行虫后', line: '她手里攥着一千行没人敢删的代码。' },
-	{ name: '超时章鱼', line: '八只手，每只都在等一个不会回来的响应。' },
-	{ name: '合并冲突双头龙', line: '左边说保留我的，右边说保留他的。' },
-	{ name: '内存黑洞', line: '吃进去的，一个字节都没吐出来过。' }
+	{ name: BOSS_NAMES[0], line: '她手里攥着一千行没人敢删的代码。' },
+	{ name: BOSS_NAMES[1], line: '八只手，每只都在等一个不会回来的响应。' },
+	{ name: BOSS_NAMES[2], line: '左边说保留我的，右边说保留他的。' },
+	{ name: BOSS_NAMES[3], line: '吃进去的，一个字节都没吐出来过。' }
 ];
 
 export interface Chapter {

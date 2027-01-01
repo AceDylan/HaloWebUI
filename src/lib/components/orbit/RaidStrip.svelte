@@ -4,13 +4,16 @@
 	// along with 押一关.
 	import { onMount, tick } from 'svelte';
 	import { toast } from 'svelte-sonner';
-	import { sendTeamMessage, type Acceptance, type LiveTask } from '$lib/apis/teams';
+	import { sendTeamMessage, type Acceptance, type LiveTask, type TeamDeployState } from '$lib/apis/teams';
 	import { trackWaves } from '$lib/components/teams/deck/track';
 	import { artUrl } from './art';
+	import { clockOf } from './battle';
+	import Battle from './Battle.svelte';
 	import { bettable, betEnd, pick, pickedStage, REMINDER } from './bet';
+	import { foldFight } from './fight-fold';
 	import { crew } from './orbit';
 	import { BET_COINS, marked, takePerk } from './perk';
-	import { raidOf, raidPaid, raidPays, spoilsOf, takeSpoils, type RaidStage } from './raid';
+	import { partyOf, raidOf, raidPaid, raidPays, raidView, releaseStage, spoilsOf, takeSpoils, type RaidStage } from './raid';
 	import { add, change, closeSave, openSave, save } from './save';
 	import { buzz, play, setMuted } from './sfx';
 	import { calm } from './ui';
@@ -25,6 +28,17 @@
 	export let finishedAt: number | null | undefined = undefined;
 	export let phase = 'running';
 	export let onPick: (task: string) => void = () => {};
+	export let deploy: TeamDeployState | null | undefined = undefined;
+	/** the team at work as a fight, the road on demand */
+	export let big = false;
+	/** still at work: the strip can be opened to the fight again */
+	export let live = false;
+	/** big: what each member did last, by its name */
+	export let activity: Map<string, { text: string; ts: number }> | null = null;
+	/** big: the tasks that wait for the user, and what opens them */
+	export let needs: Map<string, { kind: 'reply' | 'fail' | 'runner'; text: string }> | null = null;
+	export let onNeed: (task: string, kind: 'reply' | 'fail' | 'runner') => void = () => {};
+	export let startedAt: number | null | undefined = undefined;
 
 	let road: HTMLElement;
 	let ready = false;
@@ -32,6 +46,9 @@
 	$: byId = new Map(tasks.map((t) => [t.id, t]));
 	$: inOrder = trackWaves(tasks, states, layers).flatMap((w) => w.ids.map((id) => byId.get(id)!));
 	$: raid = raidOf(teamId, inOrder, states, acceptance);
+	$: release = releaseStage(deploy);
+	$: stages = release ? [...raid.stages, release] : raid.stages;
+	$: won = stages.filter((stage) => stage.state === 'won').length;
 	$: paid = raidPaid($save, teamId);
 	$: pays = raid.stars > 0 && raidPays(finishedAt);
 	$: words = raid.stars
@@ -106,8 +123,57 @@
 
 	onMount(() => {
 		void openSave(owner).finally(() => (ready = true));
-		return () => closeSave(owner);
+		const clock = setInterval(() => big && (now = Date.now() / 1000), 1000);
+		return () => {
+			clearInterval(clock);
+			closeSave(owner);
+		};
 	});
+
+	// --- as a fight ---
+	let now = Date.now() / 1000;
+	let stage: Battle;
+	let showRoad = false;
+	const NEED = { reply: '去回答', fail: '去处理', runner: '换执行来源' };
+	$: memberOf = (one: RaidStage) => byId.get(one.task ?? '')?.member ?? '';
+	$: need = inOrder.map((t) => ({ id: t.id, ...needs?.get(t.id) })).find((n) => n.kind) ?? null;
+	$: fought = stages.filter((one) => one.state === 'fight');
+	// of several at work at once the one that did something last
+	$: news = fought
+		.map((one) => ({ one, did: activity?.get(memberOf(one)) }))
+		.sort((a, b) => (b.did?.ts ?? 0) - (a.did?.ts ?? 0))[0];
+	$: step = deploy?.status === 'running' ? deploy.steps?.find((s) => s.status === 'running') : null;
+	$: view = stages.length ? raidView(teamId, stages) : null;
+	$: says = need?.text
+		? need.text
+		: step
+			? `${step.label}${step.detail ? `：${step.detail}` : '…'}`
+			: phase === 'paused'
+				? '先停在这里，继续派发就接着打'
+				: news?.did
+					? news.did.text
+					: fought.length
+						? `正在做「${fought[0].name}」`
+						: phase === 'completed'
+							? '都打完了，在整理结果'
+							: '在往下一关走';
+	$: party = partyOf(stages, (one) => (one.step || !one.task ? one.name : memberOf(one) || one.name));
+	// a stage beaten is the blow that fells its foe, and news of whoever is at it is a blow
+	let beaten: Set<string> | null = null;
+	let lastView = view;
+	let heard = 0;
+	$: strikes(view, stages, news?.did?.ts ?? 0);
+	function strikes(next: typeof view, all: RaidStage[], ts: number) {
+		if (!next) return;
+		const over = new Set(all.filter((one) => one.state === 'won').map((one) => one.id));
+		const fresh = beaten ? all.filter((one) => one.state === 'won' && !beaten?.has(one.id)) : [];
+		const blow = { tag: '', icon: 'icon-hammer', color: '#9bee78', failed: false, view: next };
+		if (big && fresh.length && lastView) void stage?.strike([{ ...blow, before: lastView, fell: `「${fresh[fresh.length - 1].name}」打赢了` }]);
+		else if (big && heard && ts > heard) void stage?.strike([{ ...blow, before: next, icon: 'icon-star', color: '#ffb94a' }]);
+		beaten = over;
+		lastView = next;
+		heard = Math.max(heard, ts);
+	}
 	// the one being fought stays in sight
 	$: if (road && raid.now) follow(raid.now.id);
 	function follow(id: string) {
@@ -122,16 +188,44 @@
 	}
 </script>
 
-{#if raid.stages.length}
+{#if big && view}
+	<div class="fight" data-halo-raid-fight>
+		<Battle
+			bind:this={stage}
+			{view}
+			{party}
+			say={says}
+			mood={need || phase === 'paused' ? 'pause' : 'fight'}
+			halt={need ? '暂停 · 等你' : '已暂停派发'}
+			label={`小队闯关：${view.title}，${says}`}
+		>
+			<svelte:fragment slot="clock">{#if startedAt}<span class="b-time">{clockOf(now - startedAt)}</span>{/if}</svelte:fragment>
+			<svelte:fragment slot="side">
+				<button type="button" class="b-chip" aria-expanded={showRoad} data-halo-raid-road on:click={() => (showRoad = !showRoad)}>{showRoad ? '收起路线' : `路线 ${won}/${stages.length}`}</button>
+				<button type="button" class="b-chip" aria-label="收成窄条" title="收成窄条" data-halo-battle-fold on:click={() => foldFight(true)}>收起</button>
+			</svelte:fragment>
+			<svelte:fragment slot="bar">
+				{#if need?.kind}
+					<button type="button" class="b-btn is-gold" data-halo-raid-need={need.kind} on:click={() => need?.kind && onNeed(need.id, need.kind)}><img src={artUrl('icon-mic')} alt="" />{NEED[need.kind]}</button>
+				{/if}
+				{#if canBet && !choosing}
+					<button type="button" class="b-btn" data-halo-bet-big on:click={() => (showRoad = choosing = true)}><img src={artUrl('icon-hand')} alt="" />{bet ? '改押' : '押一关'}</button>
+				{/if}
+			</svelte:fragment>
+		</Battle>
+	</div>
+{/if}
+{#if raid.stages.length && (!big || showRoad)}
 	<section class="raid" aria-label="闯关" data-halo-raid>
 		<div class="head">
-			<b>第 {Math.min(raid.won + 1, raid.stages.length)} / {raid.stages.length} 关</b>
+			<b>第 {Math.min(won + 1, stages.length)} / {stages.length} 关</b>
 			{#if raid.stars}<span class="stars" aria-label={`${raid.stars} 星`}>{#each [1, 2, 3] as n}<i class:is-off={n > raid.stars}>★</i>{/each}</span>{/if}
 			<small>{words}</small>
 			{#if ready && pays}
 				{#if paid}<small class="got">战利品已收</small>
 				{:else}<button type="button" on:click={claim}><img src={artUrl('icon-chest')} alt="" />结算 {spoilsOf(raid)}{raid.stars === 3 ? ' 和星糖' : ''}</button>{/if}
 			{/if}
+			{#if live && !big}<button type="button" class="bet" data-halo-battle-unfold on:click={() => foldFight(false)}>展开战斗</button>{/if}
 			{#if canBet}
 				<button type="button" class="bet" aria-pressed={choosing} on:click={() => (choosing ? leave() : (choosing = true))} data-halo-bet
 					><img src={artUrl('icon-hand')} alt="" />{choosing ? '不押了' : bet ? '改押' : '押一关'}</button
@@ -140,7 +234,7 @@
 		</div>
 		{#if choosing && !target}<p class="ask" data-halo-bet-ask>你觉得哪一关会被打回？点亮着的那几关。</p>{/if}
 		<ol bind:this={road} class:is-choosing={choosing}>
-			{#each raid.stages as stage, i (stage.id)}
+			{#each stages as stage, i (stage.id)}
 				{@const aimable = choosing && open.some((one) => one.id === stage.id)}
 				<li data-stage={stage.id} class="is-{stage.state}" class:is-guard={stage.guard} class:is-open={aimable} class:is-aimed={target?.id === stage.id}>
 					<button
@@ -192,6 +286,10 @@
 {/if}
 
 <style>
+	.fight {
+		min-width: 0;
+		margin-bottom: 10px;
+	}
 	.raid {
 		min-width: 0;
 		margin-bottom: 10px;

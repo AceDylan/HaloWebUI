@@ -71,9 +71,13 @@ function writeStore(map: Record<string, StoredFlight>) {
 
 const cleanNote = (text: string | null | undefined) =>
 	String(text ?? '')
+		.replace(/[`*]{1,3}/g, '')
 		.replace(/\s+/g, ' ')
 		.trim()
 		.slice(0, 120);
+
+/** The level a run was last seen at on this page, so what it asks is asked in front of the same foe. */
+export const lastLegOf = (runId: string): number => readStore()[runId]?.stops.at(-1)?.leg ?? 0;
 
 export interface FlightProgressSnapshot {
 	stops: FlightStop[];

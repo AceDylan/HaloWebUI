@@ -148,6 +148,39 @@ describe('#372 TaskStrip & RunConsole all-mode waiting bridge', () => {
 	});
 });
 
+describe('#395 a run at work as a small fight', () => {
+	it('takes the place of the rail, which stays for whoever does not see it, and folds back', async () => {
+		const target = document.createElement('div');
+		document.body.appendChild(target);
+		const steps = (now: number) => ['分派', '检索', '作答'].map((label, i) => ({ key: `k${i}`, label, state: i < now ? 'done' : i === now ? 'active' : 'pending' }));
+		const telemetry = [{ key: 'now', label: '当前动作', value: '读三篇笔记', wide: true }, { key: 'clock', label: '用时', value: '12s' }];
+		const q = (sel: string) => target.querySelector(sel) as HTMLElement;
+		app = new RunConsole({ target, props: { kind: 'answer', variant: 'page', title: '测试', code: '#1', live: true, steps: steps(1), telemetry } });
+		for (let i = 0; i < 100 && !q('[data-halo-battle]'); i++) await sleep(50);
+		expect(q('[data-halo-battle]').textContent).toContain('第 2 / 3 步 · 检索');
+		expect(q('.say').textContent).toBe('读三篇笔记');
+		expect(q('.sc-rail-slot').className).toContain('sr-only');
+		expect(target.querySelectorAll('[data-step]').length).toBe(3);
+		// what it does now is said in the scene: its read-out is not shown twice (starcore.css)
+		expect(q('.sc-stage').hasAttribute('data-fight')).toBe(true);
+		app.$set({ steps: steps(2) });
+		await sleep();
+		expect(q('[data-halo-battle]').textContent).toContain('第 3 / 3 步 · 作答');
+		q('[data-halo-battle-fold]').click();
+		await sleep();
+		expect(q('[data-halo-battle]')).toBeFalsy();
+		expect(q('.sc-rail-slot').className).not.toContain('sr-only');
+		q('[data-halo-battle-unfold]').click();
+		await sleep();
+		expect(q('[data-halo-battle]')).toBeTruthy();
+		// over: the console as it was
+		app.$set({ live: false, tone: 'done', steps: steps(3) });
+		await sleep();
+		expect(q('[data-halo-battle]')).toBeFalsy();
+		expect(q('.sc-rail-slot').className).not.toContain('sr-only');
+	});
+});
+
 describe('#374 Flight station stops and stall rescue', () => {
 	it('toggles station log and renders anchor rescue actions when quiet > 0', async () => {
 		const target = document.createElement('div');

@@ -444,6 +444,10 @@ def gaps_text(run: dict) -> str:
     return "\n".join(lines)
 
 
+def assemble(deep: dict) -> str:
+    return "\n\n".join(f"## {s['title']}\n\n{s['content']}" for s in deep["sections"] if s.get("content"))
+
+
 # --- the run -------------------------------------------------------------------------------------
 
 
@@ -779,7 +783,7 @@ class LiveDeepResearch(LiveAnswer):
     # -- writing -----------------------------------------------------------------------------
 
     def _assemble(self) -> str:
-        return "\n\n".join(f"## {s['title']}\n\n{s['content']}" for s in self.deep["sections"] if s.get("content"))
+        return assemble(self.deep)
 
     def _sections(self) -> list[dict]:
         """The report's sections, in order; the ones already written keep their text."""
@@ -1131,6 +1135,9 @@ def begin_dig(run: dict, question_id: str) -> dict:
         raise ValueError("这一题已经查清了")
     if int(question.get("digs") or 0) >= MAX_DIGS:
         raise ValueError(f"这一题已经补查过 {MAX_DIGS} 次了")
+    if assemble(deep).strip() != ((run.get("answer") or {}).get("content") or "").strip():
+        # its sections are what the other ones are kept from: never drop what they do not hold
+        raise ValueError("这份报告的正文和当时写的几节对不上，没法只改一节")
     question["digs"] = int(question.get("digs") or 0) + 1
     deep["dig"] = {"q": question_id, "status": "running", "step": "planning", "queries": [], "found": 0, "startedAt": now_ms()}
     return deep["dig"]

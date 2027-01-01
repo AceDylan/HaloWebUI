@@ -735,9 +735,14 @@ def test_who_may_dig(lab):
         api._persist(second, stored)
         chat_id = second
         await refuse()  # as often as it may
+        for question in stored["deep"]["questions"]:
+            question["digs"] = 0
+        stored["deep"]["sections"] = stored["deep"]["sections"][:2]
+        api._persist(second, stored)
+        await refuse()  # the rest of the report would be lost
         return refused
 
-    assert asyncio.run(run()) == [400, 400, 400]
+    assert asyncio.run(run()) == [400, 400, 400, 400]
 
 
 def test_a_dig_cut_off_by_a_restart_is_shown_as_stopped(lab):

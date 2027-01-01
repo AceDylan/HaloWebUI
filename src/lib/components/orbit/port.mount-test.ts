@@ -302,6 +302,8 @@ describe('星际远征', () => {
 	it('pays an upgrade in alloy, and pauses instead of closing in a flight', async () => {
 		api.getRunnerVoyages.mockResolvedValue({ live: true, running: [], voyages: [...Array(20).keys()].map((i) => ({ id: `r${i}`, agent: 'codex', at: 10 + i })) });
 		await open('voyage');
+		// until the new list is in, what the last test flew is what there is to spend
+		await vi.waitFor(() => expect(q('.g-money.is-alloy').textContent).toContain('60'));
 		await press('机库');
 		await press('30');
 		expect(q('.g-money.is-alloy').textContent).toContain('30');

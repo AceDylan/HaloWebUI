@@ -5,16 +5,22 @@
 	import {
 		baits,
 		caughtOf,
+		fishStars,
 		gradeOf,
 		hourNames,
 		hourOf,
+		KNOWN,
+		knownOf,
 		openZones,
 		orderDone,
 		ordersOf,
 		payOf,
 		rarities,
 		species,
+		starPay,
 		tackle,
+		tackleCost,
+		tackleIds,
 		TACKLE_MAX,
 		weatherOf,
 		weathers,
@@ -23,10 +29,12 @@
 		type Bait,
 		type Order,
 		type Species,
-		type Swimmer
+		type Swimmer,
+		type TackleId
 	} from './fishing-data';
 	import { aimCamera, cameraFor, drawFishing, loadFishing, type Camera, type FishingArt } from './fishing-draw';
 	import { back, openPond, press, release, tick, type Phase, type Pond } from './fishing-engine';
+	import { masterBonus } from './mastery';
 	import { crew } from './orbit';
 	import { dayKey } from './rand';
 	import { add, addToday, atLeast, buy, change, coinsOf, earn, num, own, prefer, save, stockOf, today } from './save';
@@ -42,6 +50,8 @@
 		record: boolean;
 		perfect: boolean;
 		chest: { coins: number; candy: number } | null;
+		/** the star its kind has reached with this one */
+		star: number;
 	}
 
 	const pilot = Math.max(0, Math.min(2, Number($save.pref.pilot ?? 2)));
@@ -79,6 +89,8 @@
 		pond.scene.hour = hour;
 		pond.scene.weather = weather;
 		pond.scene.bait = bait;
+		pond.scene.lure = num($save, 'lure');
+		pond.scene.charm = num($save, 'charm');
 		pond.gear = gear;
 	}
 
@@ -114,7 +126,10 @@
 		const record = !fresh && one.cm > num($save, `cm.${id}`);
 		const stars = gradeOf(one.size);
 		combo++;
-		const coins = payOf(one, perfect, combo) + (fresh ? rarities[one.species.rarity].pay * 2 : 0);
+		const nth = num($save, `fish.${id}`) + 1;
+		const star = starPay(one.species, nth);
+		const dear = 1 + num($save, 'chill') * 0.02 + masterBonus($save, 'fishing');
+		const coins = Math.round(payOf(one, perfect, combo) * dear) + (fresh ? rarities[one.species.rarity].pay * 2 : 0) + star;
 		const box = chest ? { coins: 60 + Math.round(Math.random() * 90) + one.species.zone * 30, candy: Math.random() < 0.25 ? 1 : 0 } : null;
 		change((s) => {
 			add(s, `fish.${id}`);
@@ -130,8 +145,8 @@
 			earn(s, coins + (box?.coins ?? 0));
 			if (box) add(s, 'candy.in', box.candy);
 		});
-		const got: Catch = { one, coins, stars, fresh, record, perfect, chest: box };
-		if (fresh || one.shiny || one.species.rarity > 1 || stars === 4 || box) {
+		const got: Catch = { one, coins, stars, fresh, record, perfect, chest: box, star: star ? knownOf(nth) : 0 };
+		if (fresh || star || one.shiny || one.species.rarity > 1 || stars === 4 || box) {
 			big = got;
 			play('win');
 			buzz([40, 40, 80]);
@@ -244,11 +259,10 @@
 		play('coin');
 		buzz(30);
 	}
-	const levelOf = (id: 'rod' | 'reel') => num($save, id);
-	function upgrade(id: 'rod' | 'reel') {
-		const lv = levelOf(id);
+	function upgrade(id: TackleId) {
+		const lv = num($save, id);
 		if (lv >= TACKLE_MAX) return;
-		play(buy(tackle[id].costs[lv], (s) => atLeast(s, id, lv + 1)) ? 'level' : 'no');
+		play(buy(tackleCost(id, lv), (s) => atLeast(s, id, lv + 1)) ? 'level' : 'no');
 	}
 	function stock(id: 'shrimp' | 'candy') {
 		play(buy(baits[id].price, (s) => add(s, `${id}.in`)) ? 'coin' : 'no');
@@ -340,7 +354,7 @@
 			<div class="g-sheet card" role="dialog" aria-label="钓到了" style:--rare={r.color}>
 				<div class="stage">
 					<img class:is-shiny={big.one.shiny} src={artUrl(`fish-${big.one.species.id}`)} alt="" />
-					{#if big.fresh}<span class="stamp">新发现</span>{:else if big.record}<span class="stamp">新纪录</span>{/if}
+					{#if big.star}<span class="stamp">{big.star} 星了</span>{:else if big.fresh}<span class="stamp">新发现</span>{:else if big.record}<span class="stamp">新纪录</span>{/if}
 				</div>
 				<h3>{big.one.shiny ? '异色 · ' : ''}{big.one.species.name}</h3>
 				<p>
@@ -392,15 +406,14 @@
 					{/each}
 				{:else if sheet === 'shop'}
 					<h3>渔具</h3>
-					{#each ['rod', 'reel'] as id}
-						{@const kind = id === 'rod' ? 'rod' : 'reel'}
-						{@const lv = id === 'rod' ? gear.rod : gear.reel}
+					{#each tackleIds as id (id)}
+						{@const lv = num($save, id)}
 						<div class="row">
-							<img src={artUrl(`icon-${id}`)} alt="" />
-							<div><b>{tackle[kind].name} Lv.{lv + 1}</b><small>{tackle[kind].note}</small></div>
+							<img src={artUrl(`icon-${tackle[id].icon}`)} alt="" />
+							<div><b>{tackle[id].name} {lv} / {TACKLE_MAX}</b><small>{tackle[id].note(Math.max(1, lv))}</small></div>
 							{#if lv < TACKLE_MAX}
-								<button type="button" class="g-btn is-small is-mint" disabled={coins < tackle[kind].costs[lv]} on:click={() => upgrade(kind)}>
-									<img src={artUrl('icon-coin')} alt="星币" />{tackle[kind].costs[lv]}
+								<button type="button" class="g-btn is-small is-mint" disabled={coins < tackleCost(id, lv)} on:click={() => upgrade(id)}>
+									<img src={artUrl('icon-coin')} alt="星币" />{tackleCost(id, lv)}
 								</button>
 							{:else}<b>满级</b>{/if}
 						</div>
@@ -418,6 +431,7 @@
 					<p><small>鱼饵也会从补给箱、委托和水下宝箱里来。</small></p>
 				{:else}
 					<h3>图鉴 {found} / {species.length}</h3>
+					<p><small>同一种鱼钓到 {KNOWN.slice(1).join('、')} 条各涨一颗星，有奖，水族馆的收入也更高。现在 {fishStars($save)} / {species.length * KNOWN.length} 颗。</small></p>
 					{#each zones as z, i}
 						<div class="sea-head">
 							<b>{z.name}</b>
@@ -431,6 +445,7 @@
 								<button type="button" class:is-unseen={!n} aria-pressed={looked === s} style:--rare={rarities[s.rarity].color} on:click={() => (looked = looked === s ? null : s)}>
 									<img src={artUrl(`fish-${s.id}`)} alt={n ? s.name : '还没见过'} loading="lazy" />
 									{#if num($save, `shiny.${s.id}`)}<i>异</i>{/if}
+									{#if n}<em aria-label={`${knownOf(n)} 颗星`}>{'★'.repeat(knownOf(n))}</em>{/if}
 								</button>
 							{/each}
 						</div>
@@ -439,7 +454,7 @@
 							<div class="about">
 								<b>{n ? looked.name : '？？？'}</b>
 								<span class="g-tag" style:background={rarities[looked.rarity].color}>{rarities[looked.rarity].name}</span>
-								<small>{n ? `钓到 ${n} 条 · 最大 ${num($save, `cm.${looked.id}`)} 厘米` : '还没见过'} · 出没：{whenText(looked)}</small>
+								<small>{n ? `钓到 ${n} 条 · 最大 ${num($save, `cm.${looked.id}`)} 厘米${knownOf(n) < KNOWN.length ? ` · 再钓 ${KNOWN[knownOf(n)] - n} 条涨一颗星` : ''}` : '还没见过'} · 出没：{whenText(looked)}</small>
 								{#if n}<p>{looked.note}</p>{/if}
 							</div>
 						{/if}
@@ -787,6 +802,20 @@
 	}
 	.is-unseen img {
 		filter: brightness(0) opacity(0.32);
+	}
+	.album em {
+		position: absolute;
+		right: 0;
+		bottom: -2px;
+		left: 0;
+		color: #ffb52e;
+		font-size: 9px;
+		font-style: normal;
+		line-height: 1;
+		letter-spacing: -1px;
+		-webkit-text-stroke: 2.5px var(--ink);
+		paint-order: stroke fill;
+		text-align: center;
 	}
 	.album i {
 		position: absolute;

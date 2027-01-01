@@ -7,7 +7,7 @@ import { existsSync } from 'node:fs';
 import { get } from 'svelte/store';
 import type { RunnerQuota, RunnerVoyage } from '$lib/apis/hermes';
 import { dayAfter, deedsOf, longestRow, mondayOf, startOf, tripsOf } from './deeds';
-import { artOf, featRows, feats, freshFeats, noteFeats, takeFeats, waitingCoins } from './feats';
+import { artOf, featRows, feats, freshFeats, noteFeats, takeFeats, TIERS, waitingCoins } from './feats';
 import { fuel, fuelLine, fuelOf, loadFuel, rememberFuel } from './fuel';
 import { coinsOf, emptySave, num } from './save';
 import { bookOf, edgeOf, feastOf, pageOf, special, specials, STAMP_KINDS, stampsOf, stampsWaiting, takeStamps } from './stamps';
@@ -140,7 +140,7 @@ describe('成就墙', () => {
 	});
 	it('names each once, in steps that rise, with a picture', () => {
 		expect(new Set(feats.map((f) => f.id)).size).toBe(feats.length);
-		expect(feats.filter((f) => f.steps.some((step, i) => i && step <= f.steps[i - 1]) || f.steps.length !== (f.secret ? 1 : 4))).toEqual([]);
+		expect(feats.filter((f) => f.steps.some((step, i) => i && step <= f.steps[i - 1]) || (f.secret ? f.steps.length !== 1 : f.steps.length < 4 || f.steps.length > TIERS.length))).toEqual([]);
 		expect(feats.filter((f) => !picture(artOf(f)))).toEqual([]);
 	});
 });

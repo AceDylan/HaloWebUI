@@ -34,7 +34,8 @@
 		type Card,
 		type Kind
 	} from './alchemy-data';
-	import { levelOf } from './base-data';
+	import { levelOf, steady } from './base-data';
+	import { masterBonus } from './mastery';
 	import { shuffle } from './rand';
 	import { add, addToday, change, coinsOf, earn, num, own, save, stockOf, today, write } from './save';
 	import { buzz, play } from './sfx';
@@ -64,7 +65,7 @@
 	$: have = new Set(owned.map((c) => c.id));
 	$: ids = kinds.map((k) => pot[k.id]).filter((id): id is string => !!id);
 	$: ready = brewable(ids);
-	$: free = Math.max(0, FREE_PULLS + levelOf($save, 'lab') - today($save, 'pull'));
+	$: free = Math.max(0, FREE_PULLS + steady(levelOf($save, 'lab')) - today($save, 'pull'));
 	$: dust = stockOf($save, 'dust');
 	$: book = bookOf($save);
 	$: foundCount = secrets.filter((s) => $save.own.includes(`secret.${s.id}`)).length;
@@ -94,7 +95,7 @@
 		const b = brew(list);
 		const fresh = b.found.filter((s) => !$save.own.includes(`secret.${s.id}`));
 		const hit = !themeDone && meets(b, theme);
-		const coins = (today($save, 'alchemy') < PAID_BREWS ? 15 + b.score : 0) + fresh.length * SECRET_COINS + (hit ? THEME_COINS : 0);
+		const coins = Math.round(((today($save, 'alchemy') < PAID_BREWS ? 15 + b.score : 0) + fresh.length * SECRET_COINS + (hit ? THEME_COINS : 0)) * (1 + masterBonus($save, 'alchemy')));
 		change((s) => {
 			addToday(s, 'alchemy');
 			add(s, 'brew');

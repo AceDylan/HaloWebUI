@@ -1,6 +1,6 @@
 <script lang="ts">
 	// 随船探险面板: unfolds below Flight.svelte only when tapped so the 66px flight strip stays
-	// compact on phones and Fold6. Shows a mini branch route, Shipyard craft stats, and two-choice
+	// compact on phones and Fold6. Shows a mini branch route, the hangar's stats, and two-choice
 	// encounters per passed planet.
 	import { artUrl } from './art';
 	import {
@@ -68,8 +68,8 @@
 				<b>随船探险</b>
 				<small>待探索 {unresolved.length} / {nodes.length} 站 · 不操作自动安全掠过</small>
 			</span>
-			<span class="exp-ship" title="来自星际造船厂当前装配的飞船">
-				评分 {shipStats.rating} · 盾 {shipStats.shield} · 火 {shipStats.dps}
+			<span class="exp-ship" title="来自星际远征的机库，满级是 100">
+				火力 {shipStats.dps} · 舰体 {shipStats.shield} · 引擎 {shipStats.dodge}
 			</span>
 		</header>
 

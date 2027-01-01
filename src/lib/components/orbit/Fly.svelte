@@ -2,11 +2,9 @@
 	import { createEventDispatcher, onDestroy, onMount } from 'svelte';
 	import { artUrl, fitCanvas } from './art';
 	import { crew } from './orbit';
-	import type { Piece } from './ship-data';
-	import { shipPicture } from './ship-draw';
 	import { buzz, play } from './sfx';
 	import { clockText, holdClose } from './ui';
-	import { bosses, chapters, chipOf, mutators, pilots, WEAPON_MAX, weaponOf } from './voyage-data';
+	import { bosses, chapters, chipOf, lordOf, skyArt, mutators, pilots, WEAPON_MAX, weaponOf } from './voyage-data';
 	import { draw, lensFor, loadSprites, type Sprites } from './voyage-draw';
 	import {
 		BOSS_AT,
@@ -25,9 +23,9 @@
 
 	export let setup: Setup;
 	export let bonus = 0;
-	/** flown instead of the pilot's ship */
-	export let craft: Piece[] | null = null;
 
+	const here = setup.mode === 'chapter' ? chapters[setup.chapter] : undefined;
+	const lordName = (i: number) => (here ? lordOf(here) : bosses[i]).name;
 	const dispatch = createEventDispatcher<{ end: ReturnType<typeof settle> & { run: Run }; again: void; leave: void }>();
 
 	let canvas: HTMLCanvasElement;
@@ -52,7 +50,7 @@
 		coins: run.coins,
 		combo: run.combo,
 		charge: run.charge,
-		boss: run.boss ? { name: bosses[run.boss.boss].name, hp: Math.max(0, run.boss.hp / run.boss.max) } : null,
+		boss: run.boss ? { name: lordName(run.boss.boss), hp: Math.max(0, run.boss.hp / run.boss.max) } : null,
 		gear: Object.entries(run.gear),
 		chips: Object.entries(run.chips),
 		choices: run.choices,
@@ -182,7 +180,7 @@
 				play(sound, sound === 'gem' ? 1 + Math.min(0.6, run.combo * 0.012) : 1);
 				if (sound === 'hurt') buzz(45);
 				else if (sound === 'boss') {
-					say(run.boss ? `${bosses[run.boss.boss].name} 来了` : '');
+					say(run.boss ? `${lordName(run.boss.boss)} 来了` : '');
 					buzz([80, 60, 120]);
 				}
 			}
@@ -198,9 +196,9 @@
 				if (run.state === 'won' || run.state === 'dead') finish();
 			}
 		};
-		const sky = setup.mode === 'chapter' ? chapters[setup.chapter].sky : setup.seed % 4;
-		void Promise.all([loadSprites(setup.pilot, sky), craft && shipPicture(craft, 160)]).then(([got, mine]) => {
-			sprites = mine ? { ...got, ship: mine } : got;
+		const sky = here ? skyArt(here) : `space-${setup.seed % 4}`;
+		void loadSprites(setup.pilot, sky, here?.skin).then((got) => {
+			sprites = got;
 			last = performance.now();
 			frame = requestAnimationFrame(loop);
 		});

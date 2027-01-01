@@ -3,6 +3,9 @@
  * JSON when a report comes in and picked up again.
  */
 import {
+	CHIP_EVERY,
+	CHIP_MOST,
+	chips,
 	COLS,
 	foeRows,
 	GOLD_FOE,
@@ -10,10 +13,13 @@ import {
 	maps,
 	power,
 	rangeOf,
+	researchOf,
 	ROWS,
+	tiers,
 	towerOf,
 	waveHp,
 	waveOf,
+	type ChipId,
 	type FoeRow,
 	type Mode,
 	type Spawn,
@@ -30,6 +36,10 @@ export interface Setup {
 	waves: number;
 	energy: number;
 	research: Partial<Record<TowerId, number>>;
+	/** how hard: an index into tiers */
+	tier?: number;
+	/** turrets there are, so that no chip comes for one there is not */
+	arsenal?: TowerId[];
 }
 export interface Foe {
 	id: number;
@@ -113,6 +123,12 @@ export interface Round {
 	ids: number;
 	chance: number;
 	sounds: string[];
+	chips?: Partial<Record<ChipId, number>>;
+	/** three to choose from; nothing moves until one is */
+	offer?: ChipId[] | null;
+	/** waves behind us, and how many times a chip was offered for them: calling early loses none */
+	held?: number;
+	dealt?: number;
 }
 
 export const CORE = 20;
@@ -147,9 +163,13 @@ export function start(setup: Setup): Round {
 		merges: 0,
 		ids: 1,
 		chance: setup.seed % 2147483647 || 1,
-		sounds: []
+		sounds: [],
+		chips: {},
+		offer: null
 	};
 }
+const chipped = (round: Round, id: ChipId) => round.chips?.[id] ?? 0;
+const toughness = (round: Round) => waveHp(round.wave, round.setup.mode === 'campaign' ? maps[round.setup.map].mul : 1) * (tiers[round.setup.tier ?? 0] ?? tiers[0]).hp;
 /** Chance kept as a number in the round, so a round picked up again goes on as it would have. */
 function chance(round: Round): number {
 	round.chance = (round.chance * 48271) % 2147483647;
@@ -203,8 +223,32 @@ export const canStand = (round: Round, x: number, y: number) =>
 	!round.towers.some((t) => t.x === x && t.y === y);
 
 // ---- what the player does ----
+function offer(round: Round, held = round.held ?? 0) {
+	round.held = held;
+	if (Math.floor(held / CHIP_EVERY) <= (round.dealt ?? 0)) return;
+	round.dealt = (round.dealt ?? 0) + 1;
+	const { arsenal } = round.setup;
+	const left = chips.filter((c) => chipped(round, c.id) < CHIP_MOST && (!c.needs || !arsenal || arsenal.includes(c.needs))).map((c) => c.id);
+	const out: ChipId[] = [];
+	while (out.length < 3 && left.length) out.push(left.splice(Math.floor(chance(round) * left.length), 1)[0]);
+	round.offer = out.length ? out : null;
+	if (round.offer) round.sounds.push('gem');
+}
+export function choose(round: Round, id: ChipId): boolean {
+	if (!round.offer?.includes(id)) return false;
+	round.chips = { ...round.chips, [id]: chipped(round, id) + 1 };
+	round.offer = null;
+	if (id === 'core') {
+		round.coreMax += 4;
+		round.core = Math.min(round.coreMax, round.core + 6);
+	}
+	round.sounds.push('level');
+	offer(round);
+	return true;
+}
+export const costOf = (round: Round, k: TowerId) => Math.round(towerOf(k).cost * Math.pow(0.85, chipped(round, 'thrift')));
 export function place(round: Round, k: TowerId, x: number, y: number): Tower | null {
-	const cost = towerOf(k).cost;
+	const cost = costOf(round, k);
 	if (round.state !== 'play' || round.energy < cost || !canStand(round, x, y)) return null;
 	round.energy -= cost;
 	const tower: Tower = { id: round.ids++, k, x, y, lv: 1, cd: 0.3, off: 0, aim: 0, heat: 0, turn: 0, kick: 0 };
@@ -231,20 +275,22 @@ export function shift(round: Round, tower: Tower, x: number, y: number): boolean
 	round.sounds.push('snap');
 	return true;
 }
-export const refund = (t: Tower) => Math.round(towerOf(t.k).cost * 2 ** (t.lv - 1) * 0.7);
+export const refund = (t: Tower, round?: Round) => Math.round((round ? costOf(round, t.k) : towerOf(t.k).cost) * 2 ** (t.lv - 1) * 0.7);
 export function sell(round: Round, tower: Tower) {
-	round.energy += refund(tower);
+	round.energy += refund(tower, round);
 	round.towers = round.towers.filter((t) => t !== tower);
 	round.sounds.push('coin');
 }
 /** The next wave now: each second not waited for is worth energy. */
 export function callWave(round: Round) {
-	if (round.state !== 'play' || round.queue.length || (round.setup.waves && round.wave >= round.setup.waves)) return;
+	if (round.state !== 'play' || round.offer || round.queue.length || (round.setup.waves && round.wave >= round.setup.waves)) return;
 	if (round.wave) round.energy += Math.round(Math.max(0, round.wait) * 2);
+	round.energy += Math.min(60, Math.round(round.energy * 0.12 * chipped(round, 'interest')));
 	round.wave++;
 	round.queue = waveOf(round.setup.seed, round.wave, maps[round.setup.map], bossEvery(round));
 	round.since = 0;
 	round.wait = WAIT;
+	offer(round, round.wave - 1);
 	round.sounds.push(round.queue.some((s) => s.boss >= 0) ? 'boss' : 'bite');
 }
 export function skill(round: Round): boolean {
@@ -269,9 +315,9 @@ export function skill(round: Round): boolean {
 const rowOf = (k: number): FoeRow => (k === GOLD_FOE.k ? GOLD_FOE : foeRows.find((f) => f.k === k)!);
 function spawn(round: Round, s: Spawn, at = 0, small = false) {
 	const row = rowOf(s.k);
-	const { map, mode } = round.setup;
+	const { map } = round.setup;
 	const boss = s.boss >= 0;
-	const hp = waveHp(round.wave, mode === 'campaign' ? maps[map].mul : 1) * (boss ? 17 : row.hp) * (small ? 0.35 : 1);
+	const hp = toughness(round) * (boss ? 17 : row.hp) * (small ? 0.35 : 1);
 	const spot = spotAt(map, s.path, at);
 	round.foes.push({
 		id: round.ids++,
@@ -299,15 +345,16 @@ const traitOf = (f: Foe) => (f.boss >= 0 ? undefined : rowOf(f.k).trait);
 
 function wound(round: Round, foe: Foe, hurt: number, how: { pierce?: boolean; quiet?: boolean } = {}) {
 	if (foe.dead) return;
-	const armor = how.pierce ? 0 : foe.armor;
-	const real = Math.max(hurt * 0.15, hurt - armor) * (foe.soft > 0 ? 1.2 : 1);
+	const armor = how.pierce ? 0 : foe.armor * Math.pow(0.6, chipped(round, 'pierce'));
+	const lucky = !how.quiet && chipped(round, 'crit') && chance(round) < 0.08 * chipped(round, 'crit') ? 3 : 1;
+	const real = Math.max(hurt * 0.15, hurt - armor) * lucky * (foe.boss >= 0 ? 1 + 0.35 * chipped(round, 'boss') : 1) * (foe.soft > 0 ? 1.2 : 1);
 	foe.hp -= real;
 	if (!how.quiet) foe.flash = 0.08;
 	if (foe.hp > 0) return;
 	foe.dead = true;
 	round.kills++;
-	round.energy += foe.pay;
-	round.charge = Math.min(1, round.charge + (foe.boss >= 0 ? 0.4 : 1 / SKILL_KILLS));
+	round.energy += foe.pay * (1 + 0.25 * chipped(round, 'bounty'));
+	round.charge = Math.min(1, round.charge + (foe.boss >= 0 ? 0.4 : 1 / SKILL_KILLS) * (1 + 0.4 * chipped(round, 'charge')));
 	round.sounds.push(foe.boss >= 0 ? 'boom' : 'kill');
 	round.marks.push({ kind: 'ring', x: foe.x, y: foe.y, r: foe.boss >= 0 ? 1.8 : 0.5, life: 0.3, color: '#fff3c4' });
 	if (foe.pay >= 20) round.marks.push({ kind: 'text', x: foe.x, y: foe.y - 0.4, text: `+${foe.pay}`, life: 1, color: '#ffe066' });
@@ -328,12 +375,12 @@ function blast(round: Round, x: number, y: number, r: number, hurt: number) {
 function fire(round: Round, tower: Tower, dt: number) {
 	const kind = towerOf(tower.k);
 	const { pilotLevel, research } = round.setup;
-	const might = kind.hurt * power(tower.lv) * (1 + 0.08 * (research[tower.k] ?? 0)) * (1 + pilotLevel * 0.01);
-	const range = rangeOf(tower.k, tower.lv);
+	const might = kind.hurt * power(tower.lv) * (1 + researchOf(research[tower.k] ?? 0)) * (1 + pilotLevel * 0.01) * (1 + 0.15 * chipped(round, 'might')) * (round.core < round.coreMax / 2 ? 1 + 0.4 * chipped(round, 'last') : 1);
+	const range = rangeOf(tower.k, tower.lv) + chipped(round, 'reach') / 3;
 	const cx = tower.x + 0.5;
 	const cy = tower.y + 0.5;
 	const near = round.foes.filter((f) => !f.dead && f.d > 0.3 && Math.hypot(f.x - cx, f.y - cy) <= range);
-	const quick = round.rush > 0 ? 1.7 : 1;
+	const quick = (round.rush > 0 ? 1.7 : 1) * (1 + 0.12 * chipped(round, 'quick'));
 	tower.kick = Math.max(0, tower.kick - dt * 5);
 	if (tower.k === 'laser') {
 		let aim = near.find((f) => f.id === tower.aim);
@@ -343,8 +390,8 @@ function fire(round: Round, tower: Tower, dt: number) {
 			tower.heat = 0;
 		}
 		if (!aim) return;
-		tower.heat = Math.min(1, tower.heat + dt * (tower.lv >= 3 ? 0.7 : 0.35));
-		const hurt = might * (1 + tower.heat * 2) * dt * quick;
+		tower.heat = Math.min(1, tower.heat + dt * (tower.lv >= 3 ? 0.7 : 0.35) * (1 + chipped(round, 'heat')));
+		const hurt = might * (1 + 0.2 * chipped(round, 'heat')) * (1 + tower.heat * 2) * dt * quick;
 		// a beam is thousands of small hits: armour takes its share of each second, not of each
 		const eats = 1 - Math.min(0.6, aim.armor / (might + aim.armor * 2));
 		wound(round, aim, hurt * eats, { pierce: true, quiet: true });
@@ -367,7 +414,7 @@ function fire(round: Round, tower: Tower, dt: number) {
 	tower.kick = 1;
 	tower.turn = Math.atan2(first.y - cy, first.x - cx);
 	if (tower.k === 'cannon') {
-		for (let i = 0; i < (tower.lv >= 3 ? 2 : 1); i++) {
+		for (let i = 0; i < (tower.lv >= 3 ? 2 : 1) + chipped(round, 'shells'); i++) {
 			const aim = near[i] ?? first;
 			const lucky = tower.lv >= 5 && chance(round) < 0.15;
 			round.shots.push({ kind: 'ball', x: cx + (i ? 0.15 : -0.05), y: cy - 0.3, to: aim.id, tx: aim.x, ty: aim.y, hurt: might * (lucky ? 3 : 1), speed: 11, lv: tower.lv });
@@ -377,14 +424,14 @@ function fire(round: Round, tower: Tower, dt: number) {
 		for (const f of near) {
 			if (traitOf(f) === 'fly') continue;
 			f.slow = 1.6;
-			f.slowBy = Math.max(f.slow > 0 ? f.slowBy : 0, Math.min(0.68, 0.32 + tower.lv * 0.07)) * (f.boss >= 0 ? 0.6 : 1);
+			f.slowBy = Math.max(f.slow > 0 ? f.slowBy : 0, Math.min(0.68 + chipped(round, 'chill') * 0.04, 0.32 + tower.lv * 0.07 + chipped(round, 'chill') * 0.08)) * (f.boss >= 0 ? 0.6 : 1);
 			if (tower.lv >= 3) f.soft = 1.6;
 			if (tower.lv >= 5 && f.boss < 0 && chance(round) < 0.14) f.stun = 0.8;
-			wound(round, f, might, { pierce: true });
+			wound(round, f, might * (1 + chipped(round, 'chill')), { pierce: true });
 		}
 		round.marks.push({ kind: 'ring', x: cx, y: cy, r: range, life: 0.4, color: '#bfe4ff' });
 	} else if (tower.k === 'drone') {
-		for (let i = 0; i < (tower.lv >= 3 ? 2 : 1); i++) {
+		for (let i = 0; i < (tower.lv >= 3 ? 2 : 1) + chipped(round, 'swarm'); i++) {
 			const aim = near[i] ?? first;
 			const hurt = might * (traitOf(aim) === 'fly' ? 2 : 1) * (tower.lv >= 5 ? 1.5 : 1);
 			round.shots.push({ kind: 'drone', x: cx, y: cy - 0.5, to: aim.id, tx: aim.x, ty: aim.y, hurt, speed: 7, lv: tower.lv });
@@ -395,7 +442,7 @@ function fire(round: Round, tower: Tower, dt: number) {
 		round.shots.push({ kind: 'rocket', x: cx, y: cy - 0.4, to: crowd.id, tx: crowd.x, ty: crowd.y, hurt: might, speed: 5.5, lv: tower.lv });
 		round.sounds.push('shoot');
 	} else {
-		const hops = 3 + (tower.lv >= 3 ? 2 : 0);
+		const hops = 3 + (tower.lv >= 3 ? 2 : 0) + chipped(round, 'storm') * 2;
 		const dots: Array<[number, number]> = [[cx, cy - 0.6]];
 		const met = new Set<Foe>();
 		let at: Foe | undefined = first;
@@ -413,7 +460,7 @@ function fire(round: Round, tower: Tower, dt: number) {
 }
 
 export function step(round: Round, dt: number) {
-	if (round.state !== 'play') return;
+	if (round.state !== 'play' || round.offer) return;
 	round.t += dt;
 	round.slowAll = Math.max(0, round.slowAll - dt);
 	round.rush = Math.max(0, round.rush - dt);
@@ -469,7 +516,7 @@ export function step(round: Round, dt: number) {
 		}
 		s.speed = 0;
 		if (s.kind === 'rocket') {
-			const r = s.lv >= 3 ? 1.35 : 1.05;
+			const r = (s.lv >= 3 ? 1.35 : 1.05) * (1 + 0.3 * chipped(round, 'nova'));
 			blast(round, s.tx, s.ty, r, s.hurt);
 			if (s.lv >= 5) round.burns.push({ x: s.tx, y: s.ty, r, left: 2.5, hurt: s.hurt * 0.22 });
 		} else if (aim) {
@@ -485,13 +532,16 @@ export function step(round: Round, dt: number) {
 	round.burns = round.burns.filter((b) => b.left > 0);
 	for (const b of round.bombs) {
 		b.t -= dt;
-		if (b.t <= 0) blast(round, b.x, b.y, 1.4, waveHp(round.wave, round.setup.mode === 'campaign' ? maps[round.setup.map].mul : 1) * 1.6);
+		if (b.t <= 0) blast(round, b.x, b.y, 1.4, toughness(round) * 1.6);
 	}
 	round.bombs = round.bombs.filter((b) => b.t > 0);
 
 	const had = round.foes.length;
 	round.foes = round.foes.filter((f) => !f.dead);
-	if (had && !round.foes.length && !round.queue.length) round.energy += 24 + round.wave * 4;
+	if (had && !round.foes.length && !round.queue.length) {
+		round.energy += 24 + round.wave * 4;
+		if (round.core > 0 && round.wave !== round.setup.waves) offer(round, round.wave);
+	}
 
 	if (round.core <= 0) {
 		round.state = 'lost';
@@ -508,5 +558,5 @@ export function settle(round: Round, bonus = 0) {
 	const stars = !won ? 0 : round.core >= round.coreMax ? 3 : round.core >= round.coreMax / 2 ? 2 : 1;
 	const cleared = won ? round.wave : Math.max(0, round.wave - 1);
 	const base = mode === 'campaign' ? cleared * 9 + (won ? 60 + map * 22 + stars * 20 : 0) : mode === 'quick' ? cleared * 10 + (won ? 50 : 0) : cleared * 14 + round.bosses * 25;
-	return { won, stars, waves: cleared, coins: Math.round(base * (1 + bonus)) };
+	return { won, stars, waves: cleared, coins: Math.round(base * (tiers[round.setup.tier ?? 0] ?? tiers[0]).pay * (1 + bonus)) };
 }

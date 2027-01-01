@@ -1,13 +1,14 @@
 <script lang="ts">
 	// 星际塔防: which map, which pilot, what to research. The round itself is Defend.svelte.
 	import { artUrl } from './art';
-	import { levelOf } from './base-data';
+	import { levelOf, steady } from './base-data';
+	import { masterBonus } from './mastery';
 	import Defend from './Defend.svelte';
 	import { crew, pilotLevel, type Fleet } from './orbit';
 	import { dayKey, hash } from './rand';
 	import { add, addToday, atLeast, buy, change, earn, keepRound, keptRound, num, prefer, save } from './save';
 	import { play } from './sfx';
-	import { maps, power, quickMap, QUICK_WAVES, RESEARCH_MAX, researchCost, skills, towers, type Mode, type TowerId } from './tower-data';
+	import { maps, power, quickMap, QUICK_WAVES, RESEARCH_MAX, researchCost, researchOf, skills, starKey, tiers, towers, type Mode, type TowerId } from './tower-data';
 	import type { Round, Setup } from './tower-engine';
 
 	export let fleet: Fleet;
@@ -18,16 +19,23 @@
 	let resumed: Round | null = null;
 	let no = 0;
 	let chosen = -1;
+	let tier = Math.max(0, Math.min(tiers.length - 1, Number($save.pref['td.tier'] ?? 0)));
 
-	$: stars = maps.map((_, i) => num($save, `td.star.${i}`));
-	$: cleared = stars.filter((n) => n > 0).length;
+	$: all = tiers.map((_, d) => maps.map((_, i) => num($save, starKey(d, i))));
+	$: stars = all[tier];
+	$: cleared = all[0].filter((n) => n > 0).length;
 	$: open = Math.min(maps.length - 1, cleared);
-	$: at = chosen < 0 ? open : Math.min(chosen, open);
+	/** a harder map opens once the one before it in difficulty is held with two stars */
+	$: isOpen = (i: number) => (tier ? all[tier - 1][i] >= 2 : i <= open);
+	$: first = tier ? Math.max(0, maps.findIndex((_, i) => isOpen(i) && !stars[i])) : open;
+	$: at = chosen >= 0 && isOpen(chosen) ? chosen : first;
+	$: ready = isOpen(at);
 	$: pilot = Math.min(2, Math.max(0, Number($save.pref.pilot ?? 0)));
 	$: arsenal = towers.filter((t) => cleared >= t.after).map((t) => t.id);
-	$: guard = levelOf($save, 'guard');
+	$: guard = steady(levelOf($save, 'guard'));
 
 	function begin(mode: Mode) {
+		if (mode === 'campaign' && !ready) return play('no');
 		const seed = mode === 'quick' ? hash(`td.${dayKey()}.${num($save, 'td.quick')}`) : mode === 'campaign' ? hash(`td.map.${at}`) : (Date.now() ^ (Math.random() * 1e9)) >>> 0;
 		const map = mode === 'campaign' ? at : quickMap(seed, open);
 		kept = resumed = null;
@@ -36,6 +44,8 @@
 			mode,
 			map,
 			seed,
+			tier: mode === 'campaign' ? tier : 0,
+			arsenal,
 			pilot,
 			pilotLevel: pilotLevel(fleet.tasks[pilot]),
 			waves: mode === 'quick' ? QUICK_WAVES : mode === 'campaign' ? maps[at].waves : 0,
@@ -55,14 +65,16 @@
 	function onEnd(e: CustomEvent<{ won: boolean; stars: number; waves: number; coins: number; round: Round }>) {
 		const { won, stars: got, waves, coins, round } = e.detail;
 		const { mode, map } = round.setup;
-		const fresh = mode === 'campaign' && won && !num($save, `td.star.${map}`);
+		const hard = round.setup.tier ?? 0;
+		const fresh = mode === 'campaign' && won && !num($save, starKey(hard, map));
 		change((s) => {
-			earn(s, coins + (fresh ? 120 : 0));
+			earn(s, coins + (fresh ? 120 * tiers[hard].pay : 0));
+			add(s, 'td.waves', waves);
 			add(s, 'td.kills', round.kills);
 			addToday(s, 'defend');
 			addToday(s, 'waves', waves);
 			if (mode === 'quick') add(s, 'td.quick');
-			if (mode === 'campaign' && won) atLeast(s, `td.star.${map}`, got);
+			if (mode === 'campaign' && won) atLeast(s, starKey(hard, map), got);
 			if (mode === 'endless') atLeast(s, 'td.best', waves);
 		});
 	}
@@ -79,7 +91,7 @@
 
 {#if setup}
 	{#key no}
-		<Defend {setup} open={arsenal} kept={resumed} on:end={onEnd} on:again={() => setup && begin(setup.mode)} on:leave={leave} />
+		<Defend {setup} bonus={masterBonus($save, 'tower')} open={arsenal} kept={resumed} on:end={onEnd} on:again={() => setup && begin(setup.mode)} on:leave={leave} />
 	{/key}
 {:else}
 	<div class="g-roll menu" style:--sky={`url(${artUrl(`space-${maps[at].sky}`)})`}>
@@ -112,12 +124,17 @@
 					<button type="button" class="g-btn is-coral" on:click={() => begin('quick')}>开守</button>
 				</section>
 				<section class="g-card">
-					<div class="cap"><h3>战役</h3><small>一路打过去，解锁新的炮塔</small></div>
+					<div class="cap"><h3>战役</h3><small>{tier ? '同一关的上一档守到两星，这里就开放' : '一路打过去，解锁新的炮塔'}</small></div>
+					<div class="tiers" role="group" aria-label="难度">
+						{#each tiers as t, d}
+							<button type="button" aria-pressed={tier === d} style:--tint={t.color} on:click={() => { tier = d; chosen = -1; change((s) => prefer(s, 'td.tier', d)); play('tap', 1 + d * 0.1); }}><b>{t.name}</b><small>★ {all[d].reduce((n, x) => n + x, 0)} / {maps.length * 3}</small></button>
+						{/each}
+					</div>
 					<ol class="path">
 						{#each maps as m, i}
 							<li>
-								<button type="button" disabled={i > open} aria-pressed={at === i} aria-label={`第 ${i + 1} 关 ${m.name}`} style:--bg={`url(${artUrl(`space-${m.sky}`)})`} on:click={() => { chosen = i; play('tap'); }}>
-									{#if i > open}?{:else}
+								<button type="button" disabled={!isOpen(i)} aria-pressed={at === i} aria-label={`第 ${i + 1} 关 ${m.name}`} style:--bg={`url(${artUrl(`space-${m.sky}`)})`} on:click={() => { chosen = i; play('tap'); }}>
+									{#if !isOpen(i)}?{:else}
 										<svg viewBox="-0.5 -0.5 11 11" aria-hidden="true">{#each m.paths as p}<polyline points={p.map(([x, y]) => `${x + 0.5},${y + 0.5}`).join(' ')} />{/each}</svg>
 									{/if}
 								</button>
@@ -127,8 +144,8 @@
 					</ol>
 					<div class="go">
 						<img src={artUrl(`boss-${maps[at].boss}`)} alt="" />
-						<div><h3>第 {at + 1} 关 · {maps[at].name}</h3><small>{maps[at].waves} 波{maps[at].paths.length > 1 ? `，从 ${maps[at].paths.length} 条路来` : ''}{towers.find((t) => t.after === cleared + 1) && at === open ? `。过关解锁${towers.find((t) => t.after === cleared + 1)?.name}` : ''}</small></div>
-						<button type="button" class="g-btn is-coral" on:click={() => begin('campaign')}>出战</button>
+						<div><h3>第 {at + 1} 关 · {maps[at].name}</h3><small>{maps[at].waves} 波{tier ? `，虫群生命 ×${(tiers[tier].hp / tiers[0].hp).toFixed(1)}，星币 ×${tiers[tier].pay}` : ''}{maps[at].paths.length > 1 ? `，从 ${maps[at].paths.length} 条路来` : ''}{towers.find((t) => t.after === cleared + 1) && !tier && at === open ? `。过关解锁${towers.find((t) => t.after === cleared + 1)?.name}` : ''}</small></div>
+						<button type="button" class="g-btn is-coral" disabled={!ready} on:click={() => begin('campaign')}>出战</button>
 					</div>
 				</section>
 				<section class="g-card go">
@@ -138,21 +155,21 @@
 				</section>
 			{:else}
 				<section class="g-card">
-					<div class="cap"><h3>炮塔研究</h3><small>每级伤害 +8%，一直有效</small></div>
+					<div class="cap"><h3>炮塔研究</h3><small>前十级每级伤害 +8%，之后每级 +5%，一直有效</small></div>
 					<div class="mods">
 						{#each towers as t (t.id)}
 							{@const n = num($save, `tw.${t.id}`)}
 							{@const locked = cleared < t.after}
 							<div class="mod" class:is-locked={locked}>
 								<img src={artUrl(`tower-${t.id}`)} alt="" />
-								<div><b>{t.name}</b> <span class="g-tag">{n} / {RESEARCH_MAX}</span><small>{locked ? `战役通过第 ${t.after} 关后解锁` : `${t.note}。3 级${t.ups[0]}，5 级${t.ups[1]}`}</small></div>
+								<div><b>{t.name}</b> <span class="g-tag">{n} / {RESEARCH_MAX}</span>{#if n}<span class="g-tag">+{Math.round(researchOf(n) * 100)}%</span>{/if}<small>{locked ? `战役通过第 ${t.after} 关后解锁` : `${t.note}。3 级${t.ups[0]}，5 级${t.ups[1]}`}</small></div>
 								{#if n >= RESEARCH_MAX}<b>满级</b>{:else if !locked}
 									<button type="button" class="g-btn is-small is-gold" on:click={() => research(t.id)}><img src={artUrl('icon-coin')} alt="星币" />{researchCost(n)}</button>
 								{/if}
 							</div>
 						{/each}
 					</div>
-					<p><small>两座同级的合成一座，伤害是原来的 {power(2).toFixed(1)} 倍。防御中心每升一级，开局能量 +12（现在 {170 + guard * 12}）。</small></p>
+					<p><small>两座同级的合成一座，伤害是原来的 {power(2).toFixed(1)} 倍。防御中心升级会让开局能量更多（现在 {170 + guard * 12}）。</small></p>
 				</section>
 			{/if}
 		</div>
@@ -230,6 +247,30 @@
 		align-items: baseline;
 		gap: 0 10px;
 		margin-bottom: 8px;
+	}
+	.tiers {
+		display: grid;
+		grid-template-columns: repeat(4, minmax(0, 1fr));
+		gap: 6px;
+		margin-bottom: 11px;
+	}
+	.tiers button {
+		padding: 5px 2px;
+		border: 3px solid var(--ink);
+		border-radius: 14px;
+		background: var(--paper);
+		color: var(--ink);
+		cursor: pointer;
+	}
+	.tiers button[aria-pressed='true'] {
+		background: var(--tint);
+		box-shadow: 0 3px 0 var(--ink);
+		color: #fff;
+	}
+	.tiers small {
+		display: block;
+		color: inherit;
+		white-space: nowrap;
 	}
 	.path {
 		display: grid;

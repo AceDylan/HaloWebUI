@@ -9,14 +9,12 @@ import { artUrl } from './art';
 import { bookOf, bookText, brew, brewable, cards, draw, kinds, meets, secrets, STARTERS, themeOf } from './alchemy-data';
 import { charmAt, decors, fits, forgeOf, incomeOf, linkedOf, readLayout, START, waitingOf, writeLayout, type Item } from './base-data';
 import { firstMark, houseRoutes, lanesOf, powerOf, roomOf, routesOf, sectorsOf, waitingAt, worthOf, wayOf } from './cargo-data';
-import { dishes, menuOf } from './diner-data';
+import { dishes, menuOf, nightsOf, rushOf, upgradeCost, upgrades, worthOf as skilled } from './diner-data';
 import * as diner from './diner-engine';
 import { fleetOf } from './orbit';
 import { boardOf, litOf, solved, starsFor, turned } from './pipes';
 import { seeded } from './rand';
 import { emptySave } from './save';
-import { assemble, craftOf, FIRST_SHIP, inspect, parts, readShip, rivalOf, STARTER, writeShip, type PartId } from './ship-data';
-import * as ship from './ship-engine';
 import { LEVEL_MAX, members, ROUNDS, ROWS } from './squad-data';
 import * as squad from './squad-engine';
 import { COLS as FIELD, maps, towers } from './tower-data';
@@ -75,6 +73,7 @@ function defend(map: number, waves: number, seed: number, idle = false) {
 			}
 			if (r.charge >= 1) tower.skill(r);
 		}
+		if (r.offer) tower.choose(r, r.offer[0]);
 		tower.step(r, 1 / 30);
 	}
 	return r;
@@ -126,39 +125,21 @@ describe('星海餐厅', () => {
 		expect(busy.coins).toBeGreaterThan(60);
 		expect(lazy.coins).toBe(0);
 	});
+	it('gives the night market room to grow: a full kitchen is easy at first and hard at the end', () => {
+		const at = (level: number, staff: number, seed: number) => {
+			const hard = rushOf(level);
+			const e = evening(diner.start(setup({ seed, menu: dishes.slice(0, 6).map((d) => d.id), seats: 4 + Math.min(4, staff / 3), slots: [3, 3, 3, 3], chef: staff, waiter: staff, fire: 1 + skilled(staff) * 0.08, patience: (1 + skilled(staff) * 0.08) * hard.patience, pace: hard.pace, price: hard.pay })), true);
+			return diner.settle(e).stars;
+		};
+		const mean = (level: number, staff: number) => [1, 2, 3, 4, 5].reduce((n, seed) => n + at(level, staff, seed), 0) / 5;
+		expect(mean(0, 5)).toBeGreaterThanOrEqual(2);
+		expect(mean(20, 5)).toBeLessThan(mean(0, 5) + 0.01);
+		expect(new Set(nightsOf('2027-01-02', 3).map((n) => n.id)).size).toBe(3);
+		for (const u of upgrades) for (let n = 1; n < u.max; n++) expect(upgradeCost(u, n), u.id).toBeGreaterThan(upgradeCost(u, n - 1));
+	});
 	it('names a fish for each dish that needs one', async () => {
 		const { species } = await import('./fishing-data');
 		for (const d of dishes) if (d.fish) expect(species.some((s) => s.id === d.fish), d.name).toBe(true);
-	});
-});
-
-describe('星际造船厂', () => {
-	const have = (id: PartId) => STARTER[id] ?? 0;
-	it('gives a first ship that flies, and can write it down', () => {
-		const first = readShip(FIRST_SHIP, 5);
-		expect(inspect(first).trouble.size).toBe(0);
-		expect(writeShip(readShip(writeShip(first), 5))).toBe(FIRST_SHIP);
-		expect(readShip(FIRST_SHIP, 5, have)).toHaveLength(first.length);
-		expect(craftOf(inspect(first).rating).hurt).toBeGreaterThan(0);
-	});
-	it('puts together ships without faults of whatever it is given', () => {
-		for (let seed = 1; seed < 30; seed++) {
-			const made = assemble(seeded(seed), 6, ['engine', 'laser', 'laser', 'core', 'cell', 'shield', 'missile', 'plate', 'wing']);
-			expect(inspect(made).trouble.size, `seed ${seed}`).toBe(0);
-			expect(made.length).toBeGreaterThan(4);
-		}
-	});
-	it('beats the first rivals and meets its match later', () => {
-		const fight = (stage: number, seed: number) => {
-			const rival = rivalOf(stage, seeded(seed));
-			const d = ship.duel(ship.vessel(readShip(FIRST_SHIP, 5), 5), ship.vessel(rival.pieces, rival.n, rival.mul), seeded(seed));
-			for (let i = 0; i < 30 * 90 && !d.over; i++) ship.step(d, 1 / 30);
-			return d.over;
-		};
-		const won = (stage: number) => [1, 2, 3, 4, 5, 6].filter((s) => fight(stage, s) === 1).length;
-		expect(won(0)).toBeGreaterThanOrEqual(4);
-		expect(won(14)).toBeLessThanOrEqual(1);
-		expect(parts.every((p) => p.name)).toBe(true);
 	});
 });
 
@@ -175,6 +156,7 @@ function tour(seed: number, careless = false) {
 			else if (g.gold > 6) squad.reroll(g);
 		}
 		for (const u of squad.onBoard(g)) squad.put(g, u, [...Array(8).keys()].find((x) => !squad.at(g, x, -1)) ?? u.x, squad.benchOf(g).length < 8 ? -1 : u.y);
+		if (g.offer) squad.takeRune(g, g.offer[0]);
 		squad.fill(g);
 		const f = squad.startFight(squad.onBoard(g), squad.enemiesOf(g.round, g.seed), g.seed + g.round);
 		for (let i = 0; i < 30 * 60 && !f.over; i++) squad.stepFight(f, 1 / 30);

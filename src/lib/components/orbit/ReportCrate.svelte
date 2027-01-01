@@ -8,7 +8,6 @@
 	import { crateOfRun, crateOpened, crew, lootOf, nameOfCrate, planetCoins } from './orbit';
 	import PilotFace from './PilotFace.svelte';
 	import { closeSave, coinsOf, openSave, save } from './save';
-	import { partOf } from './ship-data';
 	import { stampOfRun, stamps } from './records';
 	import StampView from './StampView.svelte';
 	import { loadVoyages, recallVoyages, voyages } from './voyages';
@@ -67,7 +66,7 @@
 				<span class="loot">
 					<b><img src={artUrl('icon-coin')} alt="星币" />+{loot.coins}</b>
 					{#if loot.shrimp}<b><img src={artUrl('icon-shrimp')} alt="蓝虾饵" />+{loot.shrimp}</b>{/if}
-					{#each loot.parts as part}<b><img src={artUrl(`part-${part}`)} alt="零件" />{partOf(part)?.name}</b>{/each}
+					{#if loot.shards}<b><img src={artUrl('icon-star')} alt="星牌碎片" />+{loot.shards}</b>{/if}
 					{#if loot.candy}<b><img src={artUrl('icon-candy')} alt="星糖" />+{loot.candy}</b>{/if}
 				</span>
 				<small>{crate.planets ? `路过 ${crate.planets} 颗星球，沿途捡到 ${planetCoins(crate)}` : `${crew[crate.who].name} 的${nameOfCrate(crate)}，收好了`}{#if stamp}<br />邮票「{stamp.name}」贴进集邮册了{/if}{#if takeoutSettled}<br />便当送达：带回「{takeoutSettled.specialty.name}」+{takeoutSettled.coins} 星币、好感 +{takeoutSettled.heart}{/if}</small>

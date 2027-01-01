@@ -35,9 +35,10 @@
 	import { buzz, play } from './sfx';
 	import { featRows } from './feats';
 	import { species } from './fishing-data';
+	import { captainLevel, captainNext, captainOf, handbookWaiting, standingOf, tracks } from './mastery';
 	import { book, deeds, loadTotals, totals, weeks } from './records';
-	import { partOf } from './ship-data';
 	import { maps } from './tower-data';
+	import { chapters } from './voyage-data';
 	import { loadToday, todayCounts } from './today';
 	import { calm, placeNames, type Place } from './ui';
 	import { loadVoyages } from './voyages';
@@ -136,12 +137,15 @@
 	$: waiting = waitingOf($save, income.rate, now);
 	$: pendingTakeouts = pendingTakeoutCount($save, $hermesBackgroundRuns);
 	const count = (prefix: string) => Object.entries($save.n).filter(([k, v]) => k.startsWith(prefix) && v > 0).length;
+	$: levels = Object.fromEntries(tracks.map((t) => [t.place, standingOf($save, t).level]));
+	$: captain = captainLevel($save);
+	$: toFetch = handbookWaiting($save, now);
 	/** The way into each game, and how far one has come in it. */
 	$: doors = $save && ([
-		{ to: 'voyage', art: 'ship-0', bg: 'space-2', far: count('star.') ? `已通 ${count('star.')} / 12 关` : '割草、升级、打首领' },
+		{ to: 'voyage', art: 'ship-0', bg: 'space-2', far: count('star.') ? `已通 ${count('star.')} / ${chapters.length} 关` : '割草、升级、打首领' },
 		{ to: 'tower', art: 'tower-cannon', bg: 'space-1', far: count('td.star.') ? `守住 ${count('td.star.')} / ${maps.length} 处` : '摆炮塔，挡虫群' },
 		{ to: 'squad', art: 'squad-1', bg: 'space-3', far: num($save, 'sq.best') ? `最多赢 ${num($save, 'sq.best')} 轮` : '招人、升星、打擂台' },
-		{ to: 'shipyard', art: 'icon-blueprint', bg: 'yard', far: num($save, 'duel.stage') ? `对战第 ${num($save, 'duel.stage') + 1} 场` : '自己拼一艘船' },
+		{ to: 'deck', art: 'bld-yard-1', bg: 'yard', far: num($save, 'dk.n') ? (num($save, 'dk.heat') ? `通关到危险 ${num($save, 'dk.heat')}` : `最深 ${num($save, 'dk.best')} 层`) : '爬塔组牌' },
 		{ to: 'fishing', art: 'fish-bluefin', bg: 'sea-0', far: `图鉴 ${species.filter((s) => num($save, `fish.${s.id}`) > 0).length} / ${species.length}` },
 		{ to: 'diner', art: 'kit-chef', bg: 'diner', far: pendingTakeouts ? `${pendingTakeouts} 份随行便当待配` : num($save, 'dn.days') ? `开过 ${num($save, 'dn.days')} 晚` : '把鱼做成菜' },
 		{ to: 'cargo', art: 'cargo-freighter', bg: 'space-0', far: num($save, 'cargo.sent') ? `送出 ${num($save, 'cargo.sent')} 船` : '定时任务来发船' },
@@ -211,11 +215,17 @@
 
 <div class="wrap">
 	{#if waitsShown(waits)}<Waits list={waits} {go} take={takeAll} />{/if}
+	<button type="button" class="g-card dress hand" on:click={() => go('mastery')} data-halo-port-mastery>
+		<img src={artUrl('icon-hat')} alt="" />
+		<span><b>舰长手册 · {captainOf(captain).name} {captain} 级</b><small>{captainNext(captain) ? `再升 ${(captainNext(captain)?.at ?? 0) - captain} 级是「${captainNext(captain)?.name}」。` : ''}每种玩法都有一百级，每周五张悬赏</small></span>
+		{#if toFetch}<em class="num" aria-label={`有 ${toFetch} 份待领`}>{toFetch}</em>{/if}
+	</button>
 	<nav class="games" aria-label="去哪玩">
 		{#each doors as d (d.to)}
 			<button type="button" style:--bg={`url(${artUrl(d.bg)})`} on:click={() => go(d.to)}>
 				<img src={artUrl(d.art)} alt="" loading="lazy" />
 				<span><b>{placeNames[d.to]}</b><small>{d.far}</small></span>
+				<em class="lvl" aria-label={`${levels[d.to]} 级`}>{levels[d.to]}</em>
 			</button>
 		{/each}
 	</nav>
@@ -332,7 +342,7 @@
 					<span><img src={artUrl('icon-coin')} alt="星币" />+{loot.coins}</span>
 					{#if all?.loot.alloy}<span><img src={artUrl('icon-alloy')} alt="合金" />+{all.loot.alloy}</span>{/if}
 					{#if loot.shrimp}<span><img src={artUrl('icon-shrimp')} alt="蓝虾饵" />+{loot.shrimp}</span>{/if}
-					{#each loot.parts.slice(0, 4) as part}<span><img src={artUrl(`part-${part}`)} alt="" />{partOf(part)?.name}</span>{/each}
+					{#if loot.shards}<span><img src={artUrl('icon-star')} alt="" />星牌碎片 ×{loot.shards}</span>{/if}
 					{#if loot.candy}<span><img src={artUrl('icon-candy')} alt="星糖" />+{loot.candy}</span>{/if}
 				</div>
 			{/if}
@@ -405,7 +415,25 @@
 			grid-template-columns: repeat(5, minmax(0, 1fr));
 		}
 	}
+	.games .lvl {
+		position: absolute;
+		top: 6px;
+		left: 6px;
+		min-width: 26px;
+		padding: 0 6px;
+		border: 2px solid var(--ink);
+		border-radius: 999px;
+		background: var(--gold);
+		font-size: 12px;
+		font-style: normal;
+		font-weight: 900;
+		text-align: center;
+	}
+	.hand {
+		background: linear-gradient(120deg, #fff3c4, #ffe0c9);
+	}
 	.games button {
+		position: relative;
 		display: grid;
 		justify-items: center;
 		align-content: end;

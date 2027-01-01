@@ -15,10 +15,11 @@ export type Place =
 	| 'base'
 	| 'tower'
 	| 'diner'
-	| 'shipyard'
+	| 'deck'
 	| 'squad'
 	| 'alchemy'
 	| 'cargo'
+	| 'mastery'
 	| 'wardrobe'
 	| 'feats'
 	| 'stamps'
@@ -26,19 +27,20 @@ export type Place =
 	| 'taste'
 	| 'dex';
 /** where something is played: the rest only shows or sells */
-export type GamePlace = Exclude<Place, 'port' | 'wardrobe' | 'feats' | 'stamps' | 'awards' | 'taste' | 'dex'>;
+export type GamePlace = Exclude<Place, 'port' | 'mastery' | 'wardrobe' | 'feats' | 'stamps' | 'awards' | 'taste' | 'dex'>;
 export const placeNames: Record<Place, string> = {
 	port: '星港',
 	base: '星港建设',
 	voyage: '星际远征',
 	tower: '星际塔防',
 	squad: '小队演武',
-	shipyard: '星际造船厂',
+	deck: '星牌秘境',
 	fishing: '星海垂钓',
 	diner: '星海餐厅',
 	cargo: '星际物流',
 	treasure: '图库寻宝',
 	alchemy: '灵感炼金',
+	mastery: '舰长手册',
 	wardrobe: '装扮间',
 	feats: '成就墙',
 	stamps: '集邮册',

@@ -2,6 +2,8 @@
 import { seeded } from './rand';
 import {
 	BENCH,
+	bondBonus,
+	bondLevel,
 	COLS,
 	jobs,
 	LEVEL_MAX,
@@ -9,16 +11,20 @@ import {
 	members,
 	odds,
 	pals,
+	rankOf,
 	REROLL,
 	ROUNDS,
 	ROWS,
+	RUNE_ROUNDS,
+	runes,
 	SHOP_SIZE,
 	STAR_MOST,
 	starUp,
 	XP_COST,
 	xpFor,
 	type Enemy,
-	type Job
+	type Job,
+	type RuneId
 } from './squad-data';
 
 export interface Unit {
@@ -49,9 +55,13 @@ export interface Game {
 	endless: boolean;
 	/** coins handed out already */
 	paid: number;
+	/** 1…10; a game kept from before there were ranks has none */
+	rank?: number;
+	runes?: RuneId[];
+	offer?: RuneId[] | null;
 }
-export function newGame(seed: number): Game {
-	const g: Game = { round: 1, gold: 5, level: 3, xp: 0, lives: LIVES, units: [], shop: [], locked: false, streak: 0, wins: 0, ids: 1, seed, rolls: 0, over: '', endless: false, paid: 0 };
+export function newGame(seed: number, rank = 1): Game {
+	const g: Game = { rank, runes: [], offer: null, round: 1, gold: 5, level: 3, xp: 0, lives: LIVES, units: [], shop: [], locked: false, streak: 0, wins: 0, ids: 1, seed, rolls: 0, over: '', endless: false, paid: 0 };
 	stock(g);
 	return g;
 }
@@ -61,13 +71,17 @@ function stock(g: Game) {
 	const chance = odds(g.level);
 	g.shop = Array.from({ length: SHOP_SIZE }, () => {
 		const r = roll(g);
-		const cost = r < chance[0] ? 1 : r < chance[0] + chance[1] ? 2 : 3;
+		let cost = 1;
+		for (let rest = r - chance[0]; rest >= 0 && cost < 4; rest -= chance[cost++]);
 		const pool = members.map((_, i) => i).filter((i) => members[i].cost === cost);
 		return pool[Math.floor(roll(g) * pool.length)];
 	});
 }
 export const onBoard = (g: Game) => g.units.filter((u) => u.y >= 0);
 export const benchOf = (g: Game) => g.units.filter((u) => u.y < 0);
+export const hasRune = (g: Game, id: RuneId) => (g.runes ?? []).filter((r) => r === id).length;
+/** How many may stand on the board. */
+export const roomOf = (g: Game) => g.level + hasRune(g, 'room');
 export const at = (g: Game, x: number, y: number) => g.units.find((u) => u.x === x && u.y === y);
 const freeSeat = (g: Game) => Array.from({ length: BENCH }, (_, i) => i).find((i) => !at(g, i, -1));
 
@@ -126,7 +140,7 @@ export function put(g: Game, u: Unit, x: number, y: number): boolean {
 	if (y >= ROWS || x < 0 || (y >= 0 ? x >= COLS : x >= BENCH)) return false;
 	const other = at(g, x, y);
 	if (other === u) return true;
-	if (y >= 0 && u.y < 0 && !other && onBoard(g).length >= g.level) return false;
+	if (y >= 0 && u.y < 0 && !other && onBoard(g).length >= roomOf(g)) return false;
 	if (other) {
 		other.x = u.x;
 		other.y = u.y;
@@ -138,7 +152,7 @@ export function put(g: Game, u: Unit, x: number, y: number): boolean {
 /** Fills free places on the board from the bench: brawlers in front. */
 export function fill(g: Game) {
 	for (const u of benchOf(g).sort((a, b) => worth(b) - worth(a))) {
-		if (onBoard(g).length >= g.level) return;
+		if (onBoard(g).length >= roomOf(g)) return;
 		const rows = members[u.who].range === 1 ? [0, 1, 2] : [2, 1, 0];
 		const spot = rows.flatMap((y) => [2, 1, 3, 0, 4].map((x) => ({ x, y }))).find((s) => !at(g, s.x, s.y));
 		if (spot) put(g, u, spot.x, spot.y);
@@ -166,11 +180,25 @@ export function bondsOf(units: Unit[]): Bond[] {
 		.sort((a, b) => b.on - a.on || b.count - a.count);
 }
 
-export function enemiesOf(round: number, seed: number): Enemy[] {
+function offerRunes(g: Game) {
+	const left = runes.map((r) => r.id).filter((id) => hasRune(g, id) < (id === 'school' ? 9 : id === 'room' ? 1 : 2) && (id !== 'school' || g.level < LEVEL_MAX));
+	g.offer = [0, 1, 2].map(() => left.splice(Math.floor(roll(g) * left.length), 1)[0]);
+}
+export function takeRune(g: Game, id: RuneId): boolean {
+	if (!g.offer?.includes(id)) return false;
+	g.runes = [...(g.runes ?? []), id];
+	g.offer = null;
+	if (id === 'bounty') g.gold += 4;
+	if (id === 'school') learn(g, 10);
+	return true;
+}
+
+export function enemiesOf(round: number, seed: number, rank = 1): Enemy[] {
+	const hard = rankOf(rank);
 	const rand = seeded(seed + round * 104729);
 	const boss = round % 5 === 0;
-	const mul = Math.pow(1.17, round - 1) * (1 + Math.max(0, round - 15) * 0.12);
-	const n = Math.min(boss ? 5 : 9, 2 + Math.floor(round * 0.62));
+	const mul = hard.foe * Math.pow(1.17, round - 1) * (1 + Math.max(0, round - 15) * 0.12);
+	const n = Math.min(boss ? 5 : 9, 2 + Math.floor(round * 0.62)) + (round > 2 ? hard.more : 0);
 	const out: Enemy[] = [];
 	const free = Array.from({ length: COLS * ROWS }, (_, i) => ({ x: i % COLS, y: Math.floor(i / COLS) })).sort(() => rand() - 0.5);
 	const take = (rows: number[]) => {
@@ -195,7 +223,7 @@ export function advance(g: Game, won: boolean) {
 	if (won) g.wins++;
 	else g.lives--;
 	const interest = Math.min(3, Math.floor(g.gold / 10));
-	g.gold += 5 + interest + (won ? 1 : 0) + (Math.abs(g.streak) >= 3 ? 1 : 0) + (won && g.round % 5 === 0 ? 3 : 0);
+	g.gold += 5 + interest + hasRune(g, 'bounty') * 2 + (won ? 1 : 0) + (Math.abs(g.streak) >= 3 ? 1 : 0) + (won && g.round % 5 === 0 ? 3 : 0);
 	learn(g, 2);
 	if (g.lives <= 0) {
 		g.over = 'lost';
@@ -205,6 +233,7 @@ export function advance(g: Game, won: boolean) {
 		g.over = 'won';
 		return;
 	}
+	if (RUNE_ROUNDS.includes(g.round) || (g.round > ROUNDS && g.round % 5 === 1)) offerRunes(g);
 	g.round++;
 	if (!g.locked) stock(g);
 	g.locked = false;
@@ -257,15 +286,19 @@ export interface Fight {
 	fx: Fx[];
 	sounds: string[];
 	rand: () => number;
-	team: { crit: number; regen: number; spell: number; soak: number; dodge: number; dodgePal: number };
+	team: { crit: number; regen: number; spell: number; soak: number; dodge: number; dodgePal: number; leech: number; giant: number };
 }
 export const FIGHT_SECONDS = 40;
 
-export function startFight(units: Unit[], enemies: Enemy[], seed: number): Fight {
+/** `won`: fights each member has won with this player, ever. */
+export function startFight(units: Unit[], enemies: Enemy[], seed: number, carried: RuneId[] = [], won: Record<number, number> = {}): Fight {
+	const rune = (id: RuneId) => carried.filter((r) => r === id).length;
+	const few = units.length <= enemies.length ? 1 + rune('fury') * 0.28 : 1;
 	const on = Object.fromEntries(bondsOf(units).map((b) => [b.id, b.on]));
 	const all: Fighter[] = units.map((u) => {
 		const m = members[u.who];
-		const up = starUp(u.star);
+		const up = starUp(u.star) * (1 + bondBonus(bondLevel(won[u.who] ?? 0))) * (1 + (u.star === 1 ? rune('rookie') : u.star === 3 ? rune('elite') : 0) * 0.35);
+		const life = m.hp * up * (1 + rune('vigor') * 0.2);
 		const dev = on.dev ?? 0;
 		return {
 			id: u.id,
@@ -276,16 +309,16 @@ export function startFight(units: Unit[], enemies: Enemy[], seed: number): Fight
 			boss: false,
 			x: u.x + 0.5,
 			y: ROWS + u.y + 0.5,
-			hp: m.hp * up,
-			max: m.hp * up,
-			hurt: m.hurt * up * (dev >= 3 ? 1.45 : 1) * (m.job === 'dev' ? 1 + Math.min(2, dev) * 0.25 : 1),
-			every: m.every / ((on['1'] ?? 0) >= 2 ? 1.4 : (on['1'] ?? 0) === 1 && m.pal === 1 ? 1.25 : 1),
+			hp: life,
+			max: life,
+			hurt: m.hurt * up * few * (1 + rune('might') * 0.18) * [1, 1, 1, 1.45, 1.8][dev] * (m.job === 'dev' ? 1 + Math.min(2, dev) * 0.25 : 1),
+			every: m.every / ((on['1'] ?? 0) >= 2 ? [1.4, 1.65][on['1'] - 2] : (on['1'] ?? 0) === 1 && m.pal === 1 ? 1.25 : 1) / (1 + rune('haste') * 0.15),
 			range: m.range,
-			armor: m.armor,
+			armor: m.armor + rune('armor') * 9,
 			cd: 0.4 + (u.id % 5) * 0.08,
-			mana: [0, 30, 55][on.plan ?? 0],
+			mana: [0, 30, 55, 100][on.plan ?? 0] + rune('spark') * 25,
 			need: m.mana,
-			shield: 0,
+			shield: life * 0.2 * rune('shield'),
 			stun: 0,
 			mark: 0,
 			spikes: 0,
@@ -338,7 +371,16 @@ export function startFight(units: Unit[], enemies: Enemy[], seed: number): Fight
 		fx: [],
 		sounds: [],
 		rand: seeded(seed),
-		team: { crit: on.qa ? 0.25 : 0.06, regen: on.ops ? 0.02 : 0, spell: on.art ? 1.4 : 1, soak: [0, 0.12, 0.28][on['0'] ?? 0], dodge: agy >= 2 ? 0.3 : 0, dodgePal: agy === 1 ? 0.2 : 0 }
+		team: {
+			crit: [0.06, 0.25, 0.4][on.qa ?? 0] + rune('crit') * 0.15,
+			regen: [0, 0.02, 0.035][on.ops ?? 0],
+			spell: [1, 1.4, 1.7, 2][on.art ?? 0] * (1 + rune('spell') * 0.3),
+			soak: [0, 0.12, 0.28, 0.42][on['0'] ?? 0],
+			dodge: [0, 0, 0.3, 0.45][agy],
+			dodgePal: agy === 1 ? 0.2 : 0,
+			leech: rune('leech') * 0.12,
+			giant: 1 + rune('giant') * 0.45
+		}
 	};
 }
 const far = (a: Fighter, b: Fighter) => Math.hypot(a.x - b.x, a.y - b.y);
@@ -351,7 +393,7 @@ function strike(f: Fight, from: Fighter | null, to: Fighter, hurt: number, spell
 		if (f.rand() < slip) return spark(f, { kind: 'word', x: to.x, y: to.y - 0.5, text: '躲开', color: '#bfe9ff', life: 0.6, max: 0.6 });
 	}
 	const crit = from?.side === 0 && f.rand() < f.team.crit;
-	let real = hurt * (crit ? 1.8 : 1) * (to.mark > 0 ? 1.35 : 1) * (from && from.might > 0 ? 1.25 : 1) * (to.side === 0 ? 1 - f.team.soak : 1) * (spell ? 1 : 30 / (30 + to.armor)) * (1 + Math.max(0, f.t - 22) * 0.07);
+	let real = hurt * (crit ? 1.8 : 1) * (from?.side === 0 && to.boss ? f.team.giant : 1) * (to.mark > 0 ? 1.35 : 1) * (from && from.might > 0 ? 1.25 : 1) * (to.side === 0 ? 1 - f.team.soak : 1) * (spell ? 1 : 30 / (30 + to.armor)) * (1 + Math.max(0, f.t - 22) * 0.07);
 	if (to.spikes > 0 && from && from !== to) {
 		const back = real * 0.5;
 		real -= back;
@@ -364,6 +406,7 @@ function strike(f: Fight, from: Fighter | null, to: Fighter, hurt: number, spell
 	to.flash = 0.09;
 	to.mana += 6;
 	if (from) from.dealt += real;
+	if (from?.side === 0 && f.team.leech && !from.dead) from.hp = Math.min(from.max, from.hp + real * f.team.leech);
 	if (crit) spark(f, { kind: 'word', x: to.x, y: to.y - 0.5, text: String(Math.round(real)), color: '#ffd25e', life: 0.6, max: 0.6 });
 	for (const one of [to, from]) if (one && one.hp <= 0 && !one.dead) {
 		one.dead = true;
@@ -440,6 +483,56 @@ function cast(f: Fight, u: Fighter) {
 				strike(f, u, o, 105 * power, true);
 			}
 			break;
+		case 12:
+			area(near[0].x, near[0].y, 1.2, 60 * power, '#9fe870');
+			for (const o of foes) if (far(o, near[0]) < 1.2) o.stun = o.boss ? 0.6 : 1.2;
+			break;
+		case 13: {
+			const worst = [...foes].sort((a, b) => b.dealt - a.dealt)[0];
+			spark(f, { kind: 'shot', x: u.x, y: u.y, tx: worst.x, ty: worst.y, color: '#ffe066', life: 0.3, max: 0.3 });
+			strike(f, u, worst, 190 * power, true);
+			worst.mark = 4;
+			break;
+		}
+		case 14: {
+			const weak = [...foes].sort((a, b) => a.hp - b.hp)[0];
+			spark(f, { kind: 'ring', x: weak.x, y: weak.y, color: '#6affc0', r: 0.8 });
+			strike(f, u, weak, 270 * power, true);
+			if (weak.dead) u.mana = u.need;
+			break;
+		}
+		case 15:
+			for (const o of pals_) {
+				o.hp = Math.min(o.max, o.hp + 100 * power);
+				spark(f, { kind: 'heal', x: o.x, y: o.y, color: '#7be08a', life: 0.6, max: 0.6 });
+			}
+			break;
+		case 16:
+			for (const o of near.slice(0, 2)) {
+				spark(f, { kind: 'shot', x: u.x, y: u.y, tx: o.x, ty: o.y, color: '#ff9be0', life: 0.25, max: 0.25 });
+				strike(f, u, o, 130 * power, true);
+				o.stun = o.boss ? 0.4 : 0.9;
+			}
+			break;
+		case 17:
+			u.haste = 5;
+			u.shield += 110 * power;
+			break;
+		case 18:
+			for (const o of pals_) {
+				o.might = Math.max(o.might, 5);
+				o.haste = Math.max(o.haste, 5);
+				if (o !== u) o.mana += 20 * f.team.spell;
+			}
+			spark(f, { kind: 'ring', x: u.x, y: u.y, color: '#ffd25e', r: 2.2, life: 0.6, max: 0.6 });
+			break;
+		case 19:
+			spark(f, { kind: 'star', x: crowd.x, y: crowd.y, life: 0.6, max: 0.6 });
+			for (const o of foes) {
+				strike(f, u, o, 180 * power, true);
+				o.mark = 4;
+			}
+			break;
 		default:
 			area(near[0].x, near[0].y, 1.3, u.max * 0.16 * f.team.spell, '#8f9bff');
 	}
@@ -502,4 +595,4 @@ export function stepFight(f: Fight, dt: number) {
 	if (f.over) f.sounds.push(f.over === 1 ? 'level' : 'lose');
 }
 
-export const payOf = (g: Game) => (g.wins ? 20 + g.wins * 13 + (g.round >= ROUNDS ? 160 : 0) : 0) - g.paid;
+export const payOf = (g: Game) => (g.wins ? Math.round((20 + g.wins * 13 + (g.round >= ROUNDS ? 160 : 0)) * rankOf(g.rank ?? 1).pay) : 0) - g.paid;

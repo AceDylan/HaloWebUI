@@ -2,6 +2,7 @@
 // 星际外卖、随船探险、任务验收宾果、图词连连看、精答情报官、交叉复核战绩.
 import { beforeEach, describe, expect, it } from 'vitest';
 import { emptySave } from './save';
+import { modules } from './voyage-data';
 import {
 	buildTakeoutOrder,
 	collectedSpecialties,
@@ -102,7 +103,7 @@ describe('#379 takeout-data: 星际外卖订单与特产结算', () => {
 	});
 });
 
-describe('#380 expedition: 随船探险与造船厂属性联动', () => {
+describe('#380 expedition: 随船探险与机库联动', () => {
 	it('unlocks encounters by real steps, scales bold chance with ship stats, and deduplicates rewards', () => {
 		const s = emptySave();
 		expect(expeditionNodesOf('run-exp-1', 2)).toEqual([]);
@@ -110,10 +111,13 @@ describe('#380 expedition: 随船探险与造船厂属性联动', () => {
 		expect(nodes.length).toBe(3); // legs 0, 1, 2
 
 		const report = playerShipReport(s);
-		expect(report.rating).toBeGreaterThan(0);
+		expect(report.rating).toBe(0);
 		const chance = boldChanceOf(nodes[0], report);
 		expect(chance).toBeGreaterThanOrEqual(0.48);
 		expect(chance).toBeLessThanOrEqual(0.92);
+		const strong = emptySave();
+		for (const m of modules) strong.n[`mod.${m.id}`] = m.max;
+		expect(boldChanceOf(nodes[0], playerShipReport(strong))).toBeCloseTo(0.92);
 
 		const out = resolveExpeditionInSave(s, 'run-exp-1', nodes[0], 'safe', 0);
 		expect(out).not.toBeNull();

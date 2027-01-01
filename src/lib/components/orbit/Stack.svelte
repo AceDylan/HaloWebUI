@@ -2,6 +2,7 @@
 	import { onDestroy, onMount } from 'svelte';
 	import { artUrl } from './art';
 	import type { Face } from './pictures';
+	import { masterBonus } from './mastery';
 	import { add, addToday, atLeast, buy, change, coinsOf, earn, save, today } from './save';
 	import { buzz, play } from './sfx';
 	import { isClear, isFree, isFull, mix, putAside, SHELF, stackCoins, starsOf, take, TRAY, trayOf, type Tile } from './stack';
@@ -113,7 +114,7 @@
 		holdClose.set(null);
 		const stars = starsOf(helps);
 		const first = daily ? !today($save, 'stack.daily') : true;
-		const gain = daily ? (first ? 200 : 40) : stackCoins(level, stars);
+		const gain = Math.round((daily ? (first ? 200 : 40) : stackCoins(level, stars)) * (1 + masterBonus($save, 'treasure')));
 		const candy = !daily && level % 5 === 0 ? 1 : 0;
 		change((s) => {
 			if (daily) addToday(s, 'stack.daily');

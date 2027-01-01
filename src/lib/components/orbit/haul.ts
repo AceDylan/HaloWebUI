@@ -3,7 +3,7 @@
  * every device and a thing done brings its piece once. */
 import type { OrbitSave, OrbitTotals } from '$lib/apis/hermes';
 import { heroDeeds, heroes } from './heroes';
-import { crew, SPARES } from './orbit';
+import { crew } from './orbit';
 import { dayKey, hash, seeded, shuffle } from './rand';
 import { add, atLeast, earn } from './save';
 import type { Module } from './styles';
@@ -16,7 +16,7 @@ export interface HaulKind {
 	gives: string;
 	icon: string;
 	/** inside `change` */
-	pay: (s: OrbitSave, times: number, upTo: number) => void;
+	pay: (s: OrbitSave, times: number) => void;
 }
 const sum = (models: Record<string, number> | undefined) => Object.values(models ?? {}).reduce((n, one) => n + (Number(one) || 0), 0);
 
@@ -29,10 +29,9 @@ export const hauls: HaulKind[] = [
 		module: 'video',
 		done: (t) => t.films ?? 0,
 		unit: '条视频',
-		gives: '1 个飞船零件',
-		icon: 'icon-blueprint',
-		// which one depends on the film's number alone
-		pay: (s, n, upTo) => Array.from({ length: n }, (_, i) => add(s, `part.${SPARES[hash(`film.${upTo - i}`) % SPARES.length]}`))
+		gives: '6 块星牌碎片',
+		icon: 'icon-star',
+		pay: (s, n) => add(s, 'shard.in', n * 6)
 	},
 	{ module: 'team', done: (t) => t.teams ?? 0, unit: '次协作', gives: '1 颗星糖', icon: 'icon-candy', pay: (s, n) => add(s, 'candy.in', n) },
 	{ module: 'auto', done: (t) => t.autos ?? 0, unit: '次分流', gives: '8 星币', icon: 'icon-coin', pay: (s, n) => earn(s, n * 8) }
@@ -54,9 +53,8 @@ export function takeHauls(s: OrbitSave, t: Partial<OrbitTotals>, only: readonly 
 	for (const kind of only) {
 		const times = haulWaiting(s, t, kind);
 		if (!times) continue;
-		const done = kind.done(t);
-		kind.pay(s, times, done);
-		atLeast(s, keyOf(kind), done);
+		kind.pay(s, times);
+		atLeast(s, keyOf(kind), kind.done(t));
 	}
 }
 

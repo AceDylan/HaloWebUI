@@ -131,7 +131,7 @@ describe('补给', () => {
 		expect(haulsWaiting(s, done)).toBe(0);
 		expect(coinsOf(s)).toBe(10);
 		expect(num(s, 'shrimp.in')).toBe(3);
-		expect(Object.entries(s.n).filter(([key]) => key.startsWith('part.')).reduce((n, [, x]) => n + x, 0)).toBe(2);
+		expect(num(s, 'shard.in')).toBe(12);
 		expect(haulWaiting(s, { ...done, models: { 'hermes-agent': 302, 'gpt-chat': 20 } }, chat)).toBe(2);
 		// chats deleted since: nothing, and nothing negative
 		expect(haulWaiting(s, { ...done, models: {} }, chat)).toBe(0);

@@ -1,5 +1,5 @@
 /** The rules of 星海垂钓, free of any drawing: the water with its fish, the cast, the bite and the fight. */
-import { hatch, zones, type Scene, type Swimmer, type Way } from './fishing-data';
+import { gearOf, hatch, zones, type Scene, type Swimmer, type Way } from './fishing-data';
 
 export interface Fight {
 	/** centre of the frame and of the fish on the line, 0 bottom … 1 top */
@@ -35,7 +35,7 @@ export function hook(one: Swimmer, gear: { rod: number; reel: number }, storm: b
 	return {
 		frame: 0.2,
 		speed: 0,
-		size: 0.27 + gear.rod * 0.034,
+		size: 0.27 + gearOf(gear.rod) * 0.034,
 		fish: 0.3,
 		fishSpeed: 0,
 		aim: 0.4,
@@ -46,7 +46,7 @@ export function hook(one: Swimmer, gear: { rod: number; reel: number }, storm: b
 		t: 0,
 		tough,
 		way: one.species.way,
-		reel: gear.reel,
+		reel: gearOf(gear.reel),
 		chest: rand() < 0.2 ? { at: 0.15 + rand() * 0.7, got: 0, from: 1.6 + rand() * 1.5 } : null,
 		over: ''
 	};

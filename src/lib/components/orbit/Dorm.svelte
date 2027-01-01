@@ -1,7 +1,7 @@
 <script lang="ts">
 	// The crew's room: furniture to put in, and a small present a day for each of the three.
 	import { artUrl } from './art';
-	import { furniture, HEARTS, heartsOf, levelOf, secrets } from './base-data';
+	import { furniture, HEARTS, heartsOf, levelOf, secrets, sweetOf } from './base-data';
 	import { crew } from './orbit';
 	import { add, addToday, buy, change, num, own, save, stockOf, today } from './save';
 	import { buzz, play } from './sfx';
@@ -9,6 +9,7 @@
 	export let onClose: () => void;
 
 	const PRESENT_COINS = 40;
+	const MOST = HEARTS.length - 1;
 	let talker = 0;
 	let line = '进来坐，鞋不用脱。';
 
@@ -33,7 +34,7 @@
 		const was = heartsOf($save, who);
 		change((s) => {
 			if (sweet) add(s, 'candy.out');
-			add(s, `heart.${who}`, sweet ? 3 : 1);
+			add(s, `heart.${who}`, sweet ? sweetOf(level) : 1);
 			addToday(s, `gift.${who}`);
 		});
 		const now = heartsOf($save, who);
@@ -66,8 +67,8 @@
 				<div class="pal" style:--tint={c.tint}>
 					<img src={artUrl(`face-${i}`)} alt="" />
 					<div>
-						<b>{c.name}</b> <span class="hearts" aria-label={`${h} 颗心`}>{'♥'.repeat(h)}<i>{'♥'.repeat(4 - h)}</i></span>
-						<small>{h < 4 ? `再 ${HEARTS[h + 1] - n} 点，听一句新的话` : '什么都跟你说了'}</small>
+						<b>{c.name}</b> <span class="hearts" aria-label={`${h} 颗心`}>{'♥'.repeat(h)}<i>{'♥'.repeat(MOST - h)}</i></span>
+						<small>{h < MOST ? `再 ${HEARTS[h + 1] - n} 点，听一句新的话` : '什么都跟你说了'}</small>
 					</div>
 					{#if today($save, `gift.${i}`)}<span class="done">今天送过</span>{:else}
 						<button type="button" class="g-btn is-small" aria-label={`送 ${c.name} 一份点心，${PRESENT_COINS} 星币`} on:click={() => give(i, false)}><img src={artUrl('icon-coin')} alt="" />{PRESENT_COINS}</button>
@@ -76,7 +77,7 @@
 				</div>
 			{/each}
 		</div>
-		<p><b>家具 {mine.length} / {Math.min(room, furniture.length)}</b> <small>宿舍升级后能多摆一件</small></p>
+		<p><b>家具 {mine.length} / {Math.min(room, furniture.length)}</b> <small>{room < furniture.length ? '宿舍升级后能多摆一件' : `一颗星糖加 ${sweetOf(level)} 点好感，宿舍升级后更多`}</small></p>
 		<div class="shop">
 			{#each furniture.filter((f) => !mine.includes(f)) as f (f.id)}
 				<button type="button" disabled={mine.length >= room} on:click={() => furnish(f)}>

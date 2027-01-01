@@ -1,6 +1,6 @@
 /**
  * 随船探险 (Flight Expedition): lightweight two-choice space encounters unlocked along a real
- * background task's flight progress. Uses the player's own Shipyard build (`ship-data.ts` inspect)
+ * background task's flight progress. Uses the hangar of 星际远征 (`voyage-data.ts` modules)
  * to weigh risk vs reward. Purely cosmetic / in-game — never alters AI execution, speed or quota.
  */
 import type { OrbitSave } from '$lib/apis/hermes';
@@ -10,7 +10,7 @@ import { LEG_STEPS } from './orbit';
 import { mark, marked } from './perk';
 import { hash, pick, seeded } from './rand';
 import { add, addToday, earn, num } from './save';
-import { inspect, partOf, shipOf, type PartId, type Report } from './ship-data';
+import { modules, type Module } from './voyage-data';
 
 export type EncounterKind = 'derelict' | 'merchant' | 'asteroid' | 'signal' | 'chef';
 export type ExpeditionBranch = 'bold' | 'safe';
@@ -46,12 +46,11 @@ export interface ExpeditionOutcome {
 	alloy: number;
 	shrimp: number;
 	candy: number;
-	part: PartId | null;
+	shards: number;
 	heart: number;
 	dishBoost: string | null;
 }
 
-const LOOT_PARTS: PartId[] = ['engine', 'cell', 'laser', 'gatling', 'missile', 'shield', 'drone', 'plate', 'wing', 'repair'];
 const MAX_NODES = 8;
 /** Minimum real steps before the first encounter opens (so even 3-5 min tasks get one). */
 export const FIRST_ENCOUNTER_STEP = 5;
@@ -70,28 +69,28 @@ const ENCOUNTER_TEMPLATES: Record<
 		title: '废弃飞船',
 		icon: 'craft-4',
 		prompt: '雷达扫到一艘失联已久的旧货舰，舱门还微微闪着应急灯。',
-		bold: { label: '派无人机搜零件', hint: '看飞船火力与评分，成则拿零件+星币', stat: 'dps' },
+		bold: { label: '派无人机搜舱室', hint: '看机库的火力，成则拿星牌碎片+星币', stat: 'dps' },
 		safe: { label: '外围拆解换合金', hint: '稳拿合金与星币' }
 	},
 	merchant: {
 		title: '星际商人',
 		icon: 'cargo-whale',
-		prompt: '路过的行商摇下舷窗，摆出了一排发光鱼饵和旧图纸。',
-		bold: { label: '以航程见闻换图纸', hint: '看飞船评分，有机会拿稀缺零件', stat: 'rating' },
+		prompt: '路过的行商摇下舷窗，摆出了一排发光鱼饵和几叠旧星牌。',
+		bold: { label: '以航程见闻换星牌', hint: '看机库总等级，有机会拿一叠碎片', stat: 'rating' },
 		safe: { label: '换两包蓝虾鱼饵', hint: '稳拿蓝虾饵与星币' }
 	},
 	asteroid: {
 		title: '陨石带',
 		icon: 'icon-comet',
 		prompt: '前方是一片密集的小行星碎片带，里头夹着亮闪闪的矿脉。',
-		bold: { label: '撑起护盾强穿采矿', hint: '看造船厂护盾值，高回报矿石', stat: 'shield' },
+		bold: { label: '撑起护盾强穿采矿', hint: '看机库的舰体，高回报矿石', stat: 'shield' },
 		safe: { label: '沿外环安全绕行', hint: '零风险稳拿巡航星币' }
 	},
 	signal: {
 		title: '神秘信号',
 		icon: 'icon-orb',
 		prompt: '深空频段传来一段有节奏的脉冲，像是某个遗落浮标。',
-		bold: { label: '贴近破译深空信号', hint: '看飞船闪避，可能截获星糖', stat: 'dodge' },
+		bold: { label: '贴近破译深空信号', hint: '看机库的引擎，可能截获星糖', stat: 'dodge' },
 		safe: { label: '记录坐标继续赶路', hint: '稳拿探险星币与合金' }
 	},
 	chef: {
@@ -149,10 +148,21 @@ function saveExpeditionOutcome(runId: string, outcome: ExpeditionOutcome) {
 	writeSession(map);
 }
 
-/** Current player ship stats from Shipyard (reusing ship-data.ts `inspect`). */
-export function playerShipReport(save: OrbitSave): Report {
-	const pieces = shipOf(save);
-	return inspect(pieces, (id) => num(save, `tech.${id}`));
+export interface ShipReport {
+	dps: number;
+	shield: number;
+	dodge: number;
+	rating: number;
+}
+/** What the hangar of 星际远征 makes of the ship, each from 0 to 100. */
+export function playerShipReport(save: OrbitSave): ShipReport {
+	const part = (...ids: Array<Module['id']>) => {
+		const list = modules.filter((m) => ids.includes(m.id));
+		const have = list.reduce((sum, m) => sum + Math.min(m.max, num(save, `mod.${m.id}`)), 0);
+		// what the first long stretch of the hangar gives is a full ship; the rest is for deeper skies
+		return Math.min(100, Math.round((100 * have) / (list.reduce((sum, m) => sum + m.max, 0) * 0.5)));
+	};
+	return { dps: part('atk', 'aim'), shield: part('hull', 'core'), dodge: part('engine'), rating: part(...modules.map((m) => m.id)) };
 }
 
 /** Build all unlocked expedition nodes for a live run based on its real step count. */
@@ -189,15 +199,9 @@ export function expeditionNodesOf(runId: string, step: number | null | undefined
 
 export const isNodeResolved = (save: OrbitSave, nodeId: string): boolean => marked(save, 'exp', nodeId);
 
-/** Calculate bold success probability (0.45..0.92) driven by real Shipyard ship stats. */
-export function boldChanceOf(node: ExpeditionNode, report: Report): number {
-	const stat = node.choices[0].stat;
-	let bonus = 0;
-	if (stat === 'shield') bonus = Math.min(0.35, report.shield / 260);
-	else if (stat === 'dps') bonus = Math.min(0.35, report.dps / 110);
-	else if (stat === 'dodge') bonus = Math.min(0.35, report.dodge * 0.9);
-	else bonus = Math.min(0.35, report.rating / 450);
-	return Math.min(0.92, Math.max(0.48, 0.52 + bonus));
+/** Calculate bold success probability (0.55..0.92) driven by the hangar. */
+export function boldChanceOf(node: ExpeditionNode, report: ShipReport): number {
+	return 0.55 + 0.37 * (report[node.choices[0].stat ?? 'rating'] / 100);
 }
 
 /**
@@ -221,7 +225,7 @@ export function resolveExpeditionInSave(
 	let alloy = 0;
 	let shrimp = 0;
 	let candy = 0;
-	let part: PartId | null = null;
+	let shards = 0;
 	let heart = 0;
 	let dishBoost: string | null = null;
 	let summary = '';
@@ -229,8 +233,8 @@ export function resolveExpeditionInSave(
 	if (node.kind === 'derelict') {
 		if (branch === 'bold' && success) {
 			coins = 48 + Math.floor(rand() * 25);
-			part = pick(LOOT_PARTS, rand);
-			summary = `无人机钻进舱室，摸出「${partOf(part)?.name ?? part}」和 ${coins} 星币！`;
+			shards = 4 + Math.floor(rand() * 4);
+			summary = `无人机钻进舱室，摸出 ${shards} 块星牌碎片和 ${coins} 星币！`;
 		} else if (branch === 'bold') {
 			coins = 22;
 			alloy = 2;
@@ -243,12 +247,12 @@ export function resolveExpeditionInSave(
 	} else if (node.kind === 'merchant') {
 		if (branch === 'bold' && success) {
 			coins = 55;
-			part = pick(LOOT_PARTS, rand);
-			summary = `商人很赏识你的航线情报，赠了「${partOf(part)?.name ?? part}」和 55 星币！`;
+			shards = 5 + Math.floor(rand() * 4);
+			summary = `商人很赏识你的航线情报，赠了 ${shards} 块星牌碎片和 55 星币！`;
 		} else if (branch === 'bold') {
 			coins = 30;
 			shrimp = 1;
-			summary = '图纸太贵没谈拢，商人塞给你 1 份蓝虾饵和 30 星币。';
+			summary = '星牌太贵没谈拢，商人塞给你 1 份蓝虾饵和 30 星币。';
 		} else {
 			coins = 24;
 			shrimp = 2;
@@ -256,7 +260,7 @@ export function resolveExpeditionInSave(
 		}
 	} else if (node.kind === 'asteroid') {
 		if (branch === 'bold' && success) {
-			coins = 65 + Math.round(report.shield * 0.12);
+			coins = 65 + Math.round(report.shield * 0.3);
 			alloy = 4;
 			summary = `护盾稳稳扛住碎石，采满高纯矿脉：+${coins} 星币、+${alloy} 合金！`;
 		} else if (branch === 'bold') {
@@ -304,7 +308,7 @@ export function resolveExpeditionInSave(
 	if (alloy) add(s, 'alloy.in', alloy);
 	if (shrimp) add(s, 'shrimp.in', shrimp);
 	if (candy) add(s, 'candy.in', candy);
-	if (part) add(s, `part.${part}`);
+	if (shards) add(s, 'shard.in', shards);
 	if (heart && pilotWho >= 0) add(s, `heart.${pilotWho}`, heart);
 
 	const outcome: ExpeditionOutcome = {
@@ -317,7 +321,7 @@ export function resolveExpeditionInSave(
 		alloy,
 		shrimp,
 		candy,
-		part,
+		shards,
 		heart,
 		dishBoost
 	};

@@ -41,7 +41,11 @@ export async function loadFishing(zone: number, pilot: number): Promise<FishingA
 		['#063a63', '#7fe3f2'],
 		['#1a0b4c', '#c79bff'],
 		['#040f3a', '#6fb4ff'],
-		['#1d0424', '#ff9a5c']
+		['#1d0424', '#ff9a5c'],
+		['#0d0a45', '#5ff0ff'],
+		['#1a0630', '#ffb25c'],
+		['#8a1452', '#fff0c9'],
+		['#04304a', '#a5ffe9']
 	][zone];
 	await Promise.all(
 		species

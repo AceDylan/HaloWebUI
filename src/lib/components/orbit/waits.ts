@@ -9,8 +9,8 @@ import { takeFeats, type FeatRow } from './feats';
 import { haulsWaiting, takeHauls } from './haul';
 import { tankCoins, takeTank } from './fishing-data';
 import { cratesOf, missionDone, missionMark, takeCrates, takeMission, type Mission } from './orbit';
+import { handbookWaiting, takeHandbook } from './mastery';
 import { num, today } from './save';
-import type { PartId } from './ship-data';
 import { stampsWaiting, takeStamps } from './stamps';
 import type { Place } from './ui';
 import { takeWeek, weeksWaiting, type Week } from './weeks';
@@ -32,7 +32,7 @@ export interface WaitFacts {
 	now: number;
 }
 export interface Wait {
-	id: 'crates' | 'hauls' | 'missions' | 'feats' | 'stamps' | 'weeks' | 'goals' | 'pages' | 'income';
+	id: 'crates' | 'hauls' | 'missions' | 'handbook' | 'feats' | 'stamps' | 'weeks' | 'goals' | 'pages' | 'income';
 	name: string;
 	/** how many; of the income, how much */
 	count: number;
@@ -62,6 +62,7 @@ export function waitsOf(f: WaitFacts): Wait[] {
 		{ id: 'crates', name: '补给箱', count: crates.length, unit: '个', icon: 'icon-crate', place: null, take: (d) => void takeCrates(d, crates) },
 		{ id: 'hauls', name: '各处的补给', count: haulsWaiting(s, f.totals), unit: '份', icon: 'icon-box', place: 'dex', take: (d) => takeHauls(d, f.totals) },
 		{ id: 'missions', name: '今日三件事', count: missions.length, unit: '件', icon: 'icon-candy', place: null, take: (d) => missions.forEach((i) => takeMission(d, i)) },
+		{ id: 'handbook', name: '升级和悬赏', count: handbookWaiting(s, f.now), unit: '份', icon: 'icon-hat', place: 'mastery', take: (d) => takeHandbook(d, f.now) },
 		{ id: 'feats', name: '奖章', count: rows.reduce((n, row) => n + row.waiting.length, 0), unit: '枚', icon: 'icon-trophy', place: 'feats', take: (d) => void takeFeats(d, rows) },
 		{ id: 'stamps', name: '新邮票', count: pay.stamps.length + pay.pages.length, unit: '款', icon: 'feat-stamps', place: 'stamps', take: (d) => void takeStamps(d, f.book) },
 		{ id: 'weeks', name: '每周颁奖', count: weeks.length, unit: '周', icon: 'icon-cup', place: 'awards', take: (d) => weeks.forEach((week) => takeWeek(d, week)) },
@@ -100,7 +101,7 @@ export interface Gains {
 	alloy: number;
 	candy: number;
 	shrimp: number;
-	parts: PartId[];
+	shards: number;
 }
 /** What came in between two states of the save, whichever rule paid it. */
 export function gainsOf(before: OrbitSave, after: OrbitSave): Gains {
@@ -110,6 +111,6 @@ export function gainsOf(before: OrbitSave, after: OrbitSave): Gains {
 		alloy: more('alloy.in'),
 		candy: more('candy.in'),
 		shrimp: more('shrimp.in'),
-		parts: Object.keys(after.n).flatMap((key) => (key.startsWith('part.') ? Array.from({ length: more(key) }, () => key.slice(5) as PartId) : []))
+		shards: more('shard.in')
 	};
 }

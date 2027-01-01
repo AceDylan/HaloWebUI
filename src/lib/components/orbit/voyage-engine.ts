@@ -11,7 +11,9 @@ import {
 	CHIP_SLOTS,
 	chips,
 	foeKinds,
+	grades,
 	pilots,
+	trainOf,
 	WEAPON_MAX,
 	WEAPON_SLOTS,
 	weapons,
@@ -34,9 +36,10 @@ export interface Setup {
 	training: Partial<Record<WeaponId, number>>;
 	arsenal: WeaponId[];
 	mutators: MutatorId[];
-	/** what a ship of one's own adds (ship-data.ts, craftOf) */
-	craft?: { hurt: number; hp: number; speed: number };
+	/** how hard the chapter is: an index into grades */
+	grade?: number;
 }
+const gradeOf = (setup: Setup) => (setup.mode === 'chapter' ? (grades[setup.grade ?? 0] ?? grades[0]) : grades[0]);
 
 export interface Foe {
 	id: number;
@@ -190,16 +193,16 @@ const has = (run: Run, id: MutatorId) => run.setup.mutators.includes(id);
 
 /** All the numbers that come from the hangar, the pilot, the day's twist and the chips. */
 function reckon(run: Run) {
-	const { modules, pilot, pilotLevel, craft } = run.setup;
+	const { modules, pilot, pilotLevel } = run.setup;
 	const chip = (id: ChipId) => run.chips[id] ?? 0;
 	const mod = (id: Module['id']) => modules[id] ?? 0;
 	const glass = has(run, 'glass');
 	const giant = has(run, 'giant');
 	run.stats = {
-		hurt: (1 + 0.12 * chip('sword')) * (1 + 0.06 * mod('atk')) * (1 + 0.015 * pilotLevel) * (1 + (craft?.hurt ?? 0)) * (glass ? 2 : 1),
+		hurt: (1 + 0.12 * chip('sword')) * (1 + 0.06 * mod('atk')) * (1 + 0.015 * pilotLevel) * (glass ? 2 : 1),
 		crit: 0.05 + 0.06 * chip('clover') + 0.02 * mod('aim'),
 		cool: Math.pow(0.93, chip('glass')),
-		speed: 205 * (1 + 0.08 * chip('boot')) * (1 + 0.03 * mod('engine')) * (pilot === 2 ? 1.1 : 1) * (1 + (craft?.speed ?? 0)) * (has(run, 'rush') ? 1.3 : 1),
+		speed: 205 * (1 + 0.08 * chip('boot')) * (1 + 0.03 * mod('engine')) * (pilot === 2 ? 1.1 : 1) * (has(run, 'rush') ? 1.3 : 1),
 		pull: 74 * (1 + 0.3 * chip('magnet')) * (1 + 0.14 * mod('pull')),
 		armor: 1.5 * chip('armor'),
 		regen: 0.45 * chip('heart'),
@@ -209,12 +212,12 @@ function reckon(run: Run) {
 		foeSpeed: has(run, 'rush') ? 1.3 : 1,
 		foeHp: giant ? 1.7 : 1,
 		foeSize: giant ? 1.35 : 1,
-		foeHurt: 1 + (run.mul - 1) * 0.16,
+		foeHurt: 1 + Math.min(run.mul - 1, 6.5) * 0.16 + Math.max(0, run.mul - 7.5) * 0.05,
 		fireRate: has(run, 'hail') ? 2 : 1,
 		drop: giant ? 2 : 1
 	};
 	const max = Math.round(
-		(100 + 20 * chip('heart') + 10 * mod('hull') + pilotLevel + (craft?.hp ?? 0) + (pilot === 1 ? 25 : 0)) * (glass ? 0.5 : 1)
+		(100 + 20 * chip('heart') + 10 * mod('hull') + pilotLevel + (pilot === 1 ? 25 : 0)) * (glass ? 0.5 : 1)
 	);
 	if (max > run.maxHp) run.hp += max - run.maxHp;
 	run.maxHp = max;
@@ -283,7 +286,7 @@ export function start(setup: Setup, view = { w: 260, h: 260 }): Run {
 		boss: null,
 		sounds: [],
 		stats: {} as Stats,
-		mul: setup.mode === 'chapter' ? chapters[setup.chapter].mul : setup.mode === 'daily' ? 2 : 1.5,
+		mul: setup.mode === 'chapter' ? chapters[setup.chapter].mul * gradeOf(setup).mul : setup.mode === 'daily' ? 2 : 1.5,
 		ids: 1
 	};
 	reckon(run);
@@ -431,7 +434,7 @@ function die(run: Run, foe: Foe) {
 
 function wound(run: Run, foe: Foe, base: number, w: WeaponId | '', kx = 0, ky = 0) {
 	if (foe.dead) return;
-	const trained = w ? 1 + 0.08 * (run.setup.training[w] ?? 0) : 1;
+	const trained = w ? 1 + trainOf(run.setup.training[w] ?? 0) : 1;
 	const crit = run.rand() < run.stats.crit;
 	const hurt = base * run.stats.hurt * trained * (crit ? 2 : 1) * (0.9 + run.rand() * 0.2);
 	foe.hp -= hurt;
@@ -1238,7 +1241,7 @@ export function settle(run: Run, bonus = 0) {
 	return {
 		won,
 		stars,
-		coins: Math.round(base * (1 + bonus)),
+		coins: Math.round(base * gradeOf(run.setup).pay * (1 + bonus)),
 		score: run.kills * 10 + Math.floor(run.t) * 5 + run.bossKills * 600 + (won ? Math.round((run.hp / run.maxHp) * 500) : 0)
 	};
 }

@@ -21,10 +21,11 @@
 		base: () => import('./Base.svelte'),
 		tower: () => import('./Tower.svelte'),
 		squad: () => import('./Squad.svelte'),
-		shipyard: () => import('./Shipyard.svelte'),
+		deck: () => import('./Deck.svelte'),
 		diner: () => import('./Diner.svelte'),
 		cargo: () => import('./Cargo.svelte'),
 		alchemy: () => import('./Alchemy.svelte'),
+		mastery: () => import('./Mastery.svelte'),
 		wardrobe: () => import('./Wardrobe.svelte'),
 		feats: () => import('./Honor.svelte'),
 		stamps: () => import('./Honor.svelte'),
@@ -164,11 +165,13 @@
 						<svelte:component this={room.default} {fleet} {go} />
 					{:else if place === 'alchemy'}
 						<svelte:component this={room.default} {use} canReturn={!!onUse} />
+					{:else if place === 'mastery'}
+						<svelte:component this={room.default} {go} />
 					{:else if place === 'taste'}
 						<svelte:component this={room.default} leave={() => box.close()} />
 					{:else if honor(place)}
 						<svelte:component this={room.default} {place} {go} />
-					{:else if place === 'squad' || place === 'wardrobe'}
+					{:else if place === 'squad' || place === 'deck' || place === 'wardrobe'}
 						<svelte:component this={room.default} />
 					{:else}
 						<svelte:component this={room.default} {fleet} />
@@ -393,6 +396,7 @@
 		white-space: nowrap;
 	}
 	dialog :global(.g-bar) {
+		display: block;
 		height: 12px;
 		overflow: hidden;
 		border: 2px solid var(--ink);

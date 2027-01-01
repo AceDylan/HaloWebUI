@@ -4,13 +4,14 @@
 	import { artUrl, fitCanvas, loadArt } from './art';
 	import { caughtOf, speciesOf, takeTank, TANK_HOURS, tankCoins, tankRate } from './fishing-data';
 	import { drawTank, type Resident } from './fishing-draw';
-	import { hash, seeded } from './rand';
+	import { dayKey, hash, seeded, shuffle } from './rand';
 	import { change, num, save } from './save';
 	import { buzz, play } from './sfx';
 
 	export let zone: number;
 	export let onClose: () => void;
 
+	const MOST = 40;
 	let canvas: HTMLCanvasElement;
 	let frame = 0;
 	let picked = '';
@@ -51,7 +52,8 @@
 		const pictures = new Map<string, HTMLImageElement>();
 		let sea: HTMLImageElement | null = null;
 		void loadArt(`sea-${zone}`).then((img) => (sea = img));
-		const mine = caughtOf($save);
+		// so many at once and no more: the others have their turn another day
+		const mine = shuffle(caughtOf($save), seeded(hash(dayKey()))).slice(0, MOST);
 		all = mine.map((s, i) => {
 			const rand = seeded(hash(s.id));
 			void loadArt(`fish-${s.id}`).then((img) => img && pictures.set(s.id, img));
@@ -93,7 +95,7 @@
 		<button type="button" class="g-btn is-gold" disabled={waiting < 1} on:click={collect}>
 			<img src={artUrl('icon-coin')} alt="星币" />收门票 {waiting}
 		</button>
-		<small>{all.length} 种鱼，每小时 {Math.round(rate)} 星币，最多攒 {TANK_HOURS} 小时</small>
+		<small>{caughtOf($save).length} 种鱼，每小时 {Math.round(rate)} 星币，最多攒 {TANK_HOURS} 小时</small>
 	</div>
 	<button type="button" class="g-btn is-small shut" on:click={onClose}>回去钓鱼</button>
 	{#if chosen}

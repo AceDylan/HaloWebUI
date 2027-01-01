@@ -5,9 +5,9 @@
 	import { crew } from './orbit';
 	import { keepRound } from './save';
 	import { buzz, play } from './sfx';
-	import { COLS, foeName, foeRows, GOLD_FOE, LEVEL_MOST, maps, ROWS, skills, towerOf, towers, traitNames, type TowerId } from './tower-data';
+	import { chips, COLS, foeName, foeRows, GOLD_FOE, LEVEL_MOST, maps, ROWS, skills, towerOf, towers, traitNames, type ChipId, type TowerId } from './tower-data';
 	import { boardFor, drawRound, type Look } from './tower-draw';
-	import { callWave, canMerge, merge, place, refund, sell, settle, shift, skill, start, step, type Round, type Setup, type Tower } from './tower-engine';
+	import { callWave, canMerge, choose, costOf, merge, place, refund, sell, settle, shift, skill, start, step, type Round, type Setup, type Tower } from './tower-engine';
 	import { bosses } from './voyage-data';
 	import { holdClose, taskNews } from './ui';
 
@@ -41,7 +41,10 @@
 		charge: round.charge,
 		kills: round.kills,
 		coming: [...new Set(round.queue.map((s) => (s.boss >= 0 ? -1 - s.boss : s.k)))],
-		foes: round.foes.length
+		foes: round.foes.length,
+		offer: round.offer ?? null,
+		chips: chips.filter((c) => round.chips?.[c.id]).map((c) => ({ ...c, n: round.chips?.[c.id] ?? 0 })),
+		costs: Object.fromEntries(towers.map((t) => [t.id, costOf(round, t.id)])) as Record<TowerId, number>
 	});
 	let hud = read();
 
@@ -68,8 +71,12 @@
 		warn = text;
 		warnLeft = 1.6;
 	};
+	function take(id: ChipId) {
+		if (choose(round, id)) buzz(25);
+		hud = read();
+	}
 	function hold(id: TowerId) {
-		if (hud.energy < towerOf(id).cost) {
+		if (hud.energy < hud.costs[id]) {
 			play('no');
 			return say('能量不够');
 		}
@@ -126,7 +133,7 @@
 			} else if (!on && !shift(round, drag.tower, x, y)) play('no');
 		} else if (look.holding) {
 			if (place(round, look.holding, x, y)) {
-				if (round.energy < towerOf(look.holding).cost) look.holding = '';
+				if (round.energy < costOf(round, look.holding)) look.holding = '';
 			} else {
 				play('no');
 				const on = towerAt(p.x, p.y);
@@ -238,14 +245,14 @@
 					<b>{k.name} · {picked.lv} 级</b>
 					<small>{picked.lv >= LEVEL_MOST ? `${k.ups.join('，')}。已经满级` : `拖到另一座 ${picked.lv} 级${k.name}上合成，伤害翻倍${picked.lv < 3 ? `；3 级：${k.ups[0]}` : `；5 级：${k.ups[1]}`}`}</small>
 				</div>
-				<button type="button" class="g-btn is-small" on:click={() => { if (picked) sell(round, picked); look.picked = null; hud = read(); }}>拆掉 +{refund(picked)}</button>
+				<button type="button" class="g-btn is-small" on:click={() => { if (picked) sell(round, picked); look.picked = null; hud = read(); }}>拆掉 +{refund(picked, round)}</button>
 			</div>
 		{:else}
 			<div class="shop">
 				{#each towers as t, i (t.id)}
 					{@const locked = !open.includes(t.id)}
-					<button type="button" class:is-on={look.holding === t.id} class:is-poor={hud.energy < t.cost} disabled={locked} title={locked ? `战役通过第 ${t.after} 关后解锁` : t.note} on:click={() => hold(t.id)}>
-						<img src={artUrl(`tower-${t.id}`)} alt="" /><b>{t.name}</b><span>{locked ? `第 ${t.after} 关后` : t.cost}</span><i>{i + 1}</i>
+					<button type="button" class:is-on={look.holding === t.id} class:is-poor={hud.energy < hud.costs[t.id]} disabled={locked} title={locked ? `战役通过第 ${t.after} 关后解锁` : t.note} on:click={() => hold(t.id)}>
+						<img src={artUrl(`tower-${t.id}`)} alt="" /><b>{t.name}</b><span>{locked ? `第 ${t.after} 关后` : hud.costs[t.id]}</span><i>{i + 1}</i>
 					</button>
 				{/each}
 			</div>
@@ -274,11 +281,30 @@
 				</div>
 			</div>
 		</div>
+	{:else if hud.offer && !paused}
+		<div class="g-veil">
+			<div class="g-sheet" data-halo-tower-chips>
+				<h3>又守住三波，挑一枚芯片</h3>
+				<div class="picks">
+					{#each hud.offer as id (id)}
+						{@const c = chips.find((one) => one.id === id)}
+						{#if c}
+							<button type="button" on:click={() => take(id)}>
+								<img src={artUrl(c.art)} alt="" />
+								<span><b>{c.name}{round.chips?.[id] ? ` · 第 ${(round.chips[id] ?? 0) + 1} 枚` : ''}</b><small>{c.note}</small></span>
+							</button>
+						{/if}
+					{/each}
+				</div>
+				<small>这一局一直有效，同一种最多三枚</small>
+			</div>
+		</div>
 	{:else if paused}
 		<div class="g-veil">
 			<div class="g-sheet">
 				<h3>{why || '先停一下'}</h3>
 				<p>{maps[round.setup.map].name} · 第 {round.wave} 波 · 核心 {round.core}</p>
+				{#if hud.chips.length}<p class="have">{#each hud.chips as c (c.id)}<span class="g-tag" title={c.note}>{c.name}{c.n > 1 ? ` ×${c.n}` : ''}</span>{/each}</p>{/if}
 				<p><small>选炮塔、点空地放下；把两座同种同级的拖到一起就升级。放空格键用技能。离开也没关系，这一局会留着。</small></p>
 				<div class="g-acts">
 					<button type="button" class="g-btn is-mint" on:click={() => (paused = false)}>继续守</button>
@@ -471,6 +497,43 @@
 	}
 	.ult.is-ready {
 		box-shadow: 0 0 0 4px var(--gold);
+	}
+	.picks {
+		display: grid;
+		gap: 9px;
+		margin: 12px 0 10px;
+	}
+	.picks button {
+		display: flex;
+		align-items: center;
+		gap: 12px;
+		padding: 9px 12px;
+		border: 3px solid var(--ink);
+		border-radius: 18px;
+		background: var(--paper);
+		box-shadow: 0 4px 0 var(--ink);
+		color: var(--ink);
+		text-align: left;
+		cursor: pointer;
+	}
+	.picks button:active {
+		box-shadow: 0 1px 0 var(--ink);
+		transform: translateY(3px);
+	}
+	.picks img {
+		width: 50px;
+		height: 50px;
+		object-fit: contain;
+	}
+	.picks small {
+		display: block;
+		line-height: 1.35;
+	}
+	.have {
+		display: flex;
+		flex-wrap: wrap;
+		justify-content: center;
+		gap: 5px;
 	}
 	.girl {
 		height: 150px;

@@ -1,7 +1,7 @@
 <script lang="ts">
 	// The observatory: a few looks a day; stars found three times make a constellation.
 	import { artUrl } from './art';
-	import { constellations, levelOf, STARS_NEED } from './base-data';
+	import { constellations, levelOf, looksOf, STARS_NEED } from './base-data';
 	import { dayKey, hash, seeded } from './rand';
 	import { add, addToday, change, earn, num, save, today } from './save';
 	import { play } from './sfx';
@@ -11,7 +11,7 @@
 	const day = dayKey();
 	let got: { id: string; coins: number; whole: boolean } | null = null;
 
-	$: looks = 1 + Math.floor(levelOf($save, 'scope') / 2);
+	$: looks = looksOf(levelOf($save, 'scope'));
 	$: used = today($save, 'scope');
 	$: whole = constellations.filter((c) => num($save, `sky.${c.id}`) >= STARS_NEED).length;
 
@@ -24,7 +24,7 @@
 		const from = begun.length && rand() < 0.6 ? begun : open.length ? open : constellations;
 		const one = from[Math.floor(rand() * from.length)];
 		const done = num($save, `sky.${one.id}`) + 1 === STARS_NEED;
-		const coins = done ? 400 : 50 + Math.floor(rand() * 60);
+		const coins = Math.round((done ? 400 : 50 + Math.floor(rand() * 60)) * (1 + levelOf($save, 'scope') * 0.05));
 		change((s) => {
 			add(s, `sky.${one.id}`);
 			addToday(s, 'scope');

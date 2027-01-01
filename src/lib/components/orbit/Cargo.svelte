@@ -38,14 +38,11 @@
 	} from './cargo-data';
 	import { alloyOf, type Fleet } from './orbit';
 	import Pipes from './Pipes.svelte';
-	import { hash } from './rand';
 	import { add, addToday, atLeast, buy, change, coinsOf, earn, num, save, today, write } from './save';
 	import { buzz, play } from './sfx';
-	import { parts } from './ship-data';
 
 	export let fleet: Fleet;
 
-	const spare = parts.filter((p) => p.id !== 'cockpit');
 	const keptKey = `port.jobs.${$user?.id ?? ''}`;
 	let tab: 'map' | 'fleet' | 'pipe' = 'map';
 	let jobs: HermesJob[] = remembered();
@@ -118,15 +115,15 @@
 		const pay = Math.max(1, Math.round(got.reduce((sum, r) => sum + waiting[r.id] * worth[r.id], 0)));
 		const before = num($save, 'cargo.sent');
 		const boxes = Math.floor((before + n) / PART_EACH) - Math.floor(before / PART_EACH);
-		const extra = Array.from({ length: Math.min(3, boxes) }, (_, i) => spare[hash(`cargo.${Math.floor(before / PART_EACH) + i}`) % spare.length]);
+		const shards = Math.min(5, boxes) * 5;
 		change((s) => {
 			for (const r of got) atLeast(s, `ship.${r.id}`, r.done);
 			add(s, 'cargo.sent', n);
 			addToday(s, 'cargo', n);
 			earn(s, pay);
-			for (const p of extra) add(s, `part.${p.id}`);
+			add(s, 'shard.in', shards);
 		});
-		tell(`${n} 船货，+${pay} 星币${extra.length ? `，捎回飞船零件：${extra.map((p) => p.name).join('、')}` : ''}`);
+		tell(`${n} 船货，+${pay} 星币${shards ? `，捎回星牌碎片 ×${shards}` : ''}`);
 		play('chest');
 		buzz(30);
 	}

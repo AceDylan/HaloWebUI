@@ -92,11 +92,12 @@ describe('真任务换来的东西', () => {
 		expect([takeMission(s, 0), takeMission(s, 0), takeMission(s, 1), takeMission(s, 2), takeMission(s, 2)]).toEqual([false, false, false, true, false]);
 		expect(coinsOf(s)).toBe(3 * MISSION_COINS + MISSION_ALL_COINS);
 	});
-	it('puts a part for the shipyard in every big crate', () => {
-		const crate = (id: string, size: 0 | 1 | 2) => lootOf({ id, who: 0, at: 1, title: '', size, planets: 0 }).parts.length;
+	it('puts shards for 星牌秘境 in every big crate', () => {
+		const crate = (id: string, size: 0 | 1 | 2) => lootOf({ id, who: 0, at: 1, title: '', size, planets: 0 }).shards;
 		const all = [0, 1, 2].map((size) => Array.from({ length: 200 }, (_, i) => crate(`t${i}`, size as 0 | 1 | 2)).reduce((a, b) => a + b));
-		expect(all[2]).toBe(200);
+		expect(all[2]).toBeGreaterThan(all[1]);
 		expect(all[1]).toBeGreaterThan(all[0]);
+		expect(all[2] / 200).toBeGreaterThan(6);
 	});
 	it('counts the days in a row and does not break the row before today is over', () => {
 		const day = (o: number) => [dayKey(-o), { 'mission.all': 1 }] as const;

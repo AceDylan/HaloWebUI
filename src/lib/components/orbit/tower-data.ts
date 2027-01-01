@@ -34,8 +34,44 @@ export const towerOf = (id: TowerId) => towers.find((t) => t.id === id)!;
 export const LEVEL_MOST = 5;
 export const power = (level: number) => Math.pow(2.18, level - 1);
 export const rangeOf = (id: TowerId, level: number) => towerOf(id).range + (level - 1) * 0.15;
-export const RESEARCH_MAX = 10;
-export const researchCost = (level: number) => 180 + 160 * level;
+export const RESEARCH_MAX = 30;
+export const researchCost = (level: number) => Math.round(((180 + 160 * level) * Math.pow(1.11, Math.max(0, level - 9))) / 10) * 10;
+/** What research adds to the damage: 8% a level, and 5% from the eleventh on. */
+export const researchOf = (level: number) => 0.08 * Math.min(10, level) + 0.05 * Math.max(0, level - 10);
+
+/** The same map again, harder: each has stars of its own. */
+export const tiers = [
+	{ name: '普通', hp: 1.15, pay: 1, color: '#58c94e' },
+	{ name: '困难', hp: 2.3, pay: 1.8, color: '#22a7e8' },
+	{ name: '噩梦', hp: 4.6, pay: 3, color: '#a46bff' },
+	{ name: '深渊', hp: 9, pay: 5, color: '#ef4f43' }
+];
+export const starKey = (tier: number, map: number) => (tier ? `td.starx.${tier}.${map}` : `td.star.${map}`);
+
+export type ChipId = 'might' | 'quick' | 'reach' | 'thrift' | 'bounty' | 'core' | 'pierce' | 'boss' | 'charge' | 'interest' | 'crit' | 'last' | 'shells' | 'heat' | 'chill' | 'swarm' | 'nova' | 'storm';
+/** Every third wave held: one of three, for the rest of the round. The same one may come again. */
+export const chips: Array<{ id: ChipId; name: string; note: string; art: string; needs?: TowerId }> = [
+	{ id: 'might', name: '过载弹药', note: '所有炮塔伤害 +15%', art: 'icon-bolt' },
+	{ id: 'quick', name: '高速供弹', note: '所有炮塔出手快 12%', art: 'icon-turn' },
+	{ id: 'reach', name: '广角雷达', note: '所有炮塔射程多三分之一格', art: 'icon-orb' },
+	{ id: 'thrift', name: '流水线', note: '新炮塔便宜 15%', art: 'icon-hammer' },
+	{ id: 'bounty', name: '回收协议', note: '打掉敌人得到的能量 +25%', art: 'icon-battery' },
+	{ id: 'core', name: '备用核心', note: '核心上限 +4，并修好 6 点', art: 'icon-heart' },
+	{ id: 'pierce', name: '钨芯穿甲', note: '敌人的护甲少算四成', art: 'icon-shield' },
+	{ id: 'boss', name: '猎首指令', note: '打首领伤害 +35%', art: 'icon-sword' },
+	{ id: 'charge', name: '超频线圈', note: '指挥官技能充得快 40%', art: 'icon-star' },
+	{ id: 'interest', name: '能量银行', note: '每波开始，手上的能量生 12% 利息，最多 60', art: 'icon-coin' },
+	{ id: 'crit', name: '弱点分析', note: '多 8% 的机会打出三倍伤害', art: 'icon-mirror' },
+	{ id: 'last', name: '背水一战', note: '核心不到一半时，伤害 +40%', art: 'icon-comet' },
+	{ id: 'shells', name: '第三根炮管', note: '双管炮每次多打一发', art: 'tower-cannon', needs: 'cannon' },
+	{ id: 'heat', name: '聚焦棱镜', note: '激光升温快一倍，伤害 +20%', art: 'tower-laser', needs: 'laser' },
+	{ id: 'chill', name: '绝对零度', note: '寒气减速更狠，伤害翻倍', art: 'tower-frost', needs: 'frost' },
+	{ id: 'swarm', name: '蜂群编队', note: '无人机每次多出一架', art: 'tower-drone', needs: 'drone' },
+	{ id: 'nova', name: '新星弹头', note: '火箭炸开的范围大三成', art: 'tower-rocket', needs: 'rocket' },
+	{ id: 'storm', name: '风暴核心', note: '电弧多跳两个', art: 'tower-tesla', needs: 'tesla' }
+];
+export const CHIP_EVERY = 3;
+export const CHIP_MOST = 3;
 
 export type Trait = 'fly' | 'split' | 'armor' | 'heal' | 'rush' | 'gold' | 'burst';
 export interface FoeRow {
@@ -95,7 +131,11 @@ export const maps: GameMap[] = [
 	{ name: '十字关口', sky: 1, waves: 13, mul: 1.7, boss: 2, rocks: [[2, 2], [7, 7], [7, 2], [2, 7]], paths: [[[-1, 5], [10, 5]], [[4, -1], [4, 10]]] },
 	{ name: '熔心隘口', sky: 3, waves: 14, mul: 2.1, boss: 3, rocks: [[5, 3], [2, 6]], paths: [[[-1, 8], [3, 8], [3, 2], [6, 2], [6, 8], [8, 8], [8, -1]]] },
 	{ name: '三岔星门', sky: 0, waves: 15, mul: 2.15, boss: 2, rocks: [[5, 2]], paths: [[[-1, 1], [3, 1], [3, 5], [8, 5], [8, 10]], [[-1, 8], [5, 8], [5, 5], [8, 5], [8, 10]], [[7, -1], [7, 3], [3, 3], [3, 5], [8, 5], [8, 10]]] },
-	{ name: '黑洞门前', sky: 3, waves: 16, mul: 2.5, boss: 3, rocks: [[4, 4], [5, 5]], paths: [[[-1, 1], [8, 1], [8, 3], [1, 3], [1, 6], [8, 6], [8, 8], [-1, 8]]] }
+	{ name: '黑洞门前', sky: 3, waves: 16, mul: 2.5, boss: 3, rocks: [[4, 4], [5, 5]], paths: [[[-1, 1], [8, 1], [8, 3], [1, 3], [1, 6], [8, 6], [8, 8], [-1, 8]]] },
+	{ name: '离子暴风带', sky: 1, waves: 16, mul: 2.7, boss: 0, rocks: [[4, 5], [5, 4], [0, 0]], paths: [[[-1, 3], [3, 3], [3, 7], [10, 7]], [[10, 2], [6, 2], [6, 7], [10, 7]]] },
+	{ name: '沉船坟场', sky: 2, waves: 17, mul: 2.9, boss: 1, rocks: [[2, 3], [6, 6], [0, 9], [9, 3]], paths: [[[1, -1], [1, 8], [3, 8], [3, 1], [5, 1], [5, 8], [7, 8], [7, 1], [10, 1]]] },
+	{ name: '四门要塞', sky: 0, waves: 18, mul: 3, boss: 2, rocks: [[3, 3], [6, 6], [3, 6], [6, 3]], paths: [[[-1, 4], [5, 4], [5, 10]], [[10, 5], [4, 5], [4, -1]], [[-1, 8], [2, 8], [2, 1], [10, 1]]] },
+	{ name: '终焉回廊', sky: 3, waves: 20, mul: 3.3, boss: 3, rocks: [[4, 5]], paths: [[[-1, 0], [9, 0], [9, 9], [0, 9], [0, 2], [7, 2], [7, 7], [2, 7], [2, 4], [5, 4]]] }
 ];
 
 export type Mode = 'quick' | 'campaign' | 'endless';

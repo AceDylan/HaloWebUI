@@ -1,6 +1,6 @@
 /** One evening at 星海餐厅: guests sit down, order, wait; dishes cook, burn, are carried out. */
 import { pickWeighted, seeded } from './rand';
-import { CREW_GUEST, dishOf, guests, stoves, type Stove } from './diner-data';
+import { chefSeconds, CREW_GUEST, dishOf, guests, skillOf, stoves, waiterSeconds, type Night, type Stove } from './diner-data';
 
 export interface Setup {
 	seed: number;
@@ -20,6 +20,10 @@ export interface Setup {
 	tip: number;
 	/** crew who finished real tasks today, by index */
 	crew: number[];
+	/** how this evening goes, how fast guests come, and how often the choosy ones */
+	night?: Night;
+	pace?: number;
+	vip?: number;
 }
 export interface Sitting {
 	id: number;
@@ -108,7 +112,7 @@ function sitDown(e: Evening) {
 	if (crew.length && e.t > 12 && rand() < 0.3) guest = crew[0];
 	else {
 		const all = guests.map((_, i) => i).filter((i) => !here.has(i) && (!guests[i].needs || setup.menu.includes(guests[i].needs!)));
-		guest = pickWeighted(all, (i) => (guests[i].needs ? 0.45 : 1), rand);
+		guest = pickWeighted(all, (i) => (guests[i].needs ? 0.45 * (1 + (setup.vip ?? 0) * 0.12) : 1), rand);
 	}
 	const who = guests[guest];
 	const n = guest >= CREW_GUEST ? 2 : who.needs ? 2 + (rand() < 0.4 ? 1 : 0) : rand() < 0.28 + e.t / 260 ? 2 : 1;
@@ -153,12 +157,12 @@ function serve(e: Evening, s: Sitting, dish: string) {
 	const line = s.order.find((o) => o.dish === dish && !o.done)!;
 	line.done = true;
 	e.combo = e.comboLeft > 0 ? e.combo + 1 : 1;
-	e.comboLeft = COMBO_SECONDS;
+	e.comboLeft = setup.night?.combo ?? COMBO_SECONDS;
 	e.bestCombo = Math.max(e.bestCombo, e.combo);
 	const who = guests[s.guest];
 	const taste = (d.stove === setup.crowd ? 1.5 : 1) * (who?.likes === d.stove ? 1.2 : 1);
 	const cheer = 1 + (s.left / s.patience) * 0.4 * (who?.tip ?? 2) * setup.tip;
-	const coins = Math.round(d.price * setup.price * (1 + (setup.mastery[dish] ?? 0) * 0.05) * taste * cheer * (1 + Math.min(e.combo - 1, 10) * 0.04) * (s.guest >= CREW_GUEST ? 1.6 : 1));
+	const coins = Math.round(d.price * setup.price * (1 + skillOf(setup.mastery[dish] ?? 0)) * taste * cheer * (1 + Math.min(e.combo - 1, setup.night?.run ? 25 : 10) * (setup.night?.run ?? 0.04)) * (setup.night?.stove === d.stove ? 2.5 : 1) * (s.guest >= CREW_GUEST ? 1.6 : 1));
 	s.paid += coins;
 	e.coins += coins;
 	e.served++;
@@ -184,7 +188,7 @@ export function step(e: Evening, dt: number) {
 	e.next -= dt;
 	if (e.next <= 0 && e.t < OPEN_SECONDS) {
 		sitDown(e);
-		e.next = Math.max(2.4, 6.2 - e.t / 32 - setup.seats * 0.25) * (0.75 + e.rand() * 0.5);
+		e.next = Math.max(2.4, 6.2 - e.t / 32 - setup.seats * 0.25) * (0.75 + e.rand() * 0.5) / (setup.pace ?? 1);
 	}
 	for (const s of e.sittings) {
 		if (s.bye) {
@@ -220,7 +224,7 @@ export function step(e: Evening, dt: number) {
 	if (setup.chef) {
 		e.chefIn -= dt;
 		if (e.chefIn <= 0) {
-			e.chefIn = 0.4;
+			e.chefIn = setup.chef > 5 ? 0.15 : 0.4;
 			const lines = e.sittings.filter((s) => !s.bye).sort((a, b) => a.left - b.left).flatMap((s) => s.order.filter((o) => !o.done).map((o) => o.dish));
 			const stock: Record<string, number> = {};
 			for (const p of e.pans) if (!p.burnt) stock[p.dish] = (stock[p.dish] ?? 0) + 1;
@@ -230,7 +234,7 @@ export function step(e: Evening, dt: number) {
 					continue;
 				}
 				if (cook(e, dish)) {
-					e.chefIn = 6.5 - setup.chef;
+					e.chefIn = chefSeconds(setup.chef);
 					break;
 				}
 			}
@@ -241,7 +245,7 @@ export function step(e: Evening, dt: number) {
 		if (e.waiterIn <= 0) {
 			const pan = e.pans.find((p) => p.burnt || (p.done >= 1 && wantsOf(e, p.dish).length));
 			if (pan) carry(e, pan);
-			e.waiterIn = pan ? 4.2 - setup.waiter * 0.7 : 0.3;
+			e.waiterIn = pan ? waiterSeconds(setup.waiter) : 0.3;
 		}
 	}
 	if (e.t >= OPEN_SECONDS && !e.sittings.length) {

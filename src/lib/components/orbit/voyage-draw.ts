@@ -19,15 +19,18 @@ export interface Sprites {
 
 const SKY = 620;
 
-export async function loadSprites(pilot: number, sky: number): Promise<Sprites> {
+export async function loadSprites(pilot: number, sky: string, skin = ''): Promise<Sprites> {
 	const range = (n: number) => Array.from({ length: n }, (_, i) => i);
+	// the treasure crab that runs away looks the same everywhere
+	const foeName = (i: number) => (skin && i !== 11 ? `foe-${skin}-${i % 6}` : `foe-${i}`);
+	const bossName = (i: number) => (skin ? `boss-${skin}-${i % 2}` : `boss-${i}`);
 	const [foes, boss, other] = await Promise.all([
-		loadAll(range(12).map((i) => `foe-${i}`)),
-		loadAll(range(4).map((i) => `boss-${i}`)),
-		loadAll([`space-${sky}`, `ship-${pilot}`, 'icon-petal', 'icon-star', 'icon-rocket', 'icon-orb', 'icon-comet', 'icon-coin', 'icon-heart', 'icon-magnet', 'icon-chest'])
+		loadAll(range(12).map(foeName)),
+		loadAll(range(4).map(bossName)),
+		loadAll([sky, `ship-${pilot}`, 'icon-petal', 'icon-star', 'icon-rocket', 'icon-orb', 'icon-comet', 'icon-coin', 'icon-heart', 'icon-magnet', 'icon-chest'])
 	]);
 	const all = other as Record<string, HTMLImageElement | null>;
-	const painting = all[`space-${sky}`];
+	const painting = all[sky];
 	const probe = document.createElement('canvas').getContext('2d');
 	const gem = (fill: string, light: string, size: number) =>
 		canvasOf(size, size, (ctx) => {
@@ -61,10 +64,10 @@ export async function loadSprites(pilot: number, sky: number): Promise<Sprites> 
 	return {
 		sky: painting && probe ? probe.createPattern(seamless(painting, SKY), 'repeat') : null,
 		ship: all[`ship-${pilot}`],
-		foes: Object.values(foes),
-		white: Object.values(foes).map((img) => img && silhouette(img, '#fff', 100)),
-		boss: Object.values(boss),
-		bossWhite: Object.values(boss).map((img) => img && silhouette(img, '#fff', 220)),
+		foes: range(12).map((i) => foes[foeName(i)]),
+		white: range(12).map((i) => foes[foeName(i)]).map((img) => img && silhouette(img, '#fff', 100)),
+		boss: range(4).map((i) => boss[bossName(i)]),
+		bossWhite: range(4).map((i) => boss[bossName(i)]).map((img) => img && silhouette(img, '#fff', 220)),
 		icons: Object.fromEntries(Object.entries(all).filter(([k]) => k.startsWith('icon-')).map(([k, v]) => [k.slice(5), v])),
 		gems: [gem('#22d3ee', '#a5f3fc', 24), gem('#4ade80', '#bbf7d0', 30), gem('#f472b6', '#fbcfe8', 36)],
 		bullets: new Map()

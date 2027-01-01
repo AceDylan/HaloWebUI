@@ -12,7 +12,6 @@
 	import { crateOfRun, crateOpened, lootOf, pilotOf } from './orbit';
 	import { closeSave, openSave, save } from './save';
 	import { play, setMuted } from './sfx';
-	import { partOf } from './ship-data';
 	import { foeIn, styleFor } from './styles';
 	import { calm } from './ui';
 	import { loadVoyages, voyages } from './voyages';
@@ -102,7 +101,7 @@
 			<b>{backgroundRunnerLabel(agent)} {won ? '打完了' : '没打完'}</b>
 			<small>
 				{#if won && crated && opened}
-					开出 {loot.coins} 星币{loot.shrimp ? `、蓝虾饵 ×${loot.shrimp}` : ''}{#each loot.parts as part}、{partOf(part)?.name}{/each}{loot.candy ? `、星糖 ×${loot.candy}` : ''}
+					开出 {loot.coins} 星币{loot.shrimp ? `、蓝虾饵 ×${loot.shrimp}` : ''}{loot.shards ? `、星牌碎片 ×${loot.shards}` : ''}{loot.candy ? `、星糖 ×${loot.candy}` : ''}
 				{:else}
 					{tally(steps, seconds) || '原因写在报告里'}
 				{/if}

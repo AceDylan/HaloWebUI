@@ -23,12 +23,19 @@
 		MASTER_MAX,
 		menuOf,
 		MENU_MOST,
+		nights,
+		nightsOf,
 		priceUp,
+		RUSH_MAX,
+		rushOf,
+		rushOpen,
 		specialName,
 		specialPlus,
 		stoves,
 		upgradeCost,
 		upgrades,
+		worthOf,
+		type Night,
 		type Upgrade
 	} from './diner-data';
 	import { carry, cook, OPEN_SECONDS, settle, start, step, wantsOf, type Evening, type Pan } from './diner-engine';
@@ -56,6 +63,10 @@
 	let why = '';
 	let special = '';
 	let choosing = false;
+	/** how the evening goes is chosen at the door */
+	let atDoor = false;
+	/** the night market level just opened by this evening */
+	let opened = 0;
 	let result: (ReturnType<typeof settle> & { e: Evening }) | null = null;
 	let frame = 0;
 	let shake = 0;
@@ -73,19 +84,30 @@
 	$: specialRarity = speciesOf(special)?.rarity ?? 0;
 	$: if (num($save, 'dn.chef') && !num($save, 'dn.at')) change((s) => atLeast(s, 'dn.at', Math.floor(Date.now() / 1000)));
 
-	function openUp() {
+	$: most = rushOpen($save);
+	$: rush = Math.min(most, Number($save.pref['diner.rush'] ?? most));
+	$: tonight = nightsOf(day, num($save, 'dn.days'));
+	const setRush = (n: number) => (change((s) => prefer(s, 'diner.rush', n)), play('tap'));
+
+	function openUp(night: Night = nights[0]) {
 		const n = (id: string) => num($save, `dn.${id}`);
 		const plus = special ? specialPlus[specialRarity] : 0;
+		const hard = rushOf(rush);
+		atDoor = false;
+		opened = 0;
 		e = start({
 			seed: (Date.now() ^ (Math.random() * 1e9)) >>> 0,
 			menu,
 			seats: 4 + n('seat'),
 			slots: [1 + n('st0'), 1 + n('st1'), 1 + n('st2'), 1 + n('st3')],
-			fire: 1 + n('fire') * 0.08,
-			patience: 1 + n('music') * 0.08,
+			fire: (1 + worthOf(n('fire')) * 0.08) * night.fire,
+			patience: (1 + worthOf(n('music')) * 0.08) * night.patience * hard.patience,
 			chef: n('chef'),
 			waiter: n('waiter'),
-			price: priceUp($save) * (1 + plus / 100),
+			price: priceUp($save) * (1 + plus / 100) * night.pay * hard.pay,
+			night,
+			pace: night.pace * hard.pace,
+			vip: n('vip'),
 			mastery: Object.fromEntries(menu.map((id) => [id, masteryOf(num($save, `cook.${id}`))])),
 			crowd: crowd.stove,
 			tip: 1 + look.tip / 100,
@@ -130,6 +152,7 @@
 			add(s, 'dn.served', evening.served);
 			add(s, 'dn.days');
 			atLeast(s, 'dn.best', got.coins);
+			if (got.stars >= 2 && rush === rushOpen(s) && rush < RUSH_MAX) atLeast(s, 'dn.rush', (opened = rush + 1));
 			atLeast(s, 'dn.combo', evening.bestCombo);
 			for (const [id, n] of Object.entries(evening.plates)) add(s, `cook.${id}`, n);
 			for (const [g, n] of Object.entries(evening.met)) add(s, `guest.${g}`, n);
@@ -226,7 +249,7 @@
 			{#if e.combo > 1}{#key e.combo}<span class="combo">连上 ×{e.combo}</span>{/key}{/if}
 			<button type="button" class="g-round" aria-label="暂停" on:click={() => pause()}><svg viewBox="0 0 20 20" aria-hidden="true"><path d="M7 5v10M13 5v10" /></svg></button>
 		</div>
-		<div class="seats" style:--n={e.setup.seats}>
+		<div class="seats" class:is-many={e.setup.seats > 5} style:--n={e.setup.seats}>
 			{#each Array.from({ length: e.setup.seats }, (_, i) => i) as seat (seat)}
 				{@const s = e.sittings.find((one) => one.seat === seat)}
 				<div class="seat">
@@ -247,7 +270,7 @@
 			{#each stoves as st, i}
 				{@const mine = e.pans.filter((p) => p.stove === i)}
 				<section class:is-hot={crowd.stove === i}>
-					<div class="pans">
+					<div class="pans" class:is-many={e.setup.slots[i] > 2}>
 						{#each Array.from({ length: e.setup.slots[i] }, (_, k) => k) as k}
 							{@const p = mine[k]}
 							<button type="button" class="pan" class:is-ready={p && p.done >= 1 && !p.burnt} class:is-burnt={p?.burnt} class:is-shake={p && shake === p.id} disabled={!p} aria-label={p ? `${dishOf(p.dish).name}${p.burnt ? '糊了' : p.done >= 1 ? '好了，端走' : '在做'}` : '空着'} on:click={() => p && onPan(p)}>
@@ -276,9 +299,10 @@
 					<h3>{['今天有点忙乱', '打烊了', '生意不错', '座无虚席！'][result.stars]}</h3>
 					<p class="stars" aria-label={`${result.stars} 星`}>{#each [1, 2, 3] as n}<i class:is-on={result.stars >= n}>★</i>{/each}</p>
 					<p>招待好 {result.happy} 位{result.lost ? `，等不及走了 ${result.lost} 位` : '，一位都没走'} · 上菜 {result.e.served} 道 · 最长连上 {result.e.bestCombo}</p>
+					{#if opened}<p><b>夜市等级 {opened} 开了</b>：客人更多更急，菜价也更高。</p>{/if}
 					<p class="gain"><img src={artUrl('icon-coin')} alt="星币" />+{result.coins}<small>营业额 {result.e.coins}，扣掉食材和房租</small></p>
 					<div class="g-acts">
-						<button type="button" class="g-btn is-gold" on:click={openUp}>再开一晚</button>
+						<button type="button" class="g-btn is-gold" on:click={() => (leave(), (atDoor = true))}>再开一晚</button>
 						<button type="button" class="g-btn" on:click={leave}>收拾厨房</button>
 					</div>
 				</div>
@@ -304,7 +328,7 @@
 					<p>今天来的多是<b>{crowd.planet}</b>的客人，爱点<b>{stoves[crowd.stove].name}</b>的菜，价钱多给一半。</p>
 					<small>上过 {served} 道菜{next ? `，到 ${next[0]} 道升「${next[1]}」` : ''}{[0, 1, 2].some((i) => fleet.today[i]) ? '。今天做完任务的驾驶员下班会来吃饭' : ''}</small>
 					<div class="acts">
-						<button type="button" class="g-btn is-coral" on:click={openUp}>开门营业</button>
+						<button type="button" class="g-btn is-coral" on:click={() => ((atDoor = true), play('tap'))}>开门营业</button>
 						<button type="button" class="g-btn" class:is-sky={!!special} disabled={!larder.length} on:click={() => (choosing = true)}>{special ? `${specialName(special)} +${specialPlus[specialRarity]}%` : '挂一道今日招牌'}</button>
 					</div>
 				</div>
@@ -325,7 +349,7 @@
 			</div>
 			<section class="g-card">
 				{#if tab === 'menu'}
-					<p class="tip">今晚的菜单 {menu.length} / {MENU_MOST}。菜做得越多越熟练，每级价钱 +5%。</p>
+					<p class="tip">今晚的菜单 {menu.length} / {MENU_MOST}。菜做得越多越熟练，每级价钱 +5%，10 级以后每级 +3%，最高 {MASTER_MAX} 级。</p>
 					<div class="tiles">
 						{#each dishes as d (d.id)}
 							{@const ok = knows($save, d)}
@@ -374,6 +398,24 @@
 			</section>
 		</div>
 	</div>
+	{#if atDoor}
+		<div class="g-veil">
+			<div class="g-sheet door" role="dialog" aria-label="今晚怎么开">
+				<button type="button" class="g-x shut" aria-label="先不开" on:click={() => (atDoor = false)}>×</button>
+				<h3>今晚怎么开</h3>
+				<div class="rush">
+					<button type="button" class="g-round" aria-label="低一级" disabled={rush < 1} on:click={() => setRush(rush - 1)}>−</button>
+					<div><b>夜市等级 {rush}</b><small>{rush ? `客人快 ${Math.round((rushOf(rush).pace - 1) * 100)}%，耐心少 ${Math.round((1 - rushOf(rush).patience) * 100)}%，菜价 +${Math.round((rushOf(rush).pay - 1) * 100)}%` : '平常的客流'}{most < RUSH_MAX && rush === most ? `。拿两颗星打开 ${most + 1} 级` : ''}</small></div>
+					<button type="button" class="g-round" aria-label="高一级" disabled={rush >= most} on:click={() => setRush(rush + 1)}>+</button>
+				</div>
+				<div class="nights">
+					{#each tonight as one (one.id)}
+						<button type="button" on:click={() => openUp(one)}><img src={artUrl(one.art)} alt="" /><span><b>{one.name}</b><small>{one.about}</small></span></button>
+					{/each}
+				</div>
+			</div>
+		</div>
+	{/if}
 	{#if choosing}
 		<div class="g-veil">
 			<div class="g-sheet">
@@ -393,6 +435,67 @@
 {/if}
 
 <style>
+	@media (max-width: 599px) {
+		.seats.is-many {
+			grid-template-columns: repeat(4, minmax(0, 1fr));
+			row-gap: 12px;
+		}
+		.seats.is-many .guest {
+			height: clamp(54px, 10dvh, 96px);
+		}
+	}
+	.door {
+		position: relative;
+	}
+	.shut {
+		position: absolute;
+		top: 8px;
+		right: 8px;
+	}
+	.rush {
+		display: flex;
+		align-items: center;
+		gap: 10px;
+		margin: 10px 0 12px;
+		font-size: 18px;
+		font-weight: 900;
+	}
+	.rush > div {
+		flex: 1;
+	}
+	.rush small,
+	.nights small {
+		display: block;
+	}
+	.rush button:disabled {
+		opacity: 0.35;
+	}
+	.nights {
+		display: grid;
+		gap: 9px;
+	}
+	.nights button {
+		display: flex;
+		align-items: center;
+		gap: 12px;
+		padding: 8px 12px;
+		border: 3px solid var(--ink);
+		border-radius: 17px;
+		background: var(--paper);
+		box-shadow: 0 4px 0 var(--ink);
+		color: var(--ink);
+		text-align: left;
+		cursor: pointer;
+	}
+	.nights img {
+		width: 50px;
+		height: 50px;
+		object-fit: contain;
+	}
+	.nights b {
+		font-size: 16px;
+		font-weight: 900;
+	}
 	.shop,
 	.hall {
 		background-position: center;
@@ -820,6 +923,14 @@
 		}
 		.pan {
 			flex-basis: 40px;
+		}
+		.pans.is-many {
+			display: grid;
+			grid-template-columns: repeat(2, minmax(0, 1fr));
+			gap: 3px;
+		}
+		.pans.is-many .pan {
+			border-width: 2px;
 		}
 		.front {
 			align-items: flex-start;

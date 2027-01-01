@@ -5,6 +5,8 @@
  */
 import type { HermesJob, OrbitSave } from '$lib/apis/hermes';
 import { hash } from './rand';
+import { steady } from './base-data';
+import { masterBonus } from './mastery';
 import { docOf, num, today } from './save';
 
 export interface Route {
@@ -94,18 +96,18 @@ export const ships = [
 	{ art: 'freighter', name: '大货轮', mul: 1.5, coins: 900, alloy: 25 },
 	{ art: 'whale', name: '鲸鱼号', mul: 2.2, coins: 3000, alloy: 70 }
 ];
-export const LINE_MOST = 6;
-export const lineCost = (level: number) => Math.round(150 * Math.pow(level + 1, 1.5));
+export const LINE_MOST = 20;
+export const lineCost = (level: number) => Math.round(150 * Math.pow(level + 1, 1.5) * Math.pow(1.08, Math.max(0, level - 5)));
 export const RELAY_MOST = 3;
 export const relayCost = (level: number) => 500 * (level + 1);
-export const CELL_MOST = 6;
-export const cellCost = (n: number) => 400 * (n + 1);
+export const CELL_MOST = 12;
+export const cellCost = (n: number) => 400 * (n + 1) * Math.max(1, n - 4);
 export const POWER_EACH = 3;
 export const KEEP_HOURS = 48;
 
 export const lineLevel = (s: OrbitSave, id: string) => Math.min(LINE_MOST, num(s, `line.${id}`));
 export const shipOf = (s: OrbitSave, id: string) => Math.min(ships.length - 1, num(s, `hauler.${id}`));
-export const energyOf = (s: OrbitSave) => 4 + num(s, 'lv.cargo') + Math.min(CELL_MOST, num(s, 'cargo.cell'));
+export const energyOf = (s: OrbitSave) => 4 + steady(num(s, 'lv.cargo')) + Math.min(CELL_MOST, num(s, 'cargo.cell'));
 
 /** `doc.power`: a line's share of the port's energy, `id:2 id:1`; never more than there is. */
 export function powerOf(s: OrbitSave, routes: Route[]): Record<string, number> {
@@ -142,7 +144,8 @@ export function worthOf(s: OrbitSave, r: Route, power: Record<string, number>, s
 		(1 + lineLevel(s, r.id) * 0.15) *
 		(1 + (power[r.id] ?? 0) * 0.2) *
 		sectors[sectorOf(r.slot)].pace *
-		(1 + (today(s, 'pipe') > 0 ? CLEAR_BONUS : 0))
+		(1 + (today(s, 'pipe') > 0 ? CLEAR_BONUS : 0)) *
+		(1 + masterBonus(s, 'cargo'))
 	);
 }
 /** how many runs wait at most: two days of them, more with a bigger warehouse */

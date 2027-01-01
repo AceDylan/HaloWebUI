@@ -4,10 +4,11 @@
 	import { artUrl, fitCanvas, INK } from './art';
 	import { levelOf } from './base-data';
 	import { pic } from './base-draw';
-	import { add, addToday, atLeast, change, earn, keepRound, keptRound, num, own, save } from './save';
+	import { masterBonus } from './mastery';
+	import { add, addToday, atLeast, change, earn, keepRound, keptRound, num, own, prefer, save } from './save';
 	import { buzz, play } from './sfx';
-	import { BENCH, COLS, jobs, LEVEL_MAX, LIVES, members, pals, REROLL, ROUNDS, ROWS, XP_COST, xpFor } from './squad-data';
-	import { advance, at, bondsOf, dismiss, enemiesOf, fill, goOn, hire, newGame, onBoard, payOf, put, reroll, startFight, stepFight, study, worth, type Bond, type Fight, type Fighter, type Game, type Unit } from './squad-engine';
+	import { BENCH, bondBonus, bondLevel, BOND_STEPS, COLS, jobs, LEVEL_MAX, LIVES, members, pals, rankOf, ranks, REROLL, ROUNDS, ROWS, runes, XP_COST, xpFor, type RuneId } from './squad-data';
+	import { advance, at, bondsOf, dismiss, enemiesOf, fill, goOn, hire, newGame, onBoard, payOf, put, reroll, roomOf, startFight, stepFight, study, takeRune, worth, type Bond, type Fight, type Fighter, type Game, type Unit } from './squad-engine';
 	import { holdClose, taskNews } from './ui';
 	import { foeName } from './tower-data';
 	import { bosses } from './voyage-data';
@@ -29,12 +30,15 @@
 	let frame = 0;
 	let endIn = 0;
 
-	$: foes = g ? enemiesOf(g.round, g.seed) : [];
+	$: foes = g ? enemiesOf(g.round, g.seed, g.rank ?? 1) : [];
 	$: bonds = g ? bondsOf(onBoard(g)) : [];
 	$: count = g ? onBoard(g).length : 0;
 	$: best = num($save, 'sq.best');
 	$: album = members.map((_, i) => num($save, `sq.m.${i}`));
 	$: arena = levelOf($save, 'arena');
+	$: won = members.map((_, i) => num($save, `sq.x.${i}`));
+	$: beaten = Math.min(ranks.length, num($save, 'sq.rank'));
+	$: rank = Math.max(1, Math.min(beaten + 1, ranks.length, Number($save.pref['sq.rank'] ?? beaten + 1)));
 
 	const tell = (text: string) => {
 		note = text;
@@ -43,7 +47,7 @@
 	};
 	const keep = () => keepRound('squad', g && !g.over ? g : null);
 	function begin(old: Game | null = null) {
-		g = old ?? newGame((Date.now() ^ (Math.random() * 1e9)) >>> 0);
+		g = old ?? newGame((Date.now() ^ (Math.random() * 1e9)) >>> 0, rank);
 		kept = null;
 		ended = told = null;
 		picked = null;
@@ -94,8 +98,15 @@
 		play('coin');
 		keep();
 	}
+	function rune(id: RuneId) {
+		if (!g || !takeRune(g, id)) return;
+		play('level');
+		buzz(25);
+		g = g;
+		keep();
+	}
 	function battle() {
-		if (!g || fight) return;
+		if (!g || fight || g.offer) return;
 		if (!count) fill(g);
 		if (!onBoard(g).length) {
 			tell('先请一个人上场');
@@ -103,7 +114,7 @@
 		}
 		picked = null;
 		told = null;
-		fight = startFight(onBoard(g), foes, g.seed + g.round);
+		fight = startFight(onBoard(g), foes, g.seed + g.round, g.runes, won);
 		endIn = 1.1;
 		paused = false;
 		holdClose.set(() => (paused = true));
@@ -111,14 +122,18 @@
 	}
 	function conclude() {
 		if (!g || !fight) return;
-		const won = fight.over === 1;
+		const victory = fight.over === 1;
 		const before = g.gold;
 		const boss = g.round % 5 === 0;
-		advance(g, won);
-		told = { won, gold: g.gold - before };
+		const team = [...new Set(onBoard(g).map((u) => u.who))];
+		const beat = g.round === ROUNDS && !g.endless ? (g.rank ?? 1) : 0;
+		advance(g, victory);
+		told = { won: victory, gold: g.gold - before };
 		change((s) => {
 			addToday(s, 'bout');
-			if (won) {
+			if (g?.over === 'won' && beat) atLeast(s, 'sq.rank', beat);
+			if (victory) {
+				for (const who of team) add(s, `sq.x.${who}`);
 				add(s, 'sq.wins');
 				addToday(s, 'boutwin');
 				if (boss) add(s, 'sq.boss');
@@ -132,7 +147,7 @@
 	}
 	function finish() {
 		if (!g) return;
-		const coins = Math.round(payOf(g) * (1 + arena * 0.05));
+		const coins = Math.round(payOf(g) * (1 + arena * 0.05 + masterBonus($save, 'squad')));
 		ended = { won: g.over === 'won', coins, wins: g.wins };
 		const wins = g.wins;
 		change((s) => {
@@ -203,7 +218,7 @@
 		drag = null;
 		const place = (u: Unit) => {
 			if (s.y < -1 || !g || !put(g, u, s.x, s.y)) {
-				if (g && s.y >= 0 && u.y < 0) tell(`现在最多上场 ${g.level} 个，升级能多带`);
+				if (g && s.y >= 0 && u.y < 0) tell(`现在最多上场 ${roomOf(g)} 个，升级能多带`);
 				return play('no');
 			}
 			play('snap');
@@ -410,7 +425,8 @@
 		<div class="line">
 			<b>第 {g.round}{g.endless ? '' : ` / ${ROUNDS}`} 轮</b>
 			<span class="hearts" aria-label={`还有 ${g.lives} 次机会`}>{'♥'.repeat(g.lives)}<i>{'♥'.repeat(Math.max(0, LIVES - g.lives))}</i></span>
-			<span class="g-tag">上场 {count} / {g.level}</span>
+			<span class="g-tag">{rankOf(g.rank ?? 1).name}</span>
+			<span class="g-tag">上场 {count} / {roomOf(g)}</span>
 			{#if fight}
 				<button type="button" class="g-btn is-small" on:click={() => { fast = !fast; play('tap'); }}>{fast ? '两倍速' : '一倍速'}</button>
 			{:else}
@@ -421,6 +437,10 @@
 			{#each bonds as b (b.id)}
 				<button type="button" class:is-on={b.on > 0} aria-pressed={bond?.id === b.id} on:click={() => { bond = bond?.id === b.id ? null : b; shown = null; picked = null; }}>{b.name} {b.count}{b.steps[b.on] ? ` / ${b.steps[b.on][0]}` : ''}</button>
 			{:else}<small>同职业、同班的人一起上场会有加成</small>{/each}
+			{#each [...new Set(g.runes ?? [])] as id (id)}
+				{@const r = runes.find((one) => one.id === id)}
+				<button type="button" class="rune" title={r?.note} on:click={() => tell(`${r?.name}：${r?.note}`)}>{r?.name}{(g.runes ?? []).filter((x) => x === id).length > 1 ? ' ×2' : ''}</button>
+			{/each}
 		</div>
 		<div class="both">
 		<div class="field">
@@ -456,7 +476,7 @@
 					<button type="button" class="g-btn is-small" disabled={g.gold < REROLL} on:click={() => act('roll')}>换一批 {REROLL}</button>
 					<button type="button" class="g-btn is-small" disabled={g.level >= LEVEL_MAX || g.gold < XP_COST} on:click={() => act('study')}>{g.level >= LEVEL_MAX ? '满级' : `升级 ${XP_COST}（${g.xp}/${xpFor(g.level)}）`}</button>
 					<button type="button" class="g-btn is-small" aria-pressed={g.locked} class:is-sky={g.locked} on:click={() => act('lock')}>{g.locked ? '锁着' : '锁住'}</button>
-					{#if count < g.level && g.units.some((u) => u.y < 0)}<button type="button" class="g-btn is-small is-mint" on:click={() => act('fill')}>补满上场</button>{/if}
+					{#if count < roomOf(g) && g.units.some((u) => u.y < 0)}<button type="button" class="g-btn is-small is-mint" on:click={() => act('fill')}>补满上场</button>{/if}
 					<button type="button" class="g-btn is-small is-coral go" on:click={battle}>{g.round % 5 === 0 ? '打首领' : '开打'}</button>
 				</div>
 			</div>
@@ -465,9 +485,10 @@
 		{#if ended}
 			<div class="g-veil">
 				<div class="g-sheet">
-					<h3>{ended.won ? '十五轮全过了！' : `赢了 ${ended.wins} 轮`}</h3>
+					<h3>{ended.won ? `${rankOf(g.rank ?? 1).name}段打通了！` : `赢了 ${ended.wins} 轮`}</h3>
 					<div class="team">{#each onBoard(g) as u (u.id)}<span><img src={artUrl(`squad-${u.who}`)} alt={members[u.who].name} /><i>{'★'.repeat(u.star)}</i></span>{/each}</div>
 					<p class="gain"><img src={artUrl('icon-coin')} alt="星币" />+{ended.coins}</p>
+					{#if ended.won && (g.rank ?? 1) < ranks.length}<small>下一段「{rankOf((g.rank ?? 1) + 1).name}」开放了</small>{/if}
 					<div class="g-acts">
 						{#if ended.won}<button type="button" class="g-btn is-mint" on:click={carryOn}>接着打无尽</button>{/if}
 						<button type="button" class="g-btn is-gold" on:click={() => begin()}>重新组队</button>
@@ -475,6 +496,17 @@
 					</div>
 				</div>
 			</div>
+		{:else if g.offer && !fight}
+			<div class="g-veil"><div class="g-sheet" data-halo-squad-runes>
+				<h3>挑一枚符文</h3>
+				<div class="picks">
+					{#each g.offer as id (id)}
+						{@const r = runes.find((one) => one.id === id)}
+						{#if r}<button type="button" on:click={() => rune(id)}><img src={artUrl(r.art)} alt="" /><span><b>{r.name}</b><small>{r.note}</small></span></button>{/if}
+					{/each}
+				</div>
+				<small>这一趟一直有效</small>
+			</div></div>
 		{:else if paused && fight}
 			<div class="g-veil"><div class="g-sheet"><h3>先停一下</h3><div class="g-acts"><button type="button" class="g-btn is-mint" on:click={() => (paused = false)}>继续</button></div></div></div>
 		{/if}
@@ -486,6 +518,12 @@
 				<div class="line-up" aria-hidden="true">{#each [1, 3, 0, 8, 5] as i}<img src={artUrl(`squad-${i}`)} alt="" />{/each}</div>
 				<h3>带一支小队打擂台</h3>
 				<p>花金币请人，三个一样的合成升星，同职业、同班的站在一起有加成。十五轮，每五轮一个首领，输三次就散场。</p>
+				<div class="ranks" role="group" aria-label="段位">
+					{#each ranks as r, i}
+						<button type="button" aria-pressed={rank === i + 1} disabled={i > beaten} title={i > beaten ? '打通前一段后开放' : ''} on:click={() => { change((s) => prefer(s, 'sq.rank', i + 1)); play('tap', 1 + i * 0.06); }}>{r.name}{#if i < beaten}<i aria-label="已打通">★</i>{/if}</button>
+					{/each}
+				</div>
+				<small>{rankOf(rank).name}段：对手强度 ×{rankOf(rank).foe.toFixed(1)}，奖金 ×{rankOf(rank).pay.toFixed(1)}{rankOf(rank).more ? `，每轮多来 ${rankOf(rank).more} 个` : ''}</small>
 				<div class="g-acts">
 					{#if kept}<button type="button" class="g-btn is-mint" on:click={() => begin(kept)}>接着打第 {kept.round} 轮</button>
 						<button type="button" class="g-btn" on:click={() => kept && quit(kept)}>散场结算</button>{/if}
@@ -494,12 +532,12 @@
 				<small>最多赢过 {best} 轮 · 打赢首领 {num($save, 'sq.boss')} 次{arena ? ` · 训练场让奖金 +${arena * 5}%` : ''}。这里的阵容和协作台真实的人员安排没有关系。</small>
 			</section>
 			<section class="g-card">
-				<div class="cap"><h3>队员名册</h3><small>三星收集 {album.filter((n) => n >= 3).length} / {members.length}</small></div>
+				<div class="cap"><h3>队员名册</h3><small>三星收集 {album.filter((n) => n >= 3).length} / {members.length} · 一起赢得越多，默契越高，生命和伤害越高</small></div>
 				<div class="roster">
 					{#each members as m, i}
 						<div class="one cost-{m.cost}">
 							<img src={artUrl(`squad-${i}`)} alt="" />
-							<div><b>{m.name}</b> <span class="stars">{'★'.repeat(album[i])}</span><small>{jobName(i)} · {m.cost} 金币</small><small>「{m.skill}」{m.note}</small></div>
+							<div><b>{m.name}</b> <span class="stars">{'★'.repeat(album[i])}</span><small>{jobName(i)} · {m.cost} 金币</small><small>「{m.skill}」{m.note}</small><small class="bond">默契 {bondLevel(won[i])} / {BOND_STEPS.length}{bondLevel(won[i]) ? `，生命和伤害 +${(bondBonus(bondLevel(won[i])) * 100).toFixed(1)}%` : ''}{bondLevel(won[i]) < BOND_STEPS.length ? ` · 再赢 ${BOND_STEPS[bondLevel(won[i])] - won[i]} 轮升级` : ''}</small></div>
 						</div>
 					{/each}
 				</div>
@@ -513,6 +551,60 @@
 {/if}
 
 <style>
+	.picks {
+		display: grid;
+		gap: 9px;
+		margin: 12px 0 10px;
+	}
+	.picks button {
+		display: flex;
+		align-items: center;
+		gap: 12px;
+		padding: 9px 12px;
+		border: 3px solid var(--ink);
+		border-radius: 18px;
+		background: var(--paper);
+		box-shadow: 0 4px 0 var(--ink);
+		color: var(--ink);
+		text-align: left;
+		cursor: pointer;
+	}
+	.picks img {
+		width: 50px;
+		height: 50px;
+		object-fit: contain;
+	}
+	.picks small {
+		display: block;
+		line-height: 1.35;
+	}
+	.ranks {
+		display: grid;
+		grid-template-columns: repeat(auto-fit, minmax(62px, 1fr));
+		gap: 6px;
+		margin: 10px 0 6px;
+	}
+	.ranks button {
+		padding: 5px 4px;
+		border: 3px solid var(--ink);
+		border-radius: 12px;
+		background: var(--paper);
+		color: var(--ink);
+		font-weight: 850;
+		cursor: pointer;
+	}
+	.ranks button[aria-pressed='true'] {
+		background: var(--gold);
+		box-shadow: 0 3px 0 var(--ink);
+	}
+	.ranks button:disabled {
+		opacity: 0.45;
+	}
+	.ranks i {
+		color: #e08a00;
+		font-size: 12px;
+		font-style: normal;
+	}
 	.menu {
 		background: var(--sky) center / 620px;
 	}
@@ -549,6 +641,9 @@
 		align-items: baseline;
 		gap: 10px;
 		margin-bottom: 8px;
+	}
+	.cap h3 {
+		flex: none;
 	}
 	.roster {
 		display: grid;

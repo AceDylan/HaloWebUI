@@ -3,7 +3,6 @@ import type { OrbitSave, RealCount, RunnerVoyage, TodayCounts } from '$lib/apis/
 import { CRATES_FROM, pilotOf } from './pilots';
 import { dayKey, hash, pick, seeded, shuffle } from './rand';
 import { add, addToday, earn, num, today } from './save';
-import type { PartId } from './ship-data';
 import type { GamePlace } from './ui';
 
 export interface CrewMember {
@@ -149,10 +148,9 @@ export interface Loot {
 	coins: number;
 	shrimp: number;
 	candy: number;
-	/** for the shipyard */
-	parts: PartId[];
+	/** for 星牌秘境 */
+	shards: number;
 }
-export const SPARES: PartId[] = ['engine', 'core', 'cell', 'laser', 'missile', 'shield', 'drone', 'plate', 'wing', 'gatling', 'repair'];
 const PLANET_COINS = 5;
 const PLANET_COINS_MOST = 60;
 export const planetCoins = (crate: Crate) => Math.min(PLANET_COINS_MOST, crate.planets * PLANET_COINS);
@@ -160,25 +158,25 @@ export const planetCoins = (crate: Crate) => Math.min(PLANET_COINS_MOST, crate.p
 /** What is inside is settled by the task's id: closing the lid and looking again changes nothing. */
 export function lootOf(crate: Crate): Loot {
 	const rand = seeded(hash(crate.id));
-	if (crate.parcel) return { coins: 20 + Math.floor(rand() * 21), shrimp: rand() < 0.15 ? 1 : 0, candy: 0, parts: [] };
+	if (crate.parcel) return { coins: 20 + Math.floor(rand() * 21), shrimp: rand() < 0.15 ? 1 : 0, candy: 0, shards: 0 };
 	return {
 		coins: Math.round([45, 90, 170][crate.size] * (0.8 + rand() * 0.5)) + planetCoins(crate),
 		shrimp: rand() < 0.3 + crate.size * 0.25 ? 1 + crate.size : 0,
 		candy: rand() < 0.08 + crate.size * 0.12 ? 1 : 0,
-		parts: rand() < [0.12, 0.4, 1][crate.size] ? [pick(SPARES, rand)] : []
+		shards: rand() < [0.2, 0.6, 1][crate.size] ? 3 + crate.size * 2 + Math.floor(rand() * 3) : 0
 	};
 }
 
 /** To be used inside `change`: what is in them goes to the stores, each crate once. */
 export function takeCrates(s: OrbitSave, list: Crate[]): Loot {
-	const sum: Loot = { coins: 0, shrimp: 0, candy: 0, parts: [] };
+	const sum: Loot = { coins: 0, shrimp: 0, candy: 0, shards: 0 };
 	for (const crate of list) {
 		if (crateOpened(s, crate.id)) continue;
 		const loot = lootOf(crate);
 		sum.coins += loot.coins;
 		sum.shrimp += loot.shrimp;
 		sum.candy += loot.candy;
-		sum.parts.push(...loot.parts);
+		sum.shards += loot.shards;
 		addToday(s, markOf(crate.id));
 		add(s, 'crate.n');
 		addToday(s, 'crate');
@@ -186,7 +184,7 @@ export function takeCrates(s: OrbitSave, list: Crate[]): Loot {
 	earn(s, sum.coins);
 	add(s, 'shrimp.in', sum.shrimp);
 	add(s, 'candy.in', sum.candy);
-	for (const part of sum.parts) add(s, `part.${part}`);
+	add(s, 'shard.in', sum.shards);
 	return sum;
 }
 
@@ -254,7 +252,11 @@ const gamePool: Record<Plain['game'], Plain[]> = {
 		{ game: 'diner', key: 'shift', need: 1, text: '开一晚餐厅' },
 		{ game: 'diner', key: 'serve', need: 20, text: '招待 20 位客人' }
 	],
-	shipyard: [{ game: 'shipyard', key: 'duel', need: 2, text: '用自己的船打两场' }],
+	deck: [
+		{ game: 'deck', key: 'climb', need: 1, text: '爬一趟星牌秘境' },
+		{ game: 'deck', key: 'floors', need: 12, text: '在秘境里走 12 层' },
+		{ game: 'deck', key: 'deckboss', need: 1, text: '打倒一个秘境首领' }
+	],
 	squad: [
 		{ game: 'squad', key: 'bout', need: 5, text: '小队演武打 5 轮' },
 		{ game: 'squad', key: 'boutwin', need: 4, text: '小队演武赢 4 轮' }
@@ -279,7 +281,7 @@ const gameIcons: Record<Plain['game'], string> = {
 	base: 'icon-hammer',
 	tower: 'tower-cannon',
 	diner: 'kit-chef',
-	shipyard: 'icon-blueprint',
+	deck: 'cardroom',
 	squad: 'squad-1',
 	alchemy: 'icon-cauldron',
 	cargo: 'cargo-freighter'

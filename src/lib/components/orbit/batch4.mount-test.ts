@@ -102,7 +102,7 @@ describe('#379 TakeoutBar mount', () => {
 });
 
 describe('#380 Flight + FlightExpedition mount', () => {
-	it('unfolds expedition panel on toggle and resolves a choice with Shipyard stats', async () => {
+	it('unfolds expedition panel on toggle and resolves a choice with what the hangar gives', async () => {
 		const target = document.createElement('div');
 		document.body.appendChild(target);
 		app = new Flight({

@@ -7,16 +7,21 @@
 	import { clockText } from './ui';
 	import Fly from './Fly.svelte';
 	import {
-		bosses,
+		bossArt,
 		chapters,
 		chipOf,
 		ENDLESS_AFTER,
+		grades,
+		lordOf,
 		moduleCost,
 		modules,
 		mutators,
 		pilots,
+		skyArt,
+		starKey,
 		TRAIN_MAX,
 		trainCost,
+		trainOf,
 		weapons,
 		type Module,
 		type MutatorId,
@@ -24,7 +29,7 @@
 	} from './voyage-data';
 	import type { Mode, Run, Setup } from './voyage-engine';
 	import { levelOf } from './base-data';
-	import { craftOf, inspect, shipOf } from './ship-data';
+	import { masterBonus } from './mastery';
 
 	export let fleet: Fleet;
 	export let alloy: number;
@@ -37,22 +42,28 @@
 	const twist: MutatorId[] = shuffle(mutators, seeded(hash(`twist.${day}`))).slice(0, 2).map((m) => m.id);
 
 	$: pilot = Math.min(2, Math.max(0, Number($save.pref.pilot ?? 0)));
-	$: stars = chapters.map((_, i) => num($save, `star.${i}`));
-	$: open = Math.min(chapters.length - 1, stars.filter((n) => n > 0).length);
+	let grade = Math.max(0, Math.min(grades.length - 1, Number($save.pref['fly.grade'] ?? 0)));
+	$: all = grades.map((_, d) => chapters.map((_c, i) => num($save, starKey(d, i))));
+	$: stars = all[grade];
+	$: cleared = all[0].filter((n) => n > 0).length;
+	$: open = Math.min(chapters.length - 1, cleared);
+	/** a harder chapter opens once it has two stars one grade down */
+	$: isOpen = (i: number) => (grade ? all[grade - 1][i] >= 2 : i <= open);
 	let chosen = -1;
-	$: at = chosen < 0 ? open : Math.min(chosen, open);
+	$: first = grade ? Math.max(0, chapters.findIndex((_, i) => isOpen(i) && !stars[i])) : open;
+	$: at = chosen >= 0 && isOpen(chosen) ? chosen : first;
+	$: ready = isOpen(at);
 	$: chapter = chapters[at];
-	$: endlessOpen = stars.filter((n) => n > 0).length >= ENDLESS_AFTER;
-	$: bonus = flightBonus(fleet, pilot) + levelOf($save, 'dock') * 0.02;
-	$: craft = $save.pref.ownship === true ? shipOf($save) : null;
+	$: endlessOpen = cleared >= ENDLESS_AFTER;
+	$: bonus = flightBonus(fleet, pilot) + levelOf($save, 'dock') * 0.02 + masterBonus($save, 'voyage');
 	$: levels = fleet.tasks.map(pilotLevel);
-	$: cleared = stars.filter((n) => n > 0).length;
 	$: affordable = modules.some((m) => {
 		const n = num($save, `mod.${m.id}`);
 		return n < m.max && alloy >= moduleCost(m, n);
 	});
 
 	function fly(mode: Mode) {
+		if (mode === 'chapter' && !ready) return play('no');
 		const seed = mode === 'daily' ? hash(`daily.${day}`) : (Date.now() ^ (Math.random() * 1e9)) >>> 0;
 		flight = {
 			mode,
@@ -64,7 +75,7 @@
 			training: Object.fromEntries(weapons.map((w) => [w.id, num($save, `train.${w.id}`)])),
 			arsenal: weapons.filter((w) => cleared >= w.after).map((w) => w.id),
 			mutators: mode === 'daily' ? twist : [],
-			craft: craft ? craftOf(inspect(craft, (id) => num($save, `pt.${id}`)).rating) : undefined
+			grade: mode === 'chapter' ? grade : 0
 		};
 		flightNo++;
 		play('ult');
@@ -82,7 +93,7 @@
 				add(s, 'fly.bosses', run.bossKills);
 				addToday(s, 'boss', run.bossKills);
 			}
-			if (run.setup.mode === 'chapter' && won) atLeast(s, `star.${run.setup.chapter}`, got);
+			if (run.setup.mode === 'chapter' && won) atLeast(s, starKey(run.setup.grade ?? 0, run.setup.chapter), got);
 			if (run.setup.mode === 'endless') {
 				atLeast(s, 'endless.time', Math.floor(run.t));
 				atLeast(s, 'endless.score', score);
@@ -119,10 +130,10 @@
 
 {#if flight}
 	{#key flightNo}
-		<Fly setup={flight} {craft} {bonus} on:end={onEnd} on:again={() => flight && fly(flight.mode)} on:leave={() => (flight = null)} />
+		<Fly setup={flight} {bonus} on:end={onEnd} on:again={() => flight && fly(flight.mode)} on:leave={() => (flight = null)} />
 	{/key}
 {:else}
-	<div class="menu" style:--sky={`url(${artUrl(`space-${tab === 'map' ? chapter.sky : 2}`)})`}>
+	<div class="menu" style:--sky={`url(${artUrl(tab === 'map' ? skyArt(chapter) : 'space-2')})`}>
 		<div class="g-tabs">
 			<button type="button" aria-pressed={tab === 'map'} on:click={() => (tab = 'map')}>出航</button>
 			<button type="button" aria-pressed={tab === 'hangar'} on:click={() => (tab = 'hangar')}>机库{#if affordable}<i aria-label="有能升级的"></i>{/if}</button>
@@ -147,23 +158,28 @@
 				</section>
 
 				<section class="g-card">
+					<div class="tiers" role="group" aria-label="难度">
+						{#each grades as t, d}
+							<button type="button" aria-pressed={grade === d} style:--tint={t.color} on:click={() => { grade = d; chosen = -1; change((s) => prefer(s, 'fly.grade', d)); play('tap', 1 + d * 0.1); }}><b>{t.name}</b><small>★ {all[d].reduce((n, x) => n + x, 0)} / {chapters.length * 3}</small></button>
+						{/each}
+					</div>
 					<ol class="path">
 						{#each chapters as c, i}
 							<li>
-								<button type="button" class:is-on={at === i} disabled={i > open} aria-label={`第 ${i + 1} 关 ${c.name}`} aria-pressed={at === i} style:--bg={`url(${artUrl(`space-${c.sky}`)})`} on:click={() => { chosen = i; play('tap'); }}>
-									{i > open ? '?' : i + 1}
+								<button type="button" class:is-on={at === i} disabled={!isOpen(i)} aria-label={`第 ${i + 1} 关 ${c.name}`} aria-pressed={at === i} style:--bg={`url(${artUrl(skyArt(c))})`} on:click={() => { chosen = i; play('tap'); }}>
+									{isOpen(i) ? i + 1 : '?'}
 								</button>
 								<span aria-hidden="true">{#each [1, 2, 3] as n}<i class:is-on={stars[i] >= n}>★</i>{/each}</span>
 							</li>
 						{/each}
 					</ol>
 					<div class="go">
-						<img src={artUrl(`boss-${chapter.boss}`)} alt="" />
+						<img src={artUrl(bossArt(chapter))} alt="" />
 						<div>
 							<h3>第 {at + 1} 关 · {chapter.name}</h3>
-							<small>首领：{bosses[chapter.boss].name}。{bosses[chapter.boss].line}</small>
+							<small>首领：{lordOf(chapter).name}。{lordOf(chapter).line}{grade ? ` 敌人强度 ×${grades[grade].mul}，星币 ×${grades[grade].pay}。` : ''}{ready ? '' : ' 上一档打到两星后开放。'}</small>
 						</div>
-						<button type="button" class="g-btn is-coral" on:click={() => fly('chapter')}>起飞</button>
+						<button type="button" class="g-btn is-coral" disabled={!ready} on:click={() => fly('chapter')}>起飞</button>
 					</div>
 				</section>
 
@@ -206,7 +222,7 @@
 					</div>
 				</section>
 				<section class="g-card">
-					<div class="cap"><h3>武器训练</h3><small>用星币，每级伤害 +8%</small></div>
+					<div class="cap"><h3>武器训练</h3><small>用星币，前五级每级伤害 +8%，之后每级 +5%</small></div>
 					<div class="mods">
 						{#each weapons as w}
 							{@const n = num($save, `train.${w.id}`)}
@@ -214,7 +230,7 @@
 							<div class="mod" class:is-locked={locked}>
 								<img src={artUrl(`icon-${w.id}`)} alt="" />
 								<div>
-									<b>{w.name}</b> <span class="g-tag">{n} / {TRAIN_MAX}</span>
+									<b>{w.name}</b> <span class="g-tag">{n} / {TRAIN_MAX}</span>{#if n}<span class="g-tag">+{Math.round(trainOf(n) * 100)}%</span>{/if}
 									<small>{locked ? `通过第 ${w.after} 关后会在升级里出现` : `${w.note}。满级 + ${chipOf(w.with).name} = ${w.evolved}`}</small>
 								</div>
 								{#if locked}<span class="full">未解锁</span>{:else if n >= TRAIN_MAX}<span class="full">满级</span>{:else}
@@ -233,6 +249,30 @@
 {/if}
 
 <style>
+	.tiers {
+		display: grid;
+		grid-template-columns: repeat(4, minmax(0, 1fr));
+		gap: 6px;
+		margin-bottom: 11px;
+	}
+	.tiers button {
+		padding: 5px 2px;
+		border: 3px solid var(--ink);
+		border-radius: 14px;
+		background: var(--paper);
+		color: var(--ink);
+		cursor: pointer;
+	}
+	.tiers button[aria-pressed='true'] {
+		background: var(--tint);
+		box-shadow: 0 3px 0 var(--ink);
+		color: #fff;
+	}
+	.tiers small {
+		display: block;
+		color: inherit;
+		white-space: nowrap;
+	}
 	.menu {
 		flex: 1;
 		min-height: 0;

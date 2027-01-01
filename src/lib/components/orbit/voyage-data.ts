@@ -104,9 +104,12 @@ export interface Chapter {
 	mul: number;
 	/** foes to beat for the third star */
 	kills: number;
+	/** a world of its own: static/port/bg-<skin>, foe-<skin>-<0…5>, boss-<skin>-<0|1> */
+	skin?: string;
+	lord?: { name: string; line: string };
 }
 
-const chapterRows: Array<[string, number[], number]> = [
+const chapterRows: Array<[string, number[], number, string?, string?, string?]> = [
 	['薄荷星云', [0, 1, 4], 700],
 	['蜜桃环带', [0, 3, 4, 6], 760],
 	['水晶碎湾', [1, 2, 5, 9], 820],
@@ -118,17 +121,38 @@ const chapterRows: Array<[string, number[], number]> = [
 	['静默深林', [8, 6, 2, 10, 4], 1120],
 	['倒悬花园', [7, 9, 5, 3, 1], 1160],
 	['极光审判庭', [8, 10, 9, 5, 2], 1200],
-	['黑洞边缘', [8, 7, 10, 9, 6, 5], 1250]
+	['黑洞边缘', [8, 7, 10, 9, 6, 5], 1250],
+	['像素旧街机', [0, 4, 7, 10, 1], 1300, 'pixel', '最后一枚硬币', '投币口卡着三十年前的一枚硬币，他一直没认输。'],
+	['魔法学院', [2, 6, 9, 3, 5], 1330, 'academy', '挂科教授', '他的卷子至今没有人及格，包括他自己。'],
+	['深海沉城', [3, 8, 5, 1, 6], 1360, 'deep', '沉城守钟人', '钟早就不走了，他还在报时。'],
+	['霓虹雨夜', [4, 9, 10, 2, 7], 1390, 'cyber', '断电大厦', '整栋楼的灯一起灭，是它在眨眼。'],
+	['百鬼夜市', [1, 10, 6, 8, 3], 1420, 'yokai', '提灯太夫', '她的灯照到谁，谁就忘了要去哪里。'],
+	['勇者大陆', [7, 8, 9, 5, 0], 1450, 'quest', '退休魔王', '本来已经退休了，又被任务单叫了回来。'],
+	['橡皮卡通镇', [4, 3, 2, 10, 9], 1480, 'toon', '弹簧镇长', '砸扁了会弹回来，还会比原来更高一点。'],
+	['群星尽头', [8, 9, 10, 7, 6, 5, 2], 1600]
 ];
 
-export const chapters: Chapter[] = chapterRows.map(([name, foes, kills], i) => ({
+export const chapters: Chapter[] = chapterRows.map(([name, foes, kills, skin, lord, line], i) => ({
 	name,
 	sky: i % 4,
 	boss: i % 4,
 	foes,
 	kills,
-	mul: Number(Math.pow(1.2, i).toFixed(2))
+	mul: Number((Math.pow(1.2, Math.min(i, 11)) * Math.pow(1.12, Math.max(0, i - 11))).toFixed(2)),
+	...(skin && lord && line ? { skin, lord: { name: lord, line } } : {})
 }));
+export const bossArt = (c: Chapter) => (c.skin ? `boss-${c.skin}-${c.boss % 2}` : `boss-${c.boss}`);
+export const lordOf = (c: Chapter) => c.lord ?? bosses[c.boss];
+export const skyArt = (c: Chapter) => (c.skin ? `bg-${c.skin}` : `space-${c.sky}`);
+
+/** The same chapter again, harder: each has stars of its own. */
+export const grades = [
+	{ name: '普通', mul: 1, pay: 1, color: '#58c94e' },
+	{ name: '困难', mul: 1.8, pay: 1.7, color: '#22a7e8' },
+	{ name: '噩梦', mul: 3.2, pay: 2.8, color: '#a46bff' },
+	{ name: '深渊', mul: 5.6, pay: 4.5, color: '#ef4f43' }
+];
+export const starKey = (grade: number, chapter: number) => (grade ? `starx.${grade}.${chapter}` : `star.${chapter}`);
 
 /** Cleared before 无尽深空 opens. */
 export const ENDLESS_AFTER = 4;
@@ -157,21 +181,22 @@ export interface Module {
 
 /** The hangar: bought with alloy, which only real finished tasks bring in. */
 export const modules: Module[] = [
-	{ id: 'atk', name: '火力', icon: 'sword', max: 10, cost: 30, effect: (n) => `伤害 +${n * 6}%` },
-	{ id: 'hull', name: '舰体', icon: 'heart', max: 10, cost: 24, effect: (n) => `生命 +${n * 10}` },
-	{ id: 'engine', name: '引擎', icon: 'boot', max: 5, cost: 45, effect: (n) => `速度 +${n * 3}%` },
-	{ id: 'pull', name: '牵引光束', icon: 'magnet', max: 5, cost: 40, effect: (n) => `吸取范围 +${n * 14}%` },
-	{ id: 'aim', name: '瞄准镜', icon: 'clover', max: 5, cost: 50, effect: (n) => `暴击率 +${n * 2}%` },
-	{ id: 'ult', name: '能量槽', icon: 'glass', max: 5, cost: 50, effect: (n) => `大招充能 +${n * 10}%` },
-	{ id: 'reroll', name: '备选航图', icon: 'book', max: 3, cost: 80, effect: (n) => `每局可重抽 ${n} 次` },
-	{ id: 'core', name: '备用核心', icon: 'armor', max: 1, cost: 400, effect: (n) => (n ? '倒下后复活一次' : '每局复活一次') }
+	{ id: 'atk', name: '火力', icon: 'sword', max: 25, cost: 30, effect: (n) => `伤害 +${n * 6}%` },
+	{ id: 'hull', name: '舰体', icon: 'heart', max: 25, cost: 24, effect: (n) => `生命 +${n * 10}` },
+	{ id: 'engine', name: '引擎', icon: 'boot', max: 8, cost: 45, effect: (n) => `速度 +${n * 3}%` },
+	{ id: 'pull', name: '牵引光束', icon: 'magnet', max: 8, cost: 40, effect: (n) => `吸取范围 +${n * 14}%` },
+	{ id: 'aim', name: '瞄准镜', icon: 'clover', max: 12, cost: 50, effect: (n) => `暴击率 +${n * 2}%` },
+	{ id: 'ult', name: '能量槽', icon: 'glass', max: 12, cost: 50, effect: (n) => `大招充能 +${n * 10}%` },
+	{ id: 'reroll', name: '备选航图', icon: 'book', max: 6, cost: 80, effect: (n) => `每局可重抽 ${n} 次` },
+	{ id: 'core', name: '备用核心', icon: 'armor', max: 3, cost: 400, effect: (n) => (n ? `倒下后复活 ${n} 次` : '每局复活一次') }
 ];
 
 export const moduleCost = (m: Module, level: number) => m.cost * (level + 1);
 
-/** Weapon training, bought with coins: +8% damage a level. */
-export const TRAIN_MAX = 5;
-export const trainCost = (level: number) => 300 * (level + 1);
+/** Weapon training, bought with coins: +8% damage a level, +5% from the sixth on. */
+export const TRAIN_MAX = 30;
+export const trainCost = (level: number) => Math.round((300 * (level + 1) * Math.pow(1.09, Math.max(0, level - 4))) / 10) * 10;
+export const trainOf = (level: number) => 0.08 * Math.min(5, level) + 0.05 * Math.max(0, level - 5);
 
 export interface Pilot {
 	weapon: WeaponId;

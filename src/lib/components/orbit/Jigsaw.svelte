@@ -4,6 +4,7 @@
 	import { canvasOf, fitCanvas, INK } from './art';
 	import { cutPieces, cuts, outline, table, type Piece } from './jigsaw';
 	import { shuffle } from './rand';
+	import { masterBonus } from './mastery';
 	import { add, addToday, atMost, change, earn, save } from './save';
 	import { buzz, play } from './sfx';
 	import { clockText, holdClose } from './ui';
@@ -196,16 +197,17 @@
 		finished = true;
 		holdClose.set(null);
 		const key = `jig.${cut.id}`;
+		const pay = Math.round(cut.coins * (1 + masterBonus($save, 'treasure')));
 		const best = !$save.lo[key] || seconds < $save.lo[key];
 		change((s) => {
 			atMost(s, key, seconds);
 			add(s, `jig.${cut.id}`);
 			addToday(s, 'jigsaw');
-			earn(s, cut.coins);
+			earn(s, pay);
 		});
 		play('win');
 		buzz([40, 40, 90]);
-		setTimeout(() => onDone(seconds, cut.coins, best), 900);
+		setTimeout(() => onDone(seconds, pay, best), 900);
 	}
 
 	onMount(() => {

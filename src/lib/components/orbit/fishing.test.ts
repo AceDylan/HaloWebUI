@@ -3,7 +3,7 @@ import { describe, expect, it, vi } from 'vitest';
 
 vi.mock('$lib/apis/hermes', () => ({}));
 
-import { cmOf, gradeOf, hatch, openZones, ordersOf, payOf, species, tankCoins, tankRate, weatherOf, weightOf, zones, type Scene } from './fishing-data';
+import { cmOf, gradeOf, hatch, knownOf, openZones, ordersOf, payOf, species, starPay, TACKLE_MAX, tackleCost, tackleIds, tankCoins, tankRate, weatherOf, weightOf, zones, type Scene } from './fishing-data';
 import { hook, openPond, press, pull, release, tick, type Pond } from './fishing-engine';
 import { seeded } from './rand';
 import { emptySave } from './save';
@@ -34,9 +34,9 @@ function angle(p: Pond, rand: () => number, limit = 60) {
 }
 
 describe('星海垂钓', () => {
-	it('has 36 species, nine a sea, each with its picture', () => {
-		expect(species).toHaveLength(36);
-		expect(zones.map((_, z) => species.filter((s) => s.zone === z).length)).toEqual([9, 9, 9, 9]);
+	it('has 72 species, nine a sea, each with its picture', () => {
+		expect(species).toHaveLength(72);
+		expect(zones.map((_, z) => species.filter((s) => s.zone === z).length)).toEqual(Array(8).fill(9));
 		expect(species.filter((s) => !existsSync(`static/static/port/fish-${s.id}.webp`))).toEqual([]);
 	});
 	it('keeps to the sea, and hour, weather and bait change who comes', () => {
@@ -52,8 +52,10 @@ describe('星海垂钓', () => {
 	});
 	it('opens a sea by what is in the album', () => {
 		const some = { ...emptySave(), n: Object.fromEntries(species.slice(0, 16).map((s) => [`fish.${s.id}`, 1])) };
-		expect(openZones(emptySave())).toEqual([true, false, false, false]);
-		expect(openZones(some)).toEqual([true, true, true, false]);
+		expect(openZones(emptySave()).filter(Boolean)).toHaveLength(1);
+		expect(openZones(some).filter(Boolean)).toHaveLength(3);
+		// each sea can be had with what swims in the ones before it
+		zones.forEach((z, i) => expect(z.need).toBeLessThanOrEqual(i * 9));
 	});
 	it('asks only for fish that can be had', () => {
 		for (let i = 0; i < 60; i++) {
@@ -69,6 +71,14 @@ describe('星海垂钓', () => {
 		expect(payOf({ ...one, shiny: true }, false, 1)).toBeGreaterThan(base * 4);
 		expect(payOf(one, true, 1)).toBeGreaterThan(base);
 		expect([gradeOf(0.1), gradeOf(0.4), gradeOf(0.7), gradeOf(0.95)]).toEqual([1, 2, 3, 4]);
+	});
+	it('gives a star to a kind that was caught often, once each', () => {
+		const s = species[0];
+		const paid = Array.from({ length: 400 }, (_, i) => starPay(s, i + 1)).filter(Boolean);
+		expect(paid).toHaveLength(4);
+		expect([1, 10, 399, 400].map(knownOf)).toEqual([1, 2, 4, 5]);
+		const costs = tackleIds.map((id) => Array.from({ length: TACKLE_MAX }, (_, n) => tackleCost(id, n)));
+		for (const row of costs) expect(row.every((c, i) => !i || c > row[i - 1])).toBe(true);
 	});
 	it('stops filling the till after ten hours', () => {
 		const save = { ...emptySave(), n: { 'fish.bluefin': 1, 'fish.oarfish': 1, 'cm.bluefin': 20, 'cm.oarfish': 300, 'tank.at': 1000 } };
@@ -107,5 +117,6 @@ describe('星海垂钓', () => {
 		};
 		expect(time('holeshark', 0)).toBeGreaterThan(time('leafsardine', 0));
 		expect(time('leafsardine', 5)).toBeLessThan(time('leafsardine', 0));
+		expect(time('timeleviathan', 20)).toBeLessThan(time('timeleviathan', 5));
 	});
 });

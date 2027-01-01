@@ -29,7 +29,8 @@
 		feats: () => import('./Honor.svelte'),
 		stamps: () => import('./Honor.svelte'),
 		awards: () => import('./Honor.svelte'),
-		taste: () => import('./Taste.svelte')
+		taste: () => import('./Taste.svelte'),
+		dex: () => import('./Dex.svelte')
 	};
 	/** one room with three tabs: going from one to another does not enter it anew */
 	const honor = (to: Place) => to === 'feats' || to === 'stamps' || to === 'awards';

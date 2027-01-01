@@ -1060,7 +1060,10 @@ export const getOrbitToday = async (token: string, since: number): Promise<Today
 export type OrbitTotals = Record<
 	'chats' | 'days' | 'streak' | 'age' | 'pictures' | 'files' | 'teams' | 'asks' | 'discussions' | 'films' | 'autos',
 	number
->;
+> & {
+	/** answers by model */
+	models?: Record<string, number>;
+};
 
 export const getOrbitTotals = async (token: string): Promise<OrbitTotals> => {
 	const offset = -new Date().getTimezoneOffset();

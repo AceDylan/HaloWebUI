@@ -268,6 +268,11 @@
 						{:catch}<!-- optional play layer -->{/await}
 					{/if}
 					{#if running}
+						{#if $playOn && $user?.id}
+							{#await import('$lib/components/orbit/WorkScene.svelte') then { default: WorkScene }}
+								<WorkScene module="link" seed={job.id} label="在看链接" who={{ model: job.model ?? '', name: job.model ?? '' }} say={job.step} news={job.step} />
+							{:catch}<!-- an old page after an update -->{/await}
+						{/if}
 						<div class="lk-foot">
 							<p class="is-start flex items-center gap-2" role="status">
 								<Spinner className="size-4" />{job.step}

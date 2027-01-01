@@ -5,6 +5,8 @@
 	import { user } from '$lib/stores';
 	import { artUrl } from './art';
 	import { crew, fleetOf, pilotLevel } from './orbit';
+	import { closeSave, openSave, save } from './save';
+	import { foeIn, styleFor } from './styles';
 	import { loadVoyages, recallVoyages, voyages } from './voyages';
 
 	export let who: number;
@@ -12,16 +14,22 @@
 	export let foe: string | null = null;
 
 	onMount(() => {
-		if ($user?.role !== 'admin') return;
-		recallVoyages($user.id);
-		void loadVoyages(10 * 60_000);
+		const owner = $user?.id;
+		if (!owner) return;
+		if ($user?.role === 'admin') {
+			recallVoyages(owner);
+			void loadVoyages(10 * 60_000);
+		}
+		void openSave(owner);
+		return () => closeSave(owner);
 	});
+	$: world = styleFor($save, 'task');
 	$: tasks = fleetOf($voyages).tasks[who];
 </script>
 
 <div class="speaker" style:--c={crew[who].color} style:--tint={crew[who].tint} class:is-fight={foe} data-halo-speaker={who}>
 	{#if foe}
-		<span class="arena" aria-hidden="true"><img src={artUrl('space-3')} alt="" /><img src={artUrl('space-3')} alt="" /><img class="foe" src={artUrl(foe)} alt="" /></span>
+		<span class="arena" class:is-ground={world.id !== 'space'} aria-hidden="true">{#each [0, 1, 2] as i (i)}<img src={artUrl(world.id === 'space' ? 'space-3' : `bg-${world.id}`)} alt="" />{/each}<img class="foe" src={artUrl(foeIn(world, { art: foe, name: '', boss: foe.startsWith('boss') }).art)} alt="" /></span>
 	{/if}
 	<span class="bust" aria-hidden="true"><img src={artUrl(`pilot-${who}`)} alt="" /></span>
 	<div class="says">
@@ -154,7 +162,11 @@
 		max-width: none;
 		flex: none;
 	}
-	.arena img:nth-child(2) {
+	.arena.is-ground img:not(.foe) {
+		width: auto;
+		height: max(100%, 190px);
+	}
+	.arena img:nth-child(2):not(.foe) {
 		transform: scaleX(-1);
 	}
 	.arena .foe {

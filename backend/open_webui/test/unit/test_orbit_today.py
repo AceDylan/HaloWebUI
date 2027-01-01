@@ -20,7 +20,7 @@ import pytest  # noqa: E402
 
 import open_webui.config  # noqa: E402,F401  (runs the Alembic migrations)
 from open_webui.internal.db import get_db  # noqa: E402
-from open_webui.models.chats import Chat  # noqa: E402
+from open_webui.models.chats import Chat, ChatMessage  # noqa: E402
 from open_webui.models.image_studio import ImageStudioItem  # noqa: E402
 from open_webui.utils import orbit_today, runner_voyages  # noqa: E402
 
@@ -123,14 +123,21 @@ def test_totals_read_what_the_features_keep_for_this_user_only():
         db.add(File(id=str(uuid.uuid4()), user_id=me, filename="a.txt", path="", meta={}, data={}, created_at=NOW, updated_at=NOW))
         for i, done in enumerate([NOW, None]):
             db.add(AgentTeam(id=f"orbit-totals-{i}", user_id=me, title="t", goal="g", status="running", phase="p", board="b", created_at=NOW, updated_at=NOW, finished_at=done))
+        for i, (who, role, model) in enumerate([
+            (me, "assistant", "gpt-chat"), (me, "assistant", "gpt-chat"), (me, "assistant", "modelref::x::claude-chat"),
+            (me, "user", "gpt-chat"), (me, "assistant", None), (other, "assistant", "gpt-chat"),
+        ]):
+            db.add(ChatMessage(id=f"orbit-totals-{i}", chat_id="c", user_id=who, role=role, model=model, created_at=NOW, updated_at=NOW))
         db.commit()
     found = orbit_today.totals(me, 480)
     assert {k: v for k, v in found.items() if k != "age"} == {
         "chats": 4, "days": 3, "streak": 2, "pictures": 1, "files": 1, "teams": 1,
         "asks": 1, "discussions": 1, "films": 1, "autos": 1,
+        "models": {"gpt-chat": 2, "modelref::x::claude-chat": 1},
     }
     assert found["age"] in (11, 12)
-    assert orbit_today.totals("orbit-totals-nobody", 0)["chats"] == 0
+    nobody = orbit_today.totals("orbit-totals-nobody", 0)
+    assert nobody["chats"] == 0 and nobody["models"] == {}
 
 
 def test_the_longest_row_of_days():

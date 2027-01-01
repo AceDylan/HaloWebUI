@@ -169,6 +169,11 @@
 							>
 						{/if}
 					{/if}
+					{#if $playOn && $user?.id && pending}
+						{#await import('$lib/components/orbit/WorkScene.svelte') then { default: WorkScene }}
+							<WorkScene module="auto" seed={id} label="自动分流" who={{ model: routingModelName || 'jev', name: routingModelName || '分流' }} say={row?.reason || '看看该交给谁'} news={row?.status ?? ''} />
+						{:catch}<!-- an old page after an update -->{/await}
+					{/if}
 					{#if row?.decision?.fallback}<p
 							class="mt-0.5 text-2xs text-amber-600 dark:text-amber-400"
 							data-decision-note

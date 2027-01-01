@@ -1,5 +1,6 @@
 // 精答工作台: labels, the stages a run goes through, and live socket events applied to a run.
 import type { AnswerPart, AnswerRun, AnswerStatus, AnswerSummary, AssistantAction, DeepDig, DeepQuestion, DeepResearch } from '$lib/apis/answers';
+import type { Player } from '$lib/components/orbit/mode-fight';
 import { pictureElapsed, pictureState, pictureStep } from '$lib/components/discuss/model';
 import { settleSteps, workedSeconds, type RunStep, type RunStepState, type Span } from '$lib/components/starcore/run-model';
 
@@ -15,6 +16,15 @@ export const STATUS_LABEL: Record<AnswerStatus, string> = {
 	error: '出错',
 	interrupted: '已中断'
 };
+
+/** Who is at work on it, for its fight (starcore/RunConsole cast): the dispatcher, then the model
+ * behind the assistant it picked. */
+export function castOfAnswer(run: AnswerRun | null | undefined): Player[] {
+	if (!run?.planner) return [];
+	const { planner, assistant } = run;
+	const first = { model: planner.model, name: planner.name, on: !assistant };
+	return assistant ? [first, { model: assistant.baseName || assistant.base || assistant.id, name: assistant.name, on: true }] : [first];
+}
 
 export const isLive = (status: AnswerStatus | string | null | undefined) =>
 	status === 'routing' ||

@@ -1,10 +1,11 @@
 // Mount tests for 玩法融入正事第三批 (#372-#378), covering normal flows, edge cases, and playLayer=false.
 import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
-import { get, writable } from 'svelte/store';
 import type { ComponentType, SvelteComponent } from 'svelte';
 import { installDominoDom } from '$lib/test-support/domino-dom';
 
 installDominoDom('http://localhost/');
+// loaded before the DOM is there, Svelte takes itself for a server and never animates
+const { get, writable } = await import('svelte/store');
 
 const nav = vi.hoisted(() => ({ goto: vi.fn() }));
 vi.mock('$app/navigation', () => nav);
@@ -156,7 +157,7 @@ describe('#395 a run at work as a small fight', () => {
 		const telemetry = [{ key: 'now', label: '当前动作', value: '读三篇笔记', wide: true }, { key: 'clock', label: '用时', value: '12s' }];
 		const q = (sel: string) => target.querySelector(sel) as HTMLElement;
 		app = new RunConsole({ target, props: { kind: 'answer', variant: 'page', title: '测试', code: '#1', live: true, steps: steps(1), telemetry } });
-		for (let i = 0; i < 100 && !q('[data-halo-battle]'); i++) await sleep(50);
+		for (let i = 0; i < 600 && !q('[data-halo-battle]'); i++) await sleep(50);
 		expect(q('[data-halo-battle]').textContent).toContain('第 2 / 3 步 · 检索');
 		expect(q('.say').textContent).toBe('读三篇笔记');
 		expect(q('.sc-rail-slot').className).toContain('sr-only');
@@ -167,16 +168,18 @@ describe('#395 a run at work as a small fight', () => {
 		await sleep();
 		expect(q('[data-halo-battle]').textContent).toContain('第 3 / 3 步 · 作答');
 		q('[data-halo-battle-fold]').click();
-		await sleep();
-		expect(q('[data-halo-battle]')).toBeFalsy();
+		for (let i = 0; i < 40 && q('[data-halo-battle]'); i++) await sleep(50);
+		expect(Boolean(q('[data-halo-battle]'))).toBe(false);
 		expect(q('.sc-rail-slot').className).not.toContain('sr-only');
 		q('[data-halo-battle-unfold]').click();
 		await sleep();
 		expect(q('[data-halo-battle]')).toBeTruthy();
-		// over: the console as it was
+		// over: the last foe falls where everyone sees it, then the console is as it was
 		app.$set({ live: false, tone: 'done', steps: steps(3) });
 		await sleep();
-		expect(q('[data-halo-battle]')).toBeFalsy();
+		expect(Boolean(q('[data-halo-battle]'))).toBe(true);
+		for (let i = 0; i < 100 && q('[data-halo-battle]'); i++) await sleep(50);
+		expect(Boolean(q('[data-halo-battle]'))).toBe(false);
 		expect(q('.sc-rail-slot').className).not.toContain('sr-only');
 	});
 });

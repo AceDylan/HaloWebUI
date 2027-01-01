@@ -33,7 +33,10 @@
 	} from './diner-data';
 	import { carry, cook, OPEN_SECONDS, settle, start, step, wantsOf, type Evening, type Pan } from './diner-engine';
 	import { speciesOf } from './fishing-data';
+	import { visitorsOf } from './haul';
+	import { heroAt } from './heroes';
 	import { crew, type Fleet } from './orbit';
+	import { totals } from './records';
 	import { dayKey } from './rand';
 	import { add, addToday, atLeast, buy, change, earn, num, own, prefer, save, write } from './save';
 	import { buzz, play } from './sfx';
@@ -86,7 +89,7 @@
 			mastery: Object.fromEntries(menu.map((id) => [id, masteryOf(num($save, `cook.${id}`))])),
 			crowd: crowd.stove,
 			tip: 1 + look.tip / 100,
-			crew: [0, 1, 2].filter((i) => fleet.today[i] > 0)
+			crew: [...[0, 1, 2].filter((i) => fleet.today[i] > 0), ...visitorsOf($totals.models)]
 		});
 		if (special) change((s) => add(s, `eat.${special}`));
 		special = '';
@@ -133,7 +136,7 @@
 			addToday(s, 'shift');
 			addToday(s, 'serve', evening.served);
 			// a meal together: the crew remember it in the dormitory
-			for (const g of Object.keys(evening.met)) if (Number(g) >= CREW_GUEST && !s.day[day]?.[`meal.${g}`]) {
+			for (const g of Object.keys(evening.met)) if (Number(g) >= CREW_GUEST && Number(g) < CREW_GUEST + crew.length && !s.day[day]?.[`meal.${g}`]) {
 				addToday(s, `meal.${g}`);
 				add(s, `heart.${Number(g) - CREW_GUEST}`);
 			}
@@ -208,7 +211,7 @@
 		change((s) => prefer(s, 'diner.look', l.id));
 		play(have ? 'tap' : 'level');
 	}
-	const nameOf = (g: number) => (g >= CREW_GUEST ? crew[g - CREW_GUEST].name : guests[g].name);
+	const nameOf = (g: number) => (g >= CREW_GUEST ? heroAt(g - CREW_GUEST).name : guests[g].name);
 	const canUpgrade = (id: string) => upgrades.filter((u) => u.id === id)[0];
 	$: panel = e?.setup.menu.map(dishOf) ?? [];
 </script>

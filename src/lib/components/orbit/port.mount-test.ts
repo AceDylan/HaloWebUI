@@ -425,3 +425,43 @@ describe('图库寻宝', () => {
 		expect(q('.tile img').getAttribute('src')).toMatch(/\/static\/port\/fish-/);
 	});
 });
+
+describe('战斗图鉴', () => {
+	it('gives each part of HaloWebUI its world, pays what work brought, and shows who and what was met', async () => {
+		api.getOrbitTotals.mockResolvedValue({ models: { 'claude-chat': 12, 'hermes-agent': 3 }, asks: 2 });
+		api.getRunnerVoyages.mockResolvedValue({ live: true, running: [], voyages: [{ id: 'r9', agent: 'codex', at: now - 50, title: '长任务', duration_s: 900, tool_calls: 45 }] });
+		// both are kept for half a minute: what the tests before this one were told would stand
+		await (await import('./records')).loadTotals();
+		await (await import('./voyages')).loadVoyages();
+		await open('dex');
+		// the page is loaded when it is opened: on a busy machine its first compile takes a while
+		await vi.waitFor(() => expect(q('[data-halo-dex-haul]')).toBeTruthy(), 45_000);
+		const scene = () => q('[data-battle-style]').dataset.battleStyle;
+		expect(scene()).toBe('academy');
+		q('[data-halo-dex-style=toon]').click();
+		await sleep(20);
+		expect(scene()).toBe('toon');
+		// only the one that was picked
+		q('[data-halo-dex-module=answer]').click();
+		await sleep(20);
+		expect(scene()).toBe('deep');
+		q('[data-halo-dex-haul=answer]').click();
+		await sleep(20);
+		expect(q('[data-halo-dex-haul=answer]')).toBeFalsy();
+		q('[data-halo-battle-swap]').click();
+		await sleep(20);
+		expect(scene()).toBe('academy');
+		q('[data-halo-dex-trial]').click();
+		await sleep(20);
+		q('[data-halo-dex-tab=heroes]').click();
+		await sleep(20);
+		expect(document.querySelectorAll('[data-halo-dex-hero]')).toHaveLength(16);
+		expect(q('[data-halo-dex-hero=claude]').textContent).toContain('出场 12 次');
+		expect(q('[data-halo-dex-hero=codex]').textContent).toContain('出场 1 次');
+		expect(q('[data-halo-dex-hero=grok]').textContent).toContain('还没上过场');
+		q('[data-halo-dex-tab=foes]').click();
+		await sleep(20);
+		// three levels of the one task; the trial counted for nothing
+		expect(q('.intro').textContent).toContain('打倒过 3 /');
+	});
+});

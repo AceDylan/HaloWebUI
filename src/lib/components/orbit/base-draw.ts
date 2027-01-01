@@ -2,6 +2,7 @@
 import { artUrl, canvasOf, INK, loadArt } from './art';
 import { buildingOf, cellKey, decorOf, GRAND_AT, gridOf, spanOf, type Item } from './base-data';
 import { hourOf, type Hour } from './fishing-data';
+import { portArt } from './heroes';
 
 export const TW = 64;
 export const TH = 32;
@@ -329,7 +330,7 @@ export function drawBase(ctx: CanvasRenderingContext2D, lens: Lens, scene: Scene
 		}
 	}
 	for (const w of scene.walkers) {
-		const img = pic(`pilot-${w.who}`);
+		const img = pic(portArt(w.who));
 		if (!img) continue;
 		const p = iso(w.x + 0.5, w.y + 0.5);
 		const h = 46;

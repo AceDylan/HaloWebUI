@@ -4,6 +4,7 @@
 	import { getGalleryAlbums, type GalleryAlbum } from '$lib/apis/image-studio';
 	import { cards, ownedOf } from './alchemy-data';
 	import { artUrl } from './art';
+	import { heroes } from './heroes';
 	import { incomeOf, portLevel, portTitle, readLayout, buildingOf, takeIncome, waitingOf, type Item } from './base-data';
 	import BaseView from './BaseView.svelte';
 	import {
@@ -83,6 +84,7 @@
 		return () => (gone = true);
 	});
 	$: facts = {
+		totals: known ? $totals : {},
 		voyages,
 		missions,
 		counts: $todayCounts,
@@ -101,6 +103,7 @@
 	$: waits = waitsIn($save);
 	/** what lies behind 成就墙 alone */
 	$: honors = waitCount(waits.filter((one) => one.id === 'feats' || one.id === 'stamps' || one.id === 'weeks'));
+	$: supplies = waits.find((one) => one.id === 'hauls')?.count ?? 0;
 	function takeAll() {
 		const before = $save;
 		let count = 0;
@@ -268,11 +271,16 @@
 		</section>
 	</div>
 
-	<div class="two">
+	<div class="two is-wide">
 		<button type="button" class="g-card dress" on:click={() => go('feats')}>
 			<img src={artUrl('icon-trophy')} alt="" />
 			<span><b>{tasks ? '成就墙、集邮册、每周颁奖' : '成就墙'}</b><small>在 HaloWebUI 里真正做过的事，换成奖章{tasks ? '、邮票和奖杯' : ''}</small></span>
 			{#if honors}<em class="num" aria-label={`有 ${honors} 样待领`}>{honors}</em>{/if}
+		</button>
+		<button type="button" class="g-card dress" on:click={() => go('dex')} data-halo-port-dex>
+			<img src={artUrl('boss-quest-0')} alt="" />
+			<span><b>战斗图鉴</b><small>给每个模块挑战场，看 {heroes.length} 位伙伴和打倒过的怪，收各处的补给</small></span>
+			{#if supplies}<em class="num" aria-label={`有 ${supplies} 份补给待领`}>{supplies}</em>{/if}
 		</button>
 		<button type="button" class="g-card dress" on:click={() => go('taste')}>
 			<img src={artUrl('bld-scope-0')} alt="" />
@@ -444,6 +452,9 @@
 		display: grid;
 		grid-template-columns: repeat(auto-fit, minmax(min(300px, 100%), 1fr));
 		gap: 14px;
+	}
+	.two.is-wide {
+		grid-template-columns: repeat(auto-fit, minmax(min(340px, 100%), 1fr));
 	}
 	.head {
 		display: flex;

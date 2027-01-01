@@ -694,6 +694,13 @@
 					>
 						{active.reason || '正在理解你的目标，选择合适的处理方式…'}
 					</p>
+					{#if $playOn && $user?.id && routePending(active)}
+						<div class="mt-3">
+							{#await import('$lib/components/orbit/WorkScene.svelte') then { default: WorkScene }}
+								<WorkScene module="auto" seed={active.id} label="自动分流" who={{ model: 'jev', name: '分流' }} say={active.reason || '看看该交给谁'} news={routeStatus(active)} />
+							{:catch}<!-- an old page after an update -->{/await}
+						</div>
+					{/if}
 					{#if active.error}<p class="mt-2 text-sm text-red-600 dark:text-red-500">{active.error}</p>{/if}
 					{#if $playOn && $user?.id}
 						{#await import('$lib/components/orbit/AutoTower.svelte') then { default: AutoTower }}

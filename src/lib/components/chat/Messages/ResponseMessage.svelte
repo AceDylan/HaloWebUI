@@ -21,7 +21,8 @@
 		chatBookmarkIds,
 		bookmarksState,
 		socket,
-		temporaryChatEnabled
+		temporaryChatEnabled,
+		hermesBackgroundRuns
 	} from '$lib/stores';
 	import { addBookmark, removeBookmarkByMessage } from '$lib/apis/bookmarks';
 	import { generateMessagePicture } from '$lib/apis/chats';
@@ -1353,6 +1354,23 @@
 	})();
 	// 视频工作台: this reply is making the video the workbench started (its card on top).
 	$: videoTask = (message as any)?.video_task === true && !!chatId;
+	// 星港: an answer being written here is a small fight under it (orbit/ReplyFight.svelte), unless
+	// it is the card of something that has its own, or a task of this chat is fighting above the input.
+	$: fightAllowed =
+		$playOn &&
+		!readOnly &&
+		!!$user?.id &&
+		!hasVisibleDiscussion &&
+		!videoTask &&
+		(!autoRouteId || autoRouteAbove) &&
+		!teamDispatchId &&
+		!modeDispatch &&
+		!critique?.chat_id &&
+		!hasImageGenerationStatus(messageImageGenerationStatuses) &&
+		!$hermesBackgroundRuns.some((run) => run.chat_id === chatId);
+	let foughtId = '';
+	$: if (fightAllowed && message && !message.done && !message.error && Date.now() / 1000 - (message.timestamp ?? 0) < 3600)
+		foughtId = message.id;
 	// A runner's report under its notice line: the line above already says who finished and
 	// how (its 详情 has the model, cost and turns), so the runner's two header lines are not
 	// shown again. Copy and edit still use the whole content.
@@ -1840,6 +1858,7 @@
 								statuses={messageImageGenerationStatuses}
 								live={!message?.done}
 								messageId={message?.id ?? ''}
+								model={message?.model ?? ''}
 								prompt={imagePrompt}
 								startedAt={message?.timestamp ?? null}
 								label={tr('图片生成结果', 'Image generation results')}
@@ -2176,6 +2195,20 @@
 														: $i18n.t('Waiting for model response')}
 												</span>
 											</div>
+										{/if}
+										{#if fightAllowed && foughtId === message.id}
+											{#await import('$lib/components/orbit/ReplyFight.svelte') then { default: ReplyFight }}
+												<ReplyFight
+													id={message.id}
+													model={message.model ?? ''}
+													name={(model && getModelDisplayParts(model).base) || message.modelName || ''}
+													content={message.content}
+													statuses={message.statusHistory}
+													since={message.timestamp ?? null}
+													done={!!message.done}
+													failed={!!message.error || !!message.stopped || !!message.stoppedByUser}
+												/>
+											{:catch}<!-- an old page after an update -->{/await}
 										{/if}
 
 										{#if renderableMessageError}

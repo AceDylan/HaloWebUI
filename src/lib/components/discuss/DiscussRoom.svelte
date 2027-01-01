@@ -823,6 +823,11 @@
 							telemetry={telemetryOf(ask, isLast, askSteps, $now)}
 							live={isLive(ask.status) || drawingOf(ask, $now)}
 							compact={folded}
+							cast={ask.seats.map((seat) => ({
+								model: seat.model,
+								name: seat.label,
+								on: ask.turns.some((turn) => turn.seat === seat.id && turn.status === 'streaming')
+							}))}
 							railLabel={ai === 0 ? '讨论的进度' : `追问 ${ai} 的进度`}
 							data-discuss-console={ask.id}
 						>

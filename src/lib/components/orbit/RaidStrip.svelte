@@ -16,6 +16,7 @@
 	import { partyOf, raidOf, raidPaid, raidPays, raidView, releaseStage, spoilsOf, takeSpoils, type RaidStage } from './raid';
 	import { add, change, closeSave, openSave, save } from './save';
 	import { buzz, play, setMuted } from './sfx';
+	import { foeIn, styleFor } from './styles';
 	import { calm } from './ui';
 
 	export let teamId: string;
@@ -40,6 +41,7 @@
 	export let onNeed: (task: string, kind: 'reply' | 'fail' | 'runner') => void = () => {};
 	export let startedAt: number | null | undefined = undefined;
 
+	$: world = styleFor($save, 'team');
 	let road: HTMLElement;
 	let ready = false;
 
@@ -167,7 +169,7 @@
 		if (!next) return;
 		const over = new Set(all.filter((one) => one.state === 'won').map((one) => one.id));
 		const fresh = beaten ? all.filter((one) => one.state === 'won' && !beaten?.has(one.id)) : [];
-		const blow = { tag: '', icon: 'icon-hammer', color: '#9bee78', failed: false, view: next };
+		const blow = { tag: '', kind: 'forge' as const, icon: 'icon-hammer', color: '#9bee78', failed: false, view: next };
 		if (big && fresh.length && lastView) void stage?.strike([{ ...blow, before: lastView, fell: `「${fresh[fresh.length - 1].name}」打赢了` }]);
 		else if (big && heard && ts > heard) void stage?.strike([{ ...blow, before: next, icon: 'icon-star', color: '#ffb94a' }]);
 		beaten = over;
@@ -192,6 +194,7 @@
 	<div class="fight" data-halo-raid-fight>
 		<Battle
 			bind:this={stage}
+			module="team"
 			{view}
 			{party}
 			say={says}
@@ -245,7 +248,7 @@
 						on:click={() => (choosing ? aim(stage) : stage.task && onPick(stage.task))}
 					>
 						<span class="foe">
-							<img src={artUrl(stage.art)} alt="" loading="lazy" />
+							<img src={artUrl(foeIn(world, { art: stage.art, name: '', boss: stage.art.startsWith('boss') }).art)} alt="" loading="lazy" />
 							{#if stage.state === 'fight' && stage.who >= 0}<img class="ship" src={artUrl(`craft-${stage.who}`)} alt={crew[stage.who].name} />{/if}
 							{#if bet?.id === stage.id}<img class="hand" src={artUrl('icon-hand')} alt="你押的" />{/if}
 							{#if stage.healed}<em>回血{stage.healed > 1 ? `×${stage.healed}` : ''}</em>{/if}

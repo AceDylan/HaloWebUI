@@ -2,7 +2,7 @@
 // the way to the other entry), the rail, the read-outs that have a value, the body, the controls and
 // the foot; folded, only the head and the rail's summary; and the scan line only when it sees the run
 // finish (never for a run already finished when it opens).
-import { afterEach, describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import { installDominoDom } from '$lib/test-support/domino-dom';
 
 installDominoDom('http://localhost/');
@@ -100,5 +100,27 @@ describe('RunConsole', () => {
 		expect(target.querySelector('[data-host-stop]')).toBeFalsy();
 		expect(target.querySelector('[data-host-status]')).toBeTruthy();
 		expect(target.querySelector('[data-sc-sigil]').getAttribute('data-state')).toBe('failed');
+	});
+
+	it('is a fight while it runs, by the models at work, and shows the last foe fall before it makes room', async () => {
+		const { user } = await import('$lib/stores');
+		user.set({ id: 'u1', role: 'user' } as never);
+		try {
+			await mount({ steps, telemetry, live: true, tone: 'moving', cast: [{ model: 'gpt-chat', name: '调度' }, { model: 'claude-chat', name: '合同审查', on: true }] });
+			const scene = () => target.querySelector('[data-halo-battle]');
+			// loaded when it is needed: its first compile takes a while on a busy machine
+			await vi.waitFor(() => expect(scene()).toBeTruthy(), 45_000);
+			expect(scene().getAttribute('data-battle-style')).toBe('deep');
+			expect([...target.querySelectorAll('.party img')].map((img: Element) => img.getAttribute('src'))).toEqual(['/static/port/hero-gpt-0.webp', '/static/port/hero-claude-0.webp']);
+			expect(target.querySelector('.party .is-on').textContent).toContain('合同审查');
+			app.$set({ live: false, tone: 'done', steps: steps.map((step) => ({ ...step, state: 'done' })) });
+			await tick();
+			expect(scene().getAttribute('data-mood')).toBe('won');
+			// whoever does not see the picture has the rail all along
+			expect(target.querySelectorAll('[data-step]')).toHaveLength(3);
+			await vi.waitFor(() => expect(scene()).toBeFalsy(), 8000);
+		} finally {
+			user.set(undefined as never);
+		}
 	});
 });

@@ -12,6 +12,7 @@
 	import { goto } from '$app/navigation';
 	import { page } from '$app/stores';
 	import { mobile, showSidebar, knowledge as _knowledge, config, user } from '$lib/stores';
+	import { playOn } from '$lib/components/orbit/on';
 
 	import { updateFileDataContentById, uploadFile, deleteFileById } from '$lib/apis/files';
 	import {
@@ -253,6 +254,11 @@
 	};
 
 	let syncInProgress = false;
+	let syncNews = '';
+	const tellSync = (text: string) => {
+		syncNews = text;
+		toast.info(text, { id: 'knowledge-directory-sync' });
+	};
 	const syncDirectoryHandler = async () => {
 		if (!knowledge || syncInProgress) return;
 		const target = knowledge.id;
@@ -261,6 +267,7 @@
 		const stillCurrent = () => knowledge?.id === target && localStorage.token === token;
 		let uploaded = 0;
 		syncInProgress = true;
+		syncNews = '';
 		try {
 			const result = await replaceFromDirectory({
 				pick: pickDirectoryFiles,
@@ -269,12 +276,12 @@
 				upload: async file => {
 					const receipt = await uploadFile(token, file);
 					if (!receipt || typeof receipt !== 'object' || !('id' in receipt) || typeof receipt.id !== 'string') return null;
-					toast.info(`已上传 ${++uploaded} 个文件`, { id: 'knowledge-directory-sync' });
+					tellSync(`已上传 ${++uploaded} 个文件`);
 					return { id: receipt.id, error: 'error' in receipt ? receipt.error : undefined };
 				},
 				release: fid => deleteFileById(token, fid),
 				publish: ids => {
-					toast.info(`正在为 ${ids.length} 个文件建立索引…`, { id: 'knowledge-directory-sync' });
+					tellSync(`正在为 ${ids.length} 个文件建立索引…`);
 					return syncKnowledgeDirectory<Knowledge>(token, target, expected, ids);
 				}
 			});
@@ -599,6 +606,13 @@
 				}}
 				accessRoles={['read', 'write']}
 			/>
+			{#if syncInProgress && $playOn && $user?.id}
+				<div class="mb-3">
+					{#await import('$lib/components/orbit/WorkScene.svelte') then { default: WorkScene }}
+						<WorkScene module="files" seed={`${id}:sync`} label="在同步目录" who={{ model: 'halo', name: '小环' }} say={syncNews || '在看有哪些文件'} news={syncNews} />
+					{:catch}<!-- an old page after an update -->{/await}
+				</div>
+			{/if}
 		<div class="w-full mb-2.5">
 			<div class=" flex w-full">
 				<div class="flex-1">

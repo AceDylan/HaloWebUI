@@ -7,11 +7,13 @@
 	import { runView, tally } from './battle';
 	import Battle from './Battle.svelte';
 	import { planetAt } from './flight-log';
+	import { pilotArt } from './heroes';
 	import { openCrate } from './open-crate';
 	import { crateOfRun, crateOpened, lootOf, pilotOf } from './orbit';
 	import { closeSave, openSave, save } from './save';
 	import { play, setMuted } from './sfx';
 	import { partOf } from './ship-data';
+	import { foeIn, styleFor } from './styles';
 	import { calm } from './ui';
 	import { loadVoyages, voyages } from './voyages';
 	import { wornOf } from './wear';
@@ -40,7 +42,7 @@
 
 	$: who = pilotOf(agent);
 	$: last = runView(runId, steps, (level) => planetAt(runId, level));
-	$: view = { ...last, life: last.life.map((piece) => piece ?? '#ffc83d'), title: '打完了', left: tally(steps, seconds) };
+	$: view = { ...last, title: '打完了', left: tally(steps, seconds) };
 	$: crate = crateOfRun($voyages, { id: runId, agent, at });
 	$: opened = crateOpened($save, crate.id);
 	$: loot = lootOf(crate);
@@ -86,15 +88,16 @@
 {#if big}
 	<Battle
 		mini
+		module="task"
 		{view}
 		mood="won"
-		hero={{ pilot: `pilot-${Math.max(0, who)}`, craft: wornOf($save, 'ship', who)?.art ?? `craft-${Math.max(0, who)}`, pet: wornOf($save, 'pet')?.art }}
+		hero={{ pilot: pilotArt(who), craft: wornOf($save, 'ship', who)?.art ?? `craft-${Math.max(0, who)}`, pet: wornOf($save, 'pet')?.art }}
 		say="打完了，报告在上面"
 		label={`${backgroundRunnerLabel(agent)} 的任务打完了：${view.left}`}
 	/>
 {:else}
 	<div class="end not-prose halo-own-size" class:is-lost={!won} role="status" data-halo-battle-end={won ? 'won' : 'lost'}>
-		<img class="pic" src={artUrl(won ? (crated && opened ? 'icon-chest-open' : 'icon-chest') : view.foe.art)} alt="" />
+		<img class="pic" src={artUrl(won ? (crated && opened ? 'icon-chest-open' : 'icon-chest') : foeIn(styleFor($save, 'task'), view.foe).art)} alt="" />
 		<div class="what">
 			<b>{backgroundRunnerLabel(agent)} {won ? '打完了' : '没打完'}</b>
 			<small>

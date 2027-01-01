@@ -4490,6 +4490,7 @@
 						steps={compareSteps}
 						tone={compareTone}
 						live={compareBusy}
+						cast={blindOn ? [] : compareCells.map((cell) => ({ model: cell.run.model, name: cell.label, on: cell.state === 'rendering' }))}
 						railLabel="对比的进度"
 						class="mb-4"
 					>
@@ -4577,6 +4578,7 @@
 					tone={chamberTone}
 					telemetry={chamberTelemetry}
 					live={chamberLive}
+					cast={runView ? [{ model: runView.model }] : []}
 					railLabel="生图的进度"
 					sigilState={runView ? null : 'idle'}
 				>

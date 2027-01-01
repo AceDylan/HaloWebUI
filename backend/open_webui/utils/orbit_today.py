@@ -23,11 +23,12 @@ MAX_CHATS = 200
 CACHE_SECONDS = 15
 
 TOTALS_CACHE_SECONDS = 60
+MAX_MODELS = 200  # answers are told by model: the most used ones
 DAY = 86400
 
 _lock = threading.Lock()
 _cache: dict[str, tuple[float, int, dict[str, int]]] = {}
-_totals: dict[tuple[str, int], tuple[float, dict[str, int]]] = {}
+_totals: dict[tuple[str, int], tuple[float, dict[str, Any]]] = {}
 
 
 def _messages(chat: Any) -> list[dict]:
@@ -131,11 +132,11 @@ def longest_streak(days: set[int]) -> int:
     return best
 
 
-def _count_totals(user_id: str, offset_s: int) -> dict[str, int]:
+def _count_totals(user_id: str, offset_s: int) -> dict[str, Any]:
     from sqlalchemy import func
 
     from open_webui.models.agent_teams import AgentTeam
-    from open_webui.models.chats import Chat
+    from open_webui.models.chats import Chat, ChatMessage
     from open_webui.models.files import File
     from open_webui.models.image_studio import ImageStudioItem
 
@@ -152,6 +153,14 @@ def _count_totals(user_id: str, offset_s: int) -> dict[str, int]:
             db.query(func.count(AgentTeam.id))
             .filter(AgentTeam.user_id == user_id, AgentTeam.finished_at.isnot(None))
             .scalar()
+        )
+        answers = (
+            db.query(ChatMessage.model, func.count())
+            .filter(ChatMessage.user_id == user_id, ChatMessage.role == "assistant", ChatMessage.model.isnot(None))
+            .group_by(ChatMessage.model)
+            .order_by(func.count().desc())
+            .limit(MAX_MODELS)
+            .all()
         )
     kinds = dict.fromkeys(("answer_desk", "discussion_room", "video_task", "auto_route"), 0)
     for _, meta in chats:
@@ -171,10 +180,11 @@ def _count_totals(user_id: str, offset_s: int) -> dict[str, int]:
         "discussions": kinds["discussion_room"],
         "films": kinds["video_task"],
         "autos": kinds["auto_route"],
+        "models": {model: count for model, count in answers if model},
     }
 
 
-def totals(user_id: str, offset_minutes: int) -> dict[str, int]:
+def totals(user_id: str, offset_minutes: int) -> dict[str, Any]:
     """``offset_minutes``: how far the clock of the one who asks is ahead of UTC (their days)."""
     offset_s = max(-14 * 60, min(offset_minutes, 14 * 60)) * 60
     now = time.time()

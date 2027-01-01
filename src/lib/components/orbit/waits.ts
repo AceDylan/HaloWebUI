@@ -1,11 +1,12 @@
 /** What waits to be fetched, all over the port: the hall shows it in one place and hands it out at
  * once (Waits.svelte). Each kind is still paid by its own rule, once; nothing here makes a prize. */
-import type { OrbitSave, RunnerVoyage, TodayCounts } from '$lib/apis/hermes';
+import type { OrbitSave, OrbitTotals, RunnerVoyage, TodayCounts } from '$lib/apis/hermes';
 import type { AlbumId } from '$lib/apis/image-studio';
 import { pagesWaiting, takePages } from './album-data';
 import { forgeOf, goalsWaiting, takeForge, takeGoals, takeIncome } from './base-data';
 import { idleCoins, takeIdle } from './diner-data';
 import { takeFeats, type FeatRow } from './feats';
+import { haulsWaiting, takeHauls } from './haul';
 import { tankCoins, takeTank } from './fishing-data';
 import { cratesOf, missionDone, missionMark, takeCrates, takeMission, type Mission } from './orbit';
 import { num, today } from './save';
@@ -23,13 +24,15 @@ export interface WaitFacts {
 	rows: readonly FeatRow[];
 	book: Map<string, number>;
 	weeks: readonly Week[];
+	/** what was really done, all told: empty until it was read */
+	totals: Partial<OrbitTotals>;
 	albums: ReadonlyArray<{ id: AlbumId; count: number }>;
 	/** what the port has earned since it was last emptied */
 	income: number;
 	now: number;
 }
 export interface Wait {
-	id: 'crates' | 'missions' | 'feats' | 'stamps' | 'weeks' | 'goals' | 'pages' | 'income';
+	id: 'crates' | 'hauls' | 'missions' | 'feats' | 'stamps' | 'weeks' | 'goals' | 'pages' | 'income';
 	name: string;
 	/** how many; of the income, how much */
 	count: number;
@@ -57,6 +60,7 @@ export function waitsOf(f: WaitFacts): Wait[] {
 	const income = f.income + idle + tank;
 	const all: Wait[] = [
 		{ id: 'crates', name: '补给箱', count: crates.length, unit: '个', icon: 'icon-crate', place: null, take: (d) => void takeCrates(d, crates) },
+		{ id: 'hauls', name: '各处的补给', count: haulsWaiting(s, f.totals), unit: '份', icon: 'icon-box', place: 'dex', take: (d) => takeHauls(d, f.totals) },
 		{ id: 'missions', name: '今日三件事', count: missions.length, unit: '件', icon: 'icon-candy', place: null, take: (d) => missions.forEach((i) => takeMission(d, i)) },
 		{ id: 'feats', name: '奖章', count: rows.reduce((n, row) => n + row.waiting.length, 0), unit: '枚', icon: 'icon-trophy', place: 'feats', take: (d) => void takeFeats(d, rows) },
 		{ id: 'stamps', name: '新邮票', count: pay.stamps.length + pay.pages.length, unit: '款', icon: 'feat-stamps', place: 'stamps', take: (d) => void takeStamps(d, f.book) },

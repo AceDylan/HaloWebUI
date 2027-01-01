@@ -2,6 +2,7 @@
 import type { OrbitSave } from '$lib/apis/hermes';
 import { levelOf } from './base-data';
 import { rarities, species, speciesOf } from './fishing-data';
+import { portArt } from './heroes';
 import { hash, pick, seeded } from './rand';
 import { atLeast, docOf, earn, num } from './save';
 
@@ -80,9 +81,10 @@ export const guests: Guest[] = [
 	{ name: '小火龙', likes: 1, patience: 20, tip: 2.2, needs: 'paella', word: '自带炉火，偶尔烤糊桌布。' },
 	{ name: '云朵诗人', likes: 3, patience: 36, tip: 2.2, needs: 'sundae', word: '拿一首诗抵小费，另外也给钱。' }
 ];
-/** guests 100, 101, 102 are the crew: they come to eat on a day they finished real tasks */
+/** guests from 100 on are the partners (heroes.ts): the crew come to eat on a day they finished real
+ * tasks, the others when they are about in the port */
 export const CREW_GUEST = 100;
-export const guestArt = (g: number) => (g >= CREW_GUEST ? `pilot-${g - CREW_GUEST}` : `guest-${g}`);
+export const guestArt = (g: number) => (g >= CREW_GUEST ? portArt(g - CREW_GUEST) : `guest-${g}`);
 
 export const planets = ['冰环星', '熔岩镇', '苔藓星', '糖果湾', '沙漏城', '夜光港'];
 /** The day's crowd: where from, and which stove's dishes sell half as well again. */

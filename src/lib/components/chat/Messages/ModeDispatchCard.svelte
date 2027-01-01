@@ -40,6 +40,7 @@
 	import {
 		answerActivity,
 		answerWorked,
+		castOfAnswer,
 		retryLabel,
 		runStepsOf as answerSteps,
 		STATUS_LABEL as ANSWER_STATUS
@@ -148,6 +149,10 @@
 		if (turn.status === 'done') return ask?.rounds && ask.rounds > 1 ? `第 ${turn.round} 轮已发言` : '已发言';
 		return turnStatusText(turn, $now) || '';
 	};
+	$: cast =
+		kind === 'answer'
+			? castOfAnswer(run)
+			: seats.map((seat) => ({ model: seat.model, name: seat.label, on: ['thinking', 'streaming'].includes(seatState(seat.id)) }));
 	$: moderatorState =
 		ask?.conclusion?.status === 'streaming'
 			? ask.conclusion.thinking
@@ -424,6 +429,7 @@
 			{tone}
 			telemetry={status ? telemetry : []}
 			live={live || drawing}
+			{cast}
 			railLabel="{label}的进度"
 			stageAttrs={{ 'data-mode-dispatch-stage': true, 'aria-label': `${label}的进度` }}
 		>

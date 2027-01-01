@@ -23,9 +23,10 @@ export type Place =
 	| 'feats'
 	| 'stamps'
 	| 'awards'
-	| 'taste';
+	| 'taste'
+	| 'dex';
 /** where something is played: the rest only shows or sells */
-export type GamePlace = Exclude<Place, 'port' | 'wardrobe' | 'feats' | 'stamps' | 'awards' | 'taste'>;
+export type GamePlace = Exclude<Place, 'port' | 'wardrobe' | 'feats' | 'stamps' | 'awards' | 'taste' | 'dex'>;
 export const placeNames: Record<Place, string> = {
 	port: '星港',
 	base: '星港建设',
@@ -42,7 +43,8 @@ export const placeNames: Record<Place, string> = {
 	feats: '成就墙',
 	stamps: '集邮册',
 	awards: '每周颁奖',
-	taste: '我的眼光'
+	taste: '我的眼光',
+	dex: '战斗图鉴'
 };
 
 export const clockText = (seconds: number) => {

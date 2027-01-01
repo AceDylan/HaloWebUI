@@ -897,7 +897,7 @@ async def get_orbit_today(since: int = Query(ge=0), user=Depends(get_verified_us
 
 @router.get("/orbit-totals")
 async def get_orbit_totals(offset: int = Query(default=0, ge=-840, le=840), user=Depends(get_verified_user)):
-    """成就墙的累计次数：对话、图片、文件、精答、讨论、协作、视频、自动分流，只数已有记录。offset 是本地时区比 UTC 快的分钟数。"""
+    """成就墙的累计次数：对话、图片、文件、精答、讨论、协作、视频、自动分流和各模型的回答，只数已有记录。offset 是本地时区比 UTC 快的分钟数。"""
     return {"totals": await asyncio.to_thread(orbit_today.totals, user.id, offset)}
 
 

@@ -38,6 +38,8 @@
 	/** When the reply began (epoch seconds): the wait while it draws. */
 	export let startedAt: number | null = null;
 	export let label = '';
+	/** the model that draws */
+	export let model = '';
 
 	const i18n = (getContext('i18n') as Readable<any> | undefined) ?? readable({ t: (key: string) => key });
 	const tr = (zh: string, en: string, options: Record<string, any> = {}) =>
@@ -104,6 +106,7 @@
 			{telemetry}
 			{live}
 			dense={!live}
+			cast={model ? [{ model }] : []}
 			railLabel={tr('生图的进度', 'Image progress')}
 		>
 			<span slot="status" class="inline-flex"><StatusChip status={chip.status} label={chip.label} size="sm" /></span>

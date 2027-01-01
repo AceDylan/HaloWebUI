@@ -108,6 +108,7 @@
 		{tone}
 		{telemetry}
 		live={moving}
+		cast={task.maker ? [{ model: task.maker, name: task.maker }] : []}
 		railLabel="视频任务的进度"
 		stageAttrs={{ 'aria-label': '视频任务的进度' }}
 	>

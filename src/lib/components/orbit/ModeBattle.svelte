@@ -3,7 +3,7 @@
 	import type { RunKind, RunStep, RunTone, TelemetryItem } from '$lib/components/starcore/run-model';
 	import Battle from './Battle.svelte';
 	import { foldFight } from './fight-fold';
-	import { castOf, modeBlows, modeSays, modeView } from './mode-fight';
+	import { castOf, modeBlows, modeSays, modeView, type Player } from './mode-fight';
 
 	export let kind: RunKind;
 	export let seed: string;
@@ -11,6 +11,8 @@
 	export let telemetry: TelemetryItem[] = [];
 	export let tone: RunTone = 'moving';
 	export let label = '';
+	/** the models at work, as far as they are known */
+	export let cast: readonly Player[] = [];
 
 	let stage: Battle;
 	let last: RunStep[] | null = null;
@@ -22,15 +24,17 @@
 		lastSeed = id;
 	}
 	$: view = modeView(kind, seed, steps);
+	$: won = tone === 'done' || tone === 'arriving';
 </script>
 
 <Battle
 	bind:this={stage}
 	mini
+	module={kind}
 	{view}
-	party={castOf(kind, steps)}
-	say={modeSays(steps, telemetry)}
-	mood={tone === 'waiting' || tone === 'attention' || tone === 'paused' ? 'pause' : 'fight'}
+	party={castOf(kind, steps, cast)}
+	say={won ? '打完了，结果在下面' : modeSays(steps, telemetry)}
+	mood={won ? 'won' : tone === 'waiting' || tone === 'attention' || tone === 'paused' ? 'pause' : 'fight'}
 	label={`${label ? `${label}：` : ''}${view.title}`}
 >
 	<button slot="side" type="button" class="b-chip" aria-label="收成进度条" title="收成进度条" data-halo-battle-fold on:click={() => foldFight(true)}>收起</button>

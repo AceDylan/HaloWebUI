@@ -69,6 +69,7 @@
 		answerActivity,
 		answerWorked,
 		applyEvent,
+		castOfAnswer,
 		cutOffLine,
 		isConfirming,
 		isDrawing,
@@ -579,6 +580,7 @@
 					{tone}
 					{telemetry}
 					live={liveNow || drawing}
+					cast={castOfAnswer(run)}
 					railLabel="精答的进度"
 					railHook="data-answer-stage"
 					railAttrs={{ 'data-answer-stages': true }}

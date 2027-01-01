@@ -1016,6 +1016,18 @@
 		{:else if team.status !== 'running'}
 			<div class="mx-auto flex max-w-5xl flex-col gap-4 pt-3">
 				{#if team.status === 'planning'}
+					{#if $playOn && $user?.id}
+						{#await import('$lib/components/orbit/WorkScene.svelte') then { default: WorkScene }}
+							<WorkScene
+								module="team"
+								seed={`${teamId}:plan`}
+								label="负责人在写计划"
+								who={{ model: 'hermes', name: '负责人' }}
+								say={stage?.now || '先看清楚要做什么，再分给谁'}
+								news={stage?.now ?? ''}
+							/>
+						{:catch}<!-- an old page after an update -->{/await}
+					{/if}
 					<section
 						class="tm-card tm-live flex items-start gap-4 px-5 py-5"
 						role="status"

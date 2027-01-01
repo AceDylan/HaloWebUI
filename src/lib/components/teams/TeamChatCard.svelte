@@ -205,6 +205,16 @@
 				strategy: workStrategy
 			})
 		: [];
+	// the same chain as a fight (starcore/RunConsole): a node done is a foe beaten
+	$: fightSteps = pipeNodes.map(
+		(node): RunStep => ({
+			key: node.key,
+			label: node.label,
+			state: node.state === 'waiting' ? 'active' : node.state,
+			note: node.sub,
+			meter: node.meter
+		})
+	);
 	// who is at work now, on what (the run's model (effort), or what the step is set to) — and how
 	// it got there when its runner changed; a step stopped for a runner is on the actions below
 	$: working = liveTasks.filter(
@@ -463,6 +473,8 @@
 			title={team?.title ?? '协作任务'}
 			{tone}
 			live={shellMoving}
+			{fightSteps}
+			cast={atWork.map((one) => ({ model: one.runner || one.member, name: one.member, on: true }))}
 			sigilState={sigil}
 			wrapTitle
 			stageAttrs={{ 'aria-label': '协作任务的进度' }}

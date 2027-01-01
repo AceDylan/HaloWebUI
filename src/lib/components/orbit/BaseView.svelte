@@ -6,7 +6,10 @@
 	import { artUrl, fitCanvas } from './art';
 	import { cellKey, gridOf, levelOf, linkedOf, sizeOf, spanOf, type Item } from './base-data';
 	import { drawBase, fitZoom, hitItem, nowHour, toCell, type Flight, type Lens, type Walker } from './base-draw';
+	import { visitorsOf } from './haul';
+	import { faceArt, heroAt } from './heroes';
 	import { crew, pilotOf } from './orbit';
+	import { totals } from './records';
 	import { save } from './save';
 	import { play } from './sfx';
 	import { calm } from './ui';
@@ -52,10 +55,12 @@
 		const item = free.get(cellKey(x, y));
 		return !item ? 1 : item.kind === 'road' ? 5 : 0;
 	};
+	// the crew, and those of the other partners who are about today
+	$: about = [...crew.keys(), ...visitorsOf($totals.models)];
 	function settleIn() {
 		const spots: Array<{ x: number; y: number; w: number }> = [];
 		for (let y = 0; y < size; y++) for (let x = 0; x < size; x++) if (open(x, y)) spots.push({ x, y, w: open(x, y) });
-		walkers = [0, 1, 2]
+		walkers = about
 			.filter((who) => !away.includes(who))
 			.flatMap((who) => {
 				const old = walkers.find((w) => w.who === who);
@@ -63,7 +68,7 @@
 				const roads = spots.filter((s) => s.w > 1);
 				const from = roads.length ? roads : spots;
 				const at = from[Math.floor(Math.random() * from.length)];
-				return at ? [{ who, x: at.x, y: at.y, tx: at.x, ty: at.y, left: false, rest: 1 + who * 2, hop: 0 }] : [];
+				return at ? [{ who, x: at.x, y: at.y, tx: at.x, ty: at.y, left: false, rest: 1 + (who % 5) * 2, hop: 0 }] : [];
 			});
 	}
 	function stroll(w: Walker, dt: number) {
@@ -106,10 +111,10 @@
 		before = now.map((r) => r.id);
 		away = out;
 	});
-	$: (items, size, away, settleIn());
+	$: (items, size, away, about, settleIn());
 
 	function say(w: Walker, px: number, py: number) {
-		const lines = crew[w.who].lines;
+		const lines = heroAt(w.who).lines;
 		talk = { who: w.who, text: lines[Math.floor(Math.random() * lines.length)], left: 4, x: px, y: py };
 		w.hop = 0.7;
 		play('tap', 1 + w.who * 0.12);
@@ -233,7 +238,7 @@
 	></canvas>
 	{#if talk}
 		<div class="talk" style:left={`${Math.max(100, Math.min(lens.w - 100, talk.x))}px`} style:top={`${Math.max(84, talk.y - 46)}px`} role="status">
-			<img src={artUrl(`face-${talk.who}`)} alt="" /><span><b>{crew[talk.who].name}</b>{talk.text}</span>
+			<img src={artUrl(faceArt(talk.who))} alt="" /><span><b>{heroAt(talk.who).name}</b>{talk.text}</span>
 		</div>
 	{/if}
 </div>

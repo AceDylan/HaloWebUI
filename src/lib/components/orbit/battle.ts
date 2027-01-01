@@ -6,6 +6,7 @@
 import type { RunBeat } from '$lib/apis/hermes';
 import { LEG_STEPS } from './orbit';
 import { hash } from './rand';
+import type { BattleStyle } from './styles';
 import { BOSS_NAMES, FOE_NAMES } from './voyage-names';
 
 export type BeatKind = RunBeat['k'];
@@ -25,8 +26,9 @@ export interface Foe {
 	name: string;
 	boss: boolean;
 }
-/** What the scene shows at one moment. */
+/** What the scene shows at one moment, in 星海; `dress` (styles.ts) puts it into another world. */
 export interface FightView {
+	style?: BattleStyle;
 	/** another one comes in when this changes */
 	key: string;
 	foe: Foe;
@@ -41,6 +43,7 @@ export interface FightView {
 }
 export interface Blow {
 	tag: string;
+	kind: BeatKind;
 	icon: string;
 	color: string;
 	failed: boolean;
@@ -113,6 +116,7 @@ export function runBlows(runId: string, from: number, to: number, planetOf: (lev
 		const { icon, color } = BLOWS[beat.k];
 		blows.push({
 			tag: beat.w || beat.k !== 'other' ? tagOf(beat) : '',
+			kind: beat.k,
 			icon,
 			color: beat.f ? FAILED_COLOR : color,
 			failed: beat.f === true,

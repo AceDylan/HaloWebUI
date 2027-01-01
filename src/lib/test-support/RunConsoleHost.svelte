@@ -10,6 +10,7 @@
 	export let telemetry: TelemetryItem[] = [];
 	export let live = false;
 	export let compact = false;
+	export let cast: { model: string; name?: string; on?: boolean }[] = [];
 </script>
 
 <div data-teams-ui>
@@ -24,6 +25,7 @@
 		{telemetry}
 		{live}
 		{compact}
+		{cast}
 		railLabel="精答的进度"
 		stageAttrs={{ 'data-host-stage': true }}
 		data-host-console

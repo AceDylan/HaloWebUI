@@ -1185,6 +1185,19 @@
 						</div>
 					</div>
 
+					{#if $playOn && $user?.id && state === 'running'}
+						<div class="mt-3">
+							{#await import('$lib/components/orbit/WorkScene.svelte') then { default: WorkScene }}
+								<WorkScene
+									module="cron"
+									seed={`${job.id}:${job.latest_execution?.started_at ?? job.last_run_at ?? ''}`}
+									label={`${job.name} 在跑`}
+									who={{ model: job.no_agent ? 'halo' : (job.model ?? 'hermes'), name: job.no_agent ? '脚本' : 'Hermes' }}
+									say={`在跑「${job.name}」`}
+								/>
+							{:catch}<!-- an old page after an update -->{/await}
+						</div>
+					{/if}
 					<dl class="sch-meta">
 						{#if job.next_run_at && !isEnded(job) && !isPaused(job)}
 							<div>

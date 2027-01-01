@@ -152,7 +152,7 @@ export interface Loot {
 	/** for the shipyard */
 	parts: PartId[];
 }
-const SPARES: PartId[] = ['engine', 'core', 'cell', 'laser', 'missile', 'shield', 'drone', 'plate', 'wing', 'gatling', 'repair'];
+export const SPARES: PartId[] = ['engine', 'core', 'cell', 'laser', 'missile', 'shield', 'drone', 'plate', 'wing', 'gatling', 'repair'];
 const PLANET_COINS = 5;
 const PLANET_COINS_MOST = 60;
 export const planetCoins = (crate: Crate) => Math.min(PLANET_COINS_MOST, crate.planets * PLANET_COINS);

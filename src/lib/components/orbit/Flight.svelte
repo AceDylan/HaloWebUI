@@ -17,6 +17,7 @@
 		recordFlightProgress,
 		type FlightStop
 	} from './flight-log';
+	import { pilotArt } from './heroes';
 	import { launch } from './launch';
 	import { crew, LEG_STEPS, pilotOf } from './orbit';
 	import { mark, marked } from './perk';
@@ -146,8 +147,9 @@
 		{#if big}
 			<Battle
 				bind:this={stage}
+				module="task"
 				{view}
-				hero={{ pilot: `pilot-${who}`, craft: ship?.art ?? `craft-${who}`, pet: pet?.art }}
+				hero={{ pilot: pilotArt(who), craft: ship?.art ?? `craft-${who}`, pet: pet?.art }}
 				say={saying}
 				mood={quiet ? 'quiet' : 'fight'}
 				label={`${backgroundRunnerLabel(agent)} 的任务：${view.title}，${view.left}`}

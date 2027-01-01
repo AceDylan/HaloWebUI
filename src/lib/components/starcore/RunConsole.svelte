@@ -2,9 +2,12 @@
 	import '$lib/components/teams/teams.css';
 	import './starcore.css';
 	import { onDestroy } from 'svelte';
+	import { slide } from 'svelte/transition';
 	import { launch } from '$lib/components/orbit/launch';
 	import { fightFolded, foldFight } from '$lib/components/orbit/fight-fold';
+	import type { Player } from '$lib/components/orbit/mode-fight';
 	import { playOn } from '$lib/components/orbit/on';
+	import { calm } from '$lib/components/orbit/ui';
 	import { user } from '$lib/stores';
 	import RunRail from './RunRail.svelte';
 	import RunSigil from './RunSigil.svelte';
@@ -43,6 +46,10 @@
 	export let dense = false;
 	/** Let the status (and badges) wrap under a long title instead of squeezing it. */
 	export let wrapTitle = false;
+	/** The models at work, for the fight: each stands there as its partner. */
+	export let cast: readonly Player[] = [];
+	/** What the fight goes by where the console has no rail of its own (the card of a team). */
+	export let fightSteps: RunStep[] | null = null;
 	let className = '';
 	export { className as class };
 
@@ -53,7 +60,25 @@
 		void import('$lib/components/orbit/ModeBattle.svelte')
 			.then((m) => (ModeBattle = m.default))
 			.catch(() => {}); // an old page after an update: the rail, as before
-	$: fights = showPortWait && steps.length > 0 && !dense && !$fightFolded && Boolean(ModeBattle);
+	$: foes = fightSteps ?? steps;
+	$: canFight = !compact && $playOn && foes.length > 0 && !$fightFolded && Boolean(ModeBattle);
+	$: fighting = showPortWait && canFight && !dense;
+	// seen to the end, the last foe falls and the chest drops before the scene makes room
+	const ENDING_MS = 2800;
+	let ending = false;
+	let fought = false;
+	let endTimer: ReturnType<typeof setTimeout> | null = null;
+	const finish = (at: boolean, next: RunTone) => {
+		if (at) ending = false;
+		else if (fought && (next === 'done' || next === 'arriving')) {
+			ending = true;
+			if (endTimer) clearTimeout(endTimer);
+			endTimer = setTimeout(() => (ending = false), ENDING_MS);
+		}
+		fought = at;
+	};
+	$: finish(fighting, tone);
+	$: fights = fighting || (ending && canFight);
 	$: sigil =
 		sigilState ??
 		(live ? 'live' : tone === 'done' || tone === 'arriving' ? 'done' : tone === 'attention' ? 'failed' : 'idle');
@@ -74,6 +99,7 @@
 	$: watch(tone);
 	onDestroy(() => {
 		if (scanTimer) clearTimeout(scanTimer);
+		if (endTimer) clearTimeout(endTimer);
 	});
 </script>
 
@@ -111,10 +137,12 @@
 	</header>
 	{#if steps.length || telemetry.length || $$slots.default || $$slots.actions || showPortWait}
 		<div class="sc-stage" data-tone={tone} data-live={live ? 'true' : undefined} data-fight={fights || undefined} {...stageAttrs}>
+			{#if fights}
+				<div out:slide|local={{ duration: calm() ? 0 : 260 }}>
+					<svelte:component this={ModeBattle} {kind} seed={`${kind}:${code || title}`} steps={foes} {telemetry} {tone} {cast} label={title} />
+				</div>
+			{/if}
 			{#if steps.length}
-				{#if fights}
-					<svelte:component this={ModeBattle} {kind} seed={`${kind}:${code || title}`} {steps} {telemetry} {tone} label={title} />
-				{/if}
 				<div class:sr-only={fights} class="sc-rail-slot">
 					<RunRail {steps} {tone} {kind} size={variant} label={railLabel} hook={railHook} listAttrs={railAttrs} dense={compact || dense} />
 				</div>
@@ -138,7 +166,7 @@
 								</svg>
 								<span>边等边去星港</span>
 							</button>
-							{#if $fightFolded && steps.length && !dense}
+							{#if $fightFolded && foes.length && !dense}
 								<button type="button" class="tm-btn-ghost" data-halo-battle-unfold on:click={() => foldFight(false)}>展开战斗</button>
 							{/if}
 						{/if}

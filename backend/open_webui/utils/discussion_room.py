@@ -2077,7 +2077,9 @@ class LiveDiscussion:
         turns = [t for t in self.ask["turns"] if t.get("round") == round_index]
         kinds = [(t.get("stance") or {}).get("kind") for t in turns if t.get("status") == "done"]
         planned = int(self.ask["rounds"])
-        if round_index < planned and len(kinds) == len(turns) >= MIN_SEATS and all(kind == "agree" for kind in kinds):
+        # a card raised in this round was told the next one answers it
+        raised = any(note.get("card") and note.get("afterRound") == round_index for note in self.ask.get("interjections") or [])
+        if round_index < planned and not raised and len(kinds) == len(turns) >= MIN_SEATS and all(kind == "agree" for kind in kinds):
             self.ask["adapt"] = {"kind": "early", "round": round_index, "planned": planned}
             self.ask["rounds"] = round_index
         elif round_index == planned < MAX_ROUNDS and "disagree" in kinds and not self.ask.get("adapt"):

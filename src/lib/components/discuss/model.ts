@@ -640,7 +640,7 @@ export const discussionMarkdown = (title: string, asks: DiscussAsk[]): string =>
 				}
 			}
 			for (const note of (ask.interjections ?? []).filter((note) => note.afterRound === round)) {
-				out.push(`\n**你插话**\n\n${note.text}`);
+				out.push(`\n**${note.card ? '你举牌' : '你插话'}**\n\n${note.text}`);
 				bodies.push(note.text);
 			}
 		}

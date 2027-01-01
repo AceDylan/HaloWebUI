@@ -280,6 +280,51 @@ def test_interject_stop_then_conclude_and_continue(env):
     assert ask["previousConclusions"]
 
 
+def test_a_card_raised_at_a_turn_is_kept_with_it_once(env):
+    env.state["delay"] = 0.03
+
+    async def scenario():
+        detail = await _create(env, rounds=2)
+        chat_id = detail["id"]
+        live = room.LIVE[chat_id]
+        for _ in range(200):
+            if live.ask["turns"]:
+                break
+            await asyncio.sleep(0.01)
+        turn = live.ask["turns"][0]["id"]
+        target = _target(detail["asks"][-1]).model_dump()
+
+        def form(**more):
+            return api.InterjectForm(**{"text": "没说服我", "turn_id": turn, "card": "doubt", **target, **more})
+
+        await api.interject(chat_id, form(), USER)
+        await api.interject(chat_id, form(), USER)  # two devices, a double tap
+        await api.interject(chat_id, form(card="source", text="要出处"), USER)
+        said = (await api.interject(chat_id, form(card=None, turn_id=None, text="打字说的"), USER))["interjections"]
+        assert [(n.get("turnId"), n.get("card"), n["text"]) for n in said] == [
+            (turn, "doubt", "没说服我"),
+            (turn, "source", "要出处"),
+            (None, None, "打字说的"),
+        ]
+        assert "turnId" not in said[2]  # typed ones are what they always were
+        with pytest.raises(HTTPException) as cap:
+            await api.interject(chat_id, form(turn_id="r9-s9"), USER)
+        assert cap.value.status_code == 400
+        with pytest.raises(ValueError):
+            form(card="bet")
+        for n in range(room.MAX_INTERJECTIONS - 3):
+            await api.interject(chat_id, form(card=None, text=f"补充 {n}"), USER)
+        with pytest.raises(HTTPException) as cap:
+            await api.interject(chat_id, form(turn_id=live.ask["turns"][1]["id"]), USER)
+        assert cap.value.status_code == 400  # one allowance for both
+        await _stop_shown(detail)
+        return chat_id
+
+    chat_id = asyncio.run(scenario())
+    kept = asyncio.run(api.get_discussion(chat_id, USER))["asks"][0]["interjections"]
+    assert kept[0]["card"] == "doubt" and kept[0]["turnId"]
+
+
 def test_a_question_cut_off_by_a_restart_reads_as_interrupted(env):
     async def scenario():
         detail = await _create(env)

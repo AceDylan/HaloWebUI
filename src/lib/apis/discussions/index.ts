@@ -207,6 +207,10 @@ export type DiscussConclusion = {
 
 export type AskStatus = 'running' | 'concluding' | 'done' | 'stopped' | 'error' | 'interrupted';
 
+/** What the user said while it ran. `turnId` and `card`: a card raised at one turn (举牌). */
+export type DiscussCard = 'doubt' | 'source';
+export type DiscussInterjection = { text: string; afterRound: number; at: number; turnId?: string; card?: DiscussCard };
+
 /** One question asked in a discussion and everything said about it. */
 /** The user's Hermes 画像 (`source: 'profile'`) and saved memories (设置 → 记忆), given to the models of a run. */
 export type KnownMemory = { id: string; text: string; pinned?: boolean; source?: 'profile' };
@@ -229,7 +233,7 @@ export type DiscussAsk = {
 	status: AskStatus;
 	round: number;
 	turns: DiscussTurn[];
-	interjections: { text: string; afterRound: number; at: number }[];
+	interjections: DiscussInterjection[];
 	conclusion: DiscussConclusion;
 	previousConclusions: { content: string; endedAt?: number | null }[];
 	/** Admin-only read-only local evidence collected via Hermes before round 1. */
@@ -390,8 +394,20 @@ export const getDiscussionLookBack = (token: string) =>
 export const noteDiscussionOutcome = (token: string, chatId: string, askId: string, value: DiscussOutcome) =>
 	request<DiscussOutcomeNote>(token, 'POST', `/${id(chatId)}/outcome`, { ask_id: askId, value });
 
-export const interjectDiscussion = (token: string, chatId: string, text: string, askId: string, executionId: string) =>
-	request<{ ok: boolean }>(token, 'POST', `/${id(chatId)}/interject`, { text, ask_id: askId, execution_id: executionId });
+export const interjectDiscussion = (
+	token: string,
+	chatId: string,
+	text: string,
+	askId: string,
+	executionId: string,
+	raised?: { turnId: string; card: DiscussCard }
+) =>
+	request<{ ok: boolean; interjections?: DiscussInterjection[] }>(token, 'POST', `/${id(chatId)}/interject`, {
+		text,
+		ask_id: askId,
+		execution_id: executionId,
+		...(raised ? { turn_id: raised.turnId, card: raised.card } : {})
+	});
 
 /** One tap on an option of 「开聊前先问一句」. */
 export const answerDiscussion = (

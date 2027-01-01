@@ -92,6 +92,9 @@ class StopForm(BaseModel):
 
 class InterjectForm(StopForm):
     text: str
+    # 举牌: the turn these words are about, and which card was raised
+    turn_id: Optional[str] = None
+    card: Optional[Literal["doubt", "source"]] = None
 
 
 class ClarifyForm(StopForm):
@@ -1735,7 +1738,15 @@ async def interject(chat_id: str, form: InterjectForm, user=Depends(get_verified
     if len(items) >= room.MAX_INTERJECTIONS:
         raise HTTPException(status_code=400, detail="这一问的插话已经够多了")
     # said during round N: the participants hear it from round N+1, the moderator always
-    items.append({"text": text, "afterRound": int(live.ask.get("round") or 0), "at": room.now_ms()})
+    item = {"text": text, "afterRound": int(live.ask.get("round") or 0), "at": room.now_ms()}
+    if form.card and form.turn_id:
+        if not any(turn.get("id") == form.turn_id for turn in live.ask.get("turns") or []):
+            raise HTTPException(status_code=400, detail="没有这段发言")
+        # the same card twice (two devices, a double tap) is one card
+        if any((note.get("turnId"), note.get("card")) == (form.turn_id, form.card) for note in items):
+            return {"ok": True, "interjections": items}
+        item.update({"turnId": form.turn_id, "card": form.card})
+    items.append(item)
     await live.send_state()
     return {"ok": True, "interjections": items}
 

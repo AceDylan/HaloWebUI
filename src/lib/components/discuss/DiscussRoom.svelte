@@ -24,6 +24,8 @@
 		stopDiscussion,
 		undoSeatAssistant,
 		type DiscussAsk,
+		type DiscussCard,
+		type DiscussTurn,
 		makeDiscussionCard,
 		makeDiscussionPicture,
 		type Discussion
@@ -51,6 +53,7 @@
 	import SeatAssistants from './SeatAssistants.svelte';
 	import SeatAvatar from './SeatAvatar.svelte';
 	import TurnCard from './TurnCard.svelte';
+	import { MAX_NOTES, answeredBy, cardable, cardsOpen, cardText, raisedAt } from './cards';
 	import {
 		applyEvent,
 		askActivity,
@@ -364,6 +367,37 @@
 		follow = true;
 		await tick();
 		scrollToBottom();
+	};
+
+	// 举牌: one press under a turn, sent at once (there is hardly a pause between two rounds)
+	let raising = '';
+	const raise = async (target: DiscussAsk, turn: DiscussTurn, card: DiscussCard) => {
+		if (raising || !target.executionId) return;
+		raising = turn.id;
+		const text = cardText(target, turn, card);
+		// 圆桌讨论 skips round 2 when everyone agrees after round 1, unless there is something to answer
+		const keepsRound =
+			target.mode === 'roundtable' && target.round === 1 && target.rounds > 1 && !target.interjections.some((note) => note.afterRound >= 1);
+		try {
+			const { interjections } = await interjectDiscussion(localStorage.token, chatId, text, target.id, target.executionId, { turnId: turn.id, card });
+			const held = asks.find((a) => a.id === target.id);
+			if (interjections && held) setAsk({ ...held, interjections });
+			if (keepsRound) toast.info('已交给下一轮。大家意见一致时本来会省掉第二轮，你举了牌就照常开，会多用一轮的额度');
+		} catch (e: unknown) {
+			const error = e as { status?: number; message?: string };
+			if (error?.status === 409) {
+				// too late for this question: kept as a follow-up, sent only if one wants to
+				const line = text.replace('请在下一轮先', '请先').replace('请在结论里', '请');
+				input = input.trim() ? `${input.trimEnd()}\n${line}` : line;
+				heldFollowup = true;
+				toast.info('来不及交给下一轮了，这句话放进了追问框，要不要发由你定');
+				await load();
+				await tick();
+				resizeInput();
+			} else toast.error(error?.message || '没送出去，请再按一次');
+		} finally {
+			raising = '';
+		}
 	};
 
 	const stop = async (target: DiscussAsk) => {
@@ -908,6 +942,11 @@
 						{/if}
 						{#if concluded}
 							<ConclusionCard {...conclusionProps} />
+							{#if ask.conclusion?.status === 'done' && (ask.interjections ?? []).some((note) => note.card)}
+								{#await import('./CardReview.svelte') then { default: CardReview }}
+									<CardReview {ask} owner={$user?.id ?? ''} />
+								{:catch}<!-- an old page after an update -->{/await}
+							{/if}
 							{#if adaptText(ask.adapt)}
 								<p class="text-[11.5px] text-gray-500 dark:text-gray-400" data-discuss-adapt={ask.adapt?.kind}>{adaptText(ask.adapt)}</p>
 							{/if}
@@ -954,6 +993,10 @@
 											sources={ask.research?.status === 'done' ? ask.research.sources : []}
 											canRetry={ai === asks.length - 1 && settled}
 											retrying={retrying === turn.id}
+											canRaise={isLast && cardsOpen(ask) && cardable(turn) && (ask.interjections ?? []).length < MAX_NOTES}
+											raised={raisedAt(ask, turn.id).map((note) => ({ card: note.card ?? 'doubt', by: answeredBy(ask, note.afterRound) }))}
+											raising={!!raising}
+											on:raise={(e) => raise(ask, turn, e.detail)}
 											on:retry={(e) => retry(e.detail)}
 										/>
 									{/each}
@@ -961,7 +1004,7 @@
 								{#each ask.interjections.filter((x) => x.afterRound === round) as note}
 									<div class="flex justify-end">
 										<p class="max-w-[85%] rounded-2xl rounded-br-md bg-gray-900 px-3.5 py-2 text-xsm text-white dark:bg-gray-100 dark:text-gray-900">
-											<span class="mr-1 opacity-60">你插话</span>{note.text}
+											<span class="mr-1 opacity-60">{note.card ? '你举牌' : '你插话'}</span>{note.text}
 										</p>
 									</div>
 								{/each}
@@ -995,6 +1038,11 @@
 							{/if}
 
 							<ConclusionCard {...conclusionProps} />
+							{#if ask.conclusion?.status === 'done' && (ask.interjections ?? []).some((note) => note.card)}
+								{#await import('./CardReview.svelte') then { default: CardReview }}
+									<CardReview {ask} owner={$user?.id ?? ''} />
+								{:catch}<!-- an old page after an update -->{/await}
+							{/if}
 						{/if}
 
 					</section>

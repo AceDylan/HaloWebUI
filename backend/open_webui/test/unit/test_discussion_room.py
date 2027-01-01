@@ -1269,6 +1269,23 @@ def test_a_roundtable_that_agrees_at_once_is_concluded_without_a_second_round():
     assert "A1" in calls[2][1][1]["content"] and "B1" in calls[2][1][1]["content"]
 
 
+def test_a_raised_card_gets_the_round_it_was_promised_even_when_everyone_agrees():
+    setup = _setup(rounds=3, moderator="c")
+    script = {
+        "a": [["A1"], ["A2\n立场：同意"], ["A3\n立场：同意"]],
+        "b": [["B1"], ["B2\n立场：同意"], ["B3\n立场：同意"]],
+        "c": [["## 结论\n好"]],
+    }
+    note = {"text": "对 a 第 2 轮的发言：没说服我", "afterRound": 2, "at": 1}
+    for raised, rounds in (({}, 2), ({"turnId": "r2-a", "card": "doubt"}, 3)):
+        live, _, calls, _ = _live(setup, script)
+        live.ask["interjections"] = [{**note, **raised}]
+        asyncio.run(live.run())
+        assert live.ask["round"] == rounds, raised
+        # the next round has it, and the moderator in any case
+        assert ("没说服我" in str(calls[4])) and "没说服我" in str(calls[-1])
+
+
 def test_a_second_round_is_about_the_points_the_moderator_found_open():
     setup = _setup(rounds=2, moderator="c")
     look = '{"agree": false, "why": "规模估计不同", "points": ["a 说要上集群，b 说单机够用", "备份谁来做", "三", "四"]}'

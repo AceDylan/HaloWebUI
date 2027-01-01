@@ -20,6 +20,8 @@ const api = vi.hoisted(() => ({
 	reportBackDiscussion: vi.fn()
 }));
 vi.mock('$lib/apis/discussions', () => api);
+const orbit = vi.hoisted(() => ({ getOrbitState: vi.fn(), saveOrbitState: vi.fn(), getOrbitToday: vi.fn() }));
+vi.mock('$lib/apis/hermes', () => orbit);
 const nav = vi.hoisted(() => ({ goto: vi.fn() }));
 vi.mock('$app/navigation', () => nav);
 vi.mock('dompurify', () => ({ default: { sanitize: (html: unknown) => String(html ?? '') } }));
@@ -102,6 +104,8 @@ beforeEach(() => {
 	Object.values(api).forEach((fn: any) => fn.mockReset());
 	Object.values(toasts).forEach((fn: any) => fn.mockReset());
 	nav.goto.mockReset();
+	orbit.getOrbitState.mockReset().mockResolvedValue({ n: {}, lo: {}, own: [], day: {}, pref: { mute: true }, doc: {}, at: 1 });
+	orbit.saveOrbitState.mockReset().mockImplementation(async (_t: string, s: unknown) => s);
 	stores.models.set([
 		{ id: 'a.gpt-chat', name: 'gpt-chat', selection_id: 'm-a' },
 		{ id: 'b.claude-chat', name: 'claude-chat', selection_id: 'm-b' },
@@ -605,6 +609,73 @@ describe('DiscussRoom', () => {
 		expect(api.askDiscussion.mock.calls[0].slice(1, 3)).toEqual(['chat1', '那备份呢？']);
 		expect(target.textContent).toContain('追问 1');
 	}, 90000);
+	it('举牌: one press under a turn goes to the next round, and is looked back on after the conclusion', async () => {
+		const first = { id: 'r1-s1', round: 1, seat: 's1', status: 'done', content: '用 Postgres，省心。' };
+		const ask = { ...runningAsk(), turns: [first, { id: 'r1-s2', round: 1, seat: 's2', status: 'streaming', content: '才写' }] };
+		api.getDiscussion.mockResolvedValue(discussion(ask));
+		stores.user.set({ id: 'u1', role: 'user' });
+		const note = { text: '对 gpt-chat 第 1 轮的发言：没说服我。', afterRound: 1, at: 1, turnId: 'r1-s1', card: 'doubt' };
+		api.interjectDiscussion.mockResolvedValue({ ok: true, interjections: [note] });
+		const target = await mount();
+		const card = (id: string, kind: string) => target.querySelector(`[data-discuss-turn="${id}"] [data-discuss-raise="${kind}"]`);
+		await until(() => !!card('r1-s1', 'doubt'));
+		// two lines in, nobody can judge it yet
+		expect(card('r1-s2', 'doubt')).toBeFalsy();
+		card('r1-s1', 'doubt').click();
+		await until(() => card('r1-s1', 'doubt').getAttribute('aria-pressed') === 'true');
+		expect(api.interjectDiscussion.mock.calls[0].slice(1)).toEqual([
+			'chat1', '对 gpt-chat 第 1 轮的发言：没说服我。请在下一轮先回应这一点，给出依据，或者改口。', 'ask1', 'worker1', { turnId: 'r1-s1', card: 'doubt' }
+		]);
+		expect(toasts.info.mock.calls[0][0]).toContain('会多用一轮的额度');
+		expect(target.querySelector('[data-discuss-raised]').textContent).toContain('已交给下一轮');
+		expect(card('r1-s1', 'source').disabled).toBe(false);
+		expect(target.textContent).toContain('你举牌');
+		// the moderator is writing: no more cards, the raised one stays
+		emit({ askId: 'ask1', kind: 'state', ask: { ...ask, status: 'concluding', round: 2, interjections: [note], turns: [first, { ...first, id: 'r2-s1', round: 2, content: '依据是它的事务。' }] } });
+		await until(() => !card('r1-s1', 'source'));
+		expect(card('r1-s1', 'doubt').disabled).toBe(true);
+		expect(target.querySelector('[data-discuss-cards]')).toBeFalsy();
+		emit({
+			askId: 'ask1', kind: 'state',
+			ask: { ...ask, status: 'done', endedAt: Date.now(), round: 2, interjections: [note], turns: [first, { ...first, id: 'r2-s1', round: 2, content: '依据是它的事务。' }], conclusion: { status: 'done', content: '## 结论\n用 Postgres', model: 'm-b', name: 'claude-chat' } }
+		});
+		await until(() => !!target.querySelector('[data-discuss-cards] button'));
+		const review = target.querySelector('[data-discuss-cards]');
+		expect(review.textContent).toContain('你举了 1 次牌');
+		review.querySelector('button').click();
+		await until(() => review.textContent.includes('依据是它的事务'));
+		expect(review.textContent).toContain('gpt-chat 第 1 轮');
+		(Array.from(review.querySelectorAll('.say button')) as HTMLElement[])[0].click();
+		await until(() => review.textContent.includes('+40'));
+		expect(review.textContent).toContain('1 次说服你了');
+		// changing one's mind pays nothing more
+		(Array.from(review.querySelectorAll('.say button')) as HTMLElement[])[1].click();
+		await sleep(40);
+		expect(review.textContent).toContain('0 次说服你了');
+		const { get } = await import('svelte/store');
+		const { coinsOf, save } = await import('$lib/components/orbit/save');
+		expect(coinsOf(get(save))).toBe(40);
+		stores.user.set(undefined);
+	});
+
+	it('举牌 too late goes into the follow-up box, and 各自回答 has no cards', async () => {
+		const spoken = { id: 'r1-s1', round: 1, seat: 's1', status: 'done', content: '用 Postgres，省心。' };
+		api.getDiscussion.mockResolvedValue(discussion({ ...runningAsk(), rounds: 1, turns: [spoken] }));
+		api.interjectDiscussion.mockRejectedValueOnce({ status: 409, message: '主持人正在总结；结束后可以追问' });
+		const target = await mount();
+		await until(() => !!target.querySelector('[data-discuss-raise="source"]'));
+		target.querySelector('[data-discuss-raise="source"]').click();
+		await until(() => target.querySelector('[data-discuss-input]').value !== '');
+		expect(target.querySelector('[data-discuss-input]').value).toBe('对 gpt-chat 第 1 轮的发言：要出处。请说清关键说法有没有来源。');
+		expect(api.askDiscussion).not.toHaveBeenCalled();
+		app.$destroy();
+		app = null;
+		api.getDiscussion.mockResolvedValue(discussion({ ...runningAsk(), mode: 'compare', rounds: 1, turns: [spoken] }));
+		const other = await mount();
+		await until(() => !!other.querySelector('[data-discuss-turn="r1-s1"]'));
+		expect(other.querySelector('[data-discuss-raise]')).toBeFalsy();
+	});
+
 	it('retains an interjection draft when another device advanced the question', async () => {
 		const old = runningAsk();
 		const newer = { ...old, id: 'ask2', executionId: 'worker2' };

@@ -192,6 +192,7 @@ def test_review_round_two_is_anonymous():
     ("**评分：** A：8 分；B：6.5 分", {"s1": 8, "s3": 6.5}),
     ("Scores: A 8/10, B 10/10.", {"s1": 8, "s3": 10}),
     ("打分：A（7），B（9）", {"s1": 7, "s3": 9}),
+    ("`评分：A 9，B 7`", {"s1": 9, "s3": 7}),  # in the marks it was shown in
     ("评分：A 8，C 9，B 12", {"s1": 8}),  # no answer C, and nothing is worth 12
 ])
 def test_a_reviews_score_line_is_taken_out_and_kept_by_seat(line, scores):
@@ -218,7 +219,7 @@ def test_the_moderator_is_told_who_the_letters_are_and_gets_the_scores_by_name()
     assert [t.get("scores") for t in second] == [{"s2": 8, "s3": 5}, {"s1": 6, "s3": 7}, None]
     assert second[0]["content"] == "A 好。"
     asked = calls[3][1]
-    assert "「评分：A 8，B 6」".strip("「」") in asked[0]["content"] and "评分" not in calls[0][1][0]["content"]
+    assert "`评分：A 8，B 6`" in asked[1]["content"] and "评分" not in str(calls[0][1])
     told = calls[-1][1][1]["content"]
     assert "- a: A = b, B = c; scores given: b 8, c 5" in told
     assert "- b: A = a, B = c; scores given: a 6, c 7" in told and "- c: A = a, B = b\n" in told + "\n"
@@ -1340,6 +1341,8 @@ SEATS = [
     ("Best: claude", "s3"),
     ("最佳：分不出", "tie"),
     ("Best: tie", "tie"),
+    ("「最佳：gpt-5.5（架构师）」", "s2"),  # in the quotes it was shown in
+    ("`最佳：分不出`", "tie"),
     ("最佳：那个说得最全的", None),
     ("最佳：gpt-5.5 和 claude", "s2"),  # the longer name of two
 ])
@@ -1364,7 +1367,7 @@ def test_only_a_blind_question_asks_the_moderator_for_the_best_answer():
     live, _, calls, _ = _live(setup, script)
     live.ask["blind"] = True
     asyncio.run(live.run())
-    assert "「最佳：名字」" in calls[-1][1][0]["content"]
+    assert "`最佳：名字`" in calls[-1][1][1]["content"]
     assert live.ask["conclusion"]["content"] == "## 结论\n好" and live.ask["conclusion"]["best"] == "s2"
 
 
@@ -1373,6 +1376,8 @@ def test_only_a_blind_question_asks_the_moderator_for_the_best_answer():
     ("**胜方：** 反方，因为它给了数字。", "con"),
     ("Winner: tie", "tie"),
     ("胜方：分不出", "tie"),
+    ("「胜方：反方」", "con"),
+    ("**`胜方：正方`**", "pro"),
     ("胜方：正方和反方各有道理", None),
 ])
 def test_the_winner_line_of_a_debate_is_taken_out_and_read(line, winner):
@@ -1385,7 +1390,7 @@ def test_only_a_debate_with_two_sides_is_asked_who_won():
     script = {"a": [["A1"]], "b": [["B1"]], "c": [["## 结论\n看规模\n\n胜方：反方"]]}
     live, _, calls, _ = _live(_setup(mode="debate", rounds=1, moderator="c"), script)
     asyncio.run(live.run())
-    assert "「胜方：正方」" in calls[-1][1][0]["content"]
+    assert "`胜方：正方`" in calls[-1][1][1]["content"]
     assert live.ask["conclusion"]["content"] == "## 结论\n看规模" and live.ask["conclusion"]["winner"] == "con"
     renamed = _setup(mode="debate", rounds=1, moderator="c", roles={0: "保守派", 1: "激进派"})
     for setup in (renamed, _setup(rounds=1, moderator="c")):

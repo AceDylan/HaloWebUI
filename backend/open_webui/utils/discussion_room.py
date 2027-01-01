@@ -105,16 +105,19 @@ STANCE_LABELS = {
 }
 # 蒙眼挑: the user picks the best answer before seeing who wrote which. The moderator ends its
 # conclusion with whose was best, as the seats end theirs with a 立场 line; the line is taken out
-# and kept apart, for the page to put beside the user's own pick.
+# and kept apart, for the page to put beside the user's own pick. This line and the two below are
+# asked for at the end of the user message (gemini passes over what only the system prompt asks),
+# and may come back in the quotes they were shown in.
 BLIND_MODES = ("compare", "review")
-BEST_RE = re.compile(r"(?:^|\n)[ \t>*_#-]*(?:最佳|best)[*_]*\s*[:：][*_\s]*([^\n]+?)[ \t*_。.]*\s*$", re.I)
+_LINE_START = r"""(?:^|\n)[ \t>*_#「『“"'`-]*"""
+BEST_RE = re.compile(_LINE_START + r"(?:最佳|best)[*_]*\s*[:：][*_\s]*([^\n]+?)[ \t*_。.]*\s*$", re.I)
 BEST_TIE = "tie"
 # 独立评审: each reviewer ends round 2 with the scores it gave, by the letters it saw the answers
 # under; the line is taken out and kept by seat, for the page's table and for the moderator.
-SCORES_RE = re.compile(r"(?:^|\n)[ \t>*_#-]*(?:评分|打分|scores?)[*_]*\s*[:：][*_\s]*([^\n]+?)\s*$", re.I)
+SCORES_RE = re.compile(_LINE_START + r"(?:评分|打分|scores?)[*_]*\s*[:：][*_\s]*([^\n]+?)\s*$", re.I)
 _SCORE_RE = re.compile(r"(?<![A-Za-z])([A-Z])(?![A-Za-z])[\s*_]*[:：=（(得给-]?[\s*_]*(\d{1,2}(?:\.\d)?)(?!\d|\.\d)")
 # 正反辩论: the moderator ends with the side that argued better, kept the same way
-WINNER_RE = re.compile(r"(?:^|\n)[ \t>*_#-]*(?:胜方|winner)[*_]*\s*[:：][*_\s]*([^\n]+?)[ \t*_。.]*\s*$", re.I)
+WINNER_RE = re.compile(_LINE_START + r"(?:胜方|winner)[*_]*\s*[:：][*_\s]*([^\n]+?)[ \t*_。.]*\s*$", re.I)
 _TIE_RE = re.compile(r"^(?:分不出|不分上下|难分|平手|没有|无|tie|none|no clear)", re.I)
 # 参与者复核: once the conclusion is written, every seat that spoke checks once that it is stated
 # right and that no fact in it is wrong; objections are added under the conclusion, nothing waits
@@ -1055,12 +1058,6 @@ def build_turn_messages(
                 else ""
             ),
             (
-                f"- End your turn with one last line `{'评分：A 8，B 6' if ask.get('lang') == 'zh' else 'Scores: A 8, B 6'}`: "
-                "every answer you reviewed by its letter, with your 1-10 score for it."
-                if asks_scores(mode, round_index)
-                else ""
-            ),
-            (
                 f"- If a fact you need is missing from the research notes, end your turn with one last line "
                 f"`{'补查' if ask.get('lang') == 'zh' else 'Lookup'}: <search keywords>` (once in this discussion). "
                 "It is searched before the next round and the results join the notes for everyone."
@@ -1089,7 +1086,9 @@ def build_turn_messages(
         else:
             task = (
                 "Review the other answers below (anonymized as A, B, C...). For each: what is right, what is wrong or missing, "
-                "and a score from 1 to 10. Then say which answer is best and what you would now change in your own."
+                "and a score from 1 to 10. Then say which answer is best and what you would now change in your own. "
+                f"End your turn with one last line `{'评分：A 8，B 6' if ask.get('lang') == 'zh' else 'Scores: A 8, B 6'}`: "
+                "every answer you reviewed by its letter, with your 1-10 score for it."
             )
     elif mode == "compare" and round_index == 1:
         task = "Give your own complete, independent answer to the question. The others answer separately; you will not see them."
@@ -1200,23 +1199,6 @@ def build_conclusion_messages(
             if any(q.get("answer") is None for q in clarify_questions(ask))
             else ""
         )
-        + (
-            " After the last section, end with one line on its own: "
-            + ("「最佳：名字」" if lang == "zh" else "`Best: name`")
-            + " — the participant whose round 1 answer was the best as it stood, the name copied exactly from the list of "
-            + "participants"
-            + ("; 「最佳：分不出」 if none was clearly better." if lang == "zh" else "; `Best: tie` if none was clearly better.")
-            if ask.get("blind")
-            else ""
-        )
-        + (
-            " After the last section, end with one line on its own: "
-            + ("「胜方：正方」 or 「胜方：反方」" if lang == "zh" else "`Winner: 正方` or `Winner: 反方`")
-            + " — the side that argued better, whatever your own view is"
-            + ("; 「胜方：分不出」 if neither clearly did." if lang == "zh" else "; `Winner: tie` if neither clearly did.")
-            if mode == "debate" and has_sides(seats)
-            else ""
-        )
     )
     participants = ", ".join(_seat_title(seat, ask) for seat in seats)
     moderator_sees = (ask.get("moderator") or {}).get("vision", True) is not False
@@ -1246,6 +1228,23 @@ def build_conclusion_messages(
         parts.append(interjections)
     if failed:
         parts.append("These turns failed or were stopped (not evidence): " + ", ".join(failed))
+    last_line = "Write the conclusion now. After its last section, end with one line on its own: "
+    if ask.get("blind"):
+        parts.append(
+            last_line
+            + ("`最佳：名字`" if lang == "zh" else "`Best: name`")
+            + " — the participant whose round 1 answer was the best as it stood, the name copied exactly from the list of participants; "
+            + ("`最佳：分不出`" if lang == "zh" else "`Best: tie`")
+            + " if none was clearly better."
+        )
+    if mode == "debate" and has_sides(seats):
+        parts.append(
+            last_line
+            + ("`胜方：正方` or `胜方：反方`" if lang == "zh" else "`Winner: 正方` or `Winner: 反方`")
+            + " — the side that argued better, whatever your own view is; "
+            + ("`胜方：分不出`" if lang == "zh" else "`Winner: tie`")
+            + " if neither clearly did."
+        )
     text = "\n\n".join(part for part in parts if part)
     return [
         {"role": "system", "content": system},

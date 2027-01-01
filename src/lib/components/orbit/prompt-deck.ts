@@ -112,8 +112,8 @@ export function analyzePromptDeck(prompts: readonly PromptCardLike[]): PromptDec
 		total === 0
 			? '还没有自建提示词，可以先点「手气抽一卡」复制精选模板去新建。'
 			: withVarsCount === 0
-				? '试试在提示词里写 {{主题}} 变量槽位，复用时就能自动弹窗填空。'
-				: `已装备 ${withVarsCount} 张变量卡、${withDispatchCount} 张预设配装卡，随时可抽卡试跑。`;
+				? '提示词里写上 {{主题}}，用的时候会弹窗让你填。'
+				: '随手抽一张来试。';
 
 	return {
 		total,

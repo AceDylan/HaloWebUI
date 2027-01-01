@@ -151,6 +151,14 @@ describe('#381 bingo: 任务验收宾果拆卡、证据匹配与平等奖励', (
 		expect(fromPrompt.length).toBeGreaterThanOrEqual(4);
 		expect(fromPrompt.some((c) => c.title === '折叠屏适配')).toBe(true);
 		expect(fromPrompt.some((c) => c.title === '按发布流程上线')).toBe(true);
+
+		// only what can be ticked off: no small talk, no questions, no notices of the app
+		const titles = (text: string) => splitPromptRequirements(text).map((c) => c.title);
+		expect(titles('近期上线了一些模块 你看看还有哪些可以做成游戏的 梳理一下 然后可以直接做第七批 推送到开发分支即可')).toEqual(['做第七批', '推送至开发分支']);
+		expect(titles('开发分支改了很多 你看看合入主干 有问题你直接修复\n按发布流程做')).toEqual(['合入主干', '有问题你直接修复', '按发布流程上线']);
+		expect(titles('/offiagy 改 做的太丑了 你从审美上优化 按发布流程做')).toEqual(['你从审美上优化', '按发布流程上线']);
+		for (const relay of ['/offiagy 接手 20261231-225337-98305ec8', '[后台任务完成通知] codex 运行 20261231 已结束，状态：success', '回答你的问题：\n1. 下一步怎么处理？\n   → A. 满意，按发布流程做'])
+			expect(titles(relay)).toEqual([]);
 	});
 
 	it('rewards catching gaps equally and builds follow-up text without auto-sending', () => {

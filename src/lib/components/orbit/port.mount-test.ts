@@ -287,6 +287,12 @@ describe('新开的七处', () => {
 		q('[aria-label="去辩论先选边的地方"]').click();
 		expect(nav.goto).toHaveBeenLastCalledWith('/discuss');
 		expect(closed).toBe(1);
+		// one that lives in a dialog opens it; one that comes up by itself has nowhere to send you
+		expect(q('[aria-label="去任务验收宾果的地方"]')).toBeFalsy();
+		q('[aria-label="去对话分拣快闪赛的地方"]').click();
+		expect(nav.goto).toHaveBeenLastCalledWith('/discuss');
+		const [{ get }, { showChatHistory }] = [await import('svelte/store'), await import('$lib/stores')];
+		expect(get(showChatHistory)).toBe(true);
 	});
 	it('turns runs of scheduled tasks into goods, and never writes to a task', async () => {
 		api.listHermesJobs.mockResolvedValue([

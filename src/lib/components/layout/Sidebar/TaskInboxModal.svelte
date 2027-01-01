@@ -396,14 +396,9 @@
 
 <Modal size="lg" bind:show>
 	<div class="flex max-h-[90dvh] flex-col" data-halo-task-inbox-modal>
-		<div class="flex items-center justify-between gap-2 px-5 pt-4 pb-2 dark:text-gray-200">
-			<div class="min-w-0">
-				<div class="text-base font-semibold text-gray-900 dark:text-gray-100">任务收件箱</div>
-				<div class="text-xs text-gray-500 dark:text-gray-400">
-					汇总最近 {days} 天网页各工作台与 Telegram / QQ 的待处理、进行中与已结束任务
-				</div>
-			</div>
-			<div class="flex shrink-0 items-center gap-1.5">
+		<div class="flex flex-wrap items-center justify-between gap-x-2 gap-y-1 px-5 pt-4 pb-2 dark:text-gray-200">
+			<div class="whitespace-nowrap text-base font-semibold text-gray-900 dark:text-gray-100">任务收件箱</div>
+			<div class="ml-auto flex items-center sm:gap-1.5">
 				{#if $user?.role === 'admin'}
 					<button
 						type="button"
@@ -445,6 +440,9 @@
 					<XMark className="size-5" />
 				</button>
 			</div>
+			<p class="basis-full text-xs text-gray-500 dark:text-gray-400">
+				汇总最近 {days} 天网页各工作台与 Telegram / QQ 的待处理、进行中与已结束任务
+			</p>
 		</div>
 
 		<div class="flex flex-wrap items-center gap-2 px-5 pb-2 text-xs dark:text-gray-200">

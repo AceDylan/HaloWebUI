@@ -79,7 +79,7 @@
 				<b>指令卡组工坊</b>
 				<span class="plb-tag">{audit.rankLabel}</span>
 				<small>
-					共 {audit.total} 张（启用 {audit.activeCount} · 变量槽 {audit.withVarsCount} · 配装 {audit.withDispatchCount}）· {audit.tip}
+					{#if audit.total}共 {audit.total} 张{#if audit.withVarsCount}，{audit.withVarsCount} 张带变量{/if}{#if audit.withDispatchCount}，{audit.withDispatchCount} 张带预设{/if} · {/if}{audit.tip}
 				</small>
 			</div>
 			<button type="button" class="plb-btn" data-halo-pd-draw on:click={drawOne}>

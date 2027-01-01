@@ -1,7 +1,7 @@
 /**
  * 星港货舱盘点师 (CargoAudit — Batch 7):
  * Turns `/workspace/files` ("我的文件") into a spacecraft cargo-bay inventory inspector:
- * visualizes file-type mix, detects oversized files, duplicate names, and unstarred AI works,
+ * visualizes file-type mix, detects oversized files, copies of one file, and unstarred AI works,
  * and rewards explicit user tidying (selecting/starring) with a daily-capped cargo-duty perk.
  * Never deletes or modifies files automatically.
  */
@@ -118,7 +118,9 @@ export function auditCargoFiles(
 		else uploadedCount += 1;
 		if (f.favorite) favoriteCount += 1;
 
-		const norm = (f.name || '').trim().toLowerCase();
+		// every picture of the studio is called generated-image: only the same size too is a copy
+		const name = (f.name || '').trim().toLowerCase();
+		const norm = name && f.size ? `${name}|${f.size}` : '';
 		if (norm) {
 			const bucket = byName.get(norm);
 			if (bucket) bucket.push(f);
@@ -156,7 +158,7 @@ export function auditCargoFiles(
 
 	const clueParts: string[] = [];
 	if (largeFiles.length) clueParts.push(`${largeFiles.length} 份大件（≥2MB）`);
-	if (duplicateFiles.length) clueParts.push(`${duplicateFiles.length} 份同名项`);
+	if (duplicateFiles.length) clueParts.push(`${duplicateFiles.length} 份重复件（名字和大小都一样）`);
 	if (unstarredGenerated.length) clueParts.push(`${unstarredGenerated.length} 份待标星 AI 作品`);
 
 	const statusBadge =
@@ -169,7 +171,7 @@ export function auditCargoFiles(
 		? '当前列表还没有文件，上传或生成作品后这里会实时统计货舱配比。'
 		: clueParts.length
 			? `本次扫到 ${clueParts.join(' · ')}，可点下方快捷选中或标星。`
-			: '当前货舱没有大件堆积或同名重复，结构很干净。';
+			: '当前货舱没有大件堆积或重复件，结构很干净。';
 
 	return {
 		loadedCount: list.length,

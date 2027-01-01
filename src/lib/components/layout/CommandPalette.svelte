@@ -23,6 +23,7 @@
 		modelsStatus,
 		pendingMessageReveal,
 		showArchivedChats,
+		showChatHistory,
 		showBookmarks,
 		showCommandPalette,
 		showSidebar,
@@ -333,6 +334,7 @@
 		if ($mobile) showSidebar.set(false);
 		if (item.open === 'inbox') return showTaskInbox.set(true);
 		if (item.open === 'bookmarks') return showBookmarks.set(true);
+		if (item.open === 'history') return showChatHistory.set(true);
 		if (item.open === 'archived') return showArchivedChats.set(true);
 		if (item.messageId && item.chatId) {
 			pendingMessageReveal.set({ chatId: item.chatId, messageId: item.messageId });

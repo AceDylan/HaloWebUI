@@ -12,7 +12,7 @@ export type PaletteItem = {
 	hint?: string;
 	href?: string;
 	/** a store to flip instead of a page (任务收件箱, 收藏, 已归档) */
-	open?: 'inbox' | 'bookmarks' | 'archived';
+	open?: 'inbox' | 'bookmarks' | 'history' | 'archived';
 	kind?: string | null;
 	/** a chat imported from a Hermes session: 'telegram' | 'qqbot' | 'cli' */
 	origin?: string | null;
@@ -126,6 +126,7 @@ export const paletteItems = ({
 					}
 				]
 			: []),
+		{ id: 'go:history', section: '跳转', label: '对话历史', open: 'history', keywords: 'history quanbuduihua lishi' },
 		{ id: 'go:archived', section: '跳转', label: '已归档的对话', open: 'archived', keywords: 'archived' },
 		{ id: 'go:settings', section: '跳转', label: '设置', href: '/settings/interface', keywords: 'settings' },
 		...(admin

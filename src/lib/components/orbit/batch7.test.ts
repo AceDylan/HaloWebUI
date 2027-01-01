@@ -138,6 +138,7 @@ describe('batch 7: cargo-audit (星港货舱盘点师)', () => {
 			[
 				{ id: 'f1', name: 'poster.png', mime: 'image/png', size: LARGE_FILE_BYTES + 100, generated: true, favorite: false, created: 200 },
 				{ id: 'f2', name: 'Poster.png', mime: 'image/png', size: 120_000, generated: true, favorite: false, created: 100 },
+				{ id: 'f4', name: 'poster.png', mime: 'image/png', size: 120_000, generated: false, favorite: false, created: 40 },
 				{ id: 'f3', name: 'spec.pdf', mime: 'application/pdf', size: 45_000, generated: false, favorite: true, created: 50 }
 			],
 			10,
@@ -145,7 +146,8 @@ describe('batch 7: cargo-audit (星港货舱盘点师)', () => {
 		);
 		expect(report.totalCount).toBe(10);
 		expect(report.largeFiles.map((f) => f.id)).toEqual(['f1']);
-		expect(report.duplicateFiles).toHaveLength(2);
+		// one name is not enough: f1 is another picture
+		expect(report.duplicateFiles.map((f) => f.id)).toEqual(['f2', 'f4']);
 		expect(report.unstarredGenerated.map((f) => f.id)).toEqual(['f1', 'f2']);
 		expect(report.slices[0].key).toBe('image');
 

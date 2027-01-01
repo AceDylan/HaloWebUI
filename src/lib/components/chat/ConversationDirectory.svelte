@@ -129,7 +129,8 @@
 				text: row.text,
 				kept: $chatBookmarkIds.chatId === chatId && $chatBookmarkIds.ids.has(row.id),
 				selectable: row.selectable,
-				report: row.report ?? null
+				report: row.report ?? null,
+				preview: row.preview ?? null
 			}))
 		: [];
 </script>

@@ -77,15 +77,6 @@
 						{fleet.statusText} · 累计准点 {fleet.totalRuns} 航次
 					</span>
 				</div>
-				{#if fleet.topRoutes.length > 0}
-					<div class="plb-row">
-						{#each fleet.topRoutes as r (r.id)}
-							<span class="plb-chip" title={`${r.name}：${r.tierLabel}（已完成 ${r.completed} 次）`}>
-								<img src={artUrl('icon-trophy')} alt="" /><span>{r.name}</span><em>{r.completed}次</em>
-							</span>
-						{/each}
-					</div>
-				{/if}
 			</div>
 
 			<div class="plb-row">
@@ -100,6 +91,16 @@
 				{/if}
 			</div>
 		</div>
+
+		{#if fleet.topRoutes.length > 0}
+			<div class="plb-row" data-halo-cron-top>
+				{#each fleet.topRoutes as r (r.id)}
+					<span class="plb-chip cf-route" title={`${r.name}：${r.tierLabel}（已完成 ${r.completed} 次）`}>
+						<img src={artUrl('icon-trophy')} alt="" /><span>{r.name}</span><em>{r.completed} 次</em>
+					</span>
+				{/each}
+			</div>
+		{/if}
 
 		{#if fleet.alerts.length > 0}
 			<div class="plb-item" role="status" data-halo-cron-alerts>
@@ -130,3 +131,19 @@
 		{/if}
 	</section>
 {/if}
+
+<style>
+	/* a job's name can be a whole sentence: one line of it is enough here */
+	.cf-route span {
+		max-width: 11em;
+		overflow: hidden;
+		text-overflow: ellipsis;
+		white-space: nowrap;
+	}
+	.cf-route em {
+		flex: none;
+		font-style: normal;
+		font-variant-numeric: tabular-nums;
+		opacity: 0.75;
+	}
+</style>

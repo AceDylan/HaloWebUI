@@ -178,6 +178,7 @@ export const connectionsConfigCache = writable(null);
 
 export const showSidebar = writable(false);
 export const showArchivedChats = writable(false);
+export const showChatHistory = writable(false);
 export const showHermesSessions = writable(false);
 export const showTaskInbox = writable(false);
 export const showOfficialQuotas = writable(false);

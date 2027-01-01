@@ -16,6 +16,8 @@ export interface VoyageRowLike {
 	kept?: boolean;
 	selectable?: boolean;
 	report?: string | null;
+	/** What the report says first, without its heading. */
+	preview?: string | null;
 }
 
 export interface VoyageWaypoint {
@@ -41,6 +43,9 @@ function compactPreview(text: string, max = 32): string {
 	const clean = (text || '').replace(/```[\s\S]*?```/g, ' [代码] ').replace(/\s+/g, ' ').trim();
 	return clean.length > max ? `${clean.slice(0, max)}…` : clean || '（空内容）';
 }
+
+/** 「⏹️ 已先停下…」「🚀 已派…」: the app's word on a handover, not a reply. */
+const RELAY_RE = /^\s*(?:⏹|🚀|📤|⏳|▶|⏸)\uFE0F?\s*已/u;
 
 function fenceCount(text: string): number {
 	const matches = (text || '').match(/```/g);
@@ -74,7 +79,7 @@ export function analyzeVoyageRows(rows: readonly VoyageRowLike[]): VoyageLogSumm
 			if (blocks >= 1 && (!bestCode || blocks > bestCode.blocks || (blocks === bestCode.blocks && text.length > bestCode.row.text.length))) {
 				bestCode = { row, blocks };
 			}
-			if (text.length >= 120 && (!deepestReply || text.length > deepestReply.text.length)) {
+			if (text.length >= 120 && !RELAY_RE.test(text) && (!deepestReply || text.length > deepestReply.text.length)) {
 				deepestReply = row;
 			}
 		}
@@ -89,7 +94,7 @@ export function analyzeVoyageRows(rows: readonly VoyageRowLike[]): VoyageLogSumm
 			id: latestReport.id,
 			kind: 'report',
 			badge: '最新报告',
-			preview: compactPreview(latestReport.report || latestReport.text),
+			preview: compactPreview(latestReport.preview || latestReport.report || latestReport.text),
 			chars: latestReport.text.length
 		});
 	}

@@ -1381,7 +1381,9 @@
 		return '';
 	})();
 	$: bingoReport =
-		$playOn && !readOnly && !teamResultId && reportNotice?.status === 'success' && message?.done !== false && reportNotice.runId
+		$playOn && !readOnly && !teamResultId && reportNotice?.status === 'success' && message?.done !== false && reportNotice.runId &&
+		// what one asked for last week is settled by now
+		Date.now() / 1000 - (message?.timestamp ?? 0) < 3 * 86400
 			? { runId: reportNotice.runId, agent: reportNotice.agent, prompt: runnerRequestPrompt }
 			: null;
 	$: crossReviewInfo =

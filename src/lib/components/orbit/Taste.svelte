@@ -4,7 +4,15 @@
 	import { onMount } from 'svelte';
 	import { goto } from '$app/navigation';
 	import { getImageTaste, type ImageTaste } from '$lib/apis/image-studio';
-	import { config, models, modelsStatus, user } from '$lib/stores';
+	import {
+		config,
+		models,
+		modelsStatus,
+		showArchivedChats,
+		showChatHistory,
+		showTaskInbox,
+		user
+	} from '$lib/stores';
 	import { knownModels, libraryDestinations, teamsDestination } from '$lib/utils/destinations';
 	import { artUrl } from './art';
 	import { towerProfileOf } from './auto-tower';
@@ -44,9 +52,11 @@
 	$: favIntelMeta = intelProfile.favoriteTag ? INTEL_TAGS.find((t) => t.key === intelProfile.favoriteTag) : null;
 	$: towerProfile = towerProfileOf($save);
 
-	function go(href: string) {
+	const dialogs = { history: showChatHistory, inbox: showTaskInbox, archived: showArchivedChats };
+	function go(play: { href: string; open?: keyof typeof dialogs }) {
 		leave();
-		void goto(href);
+		if (play.open) dialogs[play.open].set(true);
+		else void goto(play.href);
 	}
 </script>
 
@@ -160,7 +170,9 @@
 								<small>{play.when}</small>
 								{#if left !== Infinity}<small class="left">{left ? `今天还有 ${left} 次有星币` : '今天的星币领完了，照样能玩'}</small>{/if}
 							</div>
-							<button type="button" class="g-btn is-small" aria-label={`去${play.name}的地方`} on:click={() => go(play.href)}>去看看</button>
+							{#if play.href || play.open}
+								<button type="button" class="g-btn is-small" aria-label={`去${play.name}的地方`} on:click={() => go(play)}>去看看</button>
+							{/if}
 						</li>
 					{/each}
 				</ul>
@@ -180,7 +192,9 @@
 								<small>{play.when}</small>
 								{#if left !== Infinity}<small class="left">{left ? `今天还有 ${left} 次有星币` : '今天的星币领完了，照样能玩'}</small>{/if}
 							</div>
-							<button type="button" class="g-btn is-small" aria-label={`去${play.name}的地方`} on:click={() => go(play.href)}>去看看</button>
+							{#if play.href || play.open}
+								<button type="button" class="g-btn is-small" aria-label={`去${play.name}的地方`} on:click={() => go(play)}>去看看</button>
+							{/if}
 						</li>
 					{/each}
 				</ul>

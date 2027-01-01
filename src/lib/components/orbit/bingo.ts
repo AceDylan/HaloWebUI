@@ -99,7 +99,7 @@ const SIGNAL_CARDS: Array<{ re: RegExp; title: string; keywords: string[] }> = [
 	{ re: /测试|单测|挂载测试|vitest|pytest/i, title: '测试验证', keywords: ['vitest', 'pytest', '单测', '挂载', '通过', 'passed', 'ruff'] },
 	{ re: /按发布流程做|发布上线|部署上线/i, title: '按发布流程上线', keywords: ['推送', 'push', 'CI', 'deploy', '部署', 'digest', '上线'] },
 	{ re: /线上核验|验证线上|只读走查/i, title: '线上核验', keywords: ['健康', 'healthy', '200', '线上', '核验', 'readonly_web'] },
-	{ re: /开发分支|子分支|不要推.*main/i, title: '推送至开发分支', keywords: ['分支', 'branch', 'feat/', 'push', '提交', 'commit'] }
+	{ re: /(?:推|提交|放|做)到?.{0,8}(?:开发分支|子分支)|不要推.*main/i, title: '推送至开发分支', keywords: ['分支', 'branch', 'feat/', 'push', '提交', 'commit'] }
 ];
 
 /** Extract meaningful search tokens from a card title for zero-LLM evidence spotting. */
@@ -133,19 +133,29 @@ export function keywordsOf(title: string): string[] {
 }
 
 const NOISE_CLAUSE_RE =
-	/^(?:请|帮我|麻烦|然后|另外|顺便|还有|最后|注意|要求|希望|如果|并且|以及|可以|直接|先|再|把|给|对|让|用|在|从)+/;
-const IGNORE_CLAUSE_RE =
-	/^(?:做建议清单|没选的先留着不做|按你推荐|按推荐|全部做|全做|可以吗|行吗|怎么样|看看|看下|梳理一下|分析一下|复核\s)/;
+	/^(?:请|帮我|麻烦|然后|另外|顺便|还有|最后|注意|要求|希望|如果|并且|以及|但是|可以|也可以|直接|先|再|把|给|对|让|用|在|我希望|我想|你?(?:看看|看下|看一下)|你(?=[直先再细把给]))+\s*/;
+const IGNORE_CLAUSE_RE = /^(?:做建议清单|没选的先留着不做|按你推荐|按推荐|全部做|全做|梳理一下|分析一下|复核\s)/;
+/** A question, or how one feels about it: nothing to tick off. */
+const QUESTION_RE = /[吗呢]$|如何|怎么|什么|哪[些里个]|有没有|能否|能不能|是否|是不是|为什么|觉得|[?？]$|太.{1,5}了$|了(?:很多|不少|一些)?$/;
+/** What can be held against the report: something to do, or a wish of more / less. */
+const ACTION_RE =
+	/改|修|加(?!载)|增|去掉|去除|删|移除|做|实现|优化|合入|合并|支持|换|调[整用大小]|生成|写|整理|统一|放[到在]|显示|隐藏|补|接入|升级|清理|恢复|迁移|更新|提供|丰富|适配|拆|不要|别|更[多大小快好有加]|保留|检查|核对|验证/;
+/** Said by the app or a command, not by the user: what was asked for is somewhere else. */
+const RELAY_RE = /^(?:\[后台任务完成通知\]|\/\w+\s+(?:接手|复核|接着)|回答你的问题)/;
 
 /** Clean a free-text prompt into compact requirement titles (zero LLM). */
 export function splitPromptRequirements(prompt: string): Array<{ title: string; keywords: string[] }> {
-	const raw = String(prompt ?? '').split('Hermes 附加上下文')[0].trim();
-	if (!raw) return [];
+	const raw = String(prompt ?? '')
+		.split('Hermes 附加上下文')[0]
+		.trim()
+		.replace(/^\/\w+\s+(?:改\s+)?(?!接手|复核|接着)/, '');
+	if (!raw || RELAY_RE.test(raw)) return [];
 
 	const cards: Array<{ title: string; keywords: string[] }> = [];
 	const seen = new Set<string>();
 	const addCard = (title: string, extraKeywords: string[] = []) => {
-		const clean = title.replace(/\s+/g, ' ').trim().slice(0, 22);
+		const full = title.replace(/\s+/g, ' ').trim();
+		const clean = full.length > 22 ? `${full.slice(0, 21)}…` : full;
 		if (clean.length < 2) return;
 		const key = clean.toLowerCase();
 		if (seen.has(key)) return;
@@ -160,7 +170,7 @@ export function splitPromptRequirements(prompt: string): Array<{ title: string; 
 		const m = /^(?:[-*•]|\d{1,2}[.、)）])\s*(?:\[[ xX]\]\s*)?(.+)$/.exec(line);
 		if (m) {
 			const head = m[1].split(/[：:——]/)[0].trim();
-			if (head && !IGNORE_CLAUSE_RE.test(head)) addCard(head);
+			if (head && !IGNORE_CLAUSE_RE.test(head) && !QUESTION_RE.test(head)) addCard(head);
 		}
 	}
 
@@ -170,9 +180,9 @@ export function splitPromptRequirements(prompt: string): Array<{ title: string; 
 			.replace(/```[\s\S]*?```/g, ' ')
 			// "改这个 再改那个": a space between Chinese words is a comma
 			.replace(/([\u4e00-\u9fff])[ \u3000]+(?=[\u4e00-\u9fff])/g, '$1，')
-			.split(/[，,。；;！？!?\n]+/)
-			.map((s) => s.replace(NOISE_CLAUSE_RE, '').trim())
-			.filter((s) => s.length >= 3 && !IGNORE_CLAUSE_RE.test(s));
+			.split(/(?<=[？?])|[，,。；;！!\n]+/)
+			.map((s) => s.trim().replace(NOISE_CLAUSE_RE, '').trim())
+			.filter((s) => s.length >= 3 && !IGNORE_CLAUSE_RE.test(s) && !QUESTION_RE.test(s) && ACTION_RE.test(s));
 
 		for (const clause of clauses) {
 			if (cards.length >= MAX_CARDS - 1) break;

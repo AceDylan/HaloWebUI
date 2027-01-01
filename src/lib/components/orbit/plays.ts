@@ -25,7 +25,10 @@ export interface PlayOf {
 		| 'toolbox'
 		| 'files'
 		| 'prompts';
+	/** Where it can be met; empty: it comes up by itself in the work. */
 	href: string;
+	/** It lives in this dialog, not on a page. */
+	open?: 'history' | 'inbox' | 'archived';
 	/** what came of it so far; '' before the first time */
 	told: (s: OrbitSave) => string;
 }
@@ -130,7 +133,7 @@ export const plays: PlayOf[] = [
 		icon: 'icon-blueprint',
 		when: '后台任务交回报告后，照着你原来的要求逐条打勾，漏掉的一键带回去补。',
 		page: 'chat',
-		href: '/',
+		href: '',
 		told: (s) =>
 			times(s, 'bingo')
 				? `核对过 ${times(s, 'bingo')} 份任务${num(s, 'bingo.caught') ? `，揪出 ${num(s, 'bingo.caught')} 项遗漏` : ''}`
@@ -143,7 +146,7 @@ export const plays: PlayOf[] = [
 		icon: 'icon-trophy',
 		when: '让另一位助手复核报告后，说一声它有没有抓到真问题，给它记一笔战绩。',
 		page: 'chat',
-		href: '/',
+		href: '',
 		told: (s) => (times(s, 'xrev') ? `评价过 ${times(s, 'xrev')} 次交叉复核` : '')
 	},
 	{
@@ -253,7 +256,8 @@ export const plays: PlayOf[] = [
 		icon: 'icon-parcel',
 		when: '在「全部对话」里把没归类的旧对话快速分进文件夹，分错能撤回。',
 		page: 'chat',
-		href: '/',
+		href: '',
+		open: 'history',
 		told: (s) =>
 			num(s, 'sort.moved')
 				? `已分拣 ${num(s, 'sort.moved')} 条对话（最高连击 x${num(s, 'sort.best') || 1}）`
@@ -279,7 +283,8 @@ export const plays: PlayOf[] = [
 		icon: 'icon-crate',
 		when: '任务收件箱里待处理和没看的都清完，每天能领一次。',
 		page: 'chat',
-		href: '/',
+		href: '',
+		open: 'inbox',
 		told: (s) => (times(s, 'sweep') ? `累计清舱值班 ${times(s, 'sweep')} 天` : '')
 	},
 	{
@@ -289,7 +294,7 @@ export const plays: PlayOf[] = [
 		icon: 'icon-hammer',
 		when: 'Hermes 回复中断时，说明大概是什么原因、先点哪个按钮最稳。',
 		page: 'chat',
-		href: '/',
+		href: '',
 		told: (s) => (times(s, 'medic') ? `完成急诊排障 ${times(s, 'medic')} 次` : '')
 	},
 	{
@@ -309,7 +314,7 @@ export const plays: PlayOf[] = [
 		icon: 'icon-battery',
 		when: '长对话快装满时，点「总结后在新对话继续」，不丢前面聊的。',
 		page: 'chat',
-		href: '/',
+		href: '',
 		told: (s) => (times(s, 'vault') ? `安全换舱续航 ${times(s, 'vault')} 次` : '')
 	},
 	{
@@ -319,7 +324,7 @@ export const plays: PlayOf[] = [
 		icon: 'cargo-beacon',
 		when: '展开联网来源时，看哪些是官方、哪些要留意，把存疑的拿去追问。',
 		page: 'chat',
-		href: '/',
+		href: '',
 		told: (s) =>
 			times(s, 'source')
 				? `质检 ${times(s, 'source')} 组信源（采信 ${num(s, 'source.trusted')} · 存疑 ${num(s, 'source.doubted')}）`
@@ -332,7 +337,7 @@ export const plays: PlayOf[] = [
 		icon: 'icon-glass',
 		when: '选中一句话核实完，盖个章记下真假，要改的一键复制成追问。',
 		page: 'chat',
-		href: '/',
+		href: '',
 		told: (s) =>
 			times(s, 'verify')
 				? `核验 ${times(s, 'verify')} 处选句${num(s, 'verify.bugs') ? `，揪出 ${num(s, 'verify.bugs')} 处偏差` : ''}`
@@ -384,7 +389,7 @@ export const plays: PlayOf[] = [
 		icon: 'icon-book',
 		when: '在长对话的「对话目录」里，一键跳到报告、长回答和代码。',
 		page: 'chat',
-		href: '/',
+		href: '',
 		told: (s) =>
 			times(s, 'logbook')
 				? `归档 ${times(s, 'logbook')} 条长对话，定位 ${num(s, 'logbook.jumps')} 个高能航点`
@@ -410,7 +415,7 @@ export const plays: PlayOf[] = [
 		icon: 'icon-bolt',
 		when: '展开一串工具调用时，看成功了几步，出错的一键复制去排查。',
 		page: 'chat',
-		href: '/',
+		href: '',
 		told: (s) =>
 			times(s, 'chain')
 				? `签收 ${times(s, 'chain')} 轮工具链，累计核对 ${num(s, 'chain.steps')} 步操作`
@@ -423,7 +428,8 @@ export const plays: PlayOf[] = [
 		icon: 'icon-chest',
 		when: '在「已归档对话」里随手挖一条旧对话，重温或放回列表。',
 		page: 'chat',
-		href: '/',
+		href: '',
+		open: 'archived',
 		told: (s) =>
 			times(s, 'digchat')
 				? `考古 ${times(s, 'digchat')} 次旧对话${num(s, 'digchat.recalled') ? `，召回 ${num(s, 'digchat.recalled')} 条` : ''}`

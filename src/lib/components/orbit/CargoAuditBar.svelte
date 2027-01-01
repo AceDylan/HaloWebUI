@@ -129,7 +129,7 @@
 					data-halo-ca-dup
 					on:click={() => pickGroup(report.duplicateFiles)}
 				>
-					选中同名项（{report.duplicateFiles.length}）
+					选中重复件（{report.duplicateFiles.length}）
 				</button>
 			{/if}
 			{#if report.unstarredGenerated.length && onStarFiles}

@@ -17,6 +17,7 @@
 		showSidebar,
 		mobile,
 		showArchivedChats,
+		showChatHistory,
 		showHermesSessions,
 		showTaskInbox,
 		showOfficialQuotas,
@@ -204,7 +205,6 @@
 	let showFolderSection = browser ? localStorage?.showFolderSection === 'true' : false;
 
 	let showCreateChannel = false;
-	let showChatHistoryModal = false;
 
 	// "Chats" lists every chat, including the ones inside folders (with the
 	// folder name as a badge), unless the person switched the list to the
@@ -239,7 +239,7 @@
 			$showBookmarks ||
 			$showHermesSessions ||
 			$showCommandPalette ||
-			showChatHistoryModal ||
+			$showChatHistory ||
 			showCreateChannel)
 	) {
 		showSidebar.set(false);
@@ -980,7 +980,7 @@
 	}}
 />
 
-<LazyModal modal={dialogs.history} bind:show={showChatHistoryModal} on:change={() => void initChatList()} />
+<LazyModal modal={dialogs.history} bind:show={$showChatHistory} on:change={() => void initChatList()} />
 
 <LazyModal modal={dialogs.bookmarks} bind:show={$showBookmarks} />
 
@@ -1292,7 +1292,7 @@
 						type="button"
 						class={iconButtonClass}
 						on:click={() => {
-							showChatHistoryModal = true;
+							$showChatHistory = true;
 						}}
 						aria-label={$i18n.t('Chat History')}
 					>

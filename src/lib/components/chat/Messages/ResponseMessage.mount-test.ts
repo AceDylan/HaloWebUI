@@ -69,6 +69,15 @@ describe('ResponseMessage: the fight of an answer', () => {
 		await until(() => !fighting(), 'the fight to make room');
 	});
 
+	it('is the painter’s own while a picture is drawn, by the model that draws', async () => {
+		const now = Math.floor(Date.now() / 1000) - 10;
+		await show({ model: 'gpt-image', done: false, timestamp: now, statusHistory: [{ action: 'image_generation', done: false, total: 1 }] });
+		await until(fighting, 'the fight');
+		expect(q('[data-battle-style]').dataset.battleStyle).toBe('toon');
+		expect(q('.party img').getAttribute('src')).toContain('hero-image-');
+		expect(document.querySelectorAll('[data-halo-battle]')).toHaveLength(1);
+	});
+
 	it('is not there for an answer from before, nor with the play layer off', async () => {
 		const now = Math.floor(Date.now() / 1000) - 10;
 		await show({ content: '好的', done: true, timestamp: now });

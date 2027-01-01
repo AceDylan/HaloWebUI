@@ -156,6 +156,15 @@ describe('an answer being written as a fight', () => {
 		expect(facts.tools[0]).toMatchObject({ kind: 'web', failed: false });
 		expect(replyTally(facts)).toBe('1 个工具 · 想 210 字 · 写 130 字');
 		expect(replyFacts('').doing).toBe('在读你的问题');
+		// statuses pile up: what was thought over before stays undone behind the answer to it
+		const web = (...states: Array<[string, boolean]>) => states.map(([web_search_state, done]) => ({ action: 'web_search', web_search_state, done }));
+		const skipped = replyFacts('写'.repeat(20), web(['deciding', false], ['skipped', true]));
+		expect([skipped.doing, skipped.searches]).toEqual(['在写，已经写了 20 字', 0]);
+		expect(replyFacts('', web(['deciding', false])).doing).toBe('在读你的问题');
+		expect(replyFacts('', web(['deciding', false], ['', false])).doing).toBe('在网上找资料');
+		const found = replyFacts('写'.repeat(20), web(['deciding', false], ['', false], ['', true]));
+		expect([found.doing, found.searches]).toEqual(['在写，已经写了 20 字', 1]);
+		expect(replyFacts('', web(['native_pending', true], ['searched', true])).searches).toBe(1);
 		expect(replyFacts(`<details type="reasoning" done="false">\n${'想'.repeat(30)}`).doing).toBe('在想，已经想了 30 字');
 		expect(replyFacts(call('terminal', '{&quot;command&quot;:&quot;ls&quot;}', 'done="false"')).doing).toBe('在用终端「ls」');
 		expect(['read_file', 'patch', 'terminal', 'browser_click', 'image_generate', 'clarify'].map(toolKind)).toEqual(['scout', 'forge', 'test', 'web', 'ship', 'other']);

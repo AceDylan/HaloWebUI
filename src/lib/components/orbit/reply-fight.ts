@@ -73,7 +73,9 @@ export interface ReplyFacts {
 	/** what it is doing now */
 	doing: string;
 }
-export type Status = { action?: string; done?: boolean; hidden?: boolean; description?: string; query?: string };
+export type Status = { action?: string; done?: boolean; hidden?: boolean; description?: string; query?: string; web_search_state?: string };
+/** nothing was looked up: whether to is still being thought over, it was left out, or it is the model's own affair */
+const NO_SEARCH = ['deciding', 'skipped', 'native_pending'];
 const DETAILS = /<details\b([^>]*)>([\s\S]*?)(?:<\/details>|$)/g;
 const short = (text: string, max: number) => (text.length > max ? `${text.slice(0, max - 1)}…` : text);
 
@@ -92,7 +94,10 @@ export function replyFacts(content: string, statuses: readonly Status[] = []): R
 			return '';
 		})
 		.trim().length;
-	const searching = statuses.find((s) => s?.action === 'web_search' && s.done === false && !s.hidden);
+	// a status is put behind the ones before it, which stay as they were: the last one is how it stands
+	const web = statuses.filter((s) => s?.action === 'web_search' && !s.hidden);
+	const searched = web.filter((s) => !NO_SEARCH.includes(s.web_search_state ?? ''));
+	const searching = web.length > 0 && searched.at(-1) === web.at(-1) && web.at(-1)?.done === false;
 	const label = (call: Record<string, string>) => {
 		const what = getToolCallPreview(call.arguments, 40);
 		return `${getToolLabel(call.name)}${what && !/^[[{]/.test(what) ? `「${what}」` : ''}`;
@@ -105,7 +110,7 @@ export function replyFacts(content: string, statuses: readonly Status[] = []): R
 				kind: toolKind(call.name ?? ''),
 				failed: getToolCallOutcome(call.result).status === 'error'
 			})),
-		searches: statuses.filter((s) => s?.action === 'web_search' && s.done === true).length,
+		searches: searched.filter((s) => s.done === true).length,
 		thought,
 		body,
 		doing: open

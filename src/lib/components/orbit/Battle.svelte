@@ -1120,8 +1120,10 @@
 			flex-wrap: wrap;
 			justify-content: space-between;
 		}
-		.who {
-			max-width: 64%;
+		/* beside the clock however long that is: a clock in a row of its own pushes the life bar into what is said */
+		.battle:not(.is-mini) .who {
+			max-width: none;
+			flex: 1 1 0;
 		}
 		.battle:not(.is-mini) .life {
 			order: 3;
@@ -1148,7 +1150,7 @@
 		.say {
 			top: 105px;
 			left: 10px;
-			max-width: 70%;
+			max-width: 66%;
 			padding: 6px 10px;
 			font-size: 12px;
 		}
@@ -1181,8 +1183,9 @@
 			top: 105px;
 			right: 8px;
 			bottom: auto;
-			flex-direction: column;
-			align-items: flex-end;
+			max-width: 104px;
+			flex-wrap: wrap;
+			justify-content: flex-end;
 			gap: 5px;
 		}
 		.tools {

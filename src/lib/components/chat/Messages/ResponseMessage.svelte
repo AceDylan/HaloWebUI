@@ -2061,6 +2061,7 @@
 													statuses={messageImageGenerationStatuses}
 													live
 													messageId={message?.id ?? ''}
+													model={message?.model ?? ''}
 													prompt={imagePrompt}
 													startedAt={message?.timestamp ?? null}
 												/>

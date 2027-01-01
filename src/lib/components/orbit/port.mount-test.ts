@@ -482,8 +482,10 @@ describe('调度塔 and 星门讨伐', () => {
 	const settled = async (selector: string) => vi.waitFor(() => expect(q(selector)).toBeTruthy(), 45_000);
 	beforeEach(async () => {
 		api.getOrbitCrew.mockResolvedValue(book());
+		api.getOrbitTotals.mockResolvedValue({ models: { 'gpt-chat': 292 } });
 		// kept for a while, like the rest of the records
 		await (await import('./crew-live')).loadCrew();
+		await (await import('./records')).loadTotals();
 	});
 
 	it('shows who really works, who waits and who sleeps, and where each is used', async () => {
@@ -497,7 +499,15 @@ describe('调度塔 and 星门讨伐', () => {
 		q('[data-halo-crew-hero=gpt]').click();
 		await sleep(20);
 		expect(q('[data-halo-crew-sheet=gpt]').textContent).toContain('精答 7 次');
+		expect(q('[data-halo-crew-sheet=gpt]').textContent).toContain('292 次，Lv.');
+		expect(q('[data-halo-crew-sheet=gpt]').textContent).not.toMatch(/[{}]|undefined|NaN/);
 		await press('好');
+		for (const one of document.querySelectorAll<HTMLElement>('[data-halo-crew-hero]')) {
+			one.click();
+			await sleep(5);
+			expect(q('[data-halo-crew-sheet]').textContent).not.toMatch(/[{}]|undefined|NaN/);
+			await press('好');
+		}
 		q('[data-halo-crew-tab=line]').click();
 		await sleep(20);
 		expect(document.body.textContent).toContain('gpt-chat → gpt-6.2-sol');

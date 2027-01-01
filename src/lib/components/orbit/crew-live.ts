@@ -161,6 +161,14 @@ export function rosterOf(
 	}
 	return [...all.values()];
 }
+/** What a partner is connected to right now. The gateway tells the last call of the last 24 hours only:
+ * without one it was not asked there today, which is not the same as never being there. */
+export function lineOf(one: CrewNow): string {
+	if (one.last) return `${one.last.upstream} · ${one.last.channel}`;
+	if (one.names.length) return `${one.names[0]} · ${one.hours.some((n) => n > 0) ? '近一天没接成功过' : '近一天没走网关'}`;
+	if (one.hero.id === 'hermes') return '走 Hermes 自己的主模型';
+	return one.tasks.month ? '走自己的命令行，不经过网关' : '最近没有调用';
+}
 export const onDuty = (one: CrewNow) => one.duty === 'busy' || one.duty === 'duty';
 const rank: Record<Duty, number> = { busy: 0, duty: 1, standby: 2, rest: 3 };
 /** how much somebody did this week, whatever it was */

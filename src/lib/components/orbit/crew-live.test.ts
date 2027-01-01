@@ -3,7 +3,7 @@ import type { GatewayCalls, ModelCalls, OrbitCrew, RunnerVoyage } from '$lib/api
 
 vi.mock('$lib/apis/hermes', () => ({ getOrbitState: vi.fn(), saveOrbitState: vi.fn(async (_: string, s: unknown) => s), getOrbitCrew: vi.fn() }));
 
-import { byDuty, crewOf, DUTY_MOST, dutyWaiting, liveOf, onDuty, rosterOf, takeDuty, visitorsOf, wellOf, workersOf } from './crew-live';
+import { byDuty, crewOf, DUTY_MOST, dutyWaiting, lineOf, liveOf, onDuty, rosterOf, takeDuty, visitorsOf, wellOf, workersOf } from './crew-live';
 import { soulsOf } from './gate-data';
 import { dayKey } from './rand';
 import { change, emptySave, num, save } from './save';
@@ -50,6 +50,12 @@ describe('who is on duty', () => {
 		expect(one.calls.week).toMatchObject({ n: 40, ms: 3500 });
 		// those the client broke off are nobody's fault
 		expect(wellOf(one.calls.week)).toBe(86.7);
+	});
+	it('never says somebody is off the gateway who was called there this month', () => {
+		const line = (id: string, list = rosterOf(book({ month: { 'claude-chat': cell(28), codex: cell(283), 'kimi-chat': cell(3) }, hours: { 'kimi-chat': Array(24).fill(1) } }, { month: { 'hermes-agent': 3 } }), [task('officlaude', 60), task('codex', 60), task('offiagy', 60)], {}, [], now)) => lineOf(crewOf(id as 'gpt', list));
+		expect(['claude', 'codex', 'kimi'].map((id) => line(id))).toEqual(['claude-chat · 近一天没走网关', 'codex · 近一天没走网关', 'kimi-chat · 近一天没接成功过']);
+		expect(['agy', 'hermes', 'grok'].map((id) => line(id))).toEqual(['走自己的命令行，不经过网关', '走 Hermes 自己的主模型', '最近没有调用']);
+		expect(line('claude', rosterOf(book({ month: { 'claude-chat': cell(1) }, latest: { 'claude-chat': { upstream: 'claude-opus-5-5', channel: 'main', at, ms: 1 } } }), [], {}, [], now))).toBe('claude-opus-5-5 · main');
 	});
 	it('knows who works in which part of HaloWebUI, and who is about in the port', () => {
 		const list = rosterOf(book({ week: { 'gpt-chat': cell(3), 'baai/bge-m3': cell(9) }, month: { 'baai/bge-m3': cell(9) } }, { rooms: { discuss: { 'grok-chat': 9, 'gpt-chat': 4, 'claude-chat': 2, 'glm-chat': 1 } } }), [task('officlaude', 60)], {}, [], now);

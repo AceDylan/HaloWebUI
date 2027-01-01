@@ -5,7 +5,7 @@
 	import type { ModelCall } from '$lib/apis/hermes';
 	import { user } from '$lib/stores';
 	import { artUrl } from './art';
-	import { byDuty, crewBook, crewLost, type CrewNow, dutyNames, dutyWaiting, faultNames, liveOf, loadCrew, onDuty, rooms, roomOf, roster, takeDuty, wellOf } from './crew-live';
+	import { byDuty, crewBook, crewLost, type CrewNow, dutyNames, dutyWaiting, faultNames, lineOf, liveOf, loadCrew, onDuty, rooms, roomOf, roster, takeDuty, wellOf } from './crew-live';
 	import { heroArt, heroDeeds, heroFor, heroOf } from './heroes';
 	import { nextLevelAt, pilotLevel, type Fleet } from './orbit';
 	import { loadTotals, totals } from './records';
@@ -106,7 +106,6 @@
 		const parts = [c.calls[span].n ? `${number(c.calls[span].n)} 次调用` : '', c.tasks[span] ? `${c.tasks[span]} 件任务` : '', !c.calls[span].n && c.said[span] ? `${number(c.said[span])} 次回答` : ''].filter(Boolean);
 		return parts.join(' · ') || '0';
 	};
-	const nowOf = (c: CrewNow) => (c.last ? `${c.last.upstream} · ${c.last.channel}` : c.hero.id === 'hermes' ? '走 Hermes 自己的主模型' : c.tasks.month ? '走自己的命令行，不经过网关' : c.names[0] ?? '最近没有调用');
 	const tall = (c: CrewNow) => Math.max(1, ...c.hours);
 </script>
 
@@ -132,7 +131,7 @@
 					<button type="button" class="g-card card" style:--tint={c.hero.tint} on:click={() => open(c)} data-halo-crew-hero={c.hero.id}>
 						<span class="face"><img src={artUrl(`hface-${c.hero.id}`)} alt="" loading="lazy" /></span>
 						<span class="who"><b>{c.hero.name}</b><small>{c.hero.role}</small><i class="lamp" class:is-busy={c.duty === 'busy'}>{dutyNames[c.duty]}</i></span>
-						<span class="ver" title={nowOf(c)}>{nowOf(c)}</span>
+						<span class="ver" title={lineOf(c)}>{lineOf(c)}</span>
 						<span class="hours" aria-hidden="true">{#each c.hours as h}<i style:height={`${h ? Math.max(14, (h / tall(c)) * 100) : 4}%`} class:is-none={!h}></i>{/each}</span>
 						<span class="nums"><span>今天<b>{didOf(c, 'today')}</b></span><span>7 天<b>{didOf(c, 'week')}</b></span><span>回话<b>{secs(c.calls.week.ms)}</b></span><span>成功<b>{well === null ? '—' : `${well}%`}</b></span></span>
 					</button>
@@ -196,14 +195,14 @@
 		<h3>{one.hero.name} <small>{one.hero.role} · {dutyNames[one.duty]}</small></h3>
 		<p class="of">{one.hero.of}</p>
 		<dl>
-			<div><dt>现在接的是</dt><dd>{nowOf(one)}</dd></div>
+			<div><dt>现在接的是</dt><dd>{lineOf(one)}</dd></div>
 			{#if one.names.length}<div><dt>叫它的名字</dt><dd>{one.names.slice(0, 5).join('、')}</dd></div>{/if}
 			<div><dt>今天 / 7 天 / 30 天</dt><dd>{didOf(one, 'today')} / {didOf(one, 'week')} / {didOf(one, 'month')}</dd></div>
 			{#if one.calls.week.n}<div><dt>7 天平均回话</dt><dd>{secs(one.calls.week.ms)}，成功率 {well === null ? '—' : `${well}%`}{one.calls.week.cost >= 0.01 ? `，$${one.calls.week.cost.toFixed(2)}` : ''}</dd></div>{/if}
 			{#if one.last}<div><dt>上一次</dt><dd>{ago(one.last.at)}</dd></div>{/if}
 			{#if one.rooms.length}<div><dt>30 天都在</dt><dd>{one.rooms.slice(0, 5).map((r) => `${roomOf(r.room).name} ${number(r.n)} ${roomOf(r.room).unit}`).join('，')}</dd></div>{/if}
 			{#each one.faults.slice(0, 3) as f}<div><dt>{faultNames[f.kind].name}</dt><dd>{f.model} {faultNames[f.kind].what} {f.n} 次，{ago(f.at)}</dd></div>{/each}
-			<div><dt>从认识到现在</dt><dd>{did ? `${number(did)} {deeds.has(one.hero.id) ? '次' : '分出勤'}，Lv.${pilotLevel(did)}，再 ${nextLevelAt(did) - did} {deeds.has(one.hero.id) ? '次' : '分'}升级` : '还没出过场'}</dd></div>
+			<div><dt>从认识到现在</dt><dd>{did ? `${number(did)} ${deeds.has(one.hero.id) ? '次' : '分出勤'}，Lv.${pilotLevel(did)}，再 ${nextLevelAt(did) - did} ${deeds.has(one.hero.id) ? '次' : '分'}升级` : '还没出过场'}</dd></div>
 			<div><dt>带进星门讨伐</dt><dd>攻击 +{live.atk}%，速度 +{live.spd}，暴击率 +{live.crit}%</dd></div>
 		</dl>
 		<div class="g-acts"><button type="button" class="g-btn is-small" on:click={() => go('gate')}>去星门讨伐</button><button type="button" class="g-btn is-small is-gold" on:click={() => (picked = '')}>好</button></div>

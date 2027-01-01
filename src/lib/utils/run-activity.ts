@@ -58,20 +58,40 @@ export const summarizeRunActivity = (
 };
 
 
-/** "reclaude · 已运行 12 分钟 · 第 198 步": a background runner in one line. */
+type Usual = { low: number; high: number; long: number };
+
+/** "平时 8 到 20 分钟"; '' while there are too few finished tasks to say. */
+export const usualText = (usual: Usual | null | undefined): string => {
+	if (!usual || !(usual.high > 0)) return '';
+	if (usual.high < 60) return '平时不到 1 分钟';
+	// past an hour and a half in hours, with one decimal; before that in whole minutes, from 1 up
+	const hours = usual.high >= 90 * 60;
+	const of = (seconds: number) => (hours ? Math.max(1, Math.round(seconds / 360)) / 10 : Math.max(1, Math.round(seconds / 60)));
+	const [low, high] = [of(usual.low), of(usual.high)];
+	const unit = hours ? '小时' : '分钟';
+	return low === high ? `平时 ${high} ${unit}左右` : `平时 ${low} 到 ${high} ${unit}`;
+};
+
+/** Clearly longer than it usually takes: past nine in ten, and not by a hair. */
+export const runsLong = (run: { started_at?: number | null; usual?: Usual | null }, nowSeconds: number): boolean =>
+	!!run.usual && !!run.started_at && nowSeconds - Number(run.started_at) > Math.max(run.usual.long, run.usual.high * 1.25, 120);
+
+/** "reclaude · 已运行 12 分钟（平时 8 到 20 分钟） · 第 198 步": a background runner in one line. */
 export const describeBackgroundRun = (
-	run: { agent?: string; started_at?: number | null; step?: number | null },
+	run: { agent?: string; started_at?: number | null; step?: number | null; usual?: Usual | null },
 	nowSeconds: number
 ): string => {
 	const parts = [run.agent || 'runner'];
 	if (run.started_at) {
 		const minutes = Math.max(0, Math.floor((nowSeconds - Number(run.started_at)) / 60));
+		const usual = usualText(run.usual);
+		const note = usual ? `（${runsLong(run, nowSeconds) ? '比平时久，' : ''}${usual}）` : '';
 		parts.push(
-			minutes >= 60
+			(minutes >= 60
 				? `已运行 ${Math.floor(minutes / 60)} 小时 ${minutes % 60} 分钟`
 				: minutes > 0
 					? `已运行 ${minutes} 分钟`
-					: '刚开始'
+					: '刚开始') + note
 		);
 	}
 	if (run.step) parts.push(`第 ${run.step} 步`);

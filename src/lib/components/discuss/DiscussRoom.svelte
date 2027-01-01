@@ -56,6 +56,13 @@
 	import SeatAvatar from './SeatAvatar.svelte';
 	import TurnCard from './TurnCard.svelte';
 	import { playOn } from '$lib/components/orbit/on';
+	import {
+		extractKeySnippet,
+		loadCaughtQuotes,
+		MAX_CAUGHT_QUOTES,
+		toggleCaughtQuote,
+		type CaughtQuote
+	} from '$lib/components/orbit/quote-catch';
 	import { canPick, coverAsk, isCovered } from './blind-table';
 	import { aliasesOf, aliasLine } from './review-table';
 	import { hasSides } from '$lib/components/orbit/debate';
@@ -107,6 +114,44 @@
 	let inputEl: HTMLTextAreaElement;
 	// the floating dock's height: the scroller keeps that much room under the last lines
 	let dockHeight = 0;
+	let caughtMap: Record<string, CaughtQuote[]> = {};
+
+	$: if ($playOn && $user?.id && asks.length) {
+		let dirty = false;
+		const next = { ...caughtMap };
+		for (const a of asks) {
+			if (!(a.id in next)) {
+				next[a.id] = loadCaughtQuotes(a.id);
+				dirty = true;
+			}
+		}
+		if (dirty) caughtMap = next;
+	}
+
+	const toggleQuote = (ask: DiscussAsk, turn: DiscussTurn, seatLabel: string) => {
+		const next = toggleCaughtQuote(ask.id, {
+			turnId: turn.id,
+			seatId: turn.seat,
+			seatLabel,
+			round: turn.round,
+			snippet: extractKeySnippet(turn.content),
+			at: Date.now()
+		});
+		caughtMap = { ...caughtMap, [ask.id]: next };
+	};
+
+	const removeQuote = (askId: string, turnId: string) => {
+		const cur = caughtMap[askId] ?? [];
+		const target = cur.find((q) => q.turnId === turnId);
+		if (!target) return;
+		const next = toggleCaughtQuote(askId, target);
+		caughtMap = { ...caughtMap, [askId]: next };
+	};
+
+	const fillFollowup = (prompt: string) => {
+		input = prompt;
+		void tick().then(() => inputEl?.focus());
+	};
 
 	$: title = discussion?.title ?? '讨论';
 	$: last = asks[asks.length - 1] ?? null;
@@ -983,6 +1028,18 @@
 						{#if concluded}
 							<ConclusionCard {...conclusionProps} />
 							<ReviewScores {ask} />
+							{#if $playOn && $user?.id && (caughtMap[ask.id]?.length ?? 0) > 0}
+								{#await import('$lib/components/orbit/QuoteCatchBar.svelte') then { default: QuoteCatchBar }}
+									<QuoteCatchBar
+										askId={ask.id}
+										quotes={caughtMap[ask.id] ?? []}
+										concluded={true}
+										conclusionText={ask.conclusion?.content ?? ''}
+										owner={$user.id}
+										onFollowup={fillFollowup}
+									/>
+								{:catch}<!-- optional play layer -->{/await}
+							{/if}
 							{#if $playOn && $user?.id && hasSides(ask) && sides[ask.id]}
 								{#await import('$lib/components/orbit/DebateSide.svelte') then { default: DebateSide }}
 									<DebateSide {ask} {chatId} owner={$user.id} note={sides[ask.id]} onNote={(note) => noteSide(ask.id, note)} />
@@ -1026,6 +1083,17 @@
 						{#if (!isLast && !hidden.has(ask.id)) || concluded}
 							<button type="button" class="dc-chip w-fit" on:click={(e) => toggleAsk(ask.id, e)}>收起发言</button>
 						{/if}
+						{#if !concluded && ask.conclusion?.status !== 'done' && $playOn && $user?.id && (caughtMap[ask.id]?.length ?? 0) > 0}
+							{#await import('$lib/components/orbit/QuoteCatchBar.svelte') then { default: QuoteCatchBar }}
+								<QuoteCatchBar
+									askId={ask.id}
+									quotes={caughtMap[ask.id] ?? []}
+									concluded={false}
+									owner={$user.id}
+									onRemove={(turnId) => removeQuote(ask.id, turnId)}
+								/>
+							{:catch}<!-- optional play layer -->{/await}
+						{/if}
 						{#each rounds as { round, turns } (round)}
 							{@const doneCount = turns.filter((t) => t.status === 'done').length}
 							<div class="flex flex-col gap-3" data-discuss-round={round}>
@@ -1037,6 +1105,8 @@
 								<div class="dc-round-grid" style="--dc-cols: {cols(turns.length, width)}">
 									{#each turns as turn (turn.id)}
 										{@const si = seatIndex(ask.seats, turn.seat)}
+										{@const askQuotes = caughtMap[ask.id] ?? []}
+										{@const turnCaught = askQuotes.some((q) => q.turnId === turn.id)}
 										<TurnCard
 											{turn}
 											seat={ask.seats[si]}
@@ -1045,6 +1115,10 @@
 											aliases={aliasLine(aliasesOf(ask, turn))}
 											picked={round === 1 && !hidden.has(ask.id) && $playOn && picks[ask.id]?.pick === turn.seat}
 											on:pick={() => pickAnswer(ask.id, turn.seat)}
+											canCatch={$playOn && !!$user?.id && ask.conclusion?.status !== 'done' && !hidden.has(ask.id) && turn.status === 'done' && Boolean(turn.content?.trim())}
+											caught={turnCaught}
+											catchFull={askQuotes.length >= MAX_CAUGHT_QUOTES}
+											on:catch={() => toggleQuote(ask, turn, ask.seats[si]?.label ?? turn.seat)}
 											sources={ask.research?.status === 'done' ? ask.research.sources : []}
 											canRetry={ai === asks.length - 1 && settled}
 											retrying={retrying === turn.id}
@@ -1117,6 +1191,18 @@
 
 							<ReviewScores {ask} />
 							<ConclusionCard {...conclusionProps} />
+							{#if ask.conclusion?.status === 'done' && $playOn && $user?.id && (caughtMap[ask.id]?.length ?? 0) > 0}
+								{#await import('$lib/components/orbit/QuoteCatchBar.svelte') then { default: QuoteCatchBar }}
+									<QuoteCatchBar
+										askId={ask.id}
+										quotes={caughtMap[ask.id] ?? []}
+										concluded={true}
+										conclusionText={ask.conclusion?.content ?? ''}
+										owner={$user.id}
+										onFollowup={fillFollowup}
+									/>
+								{:catch}<!-- optional play layer -->{/await}
+							{/if}
 							{#if ask.conclusion?.status === 'done' && (ask.interjections ?? []).some((note) => note.card)}
 								{#await import('./CardReview.svelte') then { default: CardReview }}
 									<CardReview {ask} owner={$user?.id ?? ''} />

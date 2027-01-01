@@ -4,6 +4,8 @@
 	// deploy → cleanup, and granular manual actions.
 	import { onMount } from 'svelte';
 	import { toast } from 'svelte-sonner';
+	import { user } from '$lib/stores';
+	import { playOn } from '$lib/components/orbit/on';
 	import ConfirmDialog from '$lib/components/common/ConfirmDialog.svelte';
 	import {
 		deployTeamChanges,
@@ -100,6 +102,18 @@
 		} else {
 			put(path, {});
 			void readDiff(path, true);
+		}
+	};
+
+	const inspectFile = (path: string) => {
+		if (!open.has(path)) {
+			put(path, {});
+			void readDiff(path, true);
+		}
+		if (typeof document !== 'undefined') {
+			const buttons = document.querySelectorAll<HTMLButtonElement>('[data-changes-file]');
+			const target = Array.from(buttons).find((btn) => btn.getAttribute('data-changes-file') === path);
+			target?.scrollIntoView?.({ behavior: 'smooth', block: 'center' });
 		}
 	};
 
@@ -631,6 +645,18 @@
 		{/if}
 
 		{#if data.available}
+			{#if $playOn && $user?.id && files.length > 0}
+				{#await import('$lib/components/orbit/ShipInspectBar.svelte') then { default: ShipInspectBar }}
+					<ShipInspectBar
+						{teamId}
+						projectName={project?.name ?? ''}
+						branch={project?.branch ?? ''}
+						{files}
+						owner={$user.id}
+						onInspectFile={inspectFile}
+					/>
+				{:catch}<!-- optional play layer -->{/await}
+			{/if}
 			<section>
 				<div class="tm-eyebrow mb-2">改动的文件</div>
 				{#if files.length === 0}

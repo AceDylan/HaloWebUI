@@ -1,0 +1,175 @@
+/**
+ * 自动分流 · 塔台预判与分流准度卡 (AutoTower):
+ * While `/auto` or `AutoDispatchCard` is routing a request, lets the user tap a quick prediction
+ * of which workbench (Hermes / 精答 / 讨论 / 协作) the tower will pick, reveals match accuracy once
+ * dispatched, accepts a 1-tap fit/miss rating, and records long-term routing stats in `orbit_state`.
+ *
+ * Strictly read-only toward `/api/v1/auto` — never blocks, modifies, or auto-retries real routing.
+ */
+import type { OrbitSave } from '$lib/apis/hermes';
+import { mark, marked, takePerk, TOWER_COINS } from './perk';
+import { add, num } from './save';
+
+export type AutoTowerMode = 'hermes' | 'answer' | 'discuss' | 'team';
+export type AutoTowerVerdict = 'fit' | 'miss';
+
+export interface AutoTowerModeMeta {
+	key: AutoTowerMode;
+	label: string;
+	short: string;
+	icon: string;
+	hint: string;
+}
+
+export const TOWER_MODES: AutoTowerModeMeta[] = [
+	{ key: 'hermes', label: 'Hermes 动手', short: 'Hermes', icon: 'icon-rocket', hint: '看本机/查日志/改代码' },
+	{ key: 'answer', label: '精答', short: '精答', icon: 'icon-orb', hint: '挑专家一次答透' },
+	{ key: 'discuss', label: '讨论', short: '讨论', icon: 'icon-table', hint: '多模型交锋权衡' },
+	{ key: 'team', label: '协作', short: '协作', icon: 'icon-sword', hint: '拆计划并行交付' }
+];
+
+export interface TowerStoredEntry {
+	guess?: AutoTowerMode;
+	verdict?: AutoTowerVerdict;
+	settled?: boolean;
+	updatedAt: number;
+}
+
+export interface TowerProfile {
+	guesses: number;
+	hits: number;
+	hitRate: number;
+	fit: number;
+	miss: number;
+	fitRate: number;
+	byMode: Array<{ mode: AutoTowerMode; label: string; count: number }>;
+}
+
+const STORAGE_KEY = 'halo.orbit.tower.v1';
+const MAX_ENTRIES = 60;
+
+export const isTowerMode = (v: unknown): v is AutoTowerMode =>
+	v === 'hermes' || v === 'answer' || v === 'discuss' || v === 'team';
+
+export const towerModeLabel = (mode: string | null | undefined): string =>
+	TOWER_MODES.find((m) => m.key === mode)?.label ?? (mode || '工作台');
+
+function readStore(): Record<string, TowerStoredEntry> {
+	try {
+		const raw = localStorage.getItem(STORAGE_KEY);
+		if (!raw) return {};
+		const parsed = JSON.parse(raw);
+		return parsed && typeof parsed === 'object' ? parsed : {};
+	} catch {
+		return {};
+	}
+}
+
+function writeStore(map: Record<string, TowerStoredEntry>) {
+	try {
+		const entries = Object.entries(map)
+			.sort((a, b) => (b[1]?.updatedAt ?? 0) - (a[1]?.updatedAt ?? 0))
+			.slice(0, MAX_ENTRIES);
+		localStorage.setItem(STORAGE_KEY, JSON.stringify(Object.fromEntries(entries)));
+	} catch {
+		// private mode / storage full
+	}
+}
+
+export function loadTowerEntry(routeId: string): TowerStoredEntry | null {
+	if (!routeId) return null;
+	return readStore()[routeId] ?? null;
+}
+
+export function saveTowerGuess(routeId: string, guess: AutoTowerMode): TowerStoredEntry {
+	const map = readStore();
+	const prev = map[routeId] ?? { updatedAt: 0 };
+	const next: TowerStoredEntry = { ...prev, guess, updatedAt: Date.now() };
+	map[routeId] = next;
+	writeStore(map);
+	return next;
+}
+
+export function saveTowerVerdict(routeId: string, verdict: AutoTowerVerdict): TowerStoredEntry {
+	const map = readStore();
+	const prev = map[routeId] ?? { updatedAt: 0 };
+	const next: TowerStoredEntry = { ...prev, verdict, settled: true, updatedAt: Date.now() };
+	map[routeId] = next;
+	writeStore(map);
+	return next;
+}
+
+export function markTowerSettled(routeId: string): TowerStoredEntry {
+	const map = readStore();
+	const prev = map[routeId] ?? { updatedAt: 0 };
+	const next: TowerStoredEntry = { ...prev, settled: true, updatedAt: Date.now() };
+	map[routeId] = next;
+	writeStore(map);
+	return next;
+}
+
+export function evaluateTowerGuess(guess: AutoTowerMode, actual: AutoTowerMode) {
+	const matched = guess === actual;
+	return {
+		matched,
+		headline: matched
+			? `塔台默契命中！正是「${towerModeLabel(actual)}」`
+			: `塔台改道：你猜「${towerModeLabel(guess)}」→ 实际派给「${towerModeLabel(actual)}」`
+	};
+}
+
+export const towerRewarded = (s: OrbitSave, routeId: string) => marked(s, 'tower', routeId);
+
+/** Settle a pre-dispatch guess once the actual mode lands (call inside `change`). */
+export function settleTowerGuess(
+	s: OrbitSave,
+	routeId: string,
+	guess: AutoTowerMode,
+	actual: AutoTowerMode
+): number {
+	const already = marked(s, 'tower', routeId);
+	if (!already) {
+		add(s, 'tower.guess');
+		if (guess === actual) add(s, 'tower.hit');
+		add(s, `tower.m.${actual}`);
+	}
+	return takePerk(s, 'tower', routeId, TOWER_COINS);
+}
+
+/** Unified atomic feedback recorder that returns newly earned coins (0 if already earned via guess). */
+export function submitTowerFeedback(
+	s: OrbitSave,
+	routeId: string,
+	verdict: AutoTowerVerdict,
+	actual: AutoTowerMode
+): number {
+	if (marked(s, 'tower-fb', routeId)) return 0;
+	mark(s, 'tower-fb', routeId);
+	add(s, verdict === 'fit' ? 'tower.fit' : 'tower.miss');
+	if (!marked(s, 'tower', routeId)) {
+		add(s, `tower.m.${actual}`);
+	}
+	return takePerk(s, 'tower', routeId, TOWER_COINS);
+}
+
+export function towerProfileOf(s: OrbitSave): TowerProfile {
+	const guesses = num(s, 'tower.guess');
+	const hits = num(s, 'tower.hit');
+	const fit = num(s, 'tower.fit');
+	const miss = num(s, 'tower.miss');
+	const rated = fit + miss;
+	const byMode = TOWER_MODES.map((m) => ({
+		mode: m.key,
+		label: m.label,
+		count: num(s, `tower.m.${m.key}`)
+	})).sort((a, b) => b.count - a.count);
+	return {
+		guesses,
+		hits,
+		hitRate: guesses ? Math.round((hits / guesses) * 100) : 0,
+		fit,
+		miss,
+		fitRate: rated ? Math.round((fit / rated) * 100) : 0,
+		byMode
+	};
+}

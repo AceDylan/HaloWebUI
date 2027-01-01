@@ -14,7 +14,7 @@ export interface PlayOf {
 	/** when it comes up, and what one does */
 	when: string;
 	/** the page of it (a key of utils/destinations.ts, or 'chat' for home), and the address */
-	page: 'chat' | 'studio' | 'discuss' | 'video' | 'answer' | 'teams';
+	page: 'chat' | 'studio' | 'discuss' | 'video' | 'answer' | 'teams' | 'schedules' | 'toolbox';
 	href: string;
 	/** what came of it so far; '' before the first time */
 	told: (s: OrbitSave) => string;
@@ -157,6 +157,83 @@ export const plays: PlayOf[] = [
 		told: (s) =>
 			num(s, 'intel.runs')
 				? `参与 ${num(s, 'intel.runs')} 次，标过 ${num(s, 'intel.picks')} 份资料（命中 ${num(s, 'intel.hits')} 份）`
+				: ''
+	},
+	{
+		id: 'auto-tower',
+		kind: 'tower',
+		name: '塔台预判',
+		icon: 'icon-map',
+		when: '自动分流判去向时先猜会派给谁，落地揭晓默契并评价派得准不准。',
+		page: 'chat',
+		href: '/auto',
+		told: (s) =>
+			num(s, 'tower.guess')
+				? `预判 ${num(s, 'tower.guess')} 次（命中 ${num(s, 'tower.hit')} 次）`
+				: times(s, 'tower')
+					? `评价过 ${times(s, 'tower')} 次分流`
+					: ''
+	},
+	{
+		id: 'ship-inspect',
+		kind: 'inspect',
+		name: '验船安检',
+		icon: 'icon-shield',
+		when: '协作台看代码变更时自动标出高风险文件，逐个盖章放行或标疑并汇总返工单。',
+		page: 'teams',
+		href: '/teams',
+		told: (s) =>
+			times(s, 'inspect')
+				? `验船 ${times(s, 'inspect')} 次，检过 ${num(s, 'inspect.files')} 个文件${num(s, 'inspect.flagged') ? `（标疑 ${num(s, 'inspect.flagged')} 处）` : ''}`
+				: ''
+	},
+	{
+		id: 'cron-fleet',
+		kind: 'patrol',
+		name: '巡航巡检',
+		icon: 'bld-cargo-0',
+		when: '定时任务台查看舰队出勤率与航线勋章，故障航线一键生成排查单，每天打卡一次。',
+		page: 'schedules',
+		href: '/workspace/schedules',
+		told: (s) => (times(s, 'patrol') ? `累计巡舱 ${times(s, 'patrol')} 天` : '')
+	},
+	{
+		id: 'quote-catch',
+		kind: 'quote',
+		name: '金句捕手',
+		icon: 'icon-star',
+		when: '多模型讨论进行中押最多 3 条发言进结论，主持写完自动验真，漏掉的一键填追问。',
+		page: 'discuss',
+		href: '/discuss',
+		told: (s) =>
+			times(s, 'quote')
+				? `验真 ${times(s, 'quote')} 场，押过 ${num(s, 'quote.picks')} 条（采纳 ${num(s, 'quote.hits')} 条）`
+				: ''
+	},
+	{
+		id: 'video-clapper',
+		kind: 'clapper',
+		name: '片场场记',
+		icon: 'feat-film',
+		when: '视频生成等待时在场记板预埋审片关注点，成片后逐项核对并一键汇总返工意见。',
+		page: 'video',
+		href: '/workspace/videos',
+		told: (s) =>
+			times(s, 'clapper')
+				? `导演验片 ${times(s, 'clapper')} 部${num(s, 'clapper.fixes') ? `，揪出 ${num(s, 'clapper.fixes')} 处返工` : ''}`
+				: ''
+	},
+	{
+		id: 'digest-scout',
+		kind: 'scout',
+		name: '情报拆包',
+		icon: 'icon-paper',
+		when: '链接要点解析时看 4 阶破译进度，出完要点顺手挑 1–3 条核心干货复制或接着追问。',
+		page: 'toolbox',
+		href: '/workspace/links',
+		told: (s) =>
+			times(s, 'scout')
+				? `拆包 ${times(s, 'scout')} 份，收进 ${num(s, 'scout.picks')} 条精选情报`
 				: ''
 	}
 ];

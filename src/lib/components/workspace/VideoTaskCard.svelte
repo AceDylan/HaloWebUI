@@ -9,6 +9,7 @@
 	 * (VideoTaskReply); `interactive` is off on a chat's older cards of the same task.
 	 */
 	import { user } from '$lib/stores';
+	import { playOn } from '$lib/components/orbit/on';
 	import VideoIdeaResult from './VideoIdeaResult.svelte';
 	import VideoTaskReply from './VideoTaskReply.svelte';
 	import { createEventDispatcher } from 'svelte';
@@ -234,6 +235,11 @@
 						</div>
 					{/each}
 				</div>
+			{/if}
+			{#if $playOn && $user?.id && (live || task.state === 'done')}
+				{#await import('$lib/components/orbit/VideoClapper.svelte') then { default: VideoClapper }}
+					<VideoClapper {task} {live} owner={$user.id} />
+				{:catch}<!-- optional play layer -->{/await}
 			{/if}
 			{#if interactive}
 				<VideoTaskReply {task} on:updated={(event) => dispatch('updated', event.detail)} on:hunt={(event) => dispatch('hunt', event.detail)} />

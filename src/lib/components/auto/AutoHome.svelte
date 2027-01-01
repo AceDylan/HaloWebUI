@@ -32,6 +32,7 @@
 	import Mic from '$lib/components/icons/Mic.svelte';
 	import VoiceRecording from '$lib/components/chat/MessageInput/VoiceRecording.svelte';
 	import HandoffBack from '$lib/components/common/HandoffBack.svelte';
+	import { playOn } from '$lib/components/orbit/on';
 	import '$lib/components/teams/teams.css';
 	import '$lib/components/discuss/discuss.css';
 
@@ -694,6 +695,11 @@
 						{active.reason || '正在理解你的目标，选择合适的处理方式…'}
 					</p>
 					{#if active.error}<p class="mt-2 text-sm text-red-600 dark:text-red-500">{active.error}</p>{/if}
+					{#if $playOn && $user?.id}
+						{#await import('$lib/components/orbit/AutoTower.svelte') then { default: AutoTower }}
+							<AutoTower routeId={active.id} status={active.status} mode={active.mode} owner={$user.id} />
+						{:catch}<!-- optional play layer -->{/await}
+					{/if}
 					<div class="mt-4 flex flex-wrap items-center gap-2">
 						{#if active.href && active.target_status !== 'deleted'}<a
 								href={active.href}

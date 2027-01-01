@@ -44,6 +44,7 @@
 	import { config, models, user } from '$lib/stores';
 	import { handOff, HANDOFF_PATH } from '$lib/utils/handoff';
 	import { hermesModelSelection } from '$lib/utils/hermes';
+	import { playOn } from '$lib/components/orbit/on';
 	import { changedFields, fieldNames, preflightChanges } from './schedule-edit';
 	import { scheduleOutputDraft } from './schedule-handoff';
 	import { scheduleOutcomes, teamRunState } from './schedule-outcomes';
@@ -554,6 +555,20 @@
 		void goto(HANDOFF_PATH.chat);
 	};
 
+	const triageFleet = (prompt: string) => {
+		if (!prompt.trim()) return;
+		const stored = handOff(typeof sessionStorage === 'undefined' ? null : sessionStorage, {
+			to: 'chat',
+			text: prompt,
+			models: hermesModelId ? [hermesModelId] : []
+		});
+		if (!stored) {
+			toast.error('没能把排查单带到对话里');
+			return;
+		}
+		void goto(HANDOFF_PATH.chat);
+	};
+
 	const startNew = () => {
 		const owner = checkedOwner();
 		if (!owner) return;
@@ -803,6 +818,12 @@
 			{/if}
 		</div>
 	</section>
+
+	{#if $playOn && $user?.id && jobs && jobs.length > 0}
+		{#await import('$lib/components/orbit/CronFleetBar.svelte') then { default: CronFleetBar }}
+			<CronFleetBar {jobs} owner={$user.id} onHandoff={triageFleet} />
+		{:catch}<!-- optional play layer -->{/await}
+	{/if}
 
 	{#if draft}
 		<form class="sch-panel sch-form" on:submit|preventDefault={save} data-schedule-form>

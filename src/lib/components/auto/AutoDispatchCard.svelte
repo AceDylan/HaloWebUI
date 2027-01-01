@@ -2,7 +2,8 @@
 	import StatusChip from '$lib/components/teams/StatusChip.svelte';
 	import { autoRouteChipStatus } from '$lib/utils/status-chip-map';
 	import { onMount, onDestroy } from 'svelte';
-	import { models } from '$lib/stores';
+	import { models, user } from '$lib/stores';
+	import { playOn } from '$lib/components/orbit/on';
 	import { getModelBaseName } from '$lib/utils/model-display';
 	import { findModelByIdentity, parseModelSelectionId } from '$lib/utils/model-identity';
 	import '$lib/components/teams/teams.css';
@@ -184,6 +185,11 @@
 				>
 					{error || row?.error}
 				</p>{/if}
+			{#if $playOn && $user?.id && row}
+				{#await import('$lib/components/orbit/AutoTower.svelte') then { default: AutoTower }}
+					<AutoTower routeId={row.id} status={row.status} mode={row.mode} owner={$user.id} compact={true} />
+				{:catch}<!-- optional play layer -->{/await}
+			{/if}
 		</div>
 		{#if hasChildCard}<div class="wb-route-connector" aria-hidden="true" />{/if}
 	{:else}
@@ -263,6 +269,11 @@
 				{#if row?.target_status === 'deleted'}<p class="text-xs text-gray-500">
 						目标任务已删除，分流依据仍保留在记录中。
 					</p>{/if}
+				{#if $playOn && $user?.id && row}
+					{#await import('$lib/components/orbit/AutoTower.svelte') then { default: AutoTower }}
+						<AutoTower routeId={row.id} status={row.status} mode={row.mode} owner={$user.id} />
+					{:catch}<!-- optional play layer -->{/await}
+				{/if}
 			</div>
 			{#if row?.status === 'routing' || canRetry}
 				<div class="wb-shell-foot">

@@ -30,8 +30,12 @@
 	export let picked = false;
 	/** 独立评审: who the letters in this reviewer's words stand for */
 	export let aliases = '';
+	/** 金句捕手: pin this finished turn as a standout argument before conclusion */
+	export let canCatch = false;
+	export let caught = false;
+	export let catchFull = false;
 
-	const dispatch = createEventDispatcher<{ retry: string; raise: DiscussCard; pick: void }>();
+	const dispatch = createEventDispatcher<{ retry: string; raise: DiscussCard; pick: void; catch: void }>();
 
 	// Streaming text repaints at most every 120 ms: five cards re-rendering Markdown on every
 	// socket batch is heavy on phones.
@@ -231,6 +235,17 @@
 					>
 				{/if}
 			{/each}
+			{#if canCatch || caught}
+				<button
+					type="button"
+					class="dc-raise {caught ? '!border-amber-400/70 !bg-amber-400/20 !text-amber-800 dark:!text-amber-200' : ''}"
+					aria-pressed={caught}
+					disabled={!caught && catchFull}
+					title={caught ? '取消押这条金句' : catchFull ? '最多押 3 条金句' : '押这条观点会被主持人采纳进结论'}
+					on:click={() => dispatch('catch')}
+					data-discuss-catch={turn.id}>{caught ? '★ 已押金句' : '⭐ 押金句'}</button
+				>
+			{/if}
 			{#if turn.status === 'done' && turn.content}
 				<button
 					type="button"

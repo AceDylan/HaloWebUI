@@ -7,12 +7,18 @@
 	import { config, models, modelsStatus, user } from '$lib/stores';
 	import { knownModels, libraryDestinations, teamsDestination } from '$lib/utils/destinations';
 	import { artUrl } from './art';
+	import { towerProfileOf } from './auto-tower';
 	import { FAVOURITE, nameOfModel, tasteList, type TasteOf } from './blind';
+	import { patrolStatsOf } from './cron-fleet';
+	import { scoutStatsOf } from './digest-scout';
 	import { INTEL_TAGS, intelProfileOf } from './intel-officer';
 	import { leftToday } from './perk';
 	import { plays } from './plays';
+	import { quoteProfileOf } from './quote-catch';
 	import { reviewStatsOf } from './review-score';
 	import { save } from './save';
+	import { inspectStatsOf } from './ship-inspect';
+	import { clapperStatsOf } from './video-clapper';
 
 	/** out of the port, to the page of a play */
 	export let leave: () => void;
@@ -39,6 +45,18 @@
 	$: reviewBoard = reviewStatsOf($save);
 	$: intelProfile = intelProfileOf($save);
 	$: favIntelMeta = intelProfile.favoriteTag ? INTEL_TAGS.find((t) => t.key === intelProfile.favoriteTag) : null;
+	$: towerProfile = towerProfileOf($save);
+	$: quoteProfile = quoteProfileOf($save);
+	$: inspectStats = inspectStatsOf($save);
+	$: patrolStats = patrolStatsOf($save);
+	$: clapperStats = clapperStatsOf($save);
+	$: scoutStats = scoutStatsOf($save);
+	$: hasOpsRecords =
+		quoteProfile.runs > 0 ||
+		inspectStats.runs > 0 ||
+		patrolStats.days > 0 ||
+		clapperStats.runs > 0 ||
+		scoutStats.runs > 0;
 
 	function go(href: string) {
 		leave();
@@ -108,6 +126,77 @@
 					</ol>
 				{:else}
 					<p>精答联网探测信标时，点开星点贴上 ⭐ 官方 / 🔍 重点 / ⚠️ 存疑 标记，答完这里会记下你的情报眼光。</p>
+				{/if}
+			</section>
+		</div>
+
+		<div class="two">
+			<section class="g-card" aria-label="塔台调度档案" data-halo-taste-tower>
+				<h3>自动分流 · 塔台调度档案</h3>
+				{#if towerProfile.guesses > 0 || towerProfile.fit + towerProfile.miss > 0}
+					<p class="intel-stat">
+						{#if towerProfile.guesses > 0}
+							预判 <b>{towerProfile.guesses}</b> 次（默契命中率 <b>{towerProfile.hitRate}%</b>）
+						{/if}
+						{#if towerProfile.fit + towerProfile.miss > 0}
+							{towerProfile.guesses > 0 ? ' · ' : ''}评价 <b>{towerProfile.fit + towerProfile.miss}</b> 次（派得准 <b>{towerProfile.fitRate}%</b>）
+						{/if}
+					</p>
+					{@const totalModes = towerProfile.byMode.reduce((sum, m) => sum + m.count, 0)}
+					{#if totalModes > 0}
+						<ol>
+							{#each towerProfile.byMode.filter((m) => m.count > 0) as row (row.mode)}
+								<li>
+									<b>{row.label}</b>
+									<small>{row.count} 次</small>
+									<span class="g-bar"><i style:width={`${Math.round((row.count / totalModes) * 100)}%`}></i></span>
+								</li>
+							{/each}
+						</ol>
+					{/if}
+				{:else}
+					<p>使用自动分流时猜一下会派给哪个工作台，或给结果点一下「派得准 / 该换方式」，这里会累计你的调度默契。</p>
+				{/if}
+			</section>
+
+			<section class="g-card" aria-label="巡检与眼光记录" data-halo-taste-ops>
+				<h3>巡检 · 验船与金句记录</h3>
+				{#if hasOpsRecords}
+					<ol>
+						{#if quoteProfile.runs > 0}
+							<li>
+								<b>⭐ 讨论金句捕手</b>
+								<small>{quoteProfile.runs} 场 · 押 {quoteProfile.picks} 条 · 采纳 {quoteProfile.hitRate}%</small>
+								<span class="g-bar"><i style:width={`${quoteProfile.hitRate}%`}></i></span>
+							</li>
+						{/if}
+						{#if inspectStats.runs > 0}
+							<li>
+								<b>🛡️ 协作验船安检</b>
+								<small>验船 {inspectStats.runs} 次 · {inspectStats.files} 个文件 · 标疑 {inspectStats.flagged} 处</small>
+							</li>
+						{/if}
+						{#if clapperStats.runs > 0}
+							<li>
+								<b>🎬 片场导演验片</b>
+								<small>验片 {clapperStats.runs} 部 · 核对 {clapperStats.checks} 项 · 返工 {clapperStats.fixes} 处</small>
+							</li>
+						{/if}
+						{#if patrolStats.days > 0}
+							<li>
+								<b>🛸 定时航线巡舱</b>
+								<small>累计打卡 {patrolStats.days} 天{#if patrolStats.alerts > 0} · 发现异常 {patrolStats.alerts} 次{/if}</small>
+							</li>
+						{/if}
+						{#if scoutStats.runs > 0}
+							<li>
+								<b>📰 链接情报拆包</b>
+								<small>拆包 {scoutStats.runs} 份 · 精选 {scoutStats.picks} 条干货</small>
+							</li>
+						{/if}
+					</ol>
+				{:else}
+					<p>在讨论台押金句、协作台验船、视频片场埋检查点、定时台巡舱或链接要点拆包后，战绩会汇集到这里。</p>
 				{/if}
 			</section>
 		</div>

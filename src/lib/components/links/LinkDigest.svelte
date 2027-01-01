@@ -32,6 +32,7 @@
 	import { handOff, HANDOFF_PATH, type Handoff } from '$lib/utils/handoff';
 	import { hermesModelSelection } from '$lib/utils/hermes';
 	import { whileHeld } from '$lib/utils/reload-hold';
+	import { playOn } from '$lib/components/orbit/on';
 	import { digestFile, digestQuestion, digestWithSource, repoTask } from './digest-handoff';
 
 	const JOB_KEY = 'halo.linkDigest.job'; // this tab's digest, so a reload comes back to it
@@ -260,6 +261,11 @@
 					</header>
 					{#if job.text}
 						<ReportMarkdown id={`link-digest-${job.id}`} content={job.text} />
+					{/if}
+					{#if $playOn && $user?.id && (running || job.status === 'done')}
+						{#await import('$lib/components/orbit/DigestScout.svelte') then { default: DigestScout }}
+							<DigestScout {job} owner={$user.id} onAskSelected={(prompt) => toChat({ text: prompt })} />
+						{:catch}<!-- optional play layer -->{/await}
 					{/if}
 					{#if running}
 						<div class="lk-foot">

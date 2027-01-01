@@ -13,7 +13,7 @@ vi.mock('svelte-sonner', () => ({
 	toast: { success: vi.fn(), error: vi.fn(), info: vi.fn(), warning: vi.fn() }
 }));
 
-const clipboard = vi.hoisted(() => ({ copyToClipboard: vi.fn(async (_text: string) => true) }));
+const clipboard = vi.hoisted(() => ({ copyToClipboard: vi.fn<[string], Promise<boolean>>(async () => true) }));
 vi.mock('$lib/utils', async (original) => ({
 	...((await original()) as object),
 	copyToClipboard: clipboard.copyToClipboard

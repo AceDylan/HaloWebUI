@@ -26,7 +26,7 @@
 		? ''
 		: [
 				deep.digs?.[changed - 1]?.card && !run.card ? '之前的卡片写的是旧内容，已经收起，可以重新生成' : '',
-				run.illustration?.status === 'ready' && (run.illustration.endedAt ?? 0) < (deep.digs?.[changed - 1]?.at ?? 0) ? '配图是补查之前画的' : ''
+				run.illustration?.status === 'ready' && (run.illustration.endedAt ?? 0) < (deep.digs?.[changed - 1]?.at ?? 0) ? '配图是补查之前画的，可以在图下点重画' : ''
 			]
 				.filter(Boolean)
 				.join('；');

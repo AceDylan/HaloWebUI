@@ -268,6 +268,10 @@ export const pictureError = (picture: ModeIllustration | null | undefined, nowSe
 		? '配图被中断（服务重启）'
 		: picture?.error || '生图出错';
 
+/** The picture to show: the finished one, or the one before while a new one is drawn. */
+export const pictureUrl = (picture: ModeIllustration | null | undefined, nowSeconds: number = Date.now() / 1000): string =>
+	(pictureState(picture, nowSeconds) === 'ready' ? picture?.url : picture?.before?.url) ?? '';
+
 /** What drawing is at: 「在提炼图上的要点」 / 「在画图」. */
 export const pictureStep = (picture: ModeIllustration | null | undefined) =>
 	picture?.step === 'draw' ? '在画图' : '在提炼图上的要点';

@@ -327,6 +327,8 @@ describe('AnswerRun', () => {
 			answer: { status: 'done', content: '押金要约定退还期限。', startedAt: 1000, endedAt: 9000 }
 		});
 		api.getAnswer.mockResolvedValue(detail(done, { running: false }));
+		stores.config.set({ features: { enable_image_generation: true } } as never);
+		stores.user.set({ id: 'u1', role: 'admin' } as never);
 		const target = await mount();
 		await until(() => text(target, '[data-answer-body]').includes('退还期限'));
 		expect(target.querySelector('[data-mode-picture]')).toBeFalsy();
@@ -363,9 +365,33 @@ describe('AnswerRun', () => {
 		// the answer itself stays as written
 		expect(text(target, '[data-answer-body]')).toContain('押金要约定退还期限');
 
+		// 「重画」, with what should be different: the picture there is stays until the new one is ready
+		const ready = { status: 'ready' as const, url: '/api/v1/files/p1/content', model: 'gpt-image', template: '手绘万能图', startedAt: 1 };
+		api.makeAnswerPicture.mockResolvedValue({
+			run: { ...done, illustration: { status: 'generating', step: 'condense', startedAt: Date.now(), wish: '字少一点', before: { url: ready.url, template: ready.template } } }
+		});
+		(target.querySelector('[data-mode-picture-again]') as HTMLElement).click();
+		await until(() => !!target.querySelector('[data-mode-picture-form]'));
+		const line = target.querySelector('[data-mode-picture-form] input') as HTMLInputElement;
+		line.value = ' 字少一点 ';
+		line.dispatchEvent(new Event('input'));
+		target.querySelector('[data-mode-picture-form]')!.dispatchEvent(new Event('submit', { cancelable: true }));
+		await until(() => !!target.querySelector('[data-mode-picture="generating"]'));
+		expect(api.makeAnswerPicture).toHaveBeenCalledWith('t', 'chat1', '字少一点');
+		expect(text(target, '[data-mode-picture="generating"]')).toContain('正在重画');
+		expect(text(target, '[data-mode-picture-wish]')).toBe('这次的要求：字少一点');
+		expect(target.querySelector('[data-mode-picture="ready"] img')!.getAttribute('src')).toBe(ready.url);
+		expect(target.querySelector('[data-mode-picture-again]')).toBeFalsy();
+		// one that fails leaves the one there was, and says so
+		emit({ kind: 'state', chatId: 'chat1', runId: 'm1', run: { ...done, illustration: { ...ready, error: '配图超时' } } });
+		await until(() => !!target.querySelector('[data-mode-picture-lost]'));
+		expect(text(target, '[data-mode-picture-lost]')).toBe('没重画成：配图超时。上面还是原来那张。');
+		expect(target.querySelector('[data-mode-picture-again]')).toBeTruthy();
+
 		emit({ kind: 'state', chatId: 'chat1', runId: 'm1', run: { ...done, illustration: { status: 'failed', error: '生图没有返回图片' } } });
 		await until(() => !!target.querySelector('[data-mode-picture="failed"]'));
 		expect(text(target, '[data-mode-picture]')).toContain('配图没画成：生图没有返回图片');
+		stores.user.set(undefined);
 	}, 90000);
 
 	it('a failed answer offers to answer again with the same assistant', async () => {

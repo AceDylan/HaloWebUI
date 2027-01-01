@@ -352,8 +352,8 @@
 			// unless the state event of a newer step got here first
 			if ((now.card?.startedAt ?? 0) <= (out.card.startedAt ?? 0)) setAsk({ ...now, card: out.card });
 		},
-		picture: async () => {
-			setAsk((await makeDiscussionPicture(localStorage.token, chatId, ask.id)).ask);
+		picture: async (wish?: string) => {
+			setAsk((await makeDiscussionPicture(localStorage.token, chatId, ask.id, wish)).ask);
 		}
 	});
 

@@ -11,7 +11,9 @@ The picture is a file of the owner's like any generated image; it goes into the 
 gallery (linked back to the chat) and into the chat's message under the answer's title.
 
 The run keeps where it stands as ``illustration`` ({status: generating|ready|failed, url, ...});
-the caller stores it and tells the page. While it is drawn the work shows in 运行中
+the caller stores it and tells the page. 「重画」 draws it anew, with what the person wants
+different (``wish``); the picture there was stays as ``before`` until the new one is ready, and
+comes back when that fails. While it is drawn the work shows in 运行中
 (``DRAWING``).
 HALO_MODES_AUTO_ILLUSTRATE=0 turns it off; so does image generation being off or not allowed for the user (then nothing is shown at all).
 """
@@ -32,6 +34,7 @@ TIMEOUT_SECONDS = 420
 CONDENSE_TIMEOUT_SECONDS = 90
 TEXT_MAX_CHARS = 30000
 DIGEST_MAX_CHARS = 1500
+WISH_MAX_CHARS = 200
 CONDENSE_SYSTEM = """你要把一份结果提炼成一张图上放的内容。只输出这些内容本身，不要解释、不要代码块：
 标题：不超过 16 个字
 副标题：一句话（可省略）
@@ -201,15 +204,16 @@ async def illustrate(
     on_change: OnChange,
     still_current: Optional[Callable[[], bool]] = None,
     held: Optional[dict] = None,
+    again: Optional[dict] = None,
 ) -> Optional[dict]:
     """Draw the picture for a finished answer / conclusion. ``on_change`` gets the illustration
     entry as it moves (generating, then ready or failed). ``held``: the work's 运行中 row from
-    ``hold``, let go once the picture is there (or none is drawn). Never raises; None when no
-    picture is drawn for this user at all."""
+    ``hold``, let go once the picture is there (or none is drawn). ``again``: what ``redraw`` made
+    of the picture there was. Never raises; None when no picture is drawn for this user at all."""
     try:
         if not text.strip() or not may_illustrate(request, user) or (still_current and not still_current()):
             return None
-        return await _illustrate(request, user, chat_id, message_id, text, model_id, task, on_change, still_current)
+        return await _illustrate(request, user, chat_id, message_id, text, model_id, task, on_change, still_current, again)
     finally:
         release(chat_id, held)
 
@@ -230,10 +234,33 @@ def release(chat_id: str, row: Optional[dict]) -> None:
         DRAWING.pop(chat_id, None)
 
 
-async def _illustrate(request, user, chat_id, message_id, text, model_id, task, on_change, still_current=None) -> Optional[dict]:
+def redraw(illustration: Optional[dict], wish: Optional[str] = None) -> dict:
+    """What a new drawing keeps of the picture there is: itself as ``before`` (shown meanwhile, and
+    again when the new one fails), and what is wanted different this time."""
+    entry = illustration if isinstance(illustration, dict) else {}
+    ready = entry if entry.get("status") == "ready" and entry.get("url") else entry.get("before")
+    kept = {key: ready[key] for key in ("url", "template", "model", "endedAt", "seconds") if ready.get(key)} if isinstance(ready, dict) else None
+    words = " ".join(str(wish or "").split())[:WISH_MAX_CHARS]
+    return {**({"before": kept} if kept else {}), **({"wish": words} if words else {})}
+
+
+def shown_url(illustration: Optional[dict]) -> str:
+    """The picture to show: the finished one, or the one before while a new one is drawn."""
+    entry = illustration if isinstance(illustration, dict) else {}
+    if entry.get("status") == "ready":
+        return str(entry.get("url") or "")
+    return str((entry.get("before") or {}).get("url") or "")
+
+
+async def _illustrate(
+    request, user, chat_id, message_id, text, model_id, task, on_change, still_current=None, again=None
+) -> Optional[dict]:
     template = picture_template(user.id)
     started = now_ms()
-    entry: dict = {"status": "generating", "startedAt": started, "template": (template or {}).get("name") or FALLBACK_NAME}
+    again = again or {}
+    wish = again.get("wish") or ""
+    entry: dict = {
+        "status": "generating", "startedAt": started, "template": (template or {}).get("name") or FALLBACK_NAME, **again}
 
     async def change(fields: dict) -> None:
         entry.update(fields)
@@ -246,12 +273,15 @@ async def _illustrate(request, user, chat_id, message_id, text, model_id, task, 
 
     async def run() -> Optional[dict]:
         try:
-            content = await condense(request, user, model_id, text, {"chat_id": chat_id, "message_id": message_id, "task": task})
+            source = f"{text[:TEXT_MAX_CHARS - 400]}\n\n【重画时的要求，和内容有关的照它取舍】{wish}" if wish else text
+            content = await condense(request, user, model_id, source, {"chat_id": chat_id, "message_id": message_id, "task": task})
         except asyncio.CancelledError:
             raise
         except Exception as exc:  # noqa: BLE001 — still draw it, from the text itself
             log.warning("illustrate: %s condense for %s failed (%r); drawing from the text", task, chat_id, exc)
             content = digest(text)
+        if wish:
+            content = f"{content}\n\n这次的要求（不要写进图里，照它来画）：{wish}"
         await change({"step": "draw"})
         if still_current and not still_current():
             return None
@@ -263,7 +293,11 @@ async def _illustrate(request, user, chat_id, message_id, text, model_id, task, 
         raise
     except Exception as exc:  # noqa: BLE001
         log.warning("illustrate: %s picture for %s failed: %r", task, chat_id, exc)
-        await change({"status": "failed", "error": _error_text(exc), "step": "", "endedAt": now_ms()})
+        before = entry.pop("before", None)
+        if before:  # the picture there was stays, with why the new one is not there
+            await change({**before, "status": "ready", "step": "", "error": _error_text(exc)})
+        else:
+            await change({"status": "failed", "error": _error_text(exc), "step": "", "endedAt": now_ms()})
         return dict(entry)
 
     if picture is None or (still_current and not still_current()):
@@ -281,6 +315,7 @@ async def _illustrate(request, user, chat_id, message_id, text, model_id, task, 
         images=[{"url": picture["url"]}],
         completed_at_ms=ended,
     )
+    entry.pop("before", None)
     await change(
         {
             "status": "ready",
@@ -327,12 +362,12 @@ def picture_summary(illustration: Optional[dict]) -> Optional[dict]:
 def with_picture(markdown: str, illustration: Optional[dict], title: str = "配图") -> str:
     """*markdown* with its ready picture under its leading ``# title`` (on top when it has none),
     the way the chat view and a report back show it."""
-    illustration = illustration or {}
+    url = shown_url(illustration)
     markdown = markdown or ""
-    if illustration.get("status") != "ready" or not illustration.get("url") or not markdown.strip():
+    if not url or not markdown.strip():
         return markdown
     alt = re.sub(r"[\[\]\n]", " ", title or "配图").strip()[:40] or "配图"
-    block = f"![{alt}]({illustration['url']})"
+    block = f"![{alt}]({url})"
     lines = markdown.split("\n")
     first = next((i for i, line in enumerate(lines) if line.strip()), 0)
     if lines[first].startswith("# "):

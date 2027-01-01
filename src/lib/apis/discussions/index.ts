@@ -104,6 +104,9 @@ export type ModeIllustration = {
 	startedAt?: number;
 	endedAt?: number;
 	seconds?: number;
+	/** 「重画」: the picture there was, shown until the new one is ready; what was wanted different. */
+	before?: { url: string; template?: string; model?: string; endedAt?: number };
+	wish?: string;
 };
 
 /** 结论卡片: the HTML card designed for a finished conclusion / answer (utils/mode_card.py). */
@@ -498,9 +501,9 @@ export const reportBackDiscussion = (token: string, chatId: string, askId?: stri
 export const makeDiscussionCard = (token: string, chatId: string, askId?: string) =>
 	request<{ card: ModeCard }>(token, 'POST', `/${id(chatId)}/card`, askId ? { ask_id: askId } : {});
 
-/** 「生成配图」: a conclusion's picture (the last question's unless `askId`), drawn in the background. */
-export const makeDiscussionPicture = (token: string, chatId: string, askId?: string) =>
-	request<{ ask: DiscussAsk }>(token, 'POST', `/${id(chatId)}/picture`, askId ? { ask_id: askId } : {});
+/** 「生成配图」 / 「重画」: a conclusion's picture (the last question's unless `askId`), drawn in the background. */
+export const makeDiscussionPicture = (token: string, chatId: string, askId?: string, wish?: string) =>
+	request<{ ask: DiscussAsk }>(token, 'POST', `/${id(chatId)}/picture`, { ...(askId ? { ask_id: askId } : {}), ...(wish ? { wish } : {}) });
 
 export const deleteDiscussion = (token: string, chatId: string) =>
 	request<{ ok: boolean }>(token, 'DELETE', `/${id(chatId)}`);

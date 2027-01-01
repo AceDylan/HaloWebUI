@@ -514,7 +514,9 @@ async def _keep(user, chat_id: str, ask: dict, key: str, entry: dict) -> None:
         await message_card.tell(user.id, chat_id, ask["id"], entry if key == "card" else None, room.stored_content(stored))
 
 
-async def _illustrate(request: Request, user, chat_id: str, ask: dict, held: Optional[dict] = None) -> None:
+async def _illustrate(
+    request: Request, user, chat_id: str, ask: dict, held: Optional[dict] = None, again: Optional[dict] = None
+) -> None:
     """The finished conclusion's picture (utils/mode_illustrate.py): kept on the ask, in the
     chat's message and in the image studio gallery; the room is told as it moves."""
     from open_webui.utils.mode_illustrate import illustrate
@@ -533,6 +535,7 @@ async def _illustrate(request: Request, user, chat_id: str, ask: dict, held: Opt
         still_current=lambda: _artifact_parent(user, chat_id, ask, "illustration") is not None,
         on_change=on_change,
         held=held,
+        again=again,
     )
 
 
@@ -578,8 +581,10 @@ def start_card(user, chat_id: str, ask_id: Optional[str] = None) -> dict:
     return ask["card"]
 
 
-def start_picture(request: Request, user, chat_id: str, ask_id: Optional[str] = None) -> dict:
-    """「生成配图」 for a conclusion: drawn in the background; the question as it stands."""
+def start_picture(
+    request: Request, user, chat_id: str, ask_id: Optional[str] = None, wish: Optional[str] = None
+) -> dict:
+    """「生成配图」 / 「重画」 for a conclusion: drawn in the background; the question as it stands."""
     from open_webui.utils import mode_illustrate
 
     chat, ask = _finished_ask(user, chat_id, ask_id)
@@ -589,9 +594,10 @@ def start_picture(request: Request, user, chat_id: str, ask_id: Optional[str] = 
         # 运行中 shows the discussion while its picture is drawn
         held = mode_illustrate.hold(request, user, chat_id, {
             "kind": "discuss", "title": chat.title or ask.get("question"), "started_at": time.time()})
-        ask["illustration"] = {"status": "generating", "startedAt": room.now_ms(), "requestId": room.new_id()}
+        again = mode_illustrate.redraw(ask.get("illustration"), wish)
+        ask["illustration"] = {"status": "generating", "startedAt": room.now_ms(), "requestId": room.new_id(), **again}
         _persist_ask(chat_id, ask, _setup_of(chat))
-        mode_illustrate.later(_illustrate(request, user, chat_id, ask, held))
+        mode_illustrate.later(_illustrate(request, user, chat_id, ask, held, again))
     return room.public_ask(ask)
 
 
@@ -2011,6 +2017,8 @@ async def keep_side(chat_id: str, form: SideForm, user=Depends(get_verified_user
 
 class FinishForm(BaseModel):
     ask_id: Optional[str] = Field(default=None, max_length=120)
+    # 「重画」 of a picture: what should be different this time
+    wish: Optional[str] = Field(default=None, max_length=400)
 
 
 @router.post("/{chat_id}/report-back")
@@ -2048,8 +2056,9 @@ async def make_card(chat_id: str, form: Optional[FinishForm] = None, user=Depend
 @router.post("/{chat_id}/picture")
 async def make_picture(request: Request, chat_id: str, form: Optional[FinishForm] = None,
                        user=Depends(get_verified_user)):
-    """「生成配图」: the conclusion's picture, in the owner's 「手绘万能图」 template."""
-    return {"ask": start_picture(request, user, chat_id, (form or FinishForm()).ask_id)}
+    """「生成配图」 / 「重画」: the conclusion's picture, in the owner's 「手绘万能图」 template."""
+    form = form or FinishForm()
+    return {"ask": start_picture(request, user, chat_id, form.ask_id, form.wish)}
 
 
 @router.delete("/{chat_id}")

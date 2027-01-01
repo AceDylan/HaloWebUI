@@ -49,13 +49,15 @@
 	/** 「生成 HTML 卡片」 / 「生成配图」 for this finished conclusion (nothing makes them on its own). */
 	export let finish: {
 		card: () => Promise<unknown>;
-		picture: () => Promise<unknown>;
+		picture: (wish?: string) => Promise<unknown>;
 		pictureAllowed: boolean;
 		vaultAllowed?: boolean;
 		saveVault?: ((category: VaultSaveCategory, confirmRevision?: string) => Promise<{ path: string; label?: string; action?: string; confirmation?: string; uncertain?: boolean }>) | null;
 	} | null = null;
 
 	let more = false;
+
+	$: redraw = finish?.pictureAllowed ? finish.picture : null;
 
 	$: conclusion = ask.conclusion;
 	$: sources = ask.research?.status === 'done' ? ask.research.sources : [];
@@ -183,11 +185,11 @@
 				<button type="button" class="dc-chip mb-2" disabled={busy} on:click={rewrite} data-discuss-rewrite>重写结论</button>
 			{/if}
 			{#if carded}
-				<ConclusionPicture illustration={ask.illustration} alt={ask.question.slice(0, 40)} />
+				<ConclusionPicture illustration={ask.illustration} alt={ask.question.slice(0, 40)} {redraw} />
 				<ConclusionBody id="dc-conclusion-{ask.id}" content={cite(conclusion.content)} card={ask.card} />
 			{:else if state === 'streaming' || !answer}
 				{#if state === 'done'}
-					<ConclusionPicture illustration={ask.illustration} alt={ask.question.slice(0, 40)} />
+					<ConclusionPicture illustration={ask.illustration} alt={ask.question.slice(0, 40)} {redraw} />
 				{/if}
 				{#if conclusion.content}
 					<ReportMarkdown id="dc-conclusion-{ask.id}" content={cite(conclusion.content)} />
@@ -202,7 +204,7 @@
 				{#if answer.title}
 					<h3 class={titled ? 'mb-1 mt-1 text-[12.5px] font-semibold text-gray-800 dark:text-gray-100' : 'sr-only'}>{answer.title}</h3>
 				{/if}
-				<ConclusionPicture illustration={ask.illustration} alt={ask.question.slice(0, 40)} />
+				<ConclusionPicture illustration={ask.illustration} alt={ask.question.slice(0, 40)} {redraw} />
 				<div data-discuss-answer>
 					<ReportMarkdown id="dc-answer-{ask.id}" content={cite(answer.body)} />
 				</div>

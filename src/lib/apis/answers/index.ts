@@ -346,8 +346,8 @@ export const reportBackAnswer = (token: string, chatId: string) => request<Repor
 export const makeAnswerCard = (token: string, chatId: string) =>
 	request<{ card: ModeCard }>(token, 'POST', `/${id(chatId)}/card`);
 
-/** 「生成配图」: the finished answer's picture, drawn in the background. */
-export const makeAnswerPicture = (token: string, chatId: string) =>
-	request<{ run: AnswerRun }>(token, 'POST', `/${id(chatId)}/picture`);
+/** 「生成配图」 / 「重画」 (with what to do differently): the finished answer's picture, drawn in the background. */
+export const makeAnswerPicture = (token: string, chatId: string, wish?: string) =>
+	request<{ run: AnswerRun }>(token, 'POST', `/${id(chatId)}/picture`, wish ? { wish } : undefined);
 
 export const deleteAnswer = (token: string, chatId: string) => request<{ ok: boolean }>(token, 'DELETE', `/${id(chatId)}`);

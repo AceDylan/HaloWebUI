@@ -258,7 +258,9 @@ async def _keep(user, chat_id: str, run: dict, key: str, entry: dict) -> None:
     await message_card.tell(user.id, chat_id, run["id"], entry if key == "card" else None, desk.stored_content(stored))
 
 
-async def _illustrate(request: Request, user, chat_id: str, run: dict, answer: str, held: Optional[dict] = None) -> None:
+async def _illustrate(
+    request: Request, user, chat_id: str, run: dict, answer: str, held: Optional[dict] = None, again: Optional[dict] = None
+) -> None:
     """The finished answer's picture (utils/mode_illustrate.py): kept on the run, in the chat's
     message and in the image studio gallery; the page is told as it moves."""
     from open_webui.utils.mode_illustrate import illustrate
@@ -276,6 +278,7 @@ async def _illustrate(request: Request, user, chat_id: str, run: dict, answer: s
         task="answer_desk_illustration",
         on_change=on_change,
         held=held,
+        again=again,
     )
 
 
@@ -315,8 +318,10 @@ def start_card(user, chat_id: str, message_id: Optional[str] = None) -> dict:
     return run["card"]
 
 
-def start_picture(request: Request, user, chat_id: str, message_id: Optional[str] = None) -> dict:
-    """「生成配图」 for a finished answer: drawn in the background; the run as it stands."""
+def start_picture(
+    request: Request, user, chat_id: str, message_id: Optional[str] = None, wish: Optional[str] = None
+) -> dict:
+    """「生成配图」 / 「重画」 for a finished answer: drawn in the background; the run as it stands."""
     from open_webui.utils import mode_illustrate
 
     run = _finished_run(user, chat_id, message_id)
@@ -327,10 +332,11 @@ def start_picture(request: Request, user, chat_id: str, message_id: Optional[str
         # 运行中 shows the answer while its picture is drawn
         held = mode_illustrate.hold(request, user, chat_id, {
             "kind": "answer", "title": chat.title or run.get("question"), "started_at": time.time()})
-        run["illustration"] = {"status": "generating", "startedAt": desk.now_ms()}
+        again = mode_illustrate.redraw(run.get("illustration"), wish)
+        run["illustration"] = {"status": "generating", "startedAt": desk.now_ms(), **again}
         _persist(chat_id, run)
         answer = (run.get("answer") or {}).get("content") or ""
-        mode_illustrate.later(_illustrate(request, user, chat_id, run, answer, held))
+        mode_illustrate.later(_illustrate(request, user, chat_id, run, answer, held, again))
     return desk.public_run(run)
 
 
@@ -1191,10 +1197,15 @@ async def make_card(chat_id: str, user=Depends(get_verified_user)):
     return {"card": start_card(user, chat_id)}
 
 
+class PictureForm(BaseModel):
+    # 「重画」: what should be different this time
+    wish: Optional[str] = Field(default=None, max_length=400)
+
+
 @router.post("/{chat_id}/picture")
-async def make_picture(request: Request, chat_id: str, user=Depends(get_verified_user)):
-    """「生成配图」: the answer's picture, in the owner's 「手绘万能图」 template."""
-    return {"run": start_picture(request, user, chat_id)}
+async def make_picture(request: Request, chat_id: str, user=Depends(get_verified_user), form: Optional[PictureForm] = None):
+    """「生成配图」 / 「重画」: the answer's picture, in the owner's 「手绘万能图」 template."""
+    return {"run": start_picture(request, user, chat_id, wish=(form or PictureForm()).wish)}
 
 
 @router.delete("/{chat_id}")

@@ -415,8 +415,8 @@
 		// unless the state event of a newer step got here first
 		if (run && (run.card?.startedAt ?? 0) <= (out.card.startedAt ?? 0)) run = { ...run, card: out.card };
 	};
-	const makePicture = async () => {
-		run = (await makeAnswerPicture(localStorage.token, chatId)).run;
+	const makePicture = async (wish?: string) => {
+		run = (await makeAnswerPicture(localStorage.token, chatId, wish)).run;
 	};
 	const saveToVault = async (category: VaultSaveCategory, confirmRevision?: string) => {
 		if (!run?.answer.content) throw new Error('还没有可保存的结论');
@@ -859,7 +859,7 @@
 						<div class="px-5 pb-5" data-answer-body>
 							{#if answer?.content}
 								{#if answerState === 'done'}
-									<ConclusionPicture illustration={run.illustration} alt={title} />
+									<ConclusionPicture illustration={run.illustration} alt={title} redraw={studioAllowed ? makePicture : null} />
 								{/if}
 								{#if contents.length > 1}
 									<nav class="ad-toc" aria-label="报告目录" data-deep-toc>

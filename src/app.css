@@ -729,8 +729,8 @@ textarea::placeholder {
 	}
 }
 
-/* Markdown prose 中的图片也应用相同限制 */
-.markdown-prose img {
+/* Markdown prose 中的图片也应用相同限制；自己定了图片尺寸的组件在外层加 halo-own-size 退出 */
+.markdown-prose img:not(:where(.halo-own-size *)) {
 	max-width: 480px !important;
 	max-height: 480px !important;
 	width: auto !important;
@@ -739,7 +739,7 @@ textarea::placeholder {
 }
 
 @media (max-width: 767px) {
-	.markdown-prose img {
+	.markdown-prose img:not(:where(.halo-own-size *)) {
 		max-width: 320px !important;
 		max-height: 400px !important;
 	}

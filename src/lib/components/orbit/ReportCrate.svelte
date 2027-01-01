@@ -57,7 +57,8 @@
 </script>
 
 {#if ready}
-	<div class="crate" class:is-open={opened} class:has-pet={pet && !opened} data-halo-report-crate={crate.id}>
+	<!-- it stands inside the message: not its typography, nor its size for pictures (app.css) -->
+	<div class="crate not-prose halo-own-size" class:is-open={opened} class:has-pet={pet && !opened} data-halo-report-crate={crate.id}>
 		{#if opened}
 			<img class="box" class:is-new={justOpened} src={artUrl('icon-chest-open')} alt="" />
 			<div class="what" aria-live="polite">

@@ -13,6 +13,7 @@
 		MISSION_COINS,
 		missionDone,
 		missionFar,
+		missionMark,
 		missionsOf,
 		missionStreak,
 		nameOfCrate,
@@ -64,8 +65,8 @@
 
 	$: crates = cratesOf(voyages, $save);
 	$: streak = missionStreak($save);
-	$: claimed = missions.map((_, i) => today($save, `mission.${i}`) > 0);
-	$: allDone = today($save, 'mission.all') > 0;
+	$: claimed = missions.map((_, i) => today($save, missionMark(i)) > 0);
+	$: allDone = claimed.every(Boolean);
 	$: next = ranks[fleet.rank + 1];
 	$: items = readLayout($save);
 	$: income = incomeOf($save, items, fleet);

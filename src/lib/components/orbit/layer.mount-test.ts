@@ -95,6 +95,14 @@ describe('任务条的航程', () => {
 
 describe('报告下面的补给箱', () => {
 	const report = (more: Record<string, unknown> = {}) => show(() => import('./ReportCrate.svelte'), { runId: 'run-a1', agent: 'officlaude', at: now, ...more });
+	it('stands in the message without being sized as one of its pictures', async () => {
+		const { readFileSync } = await import('node:fs');
+		await report();
+		expect(q('[data-halo-report-crate]').className).toMatch(/not-prose.*halo-own-size/);
+		const rules = readFileSync('src/app.css', 'utf8').match(/^\s*\.markdown-prose img[^.{]*(?:\{|\(.*\{)$/gm) ?? [];
+		expect(rules.length).toBe(2);
+		for (const rule of rules) expect(rule).toContain(':not(:where(.halo-own-size *))');
+	});
 	it('is the task’s own crate, opened once, and shows the same when looked at again', async () => {
 		api.getRunnerVoyages.mockResolvedValue({ live: true, running: [], voyages: [{ id: 'run', run: 'run-a1', agent: 'officlaude', at: now - 900, duration_s: 900, tool_calls: 62 }] });
 		await report();

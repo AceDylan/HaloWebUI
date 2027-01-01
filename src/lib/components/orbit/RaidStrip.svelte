@@ -33,7 +33,9 @@
 		? `通关 · ${raid.healed ? `回血 ${raid.healed} 次` : '没回过血'}`
 		: raid.now
 			? raid.now.state === 'stuck'
-				? `卡在「${raid.now.name}」`
+				? raid.now.task
+					? `卡在「${raid.now.name}」`
+					: '验收没全过'
 				: `正在打「${raid.now.name}」`
 			: raid.won
 				? '在往下一关走'

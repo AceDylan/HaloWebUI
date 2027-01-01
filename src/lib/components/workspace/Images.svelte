@@ -5155,7 +5155,7 @@
 										{/if}
 										{#if $playOn && galleryAlbum}
 											<select
-												class="ml-auto max-w-[7rem] rounded-md bg-transparent py-0.5 text-2xs text-gray-500 dark:text-gray-400"
+												class="ml-auto min-h-8 max-w-[7rem] rounded-md bg-transparent py-0.5 text-2xs text-gray-500 dark:text-gray-400"
 												aria-label="换到别的画册"
 												value={galleryAlbum}
 												on:change={(event) => void moveToAlbum(image, event.currentTarget.value)}

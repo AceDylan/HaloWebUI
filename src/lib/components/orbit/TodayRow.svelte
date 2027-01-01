@@ -5,7 +5,7 @@
 	import { slide } from 'svelte/transition';
 	import { artUrl } from './art';
 	import { launch } from './launch';
-	import { MISSION_ALL_COINS, MISSION_COINS, missionDone, missionFar, missionsOf, missionStreak, takeMission, type Mission } from './orbit';
+	import { MISSION_ALL_COINS, MISSION_COINS, missionDone, missionFar, missionMark, missionsOf, missionStreak, takeMission, type Mission } from './orbit';
 	import { dayKey } from './rand';
 	import { change, closeSave, openSave, save, today } from './save';
 	import { buzz, play, setMuted } from './sfx';
@@ -22,7 +22,7 @@
 
 	$: missions = missionsOf(day, tasks);
 	$: done = missions.map((m) => missionDone($save, m, $todayCounts));
-	$: claimed = missions.map((_, i) => today($save, `mission.${i}`) > 0);
+	$: claimed = missions.map((_, i) => today($save, missionMark(i)) > 0);
 	$: count = missions.filter((_, i) => done[i] || claimed[i]).length;
 	$: waiting = missions.filter((_, i) => done[i] && !claimed[i]).length;
 	$: next = missions.find((_, i) => !done[i] && !claimed[i]);

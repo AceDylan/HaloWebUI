@@ -162,13 +162,14 @@
 	}
 	.cover {
 		position: relative;
-		display: grid;
-		place-items: center;
 		width: min(76px, 100%);
 		aspect-ratio: 1;
 		margin-bottom: 4px;
 	}
 	.pic {
+		position: absolute;
+		inset: 0;
+		margin: auto;
 		width: calc((var(--hole, 0.64) + 0.05) * 100%);
 		height: calc((var(--hole, 0.64) + 0.05) * 100%);
 		border-radius: 50%;

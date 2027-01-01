@@ -292,12 +292,15 @@ export function missionsOf(day: string, tasks = true): Mission[] {
 export const missionFar = (save: OrbitSave, m: Mission, counts: TodayCounts) => (m.real ? (counts[m.real] ?? 0) : today(save, m.key));
 export const missionDone = (save: OrbitSave, m: Mission, counts: TodayCounts) => missionFar(save, m, counts) >= m.need;
 
+/** What marks one of the day's three as rewarded (`mission.<i>` marked those of before they asked for real things). */
+export const missionMark = (i: number) => `real.${i}`;
+
 /** To be used inside `change`: the reward of one of the day's three, once; true when it was the last. */
 export function takeMission(s: OrbitSave, i: number): boolean {
-	if (today(s, `mission.${i}`)) return false;
-	addToday(s, `mission.${i}`);
+	if (today(s, missionMark(i))) return false;
+	addToday(s, missionMark(i));
 	earn(s, MISSION_COINS);
-	if ([0, 1, 2].some((j) => !today(s, `mission.${j}`)) || today(s, 'mission.all')) return false;
+	if ([0, 1, 2].some((j) => !today(s, missionMark(j))) || today(s, 'mission.all')) return false;
 	addToday(s, 'mission.all');
 	add(s, 'mission.days');
 	earn(s, MISSION_ALL_COINS);

@@ -1390,6 +1390,40 @@ export const decideQuota = (token: string, teamId: string, decision: QuotaDecisi
 export const getQuotaHolds = (token: string) =>
 	request<{ holds: QuotaHold[] }>(token, 'GET', '/quota/holds');
 
+/** 战绩 of one executor at one kind of work, over the user's own teams (the last `recent` ones). */
+export type TeamRecord = {
+	executor: string;
+	/** `step:<role>` of /work, or `kind:<kind>`. */
+	group: string;
+	label: string;
+	runs: number;
+	/** Of them, how many a review judged, and how many its first round let through. */
+	judged: number;
+	first_pass: number;
+	/** Finished without a failed attempt. */
+	clean: number;
+	/** Seconds. */
+	median: number | null;
+	items: {
+		team_id: string;
+		team: string;
+		key: string;
+		title: string;
+		at: number;
+		seconds: number | null;
+		done: boolean;
+		failed: number;
+		passed: boolean | null;
+		/** false: that team was deleted here */
+		open?: boolean;
+	}[];
+};
+export type TeamRecords = { records: TeamRecord[]; min: number; recent: number };
+
+/** `records` is null with a Hermes plugin from before it. */
+export const getTeamRecords = (token: string) =>
+	request<Omit<TeamRecords, 'records'> & { records: TeamRecord[] | null }>(token, 'GET', '/records') as Promise<TeamRecords>;
+
 /** Who can take over: each runner and what is left on its account (`refresh` asks again). */
 export const getQuotaRunners = (token: string, refresh = false) =>
 	request<{ runners: QuotaRunner[] }>(token, 'GET', `/quota/runners${refresh ? '?refresh=true' : ''}`);

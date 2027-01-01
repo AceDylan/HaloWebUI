@@ -210,6 +210,10 @@ class AgentTeamsTable:
             row = db.query(AgentTeam).filter_by(id=team_id, user_id=user_id).first()
             return AgentTeamModel.model_validate(row) if row else None
 
+    def ids_for_user(self, user_id: str) -> set[str]:
+        with get_db() as db:
+            return {row[0] for row in db.query(AgentTeam.id).filter(AgentTeam.user_id == user_id)}
+
     def list_for_user(self, user_id: str, chat_id: Optional[str] = None,
                       limit: int = TEAM_LIST_LIMIT) -> list[AgentTeamModel]:
         with get_db() as db:

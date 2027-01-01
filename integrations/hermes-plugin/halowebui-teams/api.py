@@ -21,6 +21,8 @@ or drive another user's team through this API either.
                                                     (quota_holds.py); 409 when a hold was decided elsewhere
   GET  /v1/halo-teams/quota/holds                   everything paused for quota over the owner's teams
   GET  /v1/halo-teams/quota/runners?refresh=1       every runner with what is left on its account (「换 Runner」)
+  GET  /v1/halo-teams/records                       战绩: how each executor did at each kind of work on
+                                                    the owner's own boards (see track_record.py)
   GET|PUT /v1/halo-teams/quota-policy               额度受限时怎么做 (quota.py); PUT {policy, revision}
   POST /v1/halo-teams/{team_id}/adjust            {text, actor} → the lead proposes a plan change (202, async)
   POST /v1/halo-teams/{team_id}/adjust/gaps       the acceptance gaps as a change request
@@ -674,6 +676,12 @@ async def _model_sync_apply(request):
     return _json_response(await asyncio.to_thread(model_sync.apply, await _body(request)))
 
 
+async def _records(request):
+    from . import track_record
+
+    return _json_response(await asyncio.to_thread(track_record.records, _owner(request)))
+
+
 async def _work_config_get(request):
     from . import runners
 
@@ -1058,6 +1066,7 @@ def install(app: Any, adapter: Any) -> None:
     router.add_put(base + "/quota-policy", _wrap(adapter, _quota_policy_put))
     router.add_get(base + "/quota/runners", _wrap(adapter, _quota_runners))
     router.add_get(base + "/quota/holds", _wrap(adapter, _quota_owned))
+    router.add_get(base + "/records", _wrap(adapter, _records))
     router.add_post(base + "/groups/plan", _wrap(adapter, _group_plan))
     router.add_post(base + "/groups/check", _wrap(adapter, _group_check))
     router.add_post(base + "/groups/acceptance", _wrap(adapter, _group_acceptance))

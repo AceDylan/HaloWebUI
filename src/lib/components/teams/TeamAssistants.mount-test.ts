@@ -18,6 +18,7 @@ const api = vi.hoisted(() => ({
 	retryTeamTask: vi.fn(),
 	taskDiagnosis: vi.fn(),
 	markTeamAssistantReverted: vi.fn(),
+	getTeamRecords: vi.fn(),
 	teamFilePath: (teamId: string, path: string) => `/api/v1/teams/${teamId}/files/${path}`
 }));
 vi.mock('$lib/apis/teams', () => api);
@@ -339,5 +340,45 @@ describe('PlanReview × /work strategy', () => {
 		await mount(PlanReview, { team: { id: 'team-1', status: 'plan_ready', plan } });
 		expect(target.querySelector('[data-plan-strategy]')).toBeFalsy();
 		expect(target.querySelector('[data-plan-step-run]')).toBeFalsy();
+	});
+
+	describe('战绩', () => {
+		const item = (i: number, over: Record<string, unknown> = {}) => ({
+			team_id: `t${i}`, team: `目标 ${i}`, key: 'T1', title: `写后端 ${i}`, at: 1000 + i, seconds: 1080, done: true, failed: 0, passed: true, open: true, ...over
+		});
+		const records = {
+			min: 8, recent: 20,
+			records: [
+				{ executor: 'codex', group: 'step:dev', label: '后端开发', runs: 12, judged: 12, first_pass: 9, clean: 11, median: 1080,
+					items: [item(1), item(2, { passed: false }), item(3, { open: false, passed: null, done: false, seconds: null })] },
+				{ executor: 'officlaude', group: 'step:review', label: '审阅', runs: 3, judged: 0, first_pass: 0, clean: 3, median: 300, items: [] }
+			]
+		};
+		beforeEach(async () => (await import('./track-record')).forgetRecords());
+
+		it('stands beside each executor, says so when there is too little, and lists which runs', async () => {
+			api.getTeamRecords.mockResolvedValue(records);
+			const { default: PlanReview } = await import('./PlanReview.svelte');
+			await mount(PlanReview, { team: { id: 'team-w', status: 'plan_ready', plan: work } });
+			await until(() => !!target.querySelector('[data-track-record]'));
+			const line = (name: string) => target.querySelector(`[data-plan-member="${name}"] [data-track-record]`);
+			expect(line('codex-dev').textContent).toContain('后端开发 · 最近 12 次，一次过审 9 次，通常 18 分钟');
+			expect(line('claude-review').textContent).toContain('还没几场（3 次）');
+			expect(line('frontend-dev').textContent).toContain('这类活还没做过');
+			expect(api.getTeamRecords).toHaveBeenCalledTimes(1); // one request for the whole page
+			line('codex-dev').click();
+			await until(() => !!document.querySelector('[data-track-record-list]'));
+			const rows = Array.from(document.querySelectorAll('[data-track-record-list] li'));
+			expect(rows.map((li) => li.getAttribute('data-how'))).toEqual(['一次过审', '被打回', '没做完']);
+			expect(rows.map((li) => li.querySelector('a')?.getAttribute('href') ?? null)).toEqual(['/teams/t1', '/teams/t2', null]);
+		});
+
+		it('is not there at all with an older plugin', async () => {
+			api.getTeamRecords.mockResolvedValue({ records: null });
+			const { default: PlanReview } = await import('./PlanReview.svelte');
+			await mount(PlanReview, { team: { id: 'team-w', status: 'plan_ready', plan: work } });
+			await sleep(30);
+			expect(!!target.querySelector('[data-track-record]')).toBe(false);
+		});
 	});
 });

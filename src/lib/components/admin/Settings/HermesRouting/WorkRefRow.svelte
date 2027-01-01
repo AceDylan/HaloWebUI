@@ -20,6 +20,7 @@
 		RUNNER_STATE_LABELS,
 		type RefPlace
 	} from '$lib/utils/work-strategy';
+	import TrackRecord from '$lib/components/teams/TrackRecord.svelte';
 	import WorkRunnerFields from './WorkRunnerFields.svelte';
 
 	export let jump: string;
@@ -39,6 +40,8 @@
 	export let disabled = false;
 	/** a sub row (a substep under its main step) */
 	export let sub = false;
+	/** the /work step its 战绩 is read for; none for what runs outside the boards (the audit) */
+	export let role = '';
 
 	const dispatch = createEventDispatcher<{
 		change: WorkStepRef | null;
@@ -174,6 +177,10 @@
 					</select>
 				</span>
 			</label>
+
+			{#if role && resolved}
+				<TrackRecord executor={resolved.runner} group="step:{role}" label={title} />
+			{/if}
 
 			{#if kind === 'seat' && resolved?.seat}
 				<div class="ws-seatline">

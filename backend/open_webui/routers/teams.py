@@ -257,6 +257,26 @@ async def quota_holds(request: Request, user=Depends(get_verified_user)):
     return {"holds": [row for row in rows if row.get("team_id") in mine]}
 
 
+@router.get("/records", dependencies=[Depends(_enabled)])
+async def track_records(request: Request, user=Depends(get_verified_user)):
+    """战绩: how each executor did at each kind of work, over the user's own teams. ``records`` is null
+    with a plugin from before it: the page then shows nothing."""
+    try:
+        target = await hermes_target(request, user)
+        body = await hermes_call(target, "GET", "/records", timeout=60)
+    except TeamsError as exc:
+        if exc.status_code in (404, 503):
+            return {"records": None}
+        _raise(exc)
+    body = body if isinstance(body, dict) else {}
+    mine = AgentTeams.ids_for_user(user.id)
+    records = [
+        {**row, "items": [{**item, "open": item.get("team_id") in mine} for item in row.get("items") or [] if isinstance(item, dict)]}
+        for row in body.get("records") or [] if isinstance(row, dict)
+    ]
+    return {"records": records, "min": int(body.get("min") or 8), "recent": int(body.get("recent") or 20)}
+
+
 @router.get("/schedules", dependencies=[Depends(_enabled)])
 async def list_schedules(user=Depends(get_verified_user)):
     """The user's 协作台定时 (for the 定时任务 page): each with its team and its last run."""

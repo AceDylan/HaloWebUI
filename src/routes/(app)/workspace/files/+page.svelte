@@ -21,6 +21,7 @@
 	import ProjectSpace from '$lib/components/workspace/ProjectSpace.svelte';
 	import WorkShelf from '$lib/components/workspace/WorkShelf.svelte';
 	import SavedPages from '$lib/components/workspace/SavedPages.svelte';
+	import { playOn } from '$lib/components/orbit/on';
 
 	let order = 'recent',
 		missing = false;
@@ -43,6 +44,10 @@
 			next.set(file.id, file);
 		}
 		selected = [...next.values()];
+	}
+	function selectCargoRows(rows: Array<{ id: string }>) {
+		const ids = new Set(rows.map((r) => r.id));
+		addSelection(result.items.filter((f) => ids.has(f.id)));
 	}
 	let result: Library = { items: [], bytes: 0, total: 0 };
 	let preview: PersonalFile | null = null;
@@ -428,6 +433,19 @@
 							>{/if}
 					</div>
 				</div>
+			{/if}
+			{#if $playOn && $user?.id && !pending && result.items.length > 0}
+				{#await import('$lib/components/orbit/CargoAuditBar.svelte') then { default: CargoAuditBar }}
+					<CargoAuditBar
+						files={result.items}
+						totalCount={result.total}
+						totalBytes={result.bytes}
+						{filtered}
+						owner={$user.id}
+						onSelectFiles={selectCargoRows}
+						onStarFiles={(ids) => void label(ids, { favorite: true })}
+					/>
+				{:catch}<!-- optional play layer -->{/await}
 			{/if}
 			<div class="cards">
 				{#each result.items as f (f.id)}

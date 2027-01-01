@@ -1,7 +1,8 @@
 <script lang="ts">
 	import { onMount, tick } from 'svelte';
 	import { getChatBookmarkIds } from '$lib/apis/bookmarks';
-	import { chatBookmarkIds, chatTitle, pendingMessageReveal } from '$lib/stores';
+	import { chatBookmarkIds, chatTitle, pendingMessageReveal, user } from '$lib/stores';
+	import { playOn } from '$lib/components/orbit/on';
 	import {
 		directoryRows,
 		selectedExcerpt,
@@ -121,6 +122,16 @@
 
 	// The branch can change while the directory is open. Never quietly omit selected text.
 	$: selectedCount = rows.filter((row) => row.selectable && selection.has(row.id)).length;
+	$: voyageRows = show
+		? rows.map((row) => ({
+				id: row.id,
+				role: row.role,
+				text: row.text,
+				kept: $chatBookmarkIds.chatId === chatId && $chatBookmarkIds.ids.has(row.id),
+				selectable: row.selectable,
+				report: row.report ?? null
+			}))
+		: [];
 </script>
 
 <button
@@ -188,6 +199,22 @@
 			</p>
 		{:else if filter === 'kept' && reading}
 			<p role="status" class="text-center">正在读取收藏…</p>
+		{/if}
+		{#if show && $playOn && $user?.id && voyageRows.length >= 2}
+			{#await import('$lib/components/orbit/VoyageLogBar.svelte') then { default: VoyageLogBar }}
+				<VoyageLogBar
+					{chatId}
+					rows={voyageRows}
+					owner={$user.id}
+					onJump={(id) => {
+						show = false;
+						pendingMessageReveal.set({ chatId, messageId: id });
+					}}
+					onStartExcerpt={() => {
+						selecting = true;
+					}}
+				/>
+			{:catch}<!-- optional play layer -->{/await}
 		{/if}
 		<div class="min-h-0 overflow-y-auto overscroll-contain">
 			{#each matches as row (row.id)}

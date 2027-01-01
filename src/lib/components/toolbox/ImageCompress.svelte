@@ -16,6 +16,7 @@
 	} from '$lib/utils/toolbox/media';
 	import FileDrop from './FileDrop.svelte';
 	import Seg from './Seg.svelte';
+	import { publishCompressBatch } from '$lib/components/orbit/toolbox-craft';
 
 	type Item = {
 		id: number;
@@ -107,6 +108,7 @@
 		clearTimeout(timer);
 		clear();
 		hold.set(false);
+		publishCompressBatch(0, 0, 0);
 	});
 
 	const nameOf = (item: Item) => `${baseName(item.file.name)}.${EXTENSION[type]}`;
@@ -117,6 +119,7 @@
 	$: done = items.filter((item) => item.out);
 	$: before = done.reduce((sum, item) => sum + item.file.size, 0);
 	$: after = done.reduce((sum, item) => sum + item.out!.blob.size, 0);
+	$: publishCompressBatch(done.length, before, after);
 
 	const saveAll = async () => {
 		if (done.length === 1) return downloadBlob(done[0].out!.blob, nameOf(done[0]));

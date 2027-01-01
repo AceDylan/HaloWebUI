@@ -2,7 +2,8 @@
 	import { onDestroy, onMount } from 'svelte';
 
 	import './teams.css';
-	import { chatId as currentChatId, mobile, showSidebar } from '$lib/stores';
+	import { chatId as currentChatId, mobile, showSidebar, user } from '$lib/stores';
+	import { playOn } from '$lib/components/orbit/on';
 	import { getTeam, type LiveSnapshot, type Team } from '$lib/apis/teams';
 	import MenuLines from '$lib/components/icons/MenuLines.svelte';
 	import AcceptanceReport from './AcceptanceReport.svelte';
@@ -68,6 +69,19 @@
 	}));
 	$: workflowText = workflowLabel(team?.workflow, team?.promoted_from, team?.work_preset);
 	$: headerStatus = phase === 'completed' ? 'done' : phase === 'stopped' ? 'stopped' : 'running';
+	$: debriefInput = {
+		teamId,
+		title: team?.title ?? '',
+		phase,
+		done,
+		total,
+		tookSec: took,
+		acceptanceVerdict: acceptance?.status === 'ready' ? acceptance.verdict : null,
+		acceptanceItems: acceptance ? acceptanceItems(acceptance) : [],
+		deployStatus: deploy?.status ?? null,
+		runners: runners.map(runnerLabel),
+		crewNames: crew.map((m) => m.name).filter(Boolean)
+	};
 
 	const load = async () => {
 		try {
@@ -204,6 +218,11 @@
 					</MissionHeader>
 				</div>
 				{#if recap}<WorkRunRecap {recap} class="mb-4" />{/if}
+				{#if $playOn && $user?.id && team}
+					{#await import('$lib/components/orbit/MissionDebriefBar.svelte') then { default: MissionDebriefBar }}
+						<MissionDebriefBar input={debriefInput} owner={$user.id} />
+					{:catch}<!-- optional play layer -->{/await}
+				{/if}
 				{#if acceptance && acceptanceItems(acceptance).length}
 					<details class="accept-card tm-card-quiet mb-4" open={acceptance.verdict !== 'met'} data-conclusion-acceptance>
 						<summary><b>逐项验收</b><span>{acceptanceVerdict(acceptance)} · {acceptanceCount(acceptance)}</span></summary>

@@ -14,7 +14,16 @@ export interface PlayOf {
 	/** when it comes up, and what one does */
 	when: string;
 	/** the page of it (a key of utils/destinations.ts, or 'chat' for home), and the address */
-	page: 'chat' | 'studio' | 'discuss' | 'video' | 'answer' | 'teams' | 'schedules' | 'toolbox';
+	page:
+		| 'chat'
+		| 'studio'
+		| 'discuss'
+		| 'video'
+		| 'answer'
+		| 'teams'
+		| 'schedules'
+		| 'toolbox'
+		| 'files';
 	href: string;
 	/** what came of it so far; '' before the first time */
 	told: (s: OrbitSave) => string;
@@ -301,5 +310,83 @@ export const plays: PlayOf[] = [
 		page: 'chat',
 		href: '/',
 		told: (s) => (times(s, 'vault') ? `安全换舱续航 ${times(s, 'vault')} 次` : '')
+	},
+	{
+		id: 'web-scout',
+		kind: 'source',
+		name: '联网信源雷达',
+		icon: 'cargo-beacon',
+		when: '普通对话联网搜索展开来源时按域名分舱评级，标出采信或存疑并一键生成核查追问。',
+		page: 'chat',
+		href: '/',
+		told: (s) =>
+			times(s, 'source')
+				? `质检 ${times(s, 'source')} 组信源（采信 ${num(s, 'source.trusted')} · 存疑 ${num(s, 'source.doubted')}）`
+				: ''
+	},
+	{
+		id: 'selection-verify',
+		kind: 'verify',
+		name: '选句证物官',
+		icon: 'icon-glass',
+		when: '划词核实或追问时看 4 阶取证进度，完成后盖章判定并可一键复制修正追问。',
+		page: 'chat',
+		href: '/',
+		told: (s) =>
+			times(s, 'verify')
+				? `核验 ${times(s, 'verify')} 处选句${num(s, 'verify.bugs') ? `，揪出 ${num(s, 'verify.bugs')} 处偏差` : ''}`
+				: ''
+	},
+	{
+		id: 'cargo-audit',
+		kind: 'cargo',
+		name: '星港货舱盘点师',
+		icon: 'bld-cargo-0',
+		when: '在「我的文件」查看货舱配比与大件/同名线索，手动选中或收藏整理后打卡领每日盘点奖。',
+		page: 'files',
+		href: '/workspace/files',
+		told: (s) =>
+			times(s, 'cargo')
+				? `货舱盘点 ${times(s, 'cargo')} 天，整理过 ${num(s, 'cargo.touched')} 份文件`
+				: ''
+	},
+	{
+		id: 'toolbox-craft',
+		kind: 'craft',
+		name: '星港维修工坊',
+		icon: 'bld-forge-0',
+		when: '在工具箱使用 12 件小工具点亮工坊图鉴，图片压缩还能统计累计减重燃料与最高压缩率。',
+		page: 'toolbox',
+		href: '/workspace/toolbox',
+		told: (s) =>
+			times(s, 'craft')
+				? `工坊加工 ${times(s, 'craft')} 次${num(s, 'craft.saved_kb') ? `，累计减重 ${num(s, 'craft.saved_kb')} KB` : ''}`
+				: ''
+	},
+	{
+		id: 'mission-debrief',
+		kind: 'debrief',
+		name: '远征结案授勋台',
+		icon: 'feat-podium',
+		when: '协作台交付报告页自动评定 S/A/B/C 结案评级，选本场 MVP 并汇总未达标项领结案星币。',
+		page: 'teams',
+		href: '/teams',
+		told: (s) =>
+			times(s, 'debrief')
+				? `结案授勋 ${times(s, 'debrief')} 次${num(s, 'debrief.s') ? `（S 级 ${num(s, 'debrief.s')} 次）` : ''}`
+				: ''
+	},
+	{
+		id: 'voyage-log',
+		kind: 'logbook',
+		name: '航线黑匣子',
+		icon: 'icon-book',
+		when: '在长对话「对话目录」一键跳到报告、长答或代码高能航点，摘录归档领黑匣子星币。',
+		page: 'chat',
+		href: '/',
+		told: (s) =>
+			times(s, 'logbook')
+				? `归档 ${times(s, 'logbook')} 条长对话，定位 ${num(s, 'logbook.jumps')} 个高能航点`
+				: ''
 	}
 ];

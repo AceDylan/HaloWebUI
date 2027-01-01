@@ -23,8 +23,14 @@
 	import { quoteProfileOf } from './quote-catch';
 	import { reviewStatsOf } from './review-score';
 	import { save } from './save';
+	import { verifyStatsOf } from './selection-verify';
 	import { inspectStatsOf } from './ship-inspect';
+	import { craftStatsOf } from './toolbox-craft';
 	import { clapperStatsOf } from './video-clapper';
+	import { logbookStatsOf } from './voyage-log';
+	import { sourceStatsOf } from './web-scout';
+	import { cargoStatsOf } from './cargo-audit';
+	import { debriefStatsOf } from './mission-debrief';
 
 	/** out of the port, to the page of a play */
 	export let leave: () => void;
@@ -63,6 +69,12 @@
 	$: medicStats = medicStatsOf($save);
 	$: forgeStats = forgeStatsOf($save);
 	$: vaultStats = vaultStatsOf($save);
+	$: sourceStats = sourceStatsOf($save);
+	$: verifyStats = verifyStatsOf($save);
+	$: cargoStats = cargoStatsOf($save);
+	$: craftStats = craftStatsOf($save);
+	$: debriefStats = debriefStatsOf($save);
+	$: logbookStats = logbookStatsOf($save);
 	$: hasOpsRecords =
 		quoteProfile.runs > 0 ||
 		inspectStats.runs > 0 ||
@@ -74,7 +86,13 @@
 		sweepStats.days > 0 ||
 		medicStats.fixed > 0 ||
 		forgeStats.mixes > 0 ||
-		vaultStats.handoffs > 0;
+		vaultStats.handoffs > 0 ||
+		sourceStats.runs > 0 ||
+		verifyStats.runs > 0 ||
+		cargoStats.days > 0 ||
+		craftStats.runs > 0 ||
+		debriefStats.runs > 0 ||
+		logbookStats.runs > 0;
 
 	function go(href: string) {
 		leave();
@@ -246,6 +264,42 @@
 							<li>
 								<b>🔋 记忆舱安全换舱</b>
 								<small>无损换舱 {vaultStats.handoffs} 次</small>
+							</li>
+						{/if}
+						{#if sourceStats.runs > 0}
+							<li>
+								<b>📡 联网信源雷达</b>
+								<small>质检 {sourceStats.runs} 组 · 采信 {sourceStats.trusted} · 存疑 {sourceStats.doubted}</small>
+							</li>
+						{/if}
+						{#if verifyStats.runs > 0}
+							<li>
+								<b>🔍 选句证物官</b>
+								<small>核验 {verifyStats.runs} 处{#if verifyStats.bugs > 0} · 揪出偏差 {verifyStats.bugs} 处{/if}</small>
+							</li>
+						{/if}
+						{#if cargoStats.days > 0}
+							<li>
+								<b>📦 星港货舱盘点</b>
+								<small>巡检 {cargoStats.days} 天 · 整理 {cargoStats.touched} 份文件</small>
+							</li>
+						{/if}
+						{#if craftStats.runs > 0}
+							<li>
+								<b>🛠️ 星港维修工坊</b>
+								<small>加工 {craftStats.runs} 次 · 图鉴 {craftStats.toolsLit}/{craftStats.totalTools}{#if craftStats.savedKb > 0} · 减重 {craftStats.savedKb} KB{/if}</small>
+							</li>
+						{/if}
+						{#if debriefStats.runs > 0}
+							<li>
+								<b>🏆 远征结案授勋</b>
+								<small>授勋 {debriefStats.runs} 次{#if debriefStats.sCount > 0} · S 级 {debriefStats.sCount} 次{/if}</small>
+							</li>
+						{/if}
+						{#if logbookStats.runs > 0}
+							<li>
+								<b>📖 航线黑匣子</b>
+								<small>归档 {logbookStats.runs} 条长对话 · 定位 {logbookStats.jumps} 个航点</small>
 							</li>
 						{/if}
 					</ol>

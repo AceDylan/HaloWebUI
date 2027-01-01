@@ -3,6 +3,8 @@
 	import ChevronUp from '$lib/components/icons/ChevronUp.svelte';
 	import MagnifyingGlass from '$lib/components/icons/MagnifyingGlass.svelte';
 	import Collapsible from '$lib/components/common/Collapsible.svelte';
+	import { playOn } from '$lib/components/orbit/on';
+	import { user } from '$lib/stores';
 
 	export let status = { urls: [], query: '' };
 	let state = false;
@@ -28,6 +30,11 @@
 		class="text-sm border border-gray-300/30 dark:border-gray-700/50 rounded-xl mb-1.5"
 		slot="content"
 	>
+		{#if state && $playOn && $user?.id && linkableUrls.length > 0}
+			{#await import('$lib/components/orbit/WebSearchScoutBar.svelte') then { default: WebSearchScoutBar }}
+				<WebSearchScoutBar query={status?.query || ''} urls={linkableUrls} owner={$user.id} />
+			{:catch}<!-- optional play layer -->{/await}
+		{/if}
 		{#if status?.query}
 			<a
 				href="https://www.google.com/search?q={status.query}"

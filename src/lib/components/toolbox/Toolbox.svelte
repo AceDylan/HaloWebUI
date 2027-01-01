@@ -2,6 +2,8 @@
 	/** 工具: the cards, or the one tool the address names. */
 	import LayoutGrid from 'lucide-svelte/icons/layout-grid';
 	import SidebarModeIcon from '$lib/components/layout/Sidebar/SidebarModeIcon.svelte';
+	import { playOn } from '$lib/components/orbit/on';
+	import { user } from '$lib/stores';
 	import { TOOLS, findTool, toolHref } from '$lib/utils/toolbox/tools';
 	import { REGISTRY } from './registry';
 	import '$lib/components/links/links.css';
@@ -43,6 +45,12 @@
 			{/if}
 		</div>
 	</header>
+
+	{#if $playOn && $user?.id}
+		{#await import('$lib/components/orbit/ToolboxCraftBar.svelte') then { default: ToolboxCraftBar }}
+			<ToolboxCraftBar tool={current?.key ?? null} owner={$user.id} />
+		{:catch}<!-- optional play layer -->{/await}
+	{/if}
 
 	{#if current}
 		{#key current.key}

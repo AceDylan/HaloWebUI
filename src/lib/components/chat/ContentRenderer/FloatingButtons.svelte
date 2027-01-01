@@ -18,6 +18,7 @@
 		startSelectionAnswer
 	} from '$lib/apis/selection-answers';
 	import { portal } from '$lib/components/chat/MessageInput/composer-panel';
+	import { playOn } from '$lib/components/orbit/on';
 	import ChatBubble from '$lib/components/icons/ChatBubble.svelte';
 	import LightBlub from '$lib/components/icons/LightBlub.svelte';
 	import MagnifyingGlass from '$lib/components/icons/MagnifyingGlass.svelte';
@@ -912,6 +913,20 @@
 							>{switching ? '正在换…' : switched && switched === activeActionId ? '已换，下次就用它' : ''}</span
 						>
 					</div>
+
+					{#if $playOn && $user?.id && (activeBusy || lastAnswer)}
+						{#await import('$lib/components/orbit/SelectionVerifyBar.svelte') then { default: SelectionVerifyBar }}
+							<SelectionVerifyBar
+								threadId={activeThread.id}
+								quote={activeThread.quote}
+								replyText={lastAnswer?.content ?? ''}
+								isVerify={activeActionId === VERIFY}
+								busy={activeBusy}
+								done={lastAnswer?.state === 'done'}
+								owner={$user.id}
+							/>
+						{:catch}<!-- optional play layer -->{/await}
+					{/if}
 
 					{#if !activeBusy && lastAnswer}
 						<div class="flex justify-end gap-2 pt-2.5">

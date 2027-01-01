@@ -1,0 +1,142 @@
+/**
+ * 星港维修工坊 (ToolboxCraft — Batch 7):
+ * Connects `/workspace/toolbox`'s 12 local browser tools into a spacecraft workshop codex:
+ * lights up tool badges as you use them, turns `ImageCompress` byte savings into recovered
+ * spacecraft fuel with personal-best compression tracking, and awards daily-capped craft coins.
+ */
+import { writable } from 'svelte/store';
+import type { OrbitSave } from '$lib/apis/hermes';
+import { TOOLS } from '$lib/utils/toolbox/tools';
+import { CRAFT_COINS, marked, takePerk } from './perk';
+import { add, num } from './save';
+
+export interface CompressBatchSignal {
+	batchKey: string;
+	count: number;
+	beforeBytes: number;
+	afterBytes: number;
+	savedBytes: number;
+	savedPct: number;
+}
+
+export interface CompressSummary {
+	savedBytes: number;
+	savedPct: number;
+	optimal: boolean;
+	rankLabel: string;
+	fuelNote: string;
+}
+
+export const TOOL_KEYS = TOOLS.map((t) => t.key);
+const VALID_TOOL_SET = new Set<string>(TOOL_KEYS);
+
+/** In-memory signal updated by `ImageCompress.svelte` when a batch finishes (zero network). */
+export const latestCompressSignal = writable<CompressBatchSignal | null>(null);
+
+export function publishCompressBatch(
+	count: number,
+	beforeBytes: number,
+	afterBytes: number
+): CompressBatchSignal | null {
+	if (count <= 0 || beforeBytes <= 0 || afterBytes <= 0) {
+		latestCompressSignal.set(null);
+		return null;
+	}
+	const savedBytes = Math.max(0, beforeBytes - afterBytes);
+	const savedPct = beforeBytes > 0 ? Math.max(0, Math.round((savedBytes / beforeBytes) * 100)) : 0;
+	const signal: CompressBatchSignal = {
+		batchKey: `img-${count}-${beforeBytes}-${afterBytes}`,
+		count,
+		beforeBytes,
+		afterBytes,
+		savedBytes,
+		savedPct
+	};
+	latestCompressSignal.set(signal);
+	return signal;
+}
+
+export function summarizeCompression(beforeBytes: number, afterBytes: number): CompressSummary {
+	if (beforeBytes <= 0 || afterBytes <= 0) {
+		return {
+			savedBytes: 0,
+			savedPct: 0,
+			optimal: true,
+			rankLabel: '待加工',
+			fuelNote: '拖入图片后自动测算减重燃料'
+		};
+	}
+	if (afterBytes >= beforeBytes) {
+		return {
+			savedBytes: 0,
+			savedPct: 0,
+			optimal: true,
+			rankLabel: '原图已最优',
+			fuelNote: '原图体积已很紧凑，本次不计减重（保留原图更划算）'
+		};
+	}
+	const savedBytes = beforeBytes - afterBytes;
+	const savedPct = Math.round((savedBytes / beforeBytes) * 100);
+	const rankLabel =
+		savedPct >= 60 ? '超轻量化大师' : savedPct >= 35 ? '高效减重' : '轻盈瘦身';
+	const kb = Math.max(1, Math.round(savedBytes / 1024));
+	const sizeText = kb >= 1024 ? `${(kb / 1024).toFixed(1)} MB` : `${kb} KB`;
+	return {
+		savedBytes,
+		savedPct,
+		optimal: false,
+		rankLabel,
+		fuelNote: `本批省下 ${sizeText}（瘦身 ${savedPct}%），等效回收货舱载荷`
+	};
+}
+
+export function usedToolKeys(s: OrbitSave): string[] {
+	const own = Array.isArray(s?.own) ? s.own : [];
+	return own
+		.filter((k) => typeof k === 'string' && k.startsWith('tb.'))
+		.map((k) => k.slice(3))
+		.filter((k) => VALID_TOOL_SET.has(k));
+}
+
+export function markToolUsed(s: OrbitSave, toolKey: string): boolean {
+	if (!VALID_TOOL_SET.has(toolKey)) return false;
+	const tag = `tb.${toolKey}`;
+	if (!Array.isArray(s.own)) s.own = [];
+	if (s.own.includes(tag)) return false;
+	s.own.push(tag);
+	return true;
+}
+
+export const craftRewarded = (s: OrbitSave, runKey: string) => marked(s, 'craft', runKey);
+
+export function claimCraftReward(
+	s: OrbitSave,
+	runKey: string,
+	toolKey: string,
+	savedBytes = 0,
+	savedPct = 0
+): number {
+	if (!runKey || !VALID_TOOL_SET.has(toolKey)) return 0;
+	markToolUsed(s, toolKey);
+	const fresh = !marked(s, 'craft', runKey);
+	const paid = takePerk(s, 'craft', runKey, CRAFT_COINS);
+	if (fresh) {
+		const savedKb = savedBytes > 0 ? Math.max(1, Math.round(savedBytes / 1024)) : 0;
+		if (savedKb > 0) add(s, 'craft.saved_kb', savedKb);
+		const pct = Math.max(0, Math.min(99, Math.round(savedPct || 0)));
+		if (pct > num(s, 'craft.best_pct')) {
+			s.n['craft.best_pct'] = pct;
+		}
+	}
+	return paid;
+}
+
+export function craftStatsOf(s: OrbitSave) {
+	return {
+		runs: num(s, 'perk.craft'),
+		toolsLit: usedToolKeys(s).length,
+		totalTools: TOOL_KEYS.length,
+		savedKb: num(s, 'craft.saved_kb'),
+		bestPct: num(s, 'craft.best_pct')
+	};
+}

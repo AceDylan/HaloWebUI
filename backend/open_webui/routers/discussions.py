@@ -71,6 +71,8 @@ class CreateForm(BaseModel):
     smart: bool = False
     # the user's Hermes 画像 and saved memories go to the table while their 记忆 switch is on; False: not this time
     memory: bool = True
+    # 蒙眼挑 (各自回答 / 独立评审): who wrote which answer stays covered until the user picked one
+    blind: bool = False
 
 
 class AskForm(BaseModel):
@@ -111,6 +113,8 @@ class UndoAssistantForm(BaseModel):
 
 
 _recent = RecentCreates(CHAT_KEY, META_KEY, LIVE)
+# 蒙眼挑: question id → {"pick", "at"}, in the chat's meta (noting it moves nothing in the list)
+PICKS_KEY = "discussion_picks"
 
 
 def _raise(exc: DiscussError):
@@ -148,6 +152,7 @@ def _setup_of(chat) -> dict:
     setup["autoMatch"] = bool(data.get("autoMatch"))
     setup["smart"] = bool(data.get("smart"))
     setup["memory"] = data.get("memory") is not False
+    setup["blind"] = bool(data.get("blind"))
     return setup
 
 
@@ -198,6 +203,7 @@ def _detail(chat_id: str, user) -> dict:
         "folder_id": chat.folder_id,
         "report": (chat.meta or {}).get("dispatch_report"),
         "outcomes": (chat.meta or {}).get("discussion_outcomes") or {},
+        "picks": (chat.meta or {}).get(PICKS_KEY) or {},
         "updated_at": chat.updated_at,
         "created_at": chat.created_at,
         "setup": _setup_of(chat),
@@ -1282,6 +1288,9 @@ def _summary(row: dict) -> dict:
     elif summary.get("status") in room.RUNNING_STATUSES:
         # marked running with no live task: a restart cut it off (the room settles it on open)
         summary["status"] = "interrupted"
+    blind = summary.pop("blind", None)
+    if blind and blind not in (row["meta"].get(PICKS_KEY) or {}):
+        summary["covered"] = True  # 蒙眼挑: nobody picked yet
     return {
         "id": row["id"],
         "title": row["title"],
@@ -1531,6 +1540,7 @@ async def create_discussion(request: Request, form: CreateForm, user=Depends(get
                 "autoMatch": form.auto_match,
                 "smart": form.smart,
                 "memory": form.memory,
+                "blind": form.blind,
             },
             models_map,
             ambiguous,
@@ -1929,6 +1939,31 @@ async def note_outcome(chat_id: str, form: OutcomeForm, user=Depends(get_verifie
         raise HTTPException(status_code=404, detail="没有这个结论")
     entry = {"value": form.value, "at": room.now_ms()}
     Chats.set_chat_meta_value_by_id(chat_id, outcomes.KEY, {**((chat.meta or {}).get(outcomes.KEY) or {}), form.ask_id: entry})
+    return entry
+
+
+class PickForm(BaseModel):
+    ask_id: str = Field(max_length=120)
+    # a seat of that question, or: none was clearly better / the names were asked for first
+    pick: str = Field(max_length=40)
+
+
+@router.post("/{chat_id}/pick")
+async def keep_pick(chat_id: str, form: PickForm, user=Depends(get_verified_user)):
+    """蒙眼挑: which answer the user found best before seeing who wrote it. The first pick stands."""
+    chat = _own(chat_id, user)
+    live = LIVE.get(chat_id)
+    asks = _asks_of(chat) + ([live.ask] if live else [])
+    ask = next((a for a in asks if a.get("id") == form.ask_id and a.get("blind")), None)
+    if ask is None:
+        raise HTTPException(status_code=404, detail="没有这个问题")
+    if form.pick not in {"tie", "peek", *(seat.get("id") for seat in ask.get("seats") or [])}:
+        raise HTTPException(status_code=400, detail="没有这个回答")
+    picks = (chat.meta or {}).get(PICKS_KEY) or {}
+    if form.ask_id in picks:
+        return picks[form.ask_id]
+    entry = {"pick": form.pick, "at": room.now_ms()}
+    Chats.set_chat_meta_value_by_id(chat_id, PICKS_KEY, {**picks, form.ask_id: entry})
     return entry
 
 

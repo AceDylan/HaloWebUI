@@ -1286,6 +1286,49 @@ def test_a_raised_card_gets_the_round_it_was_promised_even_when_everyone_agrees(
         assert ("没说服我" in str(calls[4])) and "没说服我" in str(calls[-1])
 
 
+SEATS = [
+    {"id": "s1", "model": "m1", "name": "gpt-5", "label": "gpt-5", "role": ""},
+    {"id": "s2", "model": "m2", "name": "gpt-5.5", "label": "gpt-5.5", "role": "架构师"},
+    {"id": "s3", "model": "m3", "name": "claude", "label": "claude·怀疑派", "role": "怀疑派"},
+]
+
+
+@pytest.mark.parametrize("line,best", [
+    ("最佳：gpt-5", "s1"),
+    ("**最佳：** gpt-5.5（架构师）", "s2"),
+    ("最佳: GPT-5.5，因为它给了数字", "s2"),
+    ("> 最佳：「claude·怀疑派」。", "s3"),
+    ("Best: claude", "s3"),
+    ("最佳：分不出", "tie"),
+    ("Best: tie", "tie"),
+    ("最佳：那个说得最全的", None),
+    ("最佳：gpt-5.5 和 claude", "s2"),  # the longer name of two
+])
+def test_the_best_line_is_taken_out_and_read(line, best):
+    body = "## 结论\n用 Postgres。最佳：不是这里\n\n## 下一步\n- 备份"
+    assert room.take_best(f"{body}\n\n{line}\n", SEATS) == (body, best)
+
+
+def test_a_conclusion_without_the_best_line_is_left_alone():
+    body = "## 结论\n最佳：gpt-5 在中间提到\n\n## 下一步\n- 备份"
+    assert room.take_best(body, SEATS) == (body, None)
+    assert room.take_best("", SEATS) == ("", None)
+
+
+def test_only_a_blind_question_asks_the_moderator_for_the_best_answer():
+    script = {"a": [["A1"]], "b": [["B1"]], "c": [["## 结论\n好\n\n最佳：b"]]}
+    setup = _setup(mode="compare", rounds=1, moderator="c")
+    live, _, calls, _ = _live(setup, script)
+    asyncio.run(live.run())
+    # as it always was: nothing asked for, nothing taken out
+    assert "最佳" not in str(calls[-1]) and live.ask["conclusion"]["content"].endswith("最佳：b") and "best" not in live.ask["conclusion"]
+    live, _, calls, _ = _live(setup, script)
+    live.ask["blind"] = True
+    asyncio.run(live.run())
+    assert "「最佳：名字」" in calls[-1][1][0]["content"]
+    assert live.ask["conclusion"]["content"] == "## 结论\n好" and live.ask["conclusion"]["best"] == "s2"
+
+
 def test_a_second_round_is_about_the_points_the_moderator_found_open():
     setup = _setup(rounds=2, moderator="c")
     look = '{"agree": false, "why": "规模估计不同", "points": ["a 说要上集群，b 说单机够用", "备份谁来做", "三", "四"]}'

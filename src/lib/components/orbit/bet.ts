@@ -7,7 +7,7 @@ import { hash } from './rand';
 import { addToday, today } from './save';
 
 const short = (id: string) => hash(id).toString(36);
-const prefixOf = (teamId: string) => `pick.${short(teamId)}.`;
+const prefixOf = (teamId: string) => `stage.${short(teamId)}.`;
 const picksOf = (s: OrbitSave, teamId: string) =>
 	Object.values(s.day).flatMap((row) => Object.entries(row).filter(([key]) => key.startsWith(prefixOf(teamId))));
 

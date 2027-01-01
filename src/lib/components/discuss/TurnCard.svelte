@@ -24,8 +24,12 @@
 	/** the ones that were, and who answers them */
 	export let raised: { card: DiscussCard; by: 'next' | 'moderator' }[] = [];
 	export let raising = false;
+	/** 蒙眼挑: this answer can be picked as the best one */
+	export let canPick = false;
+	/** …and was */
+	export let picked = false;
 
-	const dispatch = createEventDispatcher<{ retry: string; raise: DiscussCard }>();
+	const dispatch = createEventDispatcher<{ retry: string; raise: DiscussCard; pick: void }>();
 
 	// Streaming text repaints at most every 120 ms: five cards re-rendering Markdown on every
 	// socket batch is heavy on phones.
@@ -117,6 +121,7 @@
 						style="background: hsl({hue} 85% 58% / 0.1)">{seat?.role}</span
 					>
 				{/if}
+				{#if picked}<span class="dc-picked" data-discuss-picked>你挑的</span>{/if}
 				{#if turn.stance && turn.status === 'done'}
 					<span
 						class="shrink-0 rounded-full bg-gray-500/10 px-1.5 py-px text-2xs font-medium {turn.stance.kind === 'disagree'
@@ -235,6 +240,9 @@
 				<p class="w-full px-1 text-2xs text-gray-500 dark:text-gray-400" data-discuss-raised role="status">
 					{raised.some((one) => one.by === 'next') ? '已交给下一轮，主持人也会看到' : '主持人会在结论里回应'}
 				</p>
+			{/if}
+			{#if canPick}
+				<button type="button" class="dc-pick" on:click={() => dispatch('pick')} data-discuss-pick={turn.seat}>挑这个</button>
 			{/if}
 		</footer>
 	{/if}

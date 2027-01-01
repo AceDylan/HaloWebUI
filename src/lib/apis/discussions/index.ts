@@ -198,6 +198,8 @@ export type DiscussConclusion = {
 	usage?: DiscussUsage;
 	startedAt?: number | null;
 	endedAt?: number | null;
+	/** 蒙眼挑: whose first answer the moderator found best (a seat, or 'tie'); absent when it did not say */
+	best?: string;
 	/** The moderator rejected the attached images; it concluded from the text only. */
 	imagesDropped?: boolean;
 	retry?: DiscussRetry | null;
@@ -219,6 +221,8 @@ export type DiscussAsk = {
 	id: string;
 	/** Each worker has its own identity even if it resumes this same ask. Absent on old records. */
 	executionId?: string;
+	/** 蒙眼挑: who wrote what stays covered until the user picked (`Discussion.picks`) */
+	blind?: boolean;
 	/** seats (or the moderator) whose model was gone when this question ran again: who took over */
 	swaps?: string[];
 	userMessageId: string;
@@ -281,6 +285,8 @@ export type Discussion = {
 	running: boolean;
 	/** 「后来怎么样」, by question */
 	outcomes?: Record<string, DiscussOutcomeNote>;
+	/** 蒙眼挑, by question */
+	picks?: Record<string, DiscussPickNote>;
 	/** Creating it again returned the discussion already started for this question. */
 	deduplicated?: boolean;
 };
@@ -305,9 +311,15 @@ export type DiscussionSummary = {
 	question: string;
 	preview: string;
 	round?: number;
+	/** 蒙眼挑: nobody picked yet, so the list names no one */
+	covered?: boolean;
 	/** 结论配图 of the last conclusion: whether it is still being drawn. */
 	picture?: Pick<ModeIllustration, 'status' | 'startedAt'> | null;
 };
+
+/** 蒙眼挑: the seat picked before the names were shown; tie: none was clearly better; peek: the names
+ * were asked for first. */
+export type DiscussPickNote = { pick: string; at: number };
 
 /** How a conclusion turned out: 照做了，挺好 / 照做了，不理想 / 没照它做 / 还没定 / 别问这条. */
 export type DiscussOutcome = 'good' | 'bad' | 'no' | 'later' | 'skip';
@@ -378,6 +390,8 @@ export const createDiscussion = (
 		auto_match?: boolean;
 		/** 主持人安排: no seats; the moderator chooses the format, rounds and seats. */
 		smart?: boolean;
+		/** 蒙眼挑 (各自回答 / 独立评审): the names stay covered until one answer is picked. */
+		blind?: boolean;
 	}
 ) => request<Discussion>(token, 'POST', '/', form);
 
@@ -391,6 +405,8 @@ export const askDiscussion = (token: string, chatId: string, question: string, r
 export type DiscussLookBack = { id: string; ask_id: string; title: string; question: string; preview: string; updated_at: number };
 export const getDiscussionLookBack = (token: string) =>
 	request<{ item: DiscussLookBack | null }>(token, 'GET', '/look-back');
+export const pickDiscussionAnswer = (token: string, chatId: string, askId: string, pick: string) =>
+	request<DiscussPickNote>(token, 'POST', `/${id(chatId)}/pick`, { ask_id: askId, pick });
 export const noteDiscussionOutcome = (token: string, chatId: string, askId: string, value: DiscussOutcome) =>
 	request<DiscussOutcomeNote>(token, 'POST', `/${id(chatId)}/outcome`, { ask_id: askId, value });
 

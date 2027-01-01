@@ -28,6 +28,7 @@
 		type DiscussTurn,
 		makeDiscussionCard,
 		makeDiscussionPicture,
+		pickDiscussionAnswer,
 		type Discussion
 	} from '$lib/apis/discussions';
 	import { copyToClipboard } from '$lib/utils';
@@ -53,6 +54,8 @@
 	import SeatAssistants from './SeatAssistants.svelte';
 	import SeatAvatar from './SeatAvatar.svelte';
 	import TurnCard from './TurnCard.svelte';
+	import { playOn } from '$lib/components/orbit/on';
+	import { canPick, coverAsk, isCovered } from './blind-table';
 	import { MAX_NOTES, answeredBy, cardable, cardsOpen, cardText, raisedAt } from './cards';
 	import {
 		applyEvent,
@@ -112,6 +115,11 @@
 	$: delivered = Boolean(last?.origin?.chatId && sent);
 	$: awaitingDelivery = Boolean(last?.origin?.chatId && last.status === 'done' && !delivered);
 	$: deliveryLabel = delivered ? '已完成 · 已送达' : awaitingDelivery ? '已完成 · 待送达' : '';
+
+	// 蒙眼挑: what is shown of a question whose names are still covered is a copy without them
+	$: picks = discussion?.picks ?? {};
+	$: hidden = new Set($playOn ? asks.filter((a) => isCovered(a, !!picks[a.id])).map((a) => a.id) : []);
+	$: shownAsks = hidden.size ? asks.map((a) => (hidden.has(a.id) ? coverAsk(a) : a)) : asks;
 
 	$: liveNow = !!last && isLive(last.status);
 	$: concluding = last?.status === 'concluding';
@@ -400,6 +408,25 @@
 		}
 	};
 
+	// 蒙眼挑: one pick for each question, on every device; not being able to keep it must not keep
+	// the conclusion away
+	let picking = false;
+	const pickAnswer = async (askId: string, pick: string) => {
+		if (picking) return;
+		picking = true;
+		let note = { pick, at: Date.now() };
+		try {
+			note = await pickDiscussionAnswer(localStorage.token, chatId, askId, pick);
+		} catch {
+			toast.warning('这次没存上，换个设备打开会再问一遍');
+		} finally {
+			picking = false;
+		}
+		// nothing jumps: what is on screen stays where it is, the names come out
+		watched = watched.add(askId);
+		if (discussion) discussion = { ...discussion, picks: { ...picks, [askId]: note } };
+	};
+
 	const stop = async (target: DiscussAsk) => {
 		if (busy) return;
 		busy = true;
@@ -502,14 +529,14 @@
 
 	const copyAll = async () => {
 		showMenu = false;
-		if (await copyToClipboard(discussionMarkdown(title, asks))) toast.success('已复制整个讨论（Markdown）');
+		if (await copyToClipboard(discussionMarkdown(title, shownAsks))) toast.success('已复制整个讨论（Markdown）');
 		else toast.error('复制失败，可以在菜单里下载 Markdown 文件');
 	};
 
 	const downloadAll = () => {
 		showMenu = false;
 		const a = document.createElement('a');
-		const url = URL.createObjectURL(new Blob([discussionMarkdown(title, asks)], { type: 'text/markdown;charset=utf-8' }));
+		const url = URL.createObjectURL(new Blob([discussionMarkdown(title, shownAsks)], { type: 'text/markdown;charset=utf-8' }));
 		a.href = url;
 		a.download = `${(title || '讨论').replace(/[\\/:*?"<>|]+/g, ' ').trim().slice(0, 100) || '讨论'}.md`;
 		a.click();
@@ -707,18 +734,18 @@
 				</div>
 			{:else}
 				<AutoRouteNotice mode="discuss" targetId={chatId} />
-				{#each asks as ask, ai (ask.id)}
+				{#each shownAsks as ask, ai (ask.id)}
 					{@const spec = modeSpec(ask.mode)}
 					{@const rounds = roundsOf(ask)}
 					{@const maxRound = rounds.length ? rounds[rounds.length - 1].round : 0}
 					{@const isLast = ai === asks.length - 1}
 					{@const folded = !isLast && !openedConsoles.has(ask.id)}
 					{@const askSteps = stepsOf(ask, isLast, $now)}
-					{@const concluded = ask.status === 'done' && !watched.has(ask.id)}
+					{@const concluded = ask.status === 'done' && !watched.has(ask.id) && !hidden.has(ask.id)}
 					{@const conclusionProps = {
 						ask,
 						next:
-							ask === last && settled
+							isLast && settled
 								? {
 										chat: continueInChat,
 										answer: toAnswer,
@@ -727,7 +754,7 @@
 										hermes: canHandOff ? openHermes : null
 									}
 								: null,
-						rewrite: ask === last && canConclude ? conclude : null,
+						rewrite: isLast && canConclude ? conclude : null,
 						finish: ask.status === 'done' ? finishFor(ask) : null,
 						outcome: outcomes[ask.id] ?? null,
 						busy
@@ -840,7 +867,7 @@
 											<SeatAvatar
 												model={seat.model}
 												name={seat.label}
-												hue={seatHue(si)}
+												hue={hidden.has(ask.id) ? 226 : seatHue(si)}
 												state={speaking ? (speaking.thinking && !speaking.content ? 'thinking' : 'streaming') : latest?.status === 'error' ? 'error' : latest ? 'done' : 'waiting'}
 												size={18}
 											/>
@@ -942,6 +969,11 @@
 						{/if}
 						{#if concluded}
 							<ConclusionCard {...conclusionProps} />
+							{#if $playOn && $user?.id && ask.blind && picks[ask.id] && !hidden.has(ask.id)}
+								{#await import('$lib/components/orbit/BlindVote.svelte') then { default: BlindVote }}
+									<BlindVote {ask} owner={$user.id} note={picks[ask.id]} />
+								{:catch}<!-- an old page after an update -->{/await}
+							{/if}
 							{#if ask.conclusion?.status === 'done' && (ask.interjections ?? []).some((note) => note.card)}
 								{#await import('./CardReview.svelte') then { default: CardReview }}
 									<CardReview {ask} owner={$user?.id ?? ''} />
@@ -962,7 +994,7 @@
 							<ResearchPanel research={ask.research} />
 						{/if}
 
-						{#if (!isLast || concluded) && !openedAsks.has(ask.id)}
+						{#if ((!isLast && !hidden.has(ask.id)) || concluded) && !openedAsks.has(ask.id)}
 							<button
 								type="button"
 								class="dc-chip w-fit"
@@ -972,7 +1004,7 @@
 								看讨论过程：{rounds.length} 轮 · {ask.turns.length} 段发言{#if ask.turns.some((t) => t.status === 'error')} · 有没说完的{/if}
 							</button>
 						{:else}
-						{#if !isLast || concluded}
+						{#if (!isLast && !hidden.has(ask.id)) || concluded}
 							<button type="button" class="dc-chip w-fit" on:click={(e) => toggleAsk(ask.id, e)}>收起发言</button>
 						{/if}
 						{#each rounds as { round, turns } (round)}
@@ -989,7 +1021,10 @@
 										<TurnCard
 											{turn}
 											seat={ask.seats[si]}
-											hue={seatHue(si)}
+											hue={hidden.has(ask.id) ? 226 : seatHue(si)}
+											canPick={hidden.has(ask.id) && turn.status === 'done' && canPick(ask)}
+											picked={round === 1 && !hidden.has(ask.id) && $playOn && picks[ask.id]?.pick === turn.seat}
+											on:pick={() => pickAnswer(ask.id, turn.seat)}
 											sources={ask.research?.status === 'done' ? ask.research.sources : []}
 											canRetry={ai === asks.length - 1 && settled}
 											retrying={retrying === turn.id}
@@ -1025,12 +1060,31 @@
 							{#each Array.from({ length: Math.max(0, ask.rounds - maxRound) }, (_, k) => maxRound + k + 1) as round}
 								<div class="dc-round-head opacity-50">
 									<span class="tm-eyebrow">第 {round} 轮</span>
-									<span class="text-xs text-gray-500">{spec.roundName(round, ask.rounds)} · 等上一轮说完</span>
+									<span class="text-xs text-gray-500">{spec.roundName(round, ask.rounds)} · {hidden.has(ask.id) && ask.round >= round ? '挑完再看' : '等上一轮说完'}</span>
 								</div>
 							{/each}
 						{/if}
 
-						{#if !concluded}
+						{#if hidden.has(ask.id)}
+							<div class="dc-blind" data-discuss-blind={canPick(ask) ? 'ready' : 'waiting'}>
+								{#if canPick(ask)}
+									<p>
+										<b>哪个回答最好？</b>在那一段下面点「挑这个」，名字就出来。{ask.conclusion?.status === 'done' ? '结论已经写好，挑完就能看。' : ''}
+									</p>
+									<button type="button" disabled={picking} on:click={() => pickAnswer(ask.id, 'tie')} data-discuss-blind-tie>分不出</button>
+								{:else}
+									<p><b>名字先盖着</b>都答完以后，挑一个你觉得最好的，再看是谁写的。</p>
+								{/if}
+								<button type="button" disabled={picking} on:click={() => pickAnswer(ask.id, 'peek')} data-discuss-blind-peek
+									>{ask.conclusion?.status === 'done' ? '直接看结论' : '直接看名字'}</button
+								>
+							</div>
+						{:else if !concluded}
+							{#if $playOn && $user?.id && ask.blind && picks[ask.id] && !hidden.has(ask.id)}
+								{#await import('$lib/components/orbit/BlindVote.svelte') then { default: BlindVote }}
+									<BlindVote {ask} owner={$user.id} note={picks[ask.id]} />
+								{:catch}<!-- an old page after an update -->{/await}
+							{/if}
 							{#if adaptText(ask.adapt)}
 								<p class="text-center text-[11.5px] text-gray-500 dark:text-gray-400" data-discuss-adapt={ask.adapt?.kind}>
 									{adaptText(ask.adapt)}

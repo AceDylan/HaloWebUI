@@ -333,6 +333,33 @@ describe('DiscussHome', () => {
 		expect(plus.disabled).toBe(true);
 		expect(target.querySelector('[data-discuss-rounds]')!.textContent).toContain('2');
 	});
+	it('蒙眼挑 is offered where answers stand side by side, is off by itself, and the list names no one until the pick', async () => {
+		const seats = ['gpt-chat', 'claude-chat'].map((name) => ({ model: name, name, label: name, role: '' }));
+		const row = { id: 'd1', title: '数据库', updated_at: 1, created_at: 1, folder_id: null, archived: false, running: false, mode: 'compare', rounds: 1, seats, moderator: seats[0], status: 'done', asks: 1, question: '用哪个好', preview: '听 claude-chat 的', covered: true };
+		api.listDiscussions.mockResolvedValue({ items: [row], next: null, total: 1, live: 0 });
+		const target = await mount();
+		await until(() => !!target.querySelector('[data-discuss-row="d1"]'));
+		const shown = () => (target.querySelector('[data-discuss-row="d1"]') as HTMLElement).innerHTML;
+		expect(shown()).toContain('等你蒙眼挑：用哪个好');
+		expect(shown()).not.toMatch(/gpt-chat|claude-chat/);
+		(target.querySelector('[data-discuss-smart="off"]') as HTMLElement).click();
+		await sleep(20);
+		expect(target.querySelector('[data-discuss-blind-toggle]')).toBeFalsy();
+		(target.querySelector('[data-discuss-mode="compare"]') as HTMLElement).click();
+		await sleep(20);
+		const chip = target.querySelector('[data-discuss-blind-toggle]') as HTMLElement;
+		expect(chip.getAttribute('aria-pressed')).toBe('false');
+		chip.click();
+		const box = target.querySelector('#discuss-question') as HTMLTextAreaElement;
+		box.value = '哪个更快？';
+		box.dispatchEvent(new Event('input'));
+		await sleep(20);
+		api.createDiscussion.mockResolvedValue({ id: 'new3', asks: [] });
+		target.querySelector('[data-discuss-composer]')!.dispatchEvent(new Event('submit', { cancelable: true }));
+		await until(() => api.createDiscussion.mock.calls.length > 0);
+		expect(api.createDiscussion.mock.calls[0][1]).toMatchObject({ mode: 'compare', blind: true });
+	});
+
 	it('takes what a chat handed over: ticked models, the draft, files, the conversation, a way back', async () => {
 		localStorage.removeItem('halo.discuss.last'); // ticked models mean the user set the table
 		sessionStorage.setItem(

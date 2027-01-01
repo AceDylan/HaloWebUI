@@ -103,6 +103,13 @@ STANCE_LABELS = {
     "zh": {"agree": "同意", "partial": "有保留", "disagree": "反对"},
     "en": {"agree": "agree", "partial": "partly", "disagree": "disagree"},
 }
+# 蒙眼挑: the user picks the best answer before seeing who wrote which. The moderator ends its
+# conclusion with whose was best, as the seats end theirs with a 立场 line; the line is taken out
+# and kept apart, for the page to put beside the user's own pick.
+BLIND_MODES = ("compare", "review")
+BEST_RE = re.compile(r"(?:^|\n)[ \t>*_#-]*(?:最佳|best)[*_]*\s*[:：][*_\s]*([^\n]+?)[ \t*_。.]*\s*$", re.I)
+BEST_TIE = "tie"
+_TIE_RE = re.compile(r"^(?:分不出|不分上下|难分|平手|没有|无|tie|none|no clear)", re.I)
 # 参与者复核: once the conclusion is written, every seat that spoke checks once that it is stated
 # right and that no fact in it is wrong; objections are added under the conclusion, nothing waits
 # for anyone's approval. HALO_DISCUSS_SIGNOFF=0 turns it off.
@@ -356,6 +363,8 @@ def normalize_setup(
         "localInspect": bool(raw.get("localInspect") or raw.get("local_inspect")) and may_inspect(user),
         "autoMatch": auto_match,
         "smart": smart,
+        # 蒙眼挑: the user sets the table and the answers stand side by side
+        "blind": bool(raw.get("blind")) and mode in BLIND_MODES and not smart,
     }
 
 
@@ -458,6 +467,28 @@ def _seat_title(seat: dict, ask: Optional[dict] = None) -> str:
     if choice and choice.get("name"):
         title += f" [{choice['name']}]"
     return title
+
+
+def take_best(content: str, seats: list[dict]) -> tuple[str, Optional[str]]:
+    """The conclusion without its last 「最佳：…」 line, and whose answer that names: a seat's id,
+    ``BEST_TIE``, or None when the line is missing or fits no one seat."""
+    found = BEST_RE.search(content or "")
+    if not found:
+        return content, None
+    said = found.group(1).strip().strip("「」“”\"'`[]").strip()
+    rest = content[: found.start()].rstrip()
+    if _TIE_RE.match(said):
+        return rest, BEST_TIE
+    words = said.lower()
+    names = {seat["id"]: {str(n).strip().lower() for n in (_seat_title(seat), seat.get("label"), seat.get("name")) if n} for seat in seats}
+    exact = [seat_id for seat_id, own in names.items() if words in own]
+    if len(exact) == 1:
+        return rest, exact[0]
+    # 「gpt-5.5（架构师），因为……」: the longest name in it wins over one that is part of it
+    within = sorted(((len(n), seat_id) for seat_id, own in names.items() for n in own if n in words), reverse=True)
+    if within and {seat_id for size, seat_id in within if size == within[0][0]} == {within[0][1]}:
+        return rest, within[0][1]
+    return rest, None
 
 
 def _history_block(history: list[dict]) -> str:
@@ -1092,6 +1123,15 @@ def build_conclusion_messages(
             if any(q.get("answer") is None for q in clarify_questions(ask))
             else ""
         )
+        + (
+            " After the last section, end with one line on its own: "
+            + ("「最佳：名字」" if lang == "zh" else "`Best: name`")
+            + " — the participant whose round 1 answer was the best as it stood, the name copied exactly from the list of "
+            + "participants"
+            + ("; 「最佳：分不出」 if none was clearly better." if lang == "zh" else "; `Best: tie` if none was clearly better.")
+            if ask.get("blind")
+            else ""
+        )
     )
     participants = ", ".join(_seat_title(seat, ask) for seat in seats)
     moderator_sees = (ask.get("moderator") or {}).get("vision", True) is not False
@@ -1637,6 +1677,8 @@ def new_ask(
         "usage": {},
         "error": None,
     }
+    if setup.get("blind") and not critique:
+        ask["blind"] = True
     if origin:
         ask["origin"] = deepcopy(origin)
     if critique:
@@ -1685,6 +1727,8 @@ def summary_meta(setup: dict, asks: list[dict]) -> dict:
         "localInspect": bool(setup.get("localInspect")),
         "status": last.get("status") or "running",
         "asks": len(asks),
+        # 蒙眼挑: whether the list may name who wrote what depends on this question's pick
+        **({"blind": last["id"]} if last.get("blind") else {}),
         "question": _clean_text(last.get("question"), 200),
         "preview": _clean_text(_plain(conclusion_answer(conclusion)), 180),
         "picture": picture_summary(last.get("illustration")),
@@ -2187,6 +2231,7 @@ class LiveDiscussion:
                 "name": moderator["name"],
             }
         )
+        conclusion.pop("best", None)
         self.ask["status"] = "concluding"
         await self.send_state()
 
@@ -2233,6 +2278,10 @@ class LiveDiscussion:
                         failure = stand_in_exc
                 else:
                     raise exc
+            if self.ask.get("blind"):
+                conclusion["content"], best = take_best(conclusion["content"], self.ask["seats"])
+                if best:
+                    conclusion["best"] = best
             conclusion["status"] = "done"
         except asyncio.CancelledError:
             conclusion["status"] = "stopped"

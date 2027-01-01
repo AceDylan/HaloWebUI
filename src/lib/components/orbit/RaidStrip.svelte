@@ -227,6 +227,7 @@
 	.head button,
 	.bet-line button {
 		display: inline-flex;
+		flex: none;
 		align-items: center;
 		gap: 4px;
 		min-height: 34px;
@@ -237,6 +238,7 @@
 		color: #2a1440;
 		font-size: 13px;
 		font-weight: 700;
+		white-space: nowrap;
 	}
 	.head button img,
 	.bet-line button img {

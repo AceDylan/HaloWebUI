@@ -68,7 +68,7 @@
 	}
 	.go {
 		display: flex;
-		flex: 0 1 auto;
+		flex: none;
 		gap: 8px;
 	}
 	button {
@@ -77,6 +77,7 @@
 		border-radius: 12px;
 		font-size: 13px;
 		font-weight: 650;
+		white-space: nowrap;
 	}
 	.hunt {
 		background: #ffc83d;

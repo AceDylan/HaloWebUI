@@ -1071,13 +1071,17 @@
 									<p>
 										<b>哪个回答最好？</b>在那一段下面点「挑这个」，名字就出来。{ask.conclusion?.status === 'done' ? '结论已经写好，挑完就能看。' : ''}
 									</p>
-									<button type="button" disabled={picking} on:click={() => pickAnswer(ask.id, 'tie')} data-discuss-blind-tie>分不出</button>
 								{:else}
 									<p><b>名字先盖着</b>都答完以后，挑一个你觉得最好的，再看是谁写的。</p>
 								{/if}
-								<button type="button" disabled={picking} on:click={() => pickAnswer(ask.id, 'peek')} data-discuss-blind-peek
-									>{ask.conclusion?.status === 'done' ? '直接看结论' : '直接看名字'}</button
-								>
+								<div class="dc-blind-go">
+									{#if canPick(ask)}
+										<button type="button" disabled={picking} on:click={() => pickAnswer(ask.id, 'tie')} data-discuss-blind-tie>分不出</button>
+									{/if}
+									<button type="button" disabled={picking} on:click={() => pickAnswer(ask.id, 'peek')} data-discuss-blind-peek
+										>{ask.conclusion?.status === 'done' ? '直接看结论' : '直接看名字'}</button
+									>
+								</div>
 							</div>
 						{:else if !concluded}
 							{#if $playOn && $user?.id && ask.blind && picks[ask.id] && !hidden.has(ask.id)}

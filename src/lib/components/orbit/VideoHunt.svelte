@@ -342,9 +342,13 @@
 		transform: scale(0.985);
 	}
 	.main {
-		flex: 1 1 14rem;
+		flex: none;
 		min-height: 46px;
 		font-size: 14px;
+	}
+	.send .main {
+		width: auto;
+		flex: 1 1 14rem;
 	}
 	.main:disabled {
 		opacity: 0.5;

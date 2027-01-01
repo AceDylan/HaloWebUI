@@ -90,6 +90,7 @@ describe('自动审片 on the card', () => {
 	};
 	it('keeps every finding to itself until one has looked, or asks for the list', async () => {
 		const heard = await card();
+		for (let i = 0; i < 80 && !q('[data-halo-hunt-gate]'); i++) await sleep(25); // (loaded when needed)
 		expect(text()).toContain('自动审片找出 2 处');
 		expect(document.body.innerHTML).not.toMatch(/画面静止|对不上|0:12/);
 		expect(q('[data-video-task-findings-send]')).toBeFalsy();

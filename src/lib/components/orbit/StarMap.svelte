@@ -134,6 +134,7 @@
 		margin: 0;
 		font-size: 13.5px;
 		font-weight: 680;
+		white-space: nowrap;
 	}
 	button {
 		padding: 0 16px 0 11px;

@@ -1,0 +1,346 @@
+<script lang="ts">
+	// 星际外卖订单条: shown inside 星海餐厅 (Diner.svelte). Turns running background tasks (or today's
+	// duty crew when idle) into quick bento orders using existing fish larder or known dishes, with
+	// optional cargo-route risk choice and planet specialty rewards.
+	import { hermesBackgroundRuns } from '$lib/stores';
+	import { artUrl } from './art';
+	import { dishOf } from './diner-data';
+	import { pilotOf } from './orbit';
+	import { dayKey } from './rand';
+	import { change, num, save } from './save';
+	import { buzz, play } from './sfx';
+	import {
+		buildTakeoutOrder,
+		collectedSpecialties,
+		getPackedTakeout,
+		isTakeoutSettled,
+		larderFishFor,
+		packTakeoutOrder,
+		settleTakeoutInSave,
+		TAKEOUT_SPECIALTIES,
+		type PackedTakeout,
+		type TakeoutOrder,
+		type TakeoutPrepMode,
+		type TakeoutRoute,
+		type TakeoutSettlement
+	} from './takeout-data';
+	import type { Place } from './ui';
+
+	export let go: ((place: Place) => void) | null = null;
+
+	const day = dayKey();
+	let route: TakeoutRoute = 'safe';
+	let note = '';
+	let settledView: TakeoutSettlement | null = null;
+	let tick = 0;
+
+	$: liveRuns = $hermesBackgroundRuns.filter((r) => pilotOf(r.agent) >= 0);
+	$: orders = (() => {
+		void tick;
+		const list: TakeoutOrder[] = [];
+		for (const run of liveRuns.slice(0, 3)) {
+			const o = buildTakeoutOrder($save, { runId: run.run_id, agent: run.agent, day });
+			if (o) list.push(o);
+		}
+		if (!list.length) {
+			// Idle fallback: one standby crew bento order per day so the mechanic is always playable.
+			const standbyWho = new Date().getDate() % 3;
+			const o = buildTakeoutOrder($save, { who: standbyWho, day });
+			if (o) list.push(o);
+		}
+		return list;
+	})();
+
+	$: active = orders[0] ?? null;
+	$: packed = active ? (void tick, getPackedTakeout(active.id)) : null;
+	$: alreadyDone = active ? isTakeoutSettled($save, active.id) : false;
+	$: freshFish = active ? larderFishFor($save, active) : null;
+	$: specialties = collectedSpecialties($save);
+	$: hasCargo = num($save, 'cargo.sent') > 0;
+
+	function pack(mode: TakeoutPrepMode) {
+		if (!active) return;
+		note = '';
+		const res = packTakeoutOrder($save, active, route, mode, change);
+		if (!res.ok) {
+			note = res.reason ?? '暂时配不了餐';
+			play('no');
+			return;
+		}
+		tick += 1;
+		play('snap');
+		buzz(20);
+		note = active.runId
+			? `便当已装上 ${active.pilotName} 的飞船！任务完成开补给箱时自动带回特产`
+			: '便当做好了！点击「立即送出」领取星港特产';
+	}
+
+	function deliverNow(p: PackedTakeout | null) {
+		if (!p || !active) return;
+		let result: TakeoutSettlement | null = null;
+		change((s) => {
+			result = settleTakeoutInSave(s, p, { hasCargoLines: hasCargo });
+		});
+		tick += 1;
+		if (result) {
+			settledView = result;
+			note = '';
+			play('chest');
+			buzz(35);
+		}
+	}
+</script>
+
+{#if active}
+	<section class="g-card tk" aria-label="星际外卖" data-halo-takeout>
+		<div class="tk-head">
+			<img class="tk-face" src={artUrl(`face-${active.who}`)} alt="" />
+			<div class="tk-title">
+				<b>
+					{active.runId ? `${active.pilotName} 正在前往${active.planet}` : `${active.pilotName} 的今日便当单 · ${active.planet}`}
+					{#if active.rare}<em class="tk-rare">稀有加急</em>{/if}
+				</b>
+				<small>
+					特产：{active.specialty.name} · 已收集 {specialties.length}/{TAKEOUT_SPECIALTIES.length}
+					{#if hasCargo} · 物流航线加成生效{/if}
+				</small>
+			</div>
+			<img class="tk-planet" src={artUrl(`planet-${active.planetIdx}`)} alt="" />
+		</div>
+
+		<div class="tk-needs">
+			{#each active.items as item (item.dishId)}
+				<span class="tk-dish">
+					<img src={artUrl(`dish-${dishOf(item.dishId).id}`)} alt="" />
+					<b>{item.name}</b>
+					<i>×{item.count}</i>
+				</span>
+			{/each}
+			<span class="tk-pay">
+				<img src={artUrl('icon-coin')} alt="" />
+				约 +{active.baseReward}
+			</span>
+		</div>
+
+		{#if settledView}
+			<div class="tk-done" role="status" data-halo-takeout-settled>
+				<img src={artUrl(settledView.specialty.icon)} alt="" />
+				<div>
+					<b>
+						便当送达！带回「{settledView.specialty.name}」{#if settledView.newSpecialty}（新特产！）{/if}
+					</b>
+					<small>
+						+{settledView.coins} 星币 · 好感 +{settledView.heart}
+						{#if settledView.shrimp} · 蓝虾饵 +{settledView.shrimp}{/if}
+						{#if settledView.candy} · 星糖 +{settledView.candy}{/if}
+						{#if settledView.bonusDeco} · 附赠星港装饰{/if}
+						{#if settledView.riskOutcome === 'boost'} · 冒险近路大获全胜！{:else if settledView.riskOutcome === 'bumpy'} · 途中绕过陨石带，保底送达{/if}
+					</small>
+				</div>
+				<button type="button" class="g-btn is-small" on:click={() => (settledView = null)}>收下</button>
+			</div>
+		{:else if alreadyDone}
+			<p class="tk-status" data-halo-takeout-done>这一单便当已经送达并带回特产了。</p>
+		{:else if packed && !packed.settled}
+			<div class="tk-packed" data-halo-takeout-packed>
+				<span>
+					🍱 已装船（{packed.route === 'risky' ? '冒险近路' : '稳妥快线'} · {packed.prepMode === 'larder' ? '鲜鱼现配' : '厨房现做'}）
+				</span>
+				{#if active.runId}
+					<small>等 {active.pilotName} 交报告开补给箱时自动结算，也可现在先交单</small>
+				{/if}
+				<button type="button" class="g-btn is-small is-gold" data-halo-takeout-deliver on:click={() => deliverNow(packed)}>
+					{active.runId ? '提前领特产' : '送出并领特产'}
+				</button>
+			</div>
+		{:else}
+			<div class="tk-route" role="group" aria-label="物流配送路线">
+				<button
+					type="button"
+					class:is-on={route === 'safe'}
+					aria-pressed={route === 'safe'}
+					data-halo-takeout-route="safe"
+					on:click={() => (route = 'safe')}
+				>
+					稳妥快线 · 100% 标准送达
+				</button>
+				<button
+					type="button"
+					class:is-on={route === 'risky'}
+					aria-pressed={route === 'risky'}
+					data-halo-takeout-route="risky"
+					on:click={() => (route = 'risky')}
+				>
+					冒险近路 · 奖励 +45%{hasCargo ? '（航线加持）' : ''}
+				</button>
+			</div>
+			<div class="tk-acts">
+				{#if freshFish}
+					<button type="button" class="g-btn is-small is-gold" data-halo-takeout-pack="larder" on:click={() => pack('larder')}>
+						用鱼篓鲜鱼配餐（免星币 +15%）
+					</button>
+				{/if}
+				<button type="button" class="g-btn is-small" data-halo-takeout-pack="kitchen" on:click={() => pack('kitchen')}>
+					厨房现做（{active.prepCoins} 星币）
+				</button>
+				{#if go && !freshFish}
+					<button type="button" class="g-btn is-small" on:click={() => go?.('fishing')}>去钓鱼补鲜鱼</button>
+				{/if}
+			</div>
+		{/if}
+
+		{#if note}
+			<p class="tk-note" role="status">{note}</p>
+		{/if}
+	</section>
+{/if}
+
+<style>
+	.tk {
+		display: flex;
+		flex-direction: column;
+		gap: 8px;
+		margin-bottom: 10px;
+	}
+	.tk-head {
+		display: flex;
+		align-items: center;
+		gap: 9px;
+	}
+	.tk-face {
+		width: 40px;
+		height: 40px;
+		flex: none;
+		border: 2.5px solid var(--ink);
+		border-radius: 50%;
+		object-fit: cover;
+	}
+	.tk-planet {
+		width: 34px;
+		height: 34px;
+		flex: none;
+		object-fit: contain;
+	}
+	.tk-title {
+		flex: 1;
+		min-width: 0;
+	}
+	.tk-title b {
+		display: flex;
+		flex-wrap: wrap;
+		align-items: center;
+		gap: 5px;
+		font-size: 13.5px;
+		font-weight: 850;
+	}
+	.tk-title small {
+		display: block;
+		color: var(--soft);
+		font-size: 11.5px;
+	}
+	.tk-rare {
+		padding: 0 6px;
+		border-radius: 999px;
+		background: #ff7d5c;
+		color: #fff;
+		font-size: 10.5px;
+		font-style: normal;
+		font-weight: 800;
+	}
+	.tk-needs {
+		display: flex;
+		flex-wrap: wrap;
+		align-items: center;
+		gap: 6px;
+	}
+	.tk-dish,
+	.tk-pay {
+		display: inline-flex;
+		align-items: center;
+		gap: 4px;
+		padding: 3px 9px 3px 5px;
+		border: 2px solid var(--ink);
+		border-radius: 999px;
+		background: var(--paper);
+		font-size: 12px;
+	}
+	.tk-dish img,
+	.tk-pay img {
+		width: 20px;
+		height: 20px;
+		object-fit: contain;
+	}
+	.tk-dish i {
+		font-style: normal;
+		font-weight: 800;
+		color: #8f4700;
+	}
+	.tk-pay {
+		margin-left: auto;
+		background: #fff1b8;
+		font-weight: 800;
+	}
+	.tk-route {
+		display: flex;
+		flex-wrap: wrap;
+		gap: 6px;
+	}
+	.tk-route button {
+		flex: 1 1 150px;
+		min-height: 36px;
+		padding: 4px 10px;
+		border: 2px solid var(--ink);
+		border-radius: 12px;
+		background: var(--paper);
+		font-size: 12px;
+		font-weight: 700;
+		text-align: center;
+	}
+	.tk-route button.is-on {
+		background: #dceeff;
+		box-shadow: inset 0 0 0 1.5px var(--ink);
+	}
+	.tk-acts {
+		display: flex;
+		flex-wrap: wrap;
+		gap: 8px;
+	}
+	.tk-packed,
+	.tk-done {
+		display: flex;
+		flex-wrap: wrap;
+		align-items: center;
+		gap: 8px;
+		padding: 8px 10px;
+		border: 2px dashed var(--ink);
+		border-radius: 14px;
+		background: #fff9e8;
+		font-size: 12px;
+	}
+	.tk-done img {
+		width: 34px;
+		height: 34px;
+		object-fit: contain;
+	}
+	.tk-done div {
+		flex: 1;
+		min-width: 160px;
+	}
+	.tk-done b,
+	.tk-packed span {
+		display: block;
+		font-weight: 800;
+	}
+	.tk-done small,
+	.tk-packed small {
+		display: block;
+		color: var(--soft);
+		font-size: 11.5px;
+	}
+	.tk-status,
+	.tk-note {
+		margin: 0;
+		color: var(--soft);
+		font-size: 12px;
+	}
+</style>

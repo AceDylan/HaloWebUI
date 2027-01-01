@@ -8,8 +8,10 @@
 	import { knownModels, libraryDestinations, teamsDestination } from '$lib/utils/destinations';
 	import { artUrl } from './art';
 	import { FAVOURITE, nameOfModel, tasteList, type TasteOf } from './blind';
+	import { INTEL_TAGS, intelProfileOf } from './intel-officer';
 	import { leftToday } from './perk';
 	import { plays } from './plays';
+	import { reviewStatsOf } from './review-score';
 	import { save } from './save';
 
 	/** out of the port, to the page of a play */
@@ -34,6 +36,9 @@
 	$: list = knownModels($models as Parameters<typeof knownModels>[0], $modelsStatus);
 	$: pages = new Set(['chat', ...libraryDestinations($config, $user, list).map((d) => d.key), ...(teamsDestination($config, $user, list) ? ['teams'] : [])]);
 	$: open = plays.filter((play) => pages.has(play.page));
+	$: reviewBoard = reviewStatsOf($save);
+	$: intelProfile = intelProfileOf($save);
+	$: favIntelMeta = intelProfile.favoriteTag ? INTEL_TAGS.find((t) => t.key === intelProfile.favoriteTag) : null;
 
 	function go(href: string) {
 		leave();
@@ -65,6 +70,46 @@
 					{/if}
 				</section>
 			{/each}
+		</div>
+
+		<div class="two">
+			<section class="g-card" aria-label="船员挑刺战绩" data-halo-taste-reviews>
+				<h3>交叉复核 · 船员战绩</h3>
+				{#if reviewBoard.length}
+					<ol>
+						{#each reviewBoard as row (row.who)}
+							<li>
+								<b>{row.name}</b>
+								<small>复核 {row.reviewed} 次 · 硬伤 {row.hit} · 补充 {row.plus} · 挑刺 {row.nit}{#if row.caughtOnMe} · 被抓 {row.caughtOnMe}{/if}</small>
+								<span class="g-bar"><i style:width={`${row.reviewed ? Math.round(((row.hit + row.plus) / row.reviewed) * 100) : 0}%`}></i></span>
+							</li>
+						{/each}
+					</ol>
+				{:else}
+					<p>让 Claude / Codex / AGY 互相复核报告后，点一下报告底部的评价按钮，这里就会累计审稿战绩。</p>
+				{/if}
+			</section>
+
+			<section class="g-card" aria-label="精答情报官档案" data-halo-taste-intel>
+				<h3>精答 · 情报官档案</h3>
+				{#if intelProfile.runs > 0}
+					<p class="intel-stat">
+						已参与 <b>{intelProfile.runs}</b> 次搜证，共标记 <b>{intelProfile.picks}</b> 份资料，引用命中率 <b>{intelProfile.hitRate}%</b>
+						{#if favIntelMeta} · 最常用「{favIntelMeta.icon} {favIntelMeta.label}」{/if}。
+					</p>
+					<ol>
+						{#each INTEL_TAGS as meta (meta.key)}
+							<li>
+								<b>{meta.icon} {meta.label}</b>
+								<small>{intelProfile.tags[meta.key]} 次</small>
+								<span class="g-bar"><i style:width={`${intelProfile.picks ? Math.round((intelProfile.tags[meta.key] / intelProfile.picks) * 100) : 0}%`}></i></span>
+							</li>
+						{/each}
+					</ol>
+				{:else}
+					<p>精答联网探测信标时，点开星点贴上 ⭐ 官方 / 🔍 重点 / ⚠️ 存疑 标记，答完这里会记下你的情报眼光。</p>
+				{/if}
+			</section>
 		</div>
 
 		<section class="g-card" aria-label="干活时会碰到的玩法">

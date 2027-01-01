@@ -4,12 +4,24 @@ import type { OrbitSave } from '$lib/apis/hermes';
 import { hash } from './rand';
 import { add, addToday, earn, today } from './save';
 
-export type PerkKind = 'hunt' | 'blind' | 'card' | 'check' | 'bet' | 'dig' | 'side';
+export type PerkKind = 'hunt' | 'blind' | 'card' | 'check' | 'bet' | 'dig' | 'side' | 'bingo' | 'pmatch' | 'intel' | 'xrev';
 
 /** Marks live in the day's counters, which the save keeps for 14 days, as the crates' do; `own` has
  * one list for everything that was ever bought. Nothing older than this pays. */
 export const PERK_DAYS = 13;
-const A_DAY: Record<PerkKind, number> = { hunt: Infinity, blind: 3, card: 2, check: 2, bet: Infinity, dig: 3, side: 2 };
+const A_DAY: Record<PerkKind, number> = {
+	hunt: Infinity,
+	blind: 3,
+	card: 2,
+	check: 2,
+	bet: Infinity,
+	dig: 3,
+	side: 2,
+	bingo: 3,
+	pmatch: 3,
+	intel: 3,
+	xrev: 5
+};
 
 export const BLIND_COINS = 30;
 export const CARD_COINS = 40;
@@ -17,6 +29,10 @@ export const CHECK_COINS = 60;
 export const DIG_COINS = 40;
 export const SIDE_COINS = 30;
 export const BET_COINS = { hit: 60, miss: 20 };
+export const BINGO_COINS = 45;
+export const PMATCH_COINS = 35;
+export const INTEL_COINS = 40;
+export const XREV_COINS = 25;
 
 export const markOf = (kind: string, id: string) => `${kind}.${hash(id).toString(36)}`;
 export const marked = (s: OrbitSave, kind: string, id: string) => Object.values(s.day).some((row) => row[markOf(kind, id)]);

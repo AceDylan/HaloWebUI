@@ -1,0 +1,475 @@
+<script lang="ts">
+	// 任务验收宾果: compact card grid below a finished runner report (or lightweight preview while
+	// running). Turns picked suggestion items or multi-point requests into clickable check cards,
+	// auto-flips cards with report evidence, jumps to matched lines, and sends failed items back
+	// to the chat input (never auto-submits).
+	import { onMount } from 'svelte';
+	import { artUrl } from './art';
+	import {
+		buildBingoCards,
+		buildBingoFollowup,
+		claimBingoReward,
+		getPickedSuggestions,
+		keywordsOf,
+		saveBingoState,
+		summarizeBingo,
+		type BingoCard,
+		type BingoVerdict
+	} from './bingo';
+	import { crew, pilotOf } from './orbit';
+	import { marked } from './perk';
+	import { change, closeSave, openSave, save } from './save';
+	import { buzz, play, setMuted } from './sfx';
+
+	export let runId: string;
+	export let agent: string;
+	export let chatId = '';
+	export let owner = '';
+	export let prompt = '';
+	export let reportText = '';
+	export let liveActivity = '';
+	/** True while the task is still running (read-only evidence preview). */
+	export let live = false;
+	/** Optional message container element id for highlighting matched report paragraphs. */
+	export let messageElementId = '';
+
+	const VERDICTS: Array<{ key: Exclude<BingoVerdict, 'pending'>; icon: string; label: string }> = [
+		{ key: 'pass', icon: '✅', label: '做好了' },
+		{ key: 'check', icon: '🟡', label: '待看效果' },
+		{ key: 'fail', icon: '❌', label: '没做到' },
+		{ key: 'unclear', icon: '❓', label: '没说清' }
+	];
+
+	let open = false;
+	let ready = false;
+	let cards: BingoCard[] = [];
+	let focusedId: string | null = null;
+	let newTitle = '';
+	let paid = 0;
+	let syncedFor = '';
+
+	$: who = pilotOf(agent);
+	$: {
+		const sig = `${runId}:${reportText.length}:${liveActivity.length}`;
+		if (runId && sig !== syncedFor) {
+			syncedFor = sig;
+			const draft = chatId ? getPickedSuggestions(chatId) : null;
+			cards = buildBingoCards({
+				runId,
+				prompt,
+				pickedTitles: draft?.titles,
+				release: draft?.release,
+				reportText,
+				liveActivity
+			});
+		}
+	}
+
+	$: summary = summarizeBingo(cards);
+	$: focused = focusedId ? cards.find((c) => c.id === focusedId) ?? null : null;
+	$: alreadyClaimed = marked($save, 'bingo', runId);
+
+	onMount(() => {
+		if (!owner) {
+			ready = true;
+			return;
+		}
+		void openSave(owner).finally(() => (ready = true));
+		return () => closeSave(owner);
+	});
+
+	function setVerdict(id: string, verdict: BingoVerdict) {
+		cards = cards.map((c) => (c.id === id ? { ...c, verdict: c.verdict === verdict ? 'pending' : verdict } : c));
+		saveBingoState(runId, cards);
+		const nextSum = summarizeBingo(cards);
+		if (nextSum.allChecked && ready && owner && !marked($save, 'bingo', runId)) {
+			change((s) => {
+				paid = claimBingoReward(s, runId, cards);
+			});
+			setMuted($save.pref.mute === true);
+			play(paid ? 'win' : 'snap');
+			buzz(paid ? 35 : 15);
+		} else {
+			setMuted($save.pref.mute === true);
+			play('tap');
+		}
+	}
+
+	function addCustomCard() {
+		const clean = newTitle.trim().slice(0, 24);
+		if (!clean || cards.length >= 6) return;
+		const card: BingoCard = {
+			id: `c-${Date.now().toString(36)}`,
+			title: clean,
+			keywords: keywordsOf(clean),
+			autoReady: false,
+			evidence: '',
+			verdict: 'pending',
+			source: 'custom'
+		};
+		cards = [...cards, card];
+		saveBingoState(runId, cards);
+		newTitle = '';
+		focusedId = card.id;
+	}
+
+	function removeCard(id: string) {
+		cards = cards.filter((c) => c.id !== id);
+		if (focusedId === id) focusedId = null;
+		saveBingoState(runId, cards);
+	}
+
+	function jumpToEvidence(card: BingoCard) {
+		focusedId = focusedId === card.id ? null : card.id;
+		if (!card.evidence || !messageElementId) return;
+		const host = document.getElementById(messageElementId);
+		if (!host) return;
+		const needle = (card.keywords[0] || card.title.slice(0, 4)).toLowerCase();
+		const target = Array.from(host.querySelectorAll('p, li, h1, h2, h3, h4, td')).find((el) =>
+			(el.textContent ?? '').toLowerCase().includes(needle)
+		);
+		if (target) {
+			target.scrollIntoView({ behavior: 'smooth', block: 'center' });
+		}
+	}
+
+	function sendFollowup() {
+		const text = buildBingoFollowup(cards);
+		if (!text) return;
+		window.dispatchEvent(new CustomEvent('chat:set-input', { detail: { prompt: text, before: false } }));
+		setMuted($save.pref.mute === true);
+		play('snap');
+	}
+</script>
+
+{#if cards.length >= 2}
+	<section class="bingo not-prose halo-own-size" data-halo-task-bingo={runId}>
+		<button
+			type="button"
+			class="bingo-bar"
+			aria-expanded={open}
+			data-halo-bingo-toggle={runId}
+			on:click={() => (open = !open)}
+		>
+			<img src={artUrl(summary.allChecked ? 'icon-trophy' : 'icon-blueprint')} alt="" />
+			<b>验收宾果 · {cards.length} 张卡</b>
+			<small>
+				{#if live}
+					进展命中 {summary.ready}/{summary.total}
+				{:else if summary.allChecked}
+					核对完成（✅{summary.pass}{#if summary.issues.length} · 待补 {summary.issues.length}{/if}）
+				{:else}
+					已翻待核对 {summary.ready}/{summary.total} · 已核 {summary.checked}/{summary.total}
+				{/if}
+			</small>
+			<span class="chev">{open ? '收起' : '核对'}</span>
+		</button>
+
+		{#if open}
+			<div class="bingo-body" data-halo-bingo-grid={runId}>
+				<div class="cards">
+					{#each cards as card (card.id)}
+						<div
+							class="card is-{card.verdict}"
+							class:is-ready={card.autoReady && card.verdict === 'pending'}
+							class:is-focus={focused?.id === card.id}
+							data-halo-bingo-card={card.id}
+							data-verdict={card.verdict}
+						>
+							<button type="button" class="card-top" on:click={() => jumpToEvidence(card)}>
+								<span class="card-title">{card.title}</span>
+								<span class="card-state">
+									{#if card.verdict === 'pass'}✅{:else if card.verdict === 'check'}🟡{:else if card.verdict === 'fail'}❌{:else if card.verdict === 'unclear'}❓{:else if card.autoReady}待核{:else}未翻{/if}
+								</span>
+							</button>
+							{#if !live}
+								<div class="verdicts" role="group" aria-label={`核对 ${card.title}`}>
+									{#each VERDICTS as v (v.key)}
+										<button
+											type="button"
+											class:is-on={card.verdict === v.key}
+											title={v.label}
+											aria-label={`${card.title}：${v.label}`}
+											aria-pressed={card.verdict === v.key}
+											data-halo-bingo-mark={`${card.id}:${v.key}`}
+											on:click={() => setVerdict(card.id, v.key)}
+										>
+											{v.icon}
+										</button>
+									{/each}
+								</div>
+							{/if}
+						</div>
+					{/each}
+				</div>
+
+				{#if focused}
+					<div class="evidence" data-halo-bingo-evidence>
+						<div class="ev-head">
+							<b>{focused.title}</b>
+							{#if !live && cards.length > 2}
+								<button type="button" class="ev-del" on:click={() => focused && removeCard(focused.id)}>删卡</button>
+							{/if}
+						</div>
+						<p>{focused.evidence ? `报告提及：${focused.evidence}` : '报告里暂未直接匹配到这段关键词，可手动核对后标态。'}</p>
+					</div>
+				{/if}
+
+				{#if !live && cards.length < 6}
+					<form class="add-row" on:submit|preventDefault={addCustomCard}>
+						<input
+							type="text"
+							maxlength="24"
+							placeholder="补一张验收卡（如：夜间模式）"
+							bind:value={newTitle}
+							data-halo-bingo-add-input
+						/>
+						<button type="submit" disabled={!newTitle.trim()}>加卡</button>
+					</form>
+				{/if}
+
+				{#if !live && summary.allChecked}
+					<div class="memorial" role="status" data-halo-bingo-memorial>
+						{#if who >= 0}<img src={artUrl(`face-${who}`)} alt="" />{/if}
+						<div>
+							<b>任务验收纪念卡 · {who >= 0 ? crew[who].name : '后台任务'}</b>
+							<small>
+								共核对 {summary.total} 项：✅ {summary.pass} 项通过{#if summary.failed} · ❌ 揪出 {summary.failed} 项遗漏{/if}
+								{#if paid} · 认真核对 +{paid} 星币{:else if alreadyClaimed} · 核对奖励已领{/if}
+							</small>
+						</div>
+					</div>
+				{/if}
+
+				{#if !live && summary.issues.length}
+					<div class="foot-act">
+						<button type="button" class="followup-btn" data-halo-bingo-followup on:click={sendFollowup}>
+							把 {summary.issues.length} 项待补要求填入输入框
+						</button>
+						<small>只填进输入框，由你确认后再发送</small>
+					</div>
+				{/if}
+			</div>
+		{/if}
+	</section>
+{/if}
+
+<style>
+	.bingo {
+		margin: 8px 0 4px;
+		max-width: 100%;
+	}
+	.bingo-bar {
+		display: inline-flex;
+		max-width: 100%;
+		min-height: 36px;
+		align-items: center;
+		gap: 7px;
+		padding: 4px 12px 4px 8px;
+		border-radius: 999px;
+		background: var(--surface-base);
+		box-shadow: inset 0 0 0 1px var(--surface-border-strong);
+		font-size: 12px;
+		text-align: left;
+	}
+	:global(.dark) .bingo-bar {
+		background: var(--surface-raised);
+	}
+	.bingo-bar img {
+		width: 20px;
+		height: 20px;
+		flex: none;
+		object-fit: contain;
+	}
+	.bingo-bar b {
+		font-weight: 700;
+		white-space: nowrap;
+	}
+	.bingo-bar small {
+		color: var(--color-gray-500);
+		font-size: 11.5px;
+		overflow: hidden;
+		text-overflow: ellipsis;
+		white-space: nowrap;
+	}
+	.chev {
+		margin-left: 2px;
+		color: var(--color-primary-600, #2563eb);
+		font-weight: 700;
+		white-space: nowrap;
+	}
+	:global(.dark) .chev {
+		color: #93c5fd;
+	}
+	.bingo-body {
+		display: flex;
+		flex-direction: column;
+		gap: 8px;
+		margin-top: 6px;
+		padding: 10px 12px;
+		border-radius: 14px;
+		background: var(--surface-base);
+		box-shadow: inset 0 0 0 1px var(--surface-border-strong);
+	}
+	:global(.dark) .bingo-body {
+		background: var(--surface-raised);
+	}
+	.cards {
+		display: grid;
+		grid-template-columns: repeat(auto-fill, minmax(152px, 1fr));
+		gap: 7px;
+	}
+	.card {
+		display: flex;
+		flex-direction: column;
+		gap: 6px;
+		padding: 7px 8px;
+		border-radius: 11px;
+		background: rgba(120, 130, 160, 0.08);
+		box-shadow: inset 0 0 0 1px rgba(120, 130, 160, 0.18);
+	}
+	.card.is-ready {
+		background: rgba(85, 189, 255, 0.1);
+		box-shadow: inset 0 0 0 1.5px rgba(85, 189, 255, 0.45);
+	}
+	.card.is-pass {
+		background: rgba(34, 197, 94, 0.12);
+		box-shadow: inset 0 0 0 1.5px rgba(34, 197, 94, 0.5);
+	}
+	.card.is-fail {
+		background: rgba(239, 68, 68, 0.12);
+		box-shadow: inset 0 0 0 1.5px rgba(239, 68, 68, 0.5);
+	}
+	.card.is-check,
+	.card.is-unclear {
+		background: rgba(245, 158, 11, 0.12);
+		box-shadow: inset 0 0 0 1.5px rgba(245, 158, 11, 0.5);
+	}
+	.card-top {
+		display: flex;
+		align-items: flex-start;
+		justify-content: space-between;
+		gap: 5px;
+		text-align: left;
+		font-size: 12px;
+	}
+	.card-title {
+		font-weight: 650;
+		line-height: 1.35;
+		overflow-wrap: anywhere;
+	}
+	.card-state {
+		flex: none;
+		font-size: 11px;
+		color: var(--color-gray-500);
+	}
+	.verdicts {
+		display: grid;
+		grid-template-columns: repeat(4, 1fr);
+		gap: 3px;
+	}
+	.verdicts button {
+		min-height: 30px;
+		border-radius: 7px;
+		background: rgba(255, 255, 255, 0.55);
+		font-size: 12px;
+	}
+	:global(.dark) .verdicts button {
+		background: rgba(255, 255, 255, 0.06);
+	}
+	.verdicts button.is-on {
+		background: #ffc83d;
+		box-shadow: inset 0 0 0 1.5px #2a1440;
+	}
+	.evidence {
+		padding: 7px 10px;
+		border-radius: 10px;
+		background: rgba(120, 130, 160, 0.08);
+		font-size: 12px;
+	}
+	.ev-head {
+		display: flex;
+		align-items: center;
+		justify-content: space-between;
+		gap: 8px;
+	}
+	.ev-del {
+		font-size: 11px;
+		color: var(--color-gray-500);
+		text-decoration: underline;
+	}
+	.evidence p {
+		margin: 3px 0 0;
+		color: var(--color-gray-600);
+		line-height: 1.45;
+	}
+	:global(.dark) .evidence p {
+		color: var(--color-gray-300);
+	}
+	.add-row {
+		display: flex;
+		gap: 6px;
+	}
+	.add-row input {
+		flex: 1;
+		min-width: 0;
+		min-height: 34px;
+		padding: 4px 10px;
+		border-radius: 9px;
+		background: rgba(120, 130, 160, 0.08);
+		font-size: 12px;
+	}
+	.add-row button {
+		min-height: 34px;
+		padding: 0 12px;
+		border-radius: 9px;
+		background: rgba(120, 130, 160, 0.16);
+		font-size: 12px;
+		font-weight: 650;
+	}
+	.memorial {
+		display: flex;
+		align-items: center;
+		gap: 9px;
+		padding: 8px 10px;
+		border-radius: 11px;
+		background: linear-gradient(120deg, rgba(255, 200, 61, 0.2), rgba(70, 211, 154, 0.16));
+		font-size: 12px;
+	}
+	.memorial img {
+		width: 34px;
+		height: 34px;
+		border-radius: 50%;
+		object-fit: cover;
+	}
+	.memorial b {
+		display: block;
+		font-weight: 750;
+	}
+	.memorial small {
+		color: var(--color-gray-600);
+	}
+	:global(.dark) .memorial small {
+		color: var(--color-gray-300);
+	}
+	.foot-act {
+		display: flex;
+		flex-wrap: wrap;
+		align-items: center;
+		gap: 8px;
+	}
+	.followup-btn {
+		min-height: 36px;
+		padding: 0 13px;
+		border-radius: 999px;
+		background: #ffc83d;
+		box-shadow: inset 0 0 0 1.5px #2a1440;
+		color: #2a1440;
+		font-size: 12px;
+		font-weight: 750;
+	}
+	.foot-act small {
+		color: var(--color-gray-500);
+		font-size: 11.5px;
+	}
+</style>

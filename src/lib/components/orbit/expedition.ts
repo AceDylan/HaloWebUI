@@ -1,0 +1,326 @@
+/**
+ * 随船探险 (Flight Expedition): lightweight two-choice space encounters unlocked along a real
+ * background task's flight progress. Uses the player's own Shipyard build (`ship-data.ts` inspect)
+ * to weigh risk vs reward. Purely cosmetic / in-game — never alters AI execution, speed or quota.
+ */
+import type { OrbitSave } from '$lib/apis/hermes';
+import { dishes, knows } from './diner-data';
+import { FLIGHT_PLANETS, planetAt } from './flight-log';
+import { LEG_STEPS } from './orbit';
+import { mark, marked } from './perk';
+import { hash, pick, seeded } from './rand';
+import { add, addToday, earn, num } from './save';
+import { inspect, partOf, shipOf, type PartId, type Report } from './ship-data';
+
+export type EncounterKind = 'derelict' | 'merchant' | 'asteroid' | 'signal' | 'chef';
+export type ExpeditionBranch = 'bold' | 'safe';
+
+export interface ExpeditionChoice {
+	branch: ExpeditionBranch;
+	label: string;
+	hint: string;
+	stat?: 'shield' | 'dps' | 'dodge' | 'rating';
+}
+
+export interface ExpeditionNode {
+	/** 0-based leg index */
+	leg: number;
+	/** unique deterministic id for per-leg deduplication */
+	id: string;
+	planet: string;
+	planetIdx: number;
+	kind: EncounterKind;
+	title: string;
+	icon: string;
+	prompt: string;
+	choices: [ExpeditionChoice, ExpeditionChoice];
+}
+
+export interface ExpeditionOutcome {
+	nodeId: string;
+	leg: number;
+	branch: ExpeditionBranch;
+	success: boolean;
+	summary: string;
+	coins: number;
+	alloy: number;
+	shrimp: number;
+	candy: number;
+	part: PartId | null;
+	heart: number;
+	dishBoost: string | null;
+}
+
+const LOOT_PARTS: PartId[] = ['engine', 'cell', 'laser', 'gatling', 'missile', 'shield', 'drone', 'plate', 'wing', 'repair'];
+const MAX_NODES = 8;
+/** Minimum real steps before the first encounter opens (so even 3-5 min tasks get one). */
+export const FIRST_ENCOUNTER_STEP = 5;
+
+const ENCOUNTER_TEMPLATES: Record<
+	EncounterKind,
+	{
+		title: string;
+		icon: string;
+		prompt: string;
+		bold: Omit<ExpeditionChoice, 'branch'>;
+		safe: Omit<ExpeditionChoice, 'branch'>;
+	}
+> = {
+	derelict: {
+		title: '废弃飞船',
+		icon: 'craft-4',
+		prompt: '雷达扫到一艘失联已久的旧货舰，舱门还微微闪着应急灯。',
+		bold: { label: '派无人机搜零件', hint: '看飞船火力与评分，成则拿零件+星币', stat: 'dps' },
+		safe: { label: '外围拆解换合金', hint: '稳拿合金与星币' }
+	},
+	merchant: {
+		title: '星际商人',
+		icon: 'cargo-whale',
+		prompt: '路过的行商摇下舷窗，摆出了一排发光鱼饵和旧图纸。',
+		bold: { label: '以航程见闻换图纸', hint: '看飞船评分，有机会拿稀缺零件', stat: 'rating' },
+		safe: { label: '换两包蓝虾鱼饵', hint: '稳拿蓝虾饵与星币' }
+	},
+	asteroid: {
+		title: '陨石带',
+		icon: 'icon-comet',
+		prompt: '前方是一片密集的小行星碎片带，里头夹着亮闪闪的矿脉。',
+		bold: { label: '撑起护盾强穿采矿', hint: '看造船厂护盾值，高回报矿石', stat: 'shield' },
+		safe: { label: '沿外环安全绕行', hint: '零风险稳拿巡航星币' }
+	},
+	signal: {
+		title: '神秘信号',
+		icon: 'icon-orb',
+		prompt: '深空频段传来一段有节奏的脉冲，像是某个遗落浮标。',
+		bold: { label: '贴近破译深空信号', hint: '看飞船闪避，可能截获星糖', stat: 'dodge' },
+		safe: { label: '记录坐标继续赶路', hint: '稳拿探险星币与合金' }
+	},
+	chef: {
+		title: '流浪厨师',
+		icon: 'kit-chef',
+		prompt: '一艘飘着拉面香的小餐艇并排飞过，大厨热情地挥着锅铲。',
+		bold: { label: '讨教一道星海秘方', hint: '提升餐厅熟练度 + 星币', stat: 'rating' },
+		safe: { label: '给驾驶员捎份热夜宵', hint: '驾驶员好感 +1 与星币' }
+	}
+};
+
+const ENCOUNTER_ORDER: EncounterKind[] = ['derelict', 'merchant', 'asteroid', 'signal', 'chef'];
+
+const SESSION_KEY = 'halo.orbit.expedition.v1';
+
+interface StoredRunOutcomes {
+	outcomes: Record<string, ExpeditionOutcome>;
+	updatedAt: number;
+}
+
+function readSession(): Record<string, StoredRunOutcomes> {
+	try {
+		const raw = sessionStorage.getItem(SESSION_KEY);
+		if (!raw) return {};
+		const parsed = JSON.parse(raw);
+		return parsed && typeof parsed === 'object' && !Array.isArray(parsed)
+			? (parsed as Record<string, StoredRunOutcomes>)
+			: {};
+	} catch {
+		return {};
+	}
+}
+
+function writeSession(map: Record<string, StoredRunOutcomes>) {
+	try {
+		const entries = Object.entries(map)
+			.sort((a, b) => (b[1]?.updatedAt ?? 0) - (a[1]?.updatedAt ?? 0))
+			.slice(0, 12);
+		sessionStorage.setItem(SESSION_KEY, JSON.stringify(Object.fromEntries(entries)));
+	} catch {
+		// Ignore storage restrictions.
+	}
+}
+
+export function loadExpeditionOutcomes(runId: string): Record<string, ExpeditionOutcome> {
+	return runId ? { ...(readSession()[runId]?.outcomes ?? {}) } : {};
+}
+
+function saveExpeditionOutcome(runId: string, outcome: ExpeditionOutcome) {
+	const map = readSession();
+	const current = map[runId] ?? { outcomes: {}, updatedAt: Date.now() };
+	current.outcomes[outcome.nodeId] = outcome;
+	current.updatedAt = Date.now();
+	map[runId] = current;
+	writeSession(map);
+}
+
+/** Current player ship stats from Shipyard (reusing ship-data.ts `inspect`). */
+export function playerShipReport(save: OrbitSave): Report {
+	const pieces = shipOf(save);
+	return inspect(pieces, (id) => num(save, `tech.${id}`));
+}
+
+/** Build all unlocked expedition nodes for a live run based on its real step count. */
+export function expeditionNodesOf(runId: string, step: number | null | undefined): ExpeditionNode[] {
+	if (!runId) return [];
+	const steps = Math.max(0, Math.floor(Number(step) || 0));
+	if (steps < FIRST_ENCOUNTER_STEP) return [];
+	const count = Math.min(MAX_NODES, 1 + Math.floor(steps / LEG_STEPS));
+	const nodes: ExpeditionNode[] = [];
+	for (let leg = 0; leg < count; leg++) {
+		const rand = seeded(hash(`exp.${runId}.${leg}`));
+		const kind = ENCOUNTER_ORDER[(hash(`${runId}:${leg}`) + leg) % ENCOUNTER_ORDER.length];
+		const tpl = ENCOUNTER_TEMPLATES[kind];
+		const planetIdx = planetAt(runId, leg);
+		// Slight variation so two stops never feel identical.
+		void rand();
+		nodes.push({
+			leg,
+			id: `${runId}:${leg}`,
+			planet: FLIGHT_PLANETS[planetIdx],
+			planetIdx,
+			kind,
+			title: tpl.title,
+			icon: tpl.icon,
+			prompt: tpl.prompt,
+			choices: [
+				{ branch: 'bold', ...tpl.bold },
+				{ branch: 'safe', ...tpl.safe }
+			]
+		});
+	}
+	return nodes;
+}
+
+export const isNodeResolved = (save: OrbitSave, nodeId: string): boolean => marked(save, 'exp', nodeId);
+
+/** Calculate bold success probability (0.45..0.92) driven by real Shipyard ship stats. */
+export function boldChanceOf(node: ExpeditionNode, report: Report): number {
+	const stat = node.choices[0].stat;
+	let bonus = 0;
+	if (stat === 'shield') bonus = Math.min(0.35, report.shield / 260);
+	else if (stat === 'dps') bonus = Math.min(0.35, report.dps / 110);
+	else if (stat === 'dodge') bonus = Math.min(0.35, report.dodge * 0.9);
+	else bonus = Math.min(0.35, report.rating / 450);
+	return Math.min(0.92, Math.max(0.48, 0.52 + bonus));
+}
+
+/**
+ * Resolve one expedition encounter inside `change((s) => ...)`.
+ * Safe against double claims via `marked(s, 'exp', node.id)`.
+ */
+export function resolveExpeditionInSave(
+	s: OrbitSave,
+	runId: string,
+	node: ExpeditionNode,
+	branch: ExpeditionBranch,
+	pilotWho: number
+): ExpeditionOutcome | null {
+	if (marked(s, 'exp', node.id)) return loadExpeditionOutcomes(runId)[node.id] ?? null;
+	const report = playerShipReport(s);
+	const rand = seeded(hash(`exp.res.${node.id}.${branch}`));
+	const chance = branch === 'bold' ? boldChanceOf(node, report) : 1;
+	const success = branch === 'safe' || rand() < chance;
+
+	let coins = 0;
+	let alloy = 0;
+	let shrimp = 0;
+	let candy = 0;
+	let part: PartId | null = null;
+	let heart = 0;
+	let dishBoost: string | null = null;
+	let summary = '';
+
+	if (node.kind === 'derelict') {
+		if (branch === 'bold' && success) {
+			coins = 48 + Math.floor(rand() * 25);
+			part = pick(LOOT_PARTS, rand);
+			summary = `无人机钻进舱室，摸出「${partOf(part)?.name ?? part}」和 ${coins} 星币！`;
+		} else if (branch === 'bold') {
+			coins = 22;
+			alloy = 2;
+			summary = '旧舱门卡住了，改拆外板带回 2 块合金和 22 星币。';
+		} else {
+			coins = 28;
+			alloy = 3;
+			summary = '稳妥拆下外壳，带回 3 块合金与 28 星币。';
+		}
+	} else if (node.kind === 'merchant') {
+		if (branch === 'bold' && success) {
+			coins = 55;
+			part = pick(LOOT_PARTS, rand);
+			summary = `商人很赏识你的航线情报，赠了「${partOf(part)?.name ?? part}」和 55 星币！`;
+		} else if (branch === 'bold') {
+			coins = 30;
+			shrimp = 1;
+			summary = '图纸太贵没谈拢，商人塞给你 1 份蓝虾饵和 30 星币。';
+		} else {
+			coins = 24;
+			shrimp = 2;
+			summary = '换到 2 份蓝虾鱼饵，顺手赚了 24 星币差价。';
+		}
+	} else if (node.kind === 'asteroid') {
+		if (branch === 'bold' && success) {
+			coins = 65 + Math.round(report.shield * 0.12);
+			alloy = 4;
+			summary = `护盾稳稳扛住碎石，采满高纯矿脉：+${coins} 星币、+${alloy} 合金！`;
+		} else if (branch === 'bold') {
+			coins = 26;
+			alloy = 1;
+			summary = '护盾稍微擦花了漆，紧急拉升撤出，仍捡到 1 块合金和 26 星币。';
+		} else {
+			coins = 34;
+			summary = '顺着安全航道绕过陨石带，稳收 34 星币巡航津贴。';
+		}
+	} else if (node.kind === 'signal') {
+		if (branch === 'bold' && success) {
+			coins = 52;
+			candy = 1;
+			summary = '灵巧躲开干扰波，从漂流信标里解码出 1 颗星糖和 52 星币！';
+		} else if (branch === 'bold') {
+			coins = 28;
+			alloy = 2;
+			summary = '信号源提前休眠，回收浮标外壳换到 2 块合金与 28 星币。';
+		} else {
+			coins = 32;
+			alloy = 2;
+			summary = '记下星图坐标上传星港，获得 32 星币和 2 块合金。';
+		}
+	} else {
+		// chef
+		if (branch === 'bold') {
+			coins = success ? 46 : 30;
+			const known = dishes.filter((d) => knows(s, d));
+			const chosen = pick(known.length ? known : dishes.slice(0, 3), rand);
+			dishBoost = chosen.name;
+			add(s, `cook.${chosen.id}`, success ? 4 : 2);
+			summary = `跟着流浪大厨学了一手，「${chosen.name}」熟练度大涨，还赚了 ${coins} 星币！`;
+		} else {
+			coins = 28;
+			heart = 1;
+			summary = `热腾腾的夜宵送到驾驶舱，驾驶员好感 +1，附带 ${coins} 星币。`;
+		}
+	}
+
+	mark(s, 'exp', node.id);
+	earn(s, coins);
+	add(s, 'exp.n');
+	addToday(s, 'exp');
+	if (alloy) add(s, 'alloy.in', alloy);
+	if (shrimp) add(s, 'shrimp.in', shrimp);
+	if (candy) add(s, 'candy.in', candy);
+	if (part) add(s, `part.${part}`);
+	if (heart && pilotWho >= 0) add(s, `heart.${pilotWho}`, heart);
+
+	const outcome: ExpeditionOutcome = {
+		nodeId: node.id,
+		leg: node.leg,
+		branch,
+		success,
+		summary,
+		coins,
+		alloy,
+		shrimp,
+		candy,
+		part,
+		heart,
+		dishBoost
+	};
+	saveExpeditionOutcome(runId, outcome);
+	return outcome;
+}

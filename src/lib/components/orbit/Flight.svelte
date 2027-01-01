@@ -20,6 +20,8 @@
 	import { play, setMuted } from './sfx';
 	import { calm } from './ui';
 	import { wornOf } from './wear';
+	import { expeditionNodesOf, isNodeResolved } from './expedition';
+	import FlightExpedition from './FlightExpedition.svelte';
 
 	export let runId: string;
 	export let agent: string;
@@ -35,6 +37,7 @@
 
 	let ready = false;
 	let showStops = false;
+	let showExpedition = false;
 	let selectedLeg: number | null = null;
 	let rescuedBanner = false;
 	let stops: FlightStop[] = [];
@@ -77,12 +80,19 @@
 		(selectedLeg !== null ? stops.find((s) => s.leg === selectedLeg) : null) ??
 		stops[stops.length - 1] ??
 		null;
+	$: expNodes = expeditionNodesOf(runId, steps);
+	$: expPending = expNodes.filter((n) => !isNodeResolved($save, n.id)).length;
 
 	function toggleStops() {
 		showStops = !showStops;
+		if (showStops) showExpedition = false;
 		if (showStops && selectedLeg === null && stops.length) {
 			selectedLeg = stops[stops.length - 1].leg;
 		}
+	}
+	function toggleExpedition() {
+		showExpedition = !showExpedition;
+		if (showExpedition) showStops = false;
 	}
 </script>
 
@@ -117,6 +127,19 @@
 				<span class="words">{words}</span>
 				<span class="port">星港 ›</span>
 			</button>
+			{#if expNodes.length}
+				<button
+					type="button"
+					class="stops-btn is-exp"
+					class:has-new={expPending > 0}
+					aria-expanded={showExpedition}
+					data-halo-flight-exp-toggle={runId}
+					title="随船探险：沿途随机奇遇与路线抉择"
+					on:click={toggleExpedition}
+				>
+					<span>探险 {expPending ? expPending : `${expNodes.length}`}</span>
+				</button>
+			{/if}
 			{#if stops.length}
 				<button
 					type="button"
@@ -164,6 +187,10 @@
 					</div>
 				{/if}
 			</div>
+		{/if}
+
+		{#if showExpedition && expNodes.length}
+			<FlightExpedition {runId} {agent} step={steps} open={showExpedition} />
 		{/if}
 
 		{#if quiet > 0 && (onAsk || onNudge || (onHandoff && handoffRunners.length))}
@@ -248,6 +275,10 @@
 	}
 	.stops-btn:hover {
 		background: rgba(255, 255, 255, 0.24);
+	}
+	.stops-btn.is-exp.has-new {
+		background: #ffc83d;
+		color: #2a1440;
 	}
 	.leg {
 		position: absolute;

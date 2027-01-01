@@ -54,6 +54,7 @@
 	import { playOn } from '$lib/components/orbit/on';
 	import { beaconsFromAnswerRun } from '$lib/components/orbit/beacon-map';
 	import BeaconRadar from '$lib/components/orbit/BeaconRadar.svelte';
+	import { loadIntelPicks, saveIntelPicks, type IntelPick } from '$lib/components/orbit/intel-officer';
 	import FigureCheck from './FigureCheck.svelte';
 	import { pickChecks, verdictsOf, type Verdict } from './source-check';
 	import { cardDesigning, linkCitations, modelById, pictureStep, retryText, seconds, tokens } from '$lib/components/discuss/model';
@@ -234,6 +235,18 @@
 		const calm = window.matchMedia?.('(prefers-reduced-motion: reduce)').matches;
 		document.getElementById(id)?.scrollIntoView({ behavior: calm ? 'auto' : 'smooth', block: 'start' });
 	};
+	// 精答情报官: persisted tagged sources for the current answer run
+	let intelPicks: IntelPick[] = [];
+	let intelLoadedKey = '';
+	$: intelRunKey = run?.id ? `ans:${run.id}` : '';
+	$: if (intelRunKey && intelRunKey !== intelLoadedKey) {
+		intelLoadedKey = intelRunKey;
+		intelPicks = loadIntelPicks(intelRunKey);
+	}
+	function updateIntelPicks(next: IntelPick[]) {
+		intelPicks = next;
+		if (intelRunKey) saveIntelPicks(intelRunKey, next);
+	}
 	// 抽查出处: three sentences of the finished answer, beside the pages they cite
 	$: dug = deep?.digs ?? [];
 	$: checkKey = [run?.id ?? '', answer?.endedAt ?? run?.executionId ?? '', ...(dug.length ? [dug.length] : [])].join(':');
@@ -773,7 +786,7 @@
 				<VaultNotesPanel notes={run.notes ?? []} />
 				<LocalInspectPanel inspect={run.localInspect} />
 				{#if deep?.confirmed}
-					<DeepPanel {run} {deep} live={liveNow} />
+					<DeepPanel {run} {deep} live={liveNow} enableIntel={$playOn} {intelPicks} onIntelChange={updateIntelPicks} />
 					{#if run.plan.note && assistant?.action === 'direct'}
 						<p class="-mt-3 px-1 text-xs text-amber-600 dark:text-amber-300">{run.plan.note}</p>
 					{/if}
@@ -781,7 +794,7 @@
 					{#if $playOn && liveNow}
 						{@const liveBeacons = beaconsFromAnswerRun(run, liveNow)}
 						{#if liveBeacons.length}
-							<BeaconRadar beacons={liveBeacons} live={true} />
+							<BeaconRadar beacons={liveBeacons} live={true} enableIntel={true} {intelPicks} onIntelChange={updateIntelPicks} />
 						{/if}
 					{/if}
 					{#if run.research}
@@ -899,6 +912,18 @@
 								{#key checkKey}
 									<FigureCheck content={answer.content} {sources} {chatId} owner={$user?.id ?? ''} fetchMore={!!deep} />
 								{/key}
+								{#if $playOn && intelPicks.length > 0 && intelRunKey}
+									{#await import('$lib/components/orbit/IntelOfficer.svelte') then { default: IntelOfficer }}
+										<IntelOfficer
+											runKey={intelRunKey}
+											{chatId}
+											owner={$user?.id ?? ''}
+											picks={intelPicks}
+											{sources}
+											answerContent={answer.content}
+										/>
+									{:catch}<!-- an old page after an update -->{/await}
+								{/if}
 							{/if}
 							{#if checks.length && $playOn}
 								<button type="button" class="ad-check" on:click={() => (checking = true)} data-answer-check-card>

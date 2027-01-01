@@ -12,7 +12,9 @@
 	import { play } from './sfx';
 	import { deal, levelOf, type Tile } from './stack';
 	import Stack from './Stack.svelte';
+	import PromptMatch from './PromptMatch.svelte';
 	import { clockText } from './ui';
+	import { user } from '$lib/stores';
 
 	export let images: GalleryImage[];
 	export let use: (image: GalleryImage) => void;
@@ -148,6 +150,14 @@
 			{:else}
 				<p>{ready ? '图库里还没有作品，先去画一张，就能拿来拼了。' : '翻图库中…'}</p>
 			{/if}
+		</section>
+
+		<section class="g-card">
+			<PromptMatch
+				images={pool}
+				owner={$user?.id ?? ''}
+				onUse={canReturn ? use : null}
+			/>
 		</section>
 		<img class="mate" src={artUrl(`pilot-${mascot}`)} alt="" />
 	</div>

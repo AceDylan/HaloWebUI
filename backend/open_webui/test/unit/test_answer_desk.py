@@ -1479,3 +1479,36 @@ def test_an_answer_does_not_wait_long_for_memories(monkeypatch):
 
     run = asyncio.run(scenario())
     assert run["status"] == "done" and run["memories"] == []
+
+
+def test_answer_research_forwards_live_candidates_during_progress():
+    async def scenario():
+        async def route(run):
+            return {"webSearch": True}, {"id": "writer"}
+
+        async def search(question, *, on_progress):
+            await on_progress(
+                {
+                    "queries": ["HaloWebUI"],
+                    "found": 1,
+                    "candidates": [
+                        {"url": "https://docs.example/a", "title": "文档 A", "snippet": "摘录 A"},
+                        {"url": "", "title": "空链接应跳过"},
+                    ],
+                }
+            )
+            return {
+                "queries": ["HaloWebUI"],
+                "docs": [{"url": "https://docs.example/a", "title": "文档 A", "content": "正文" * 20}],
+            }
+
+        live, states = _live_answer(route, search)
+        await asyncio.wait_for(live.run_all(), 2)
+        running_candidates = [
+            state["research"].get("candidates")
+            for state in states
+            if (state["research"] or {}).get("status") == "running" and state["research"].get("candidates")
+        ]
+        assert running_candidates == [[{"url": "https://docs.example/a", "title": "文档 A", "snippet": "摘录 A"}]]
+
+    asyncio.run(scenario())

@@ -15,9 +15,11 @@
 	import RunQuestionCard from './RunQuestionCard.svelte';
 	import { readSuggestionDraft, saveSuggestionDraft } from '$lib/utils/suggestion-drafts';
 	import { artUrl } from '$lib/components/orbit/art';
+	import { rememberPickedSuggestions } from '$lib/components/orbit/bingo';
 	import { playOn } from '$lib/components/orbit/on';
 	import { pilotOf } from '$lib/components/orbit/pilots';
 	import Speaker from '$lib/components/orbit/Speaker.svelte';
+	import { chatId } from '$lib/stores';
 
 	/** From hermesQuickReplies: what to offer under the run's report. */
 	export let replies: HermesQuickReply[] = [];
@@ -137,10 +139,22 @@
 		releaseTimer = null;
 	}
 
-	function send(reply: HermesQuickReply, picked = false) {
+	function send(reply: HermesQuickReply & { all?: boolean }, picked = false) {
 		if (sending) return;
 		sending = true;
 		sentFor = runId;
+		if (picked && suggestions.length > 0 && $chatId) {
+			const pickedItems = reply.all
+				? suggestions
+				: suggestions.filter((item) => ticks.includes(item.n));
+			if (pickedItems.length) {
+				rememberPickedSuggestions(
+					$chatId,
+					pickedItems.map((item) => item.title),
+					Boolean(reply.release)
+				);
+			}
+		}
 		releaseTimer = setTimeout(release, 5000);
 		onSend(reply.text, picked);
 	}

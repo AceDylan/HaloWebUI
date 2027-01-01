@@ -112,5 +112,51 @@ export const plays: PlayOf[] = [
 		page: 'teams',
 		href: '/teams',
 		told: (s) => (times(s, 'bet') ? `押过 ${times(s, 'bet')} 次，押中 ${num(s, 'bet.hit')} 次` : '')
+	},
+	{
+		id: 'bingo',
+		kind: 'bingo',
+		name: '任务验收宾果',
+		icon: 'icon-blueprint',
+		when: '后台任务报告回来后，把原要求和勾选建议变成验收卡逐项核对，漏做一键带回补充。',
+		page: 'chat',
+		href: '/',
+		told: (s) =>
+			times(s, 'bingo')
+				? `核对过 ${times(s, 'bingo')} 份任务${num(s, 'bingo.caught') ? `，揪出 ${num(s, 'bingo.caught')} 项遗漏` : ''}`
+				: ''
+	},
+	{
+		id: 'xrev',
+		kind: 'xrev',
+		name: '交叉复核战绩',
+		icon: 'icon-trophy',
+		when: '一位船员复核另一位船员的报告后，一键评价是否抓到硬伤，累计审稿功勋。',
+		page: 'chat',
+		href: '/',
+		told: (s) => (times(s, 'xrev') ? `评价过 ${times(s, 'xrev')} 次交叉复核` : '')
+	},
+	{
+		id: 'pmatch',
+		kind: 'pmatch',
+		name: '图词连连看',
+		icon: 'icon-album',
+		when: '生图暗房等待或图库寻宝里，用自己的历史作品和提示词玩配对、遮词或局部找图。',
+		page: 'studio',
+		href: '/workspace/images?tab=workbench',
+		told: (s) => (num(s, 'pmatch.rounds') ? `玩过 ${num(s, 'pmatch.rounds')} 局，赢了 ${num(s, 'pmatch.wins')} 局` : '')
+	},
+	{
+		id: 'intel',
+		kind: 'intel',
+		name: '精答情报官',
+		icon: 'icon-orb',
+		when: '精答探测网页信标时贴 3 枚情报标记，答完揭晓引用命中并可直接拿存疑资料追问。',
+		page: 'answer',
+		href: '/answer',
+		told: (s) =>
+			num(s, 'intel.runs')
+				? `参与 ${num(s, 'intel.runs')} 次，标过 ${num(s, 'intel.picks')} 份资料（命中 ${num(s, 'intel.hits')} 份）`
+				: ''
 	}
 ];

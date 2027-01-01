@@ -42,6 +42,7 @@ export interface AnswerRunBeaconSource {
 		status?: string;
 		queries?: string[];
 		sources?: { n?: number; title?: string; url?: string; snippet?: string }[];
+		candidates?: { title?: string; url?: string; snippet?: string }[];
 	} | null;
 	deep?: {
 		researched?: boolean;
@@ -238,8 +239,9 @@ export function beaconsFromAnswerRun(
 		}
 	}
 
-	// 2. Retrieved web sources light up as clickable beacons.
-	for (const src of sources) {
+	// 2. Retrieved web sources (or live search candidates before finalization) light up as clickable beacons.
+	const liveSources = sources.length ? sources : (run.research?.candidates ?? []);
+	for (const src of liveSources) {
 		const url = String(src?.url ?? '').trim();
 		if (!url) continue;
 		const domain = hostOfUrl(url) || trimLabel(src.title || url, 16);

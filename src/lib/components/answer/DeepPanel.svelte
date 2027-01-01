@@ -4,6 +4,7 @@
 	import { playOn } from '$lib/components/orbit/on';
 	import { beaconsFromAnswerRun } from '$lib/components/orbit/beacon-map';
 	import BeaconRadar from '$lib/components/orbit/BeaconRadar.svelte';
+	import type { IntelPick } from '$lib/components/orbit/intel-officer';
 	import { deepSpent, questionTitle } from './model';
 
 	/**
@@ -15,6 +16,9 @@
 	export let deep: DeepResearch;
 	/** Something is running (not stopped, failed or cut off). */
 	export let live = false;
+	export let enableIntel = false;
+	export let intelPicks: IntelPick[] = [];
+	export let onIntelChange: ((picks: IntelPick[]) => void) | null = null;
 
 	const noteOf = (q: DeepQuestion, busy: boolean) => {
 		const pages = q.sources.length ? `${q.sources.length} 篇` : '';
@@ -60,7 +64,7 @@
 
 	{#if liveBeacons.length}
 		<div class="px-3 pt-2">
-			<BeaconRadar beacons={liveBeacons} live={true} />
+			<BeaconRadar beacons={liveBeacons} live={true} {enableIntel} {intelPicks} {onIntelChange} />
 		</div>
 	{/if}
 

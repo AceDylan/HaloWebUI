@@ -668,6 +668,23 @@ class LiveAnswer:
             progress["queries"] = [q for q in event["queries"] if q][:6]
         if "found" in event:
             progress["found"] = int(event["found"])
+        if "candidates" in event and isinstance(event["candidates"], list):
+            clean_candidates = []
+            for item in event["candidates"][:12]:
+                if not isinstance(item, dict):
+                    continue
+                url = str(item.get("url") or "").strip()
+                if not url:
+                    continue
+                clean_candidates.append(
+                    {
+                        "url": url,
+                        "title": str(item.get("title") or "").strip()[:120],
+                        "snippet": str(item.get("snippet") or "").strip()[:140],
+                    }
+                )
+            if clean_candidates:
+                progress["candidates"] = clean_candidates
         if self.prefetch is not None:
             self.progress_buffer.update(progress)
             return

@@ -37,9 +37,11 @@
 	import { dayKey } from './rand';
 	import { add, addToday, atLeast, buy, change, earn, num, own, prefer, save, write } from './save';
 	import { buzz, play } from './sfx';
-	import { clockText, holdClose, taskNews } from './ui';
+	import { clockText, holdClose, taskNews, type Place } from './ui';
+	import TakeoutBar from './TakeoutBar.svelte';
 
 	export let fleet: Fleet;
+	export let go: ((place: Place) => void) | null = null;
 
 	type Tab = 'menu' | 'staff' | 'look' | 'album';
 	const day = dayKey();
@@ -291,6 +293,7 @@
 {:else}
 	<div class="g-roll shop" style:background-image={`linear-gradient(${look.wash}, ${look.wash}), url(${artUrl('diner')})`}>
 		<div class="grid">
+			<TakeoutBar {go} />
 			<section class="g-card front">
 				<img src={artUrl('bld-diner-1')} alt="" />
 				<div>

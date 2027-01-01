@@ -425,6 +425,7 @@
 	const GALLERY_PAGE = 24;
 	const HISTORY_PAGE = 30;
 	let galleryImages: GalleryImage[] = [];
+	let showDarkroomMatch = false;
 	let gallerySearchQuery = '';
 	let gallerySortBy = 'recent';
 	let galleryNext: string | null = null;
@@ -4747,6 +4748,34 @@
 								{/if}
 							</svelte:fragment>
 						</RenderBay>
+						{#if $playOn && galleryImages.length >= 3 && (runView.render === 'active' || showDarkroomMatch)}
+							{#if showDarkroomMatch}
+								{#await import('$lib/components/orbit/PromptMatch.svelte') then { default: PromptMatch }}
+									<PromptMatch
+										images={galleryImages}
+										owner={$user?.id ?? ''}
+										compact={true}
+										waiting={runView.render === 'active'}
+										onUse={(img) => {
+											showDarkroomMatch = false;
+											void redrawGalleryImage(img);
+										}}
+										onClose={() => (showDarkroomMatch = false)}
+									/>
+								{:catch}<!-- an old page after an update -->{/await}
+							{:else if runView.render === 'active'}
+								<div class="mt-2.5 flex justify-center">
+									<button
+										type="button"
+										class="tm-btn-ghost !rounded-full !px-3.5 !py-1.5 !text-xs"
+										data-halo-darkroom-match-open
+										on:click={() => (showDarkroomMatch = true)}
+									>
+										🧩 等图来一局：图词连连看（用历史图库 · 新图好了自动让位）
+									</button>
+								</div>
+							{/if}
+						{/if}
 					{:else}
 						<!-- nothing yet: the empty viewfinder, waiting -->
 						<div class="workspace-empty-state">

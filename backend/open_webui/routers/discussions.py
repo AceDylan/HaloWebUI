@@ -736,6 +736,7 @@ async def _search_in_rounds(
     *,
     budget: Optional[float] = None,
     on_progress: Optional[Callable[[dict], Awaitable[None]]] = None,
+    include_candidates: bool = False,
 ) -> dict:
     """One shared evidence pack for a question: up to three queries through the app's own web
     search, then a second look for what those pages miss (up to two more queries). One plain fact
@@ -767,7 +768,27 @@ async def _search_in_rounds(
         if on_progress is not None:
             urls = {str(doc.get("url") or "").strip() for doc in docs}
             urls.discard("")
-            await _emit_progress({"found": len(urls)})
+            payload: dict[str, Any] = {"found": len(urls)}
+            if include_candidates and docs:
+                seen_urls: set[str] = set()
+                candidates: list[dict[str, str]] = []
+                for doc in docs:
+                    url = str(doc.get("url") or "").strip()
+                    if not url or url in seen_urls:
+                        continue
+                    seen_urls.add(url)
+                    candidates.append(
+                        {
+                            "url": url,
+                            "title": str(doc.get("title") or "").strip()[:120],
+                            "snippet": str(doc.get("content") or doc.get("snippet") or "").replace("\n", " ").strip()[:140],
+                        }
+                    )
+                    if len(candidates) >= 12:
+                        break
+                if candidates:
+                    payload["candidates"] = candidates
+            await _emit_progress(payload)
 
     messages = []
     for item in history[-2:]:

@@ -4,16 +4,28 @@
 	// Respects Fold6 touch rules: state transitions only, zero infinite per-frame SVG animations.
 	import { artUrl } from './art';
 	import type { BeaconNode } from './beacon-map';
+	import {
+		INTEL_TAGS,
+		MAX_INTEL_PICKS,
+		toggleIntelPick,
+		type IntelPick,
+		type IntelTag
+	} from './intel-officer';
 
 	export let beacons: BeaconNode[] = [];
 	export let live = false;
 	export let title = '';
+	/** Enable 精答情报官 tagging on source beacons when true. */
+	export let enableIntel = false;
+	export let intelPicks: IntelPick[] = [];
+	export let onIntelChange: ((picks: IntelPick[]) => void) | null = null;
 
 	let pickedId: string | null = null;
 
 	$: litCount = beacons.filter((b) => b.state === 'lit').length;
 	$: searchingCount = beacons.filter((b) => b.state === 'searching').length;
 	$: picked = pickedId ? beacons.find((b) => b.id === pickedId) ?? null : null;
+	$: tagByUrl = new Map(intelPicks.map((p) => [p.url, p.tag]));
 	$: heading =
 		title ||
 		(live
@@ -25,6 +37,17 @@
 	function toggle(id: string) {
 		pickedId = pickedId === id ? null : id;
 	}
+
+	function tagIcon(url: string): string {
+		const t = tagByUrl.get(url);
+		return t ? (INTEL_TAGS.find((m) => m.key === t)?.icon ?? '') : '';
+	}
+
+	function markIntel(node: BeaconNode, tag: IntelTag) {
+		if (!node.url || !onIntelChange) return;
+		const next = toggleIntelPick(intelPicks, { url: node.url, title: node.detail || node.label }, tag);
+		onIntelChange(next);
+	}
 </script>
 
 {#if beacons.length}
@@ -32,13 +55,16 @@
 		<div class="head">
 			<img src={artUrl('icon-orb')} alt="" />
 			<b>{heading}</b>
-			{#if litCount}
+			{#if enableIntel}
+				<small class="intel-count" data-halo-intel-count>情报标记 {intelPicks.length}/{MAX_INTEL_PICKS}</small>
+			{:else if litCount}
 				<small>点星点预览</small>
 			{/if}
 		</div>
 		<ol class="nodes">
 			{#each beacons as node (node.id)}
-				<li class="is-{node.state}" class:is-picked={picked?.id === node.id}>
+				{@const badge = enableIntel && node.url ? tagIcon(node.url) : ''}
+				<li class="is-{node.state}" class:is-picked={picked?.id === node.id} class:is-tagged={Boolean(badge)}>
 					<button
 						type="button"
 						aria-expanded={picked?.id === node.id}
@@ -48,6 +74,7 @@
 					>
 						<span class="orb">
 							<img src={artUrl(`planet-${node.planetIdx}`)} alt="" />
+							{#if badge}<em class="intel-badge" aria-label="已贴情报标记">{badge}</em>{/if}
 						</span>
 						<span class="lbl">{node.label}</span>
 					</button>
@@ -64,6 +91,25 @@
 					<button type="button" class="close" aria-label="收起预览" on:click={() => (pickedId = null)}>×</button>
 				</div>
 				<p>{picked.detail}</p>
+				{#if enableIntel && picked.url && onIntelChange}
+					{@const curTag = tagByUrl.get(picked.url) ?? null}
+					{@const full = !curTag && intelPicks.length >= MAX_INTEL_PICKS}
+					<div class="intel-tags" role="group" aria-label="贴情报标记">
+						{#each INTEL_TAGS as meta (meta.key)}
+							<button
+								type="button"
+								class="intel-tag-btn"
+								class:is-on={curTag === meta.key}
+								disabled={full}
+								aria-pressed={curTag === meta.key}
+								data-halo-intel-tag={meta.key}
+								on:click={() => picked && markIntel(picked, meta.key)}
+							>
+								{meta.icon} {meta.label}
+							</button>
+						{/each}
+					</div>
+				{/if}
 				{#if picked.url}
 					<a href={picked.url} target="_blank" rel="noopener noreferrer">提前查看网页 ↗</a>
 				{/if}
@@ -142,11 +188,46 @@
 		box-shadow: inset 0 0 0 1.5px #ffc83d;
 	}
 	.orb {
+		position: relative;
 		display: grid;
 		place-items: center;
 		width: 30px;
 		height: 30px;
 		border-radius: 50%;
+	}
+	.intel-badge {
+		position: absolute;
+		top: -5px;
+		right: -7px;
+		font-size: 12px;
+		font-style: normal;
+		line-height: 1;
+	}
+	.intel-count {
+		color: #ffd570 !important;
+		font-weight: 700;
+	}
+	.intel-tags {
+		display: flex;
+		flex-wrap: wrap;
+		gap: 5px;
+		margin-top: 2px;
+	}
+	.intel-tag-btn {
+		min-height: 30px;
+		padding: 2px 9px;
+		border-radius: 999px;
+		background: rgba(255, 255, 255, 0.12);
+		color: #f4ecff;
+		font-size: 11px;
+		font-weight: 650;
+	}
+	.intel-tag-btn.is-on {
+		background: #ffc83d;
+		color: #2a1440;
+	}
+	.intel-tag-btn:disabled {
+		opacity: 0.4;
 	}
 	.orb img {
 		width: 28px;

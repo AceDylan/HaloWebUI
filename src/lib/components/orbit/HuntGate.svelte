@@ -25,7 +25,7 @@
 </script>
 
 <div class="gate" data-halo-hunt-gate>
-	<img src={artUrl('icon-glass')} alt="" />
+	<img src={artUrl('icon-paper')} alt="" />
 	<p><b>自动审片找出 {count} 处</b><span>先自己看一遍？</span></p>
 	<div class="go">
 		<button type="button" class="hunt" on:click={() => dispatch('hunt')}>找茬</button>

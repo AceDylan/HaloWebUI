@@ -145,7 +145,7 @@
 			{/if}
 		{:else}
 			<div class="sum" data-answer-check-sum>
-				{#if $playOn}<img src={artUrl(wrong.length ? 'icon-glass' : 'icon-cup')} alt="" />{/if}
+				{#if $playOn}<img src={artUrl(wrong.length ? 'icon-paper' : 'icon-cup')} alt="" />{/if}
 				<p><b>对得上 {count('yes')} 句，对不上 {count('no')} 句，看不出 {count('unsure')} 句</b><small>{wrong.length ? '对不上的可以交回去让它改' : '这只是抽查，要紧的数字还是点开网页看一眼'}</small></p>
 				{#if paid}<span class="coins"><img src={artUrl('icon-coin')} alt="星币" />+{paid}</span>{/if}
 			</div>

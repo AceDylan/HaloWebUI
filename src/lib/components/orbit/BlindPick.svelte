@@ -67,7 +67,7 @@
 
 {#if ready}
 	<div class="pick" data-halo-blind-result aria-live="polite">
-		<img class="art" src={artUrl(won ? 'icon-cup' : 'icon-glass')} alt="" />
+		<img class="art" src={artUrl(won ? 'icon-cup' : 'icon-mirror')} alt="" />
 		<div class="what">
 			{#if won}
 				<b>这张是 {won.label} 画的</b>

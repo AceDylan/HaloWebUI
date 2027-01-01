@@ -892,7 +892,7 @@
 							{/if}
 							{#if checks.length && $playOn}
 								<button type="button" class="ad-check" on:click={() => (checking = true)} data-answer-check-card>
-									<img src={artUrl('icon-glass')} alt="" />
+									<img src={artUrl('icon-paper')} alt="" />
 									<span><b>{checked.length < checks.length ? '抽查 3 句，看看出处对不对得上' : checkLabel}</b><small>{checked.length < checks.length ? '左边是它写的，右边是网页摘录，不用额度' : '点开再看一遍小结'}</small></span>
 								</button>
 							{/if}

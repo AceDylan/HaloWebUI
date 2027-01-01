@@ -46,7 +46,7 @@
 
 {#if ready}
 	<div class="vote" data-halo-blind-vote aria-live="polite">
-		<img class="art" src={artUrl(won ? 'icon-cup' : 'icon-glass')} alt="" />
+		<img class="art" src={artUrl(won ? 'icon-cup' : 'icon-mirror')} alt="" />
 		<div class="what">
 			<b>{won ? `你挑的是 ${won.label} 写的` : '这次分不出'}{judge ? `，${judge}` : ''}</b>
 			<small>{letters}{taste?.won ? ` · 你挑中它 ${taste.won} 次，它一共出场 ${taste.shown} 次` : ''}</small>

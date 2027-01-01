@@ -230,7 +230,7 @@
 		<button type="button" class="main" on:click={answer} data-halo-hunt-answer>对答案</button>
 	{:else}
 		<div class="score">
-			<img src={artUrl(hunt.both.length ? 'icon-chest-open' : 'icon-glass')} alt="" />
+			<img src={artUrl(hunt.both.length ? 'icon-chest-open' : 'icon-paper')} alt="" />
 			<p>
 				<b>{hunt.both.length ? `你们都找到 ${hunt.both.length} 处` : marks.length ? '这次一处都没撞上' : '你没有标，看看它找到的'}</b>
 				<small>它找到 {hunt.both.length + hunt.theirs.length} 处，你标了 {marks.length} 处</small>

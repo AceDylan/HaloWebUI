@@ -298,7 +298,7 @@ export function missionsOf(day: string, tasks = true): Mission[] {
 const VIDEO_MISSION: Mission = {
 	key: 'vid',
 	need: 1,
-	icon: 'icon-glass',
+	icon: 'feat-film',
 	text: '审一部做好的视频',
 	how: '从视频库打开一部，从头看完，哪里不对就按一下',
 	href: '/workspace/videos?tab=library'

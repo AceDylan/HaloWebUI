@@ -11,7 +11,7 @@
 	import { buzz, play, setMuted } from '$lib/components/orbit/sfx';
 	import { domainOf } from '$lib/components/discuss/model';
 	import { putInChat } from './to-chat';
-	import { fixRequest, keepVerdicts, markShared, missingFigures, thickest, type CheckItem, type Verdict } from './source-check';
+	import { fixRequest, keepVerdicts, markShared, missingFigures, plainExcerpt, thickest, type CheckItem, type Verdict } from './source-check';
 
 	export let show = false;
 	export let items: CheckItem[];
@@ -38,7 +38,7 @@
 
 	$: item = items[at];
 	$: said = verdicts[at];
-	$: pages = item?.sources.map((source) => ({ source, pieces: markShared(more[source.n] || source.excerpt || '', item.text) })) ?? [];
+	$: pages = item?.sources.map((source) => ({ source, pieces: markShared(plainExcerpt(more[source.n] || source.excerpt || ''), item.text) })) ?? [];
 	$: gone = item && said ? missingFigures(item.text, [...pages.map(({ pieces }) => pieces.map((piece) => piece.text).join('')), ...item.sources.map((source) => source.title)]) : [];
 	$: wrong = items.filter((_, i) => verdicts[i] === 'no');
 	const count = (verdict: Verdict) => verdicts.filter((v) => v === verdict).length;

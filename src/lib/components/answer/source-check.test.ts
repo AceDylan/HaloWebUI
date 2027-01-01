@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { citedSentences, figureGaps, figureRequest, figuresIn, fixRequest, markShared, missingFigures, pickChecks, thickest } from './source-check';
+import { citedSentences, figureGaps, figureRequest, figuresIn, fixRequest, markShared, missingFigures, pickChecks, plainExcerpt, thickest } from './source-check';
 
 const source = (n: number, excerpt = '') => ({ n, title: `网页 ${n}`, url: `https://p${n}.example/`, excerpt });
 
@@ -101,6 +101,14 @@ describe('核对数字: the whole answer', () => {
 });
 
 describe('抽查出处: the shared words', () => {
+	it('shows an excerpt without the marks the page reader left in it', () => {
+		expect(plainExcerpt('# ChatGPT search\nOpenAI to <u>announce</u> it. **You May Also Like** … ## 下一节 <a href="/x">更多</a><br/>')).toBe(
+			'ChatGPT search\nOpenAI to announce it. You May Also Like … 下一节 更多'
+		);
+		expect(plainExcerpt('见 [爱范儿](javascript:void(0)) 和 ![图](https://a.b/c_(1).png)，**增长 37%**。')).toBe('见 爱范儿 和 图，增长 37%。');
+		// what only looks like one is the page's own
+		for (const own of ['git show <id>', 'C# 与 #话题', '2**10 = 1024', 'x<b and y>3']) expect(plainExcerpt(own)).toBe(own);
+	});
 	it('marks them, and finds where most of them are', () => {
 		const excerpt = '网站导航 关于我们。这里先说别的事情，一段很长的无关介绍文字放在前面。去年全球出货量增长了 37%，主要来自 Battery 储能系统。后面又是别的。';
 		const pieces = markShared(excerpt, '去年出货量增长 37%，来自储能系统 (battery)。');

@@ -165,6 +165,16 @@ export function figureGaps(markdown: string, sources: ResearchSource[], more: Re
 
 const DULL = new Set('的是 了的 和的 一个 我们 可以 以及 因为 所以 但是 如果 这个 那个 这些 进行 通过 对于 需要 没有 不是 就是 也是 其中 目前 同时 成为 以上 以下 the and for that with from this are was were has have not but its can will into than which'.split(' '));
 
+/** An excerpt as one reads it: the page reader leaves Markdown marks and HTML tags in. A tag that is
+ * none of HTML's own stays, it may be what the page writes about (`git show <id>`). */
+export const plainExcerpt = (excerpt: string): string =>
+	excerpt
+		.replace(/<\/?(?:a|b|i|u|p|br|em|div|img|span|strong|small|sub|sup|ul|ol|li|h[1-6]|table|thead|tbody|tr|td|th)(?:\s+[a-z-]+=[^<>]*)?\s*\/?>/gi, '')
+		.replace(/!?\[([^\]\n]*)\]\((?:[^()\n]|\([^()\n]*\))*\)/g, '$1')
+		.replace(/(^|\s)#{1,6}\s+/g, '$1')
+		// not the power in 2**10
+		.replace(/(^|[^a-z\d])\*\*|\*\*(?![a-z\d])/gi, '$1');
+
 /** The excerpt in pieces, the words it shares with the sentence marked. */
 export function markShared(excerpt: string, sentence: string): { text: string; on: boolean }[] {
 	const low = excerpt.toLowerCase();

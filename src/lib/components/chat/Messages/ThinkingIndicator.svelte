@@ -4,6 +4,9 @@
 	import type { i18n as i18nType } from 'i18next';
 
 	import { formatElapsedSeconds } from '$lib/utils/elapsed';
+	import { playOn } from '$lib/components/orbit/on';
+	import { beaconsFromStatusHistory } from '$lib/components/orbit/beacon-map';
+	import BeaconRadar from '$lib/components/orbit/BeaconRadar.svelte';
 
 	const i18n = getContext<Writable<i18nType>>('i18n');
 
@@ -89,6 +92,7 @@
 	}
 
 	$: visibleStatuses = (statusHistory || []).filter((s) => !s.hidden);
+	$: searchBeacons = $playOn ? beaconsFromStatusHistory(visibleStatuses) : [];
 
 	type StepTone = 'default' | 'warning' | 'error';
 
@@ -212,6 +216,9 @@
 </script>
 
 <div class="py-3 pl-1 pr-2 select-none" role="status" aria-live="polite">
+	{#if searchBeacons.length}
+		<BeaconRadar beacons={searchBeacons} live={true} />
+	{/if}
 	<div class="flex items-center gap-2 mb-2">
 		<span class="halo-spinner" aria-hidden="true"></span>
 		<span class="halo-shimmer text-xs font-medium">

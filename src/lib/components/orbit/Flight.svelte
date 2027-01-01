@@ -1,15 +1,23 @@
 <script lang="ts">
 	// A background task as a flight: each report of its progress carries the ship a stretch on, from
-	// planet to planet. How far the end is nobody knows, so nothing here says so. No news for long:
-	// the ship lies at anchor.
+	// planet to planet. Passed planets keep a real station log (step + last_activity), and when the
+	// ship lies at anchor (quiet > 0) a rescue bar surfaces quick actions without bypassing safety.
 	import { onMount } from 'svelte';
 	import { fade } from 'svelte/transition';
+	import { backgroundRunnerLabel } from '$lib/utils/runner-stop';
 	import { artUrl } from './art';
+	import {
+		FLIGHT_PLANETS,
+		planetAt,
+		recordFlightProgress,
+		type FlightStop
+	} from './flight-log';
 	import { launch } from './launch';
 	import { crew, LEG_STEPS, pilotOf } from './orbit';
+	import { mark, marked } from './perk';
 	import PilotFace from './PilotFace.svelte';
-	import { hash } from './rand';
-	import { closeSave, openSave, save } from './save';
+	import { add, change, closeSave, openSave, save } from './save';
+	import { play, setMuted } from './sfx';
 	import { calm } from './ui';
 	import { wornOf } from './wear';
 
@@ -19,13 +27,20 @@
 	/** minutes without news, once they are too many */
 	export let quiet = 0;
 	export let owner: string;
+	export let lastActivity: string | null = null;
+	export let onAsk: (() => void) | null = null;
+	export let onNudge: (() => void) | null = null;
+	export let handoffRunners: string[] = [];
+	export let onHandoff: ((runner: string) => void) | null = null;
 
-	const planets = ['橘子星', '薄荷星', '棉花糖星', '蓝莓星', '琥珀星', '贝壳星', '焦糖星', '雪糕星', '琉璃星', '抹茶星', '晚霞星', '铃兰星'];
-	/** the same route on every device: never the same planet twice in a row */
-	const planetAt = (leg: number) => (hash(runId) + leg * 5) % planets.length;
+	let ready = false;
+	let showStops = false;
+	let selectedLeg: number | null = null;
+	let rescuedBanner = false;
+	let stops: FlightStop[] = [];
 
 	onMount(() => {
-		void openSave(owner);
+		void openSave(owner).finally(() => (ready = true));
 		return () => closeSave(owner);
 	});
 
@@ -33,49 +48,160 @@
 	$: steps = Math.max(0, Math.floor(Number(step) || 0));
 	$: passed = Math.floor(steps / LEG_STEPS);
 	$: far = (steps % LEG_STEPS) / LEG_STEPS;
-	$: next = planets[planetAt(passed + 1)];
+	$: next = FLIGHT_PLANETS[planetAt(runId, passed + 1)];
 	$: ship = wornOf($save, 'ship', who);
 	$: pet = wornOf($save, 'pet');
 	$: words = quiet ? `抛锚了，${quiet} 分钟没有消息` : steps ? `${passed ? `飞过 ${passed} 颗 · ` : ''}去${next}` : '刚起飞';
+
+	$: {
+		const snap = recordFlightProgress(runId, steps, lastActivity, quiet);
+		stops = snap.stops;
+		if (snap.justRescued) {
+			rescuedBanner = true;
+			if (ready && owner) {
+				change((s) => {
+					if (!marked(s, 'rescue', runId)) {
+						mark(s, 'rescue', runId);
+						add(s, 'flight.rescue');
+					}
+				});
+				setMuted($save.pref.mute === true);
+				play('win');
+			}
+		} else if (quiet > 0) {
+			rescuedBanner = false;
+		}
+	}
+
+	$: activeStop =
+		(selectedLeg !== null ? stops.find((s) => s.leg === selectedLeg) : null) ??
+		stops[stops.length - 1] ??
+		null;
+
+	function toggleStops() {
+		showStops = !showStops;
+		if (showStops && selectedLeg === null && stops.length) {
+			selectedLeg = stops[stops.length - 1].leg;
+		}
+	}
 </script>
 
 {#if who >= 0}
-	<div class="flight" class:is-quiet={quiet > 0} data-halo-flight={runId}>
-		<button type="button" class="face" title="换装扮" aria-label={`给 ${crew[who].name} 换装扮`} on:click={() => launch('wardrobe')}>
-			<PilotFace {who} frame={wornOf($save, 'frame', who)} size={46} />
-		</button>
-		<button
-			type="button"
-			class="lane"
-			title="每报一次进展，飞船往前飞一段；点开去星港玩"
-			aria-label={`${words}。去星港`}
-			data-halo-background-runner-port={runId}
-			on:click={() => launch('port')}
-		>
-			{#key passed}
-				<span class="leg" in:fade={{ duration: calm() ? 0 : 500 }}>
-					<img class="planet" src={artUrl(`planet-${planetAt(passed)}`)} alt="" />
-					<img class="planet is-next" src={artUrl(`planet-${planetAt(passed + 1)}`)} alt="" />
-					<i class="way"></i>
-					<span class="rail" style:transform={`translateX(${Math.round(far * 1000) / 10}%)`}>
-						<span class="ship">
-							{#if pet}<img class="pet" src={artUrl(pet.art)} alt="" />{/if}
-							<img class="hull" src={artUrl(ship?.art ?? `craft-${who}`)} alt="" />
-							{#if quiet}<img class="anchor" src={artUrl('icon-anchor')} alt="" />{/if}
+	<div class="flight-wrap" data-halo-flight={runId}>
+		<div class="flight" class:is-quiet={quiet > 0}>
+			<button type="button" class="face" title="换装扮" aria-label={`给 ${crew[who].name} 换装扮`} on:click={() => launch('wardrobe')}>
+				<PilotFace {who} frame={wornOf($save, 'frame', who)} size={46} />
+			</button>
+			<button
+				type="button"
+				class="lane"
+				title="每报一次进展，飞船往前飞一段；点开去星港玩"
+				aria-label={`${words}。去星港`}
+				data-halo-background-runner-port={runId}
+				on:click={() => launch('port')}
+			>
+				{#key passed}
+					<span class="leg" in:fade={{ duration: calm() ? 0 : 500 }}>
+						<img class="planet" src={artUrl(`planet-${planetAt(runId, passed)}`)} alt="" />
+						<img class="planet is-next" src={artUrl(`planet-${planetAt(runId, passed + 1)}`)} alt="" />
+						<i class="way"></i>
+						<span class="rail" style:transform={`translateX(${Math.round(far * 1000) / 10}%)`}>
+							<span class="ship">
+								{#if pet}<img class="pet" src={artUrl(pet.art)} alt="" />{/if}
+								<img class="hull" src={artUrl(ship?.art ?? `craft-${who}`)} alt="" />
+								{#if quiet}<img class="anchor" src={artUrl('icon-anchor')} alt="" />{/if}
+							</span>
 						</span>
 					</span>
-				</span>
-			{/key}
-			<span class="words">{words}</span>
-			<span class="port">星港 ›</span>
-		</button>
+				{/key}
+				<span class="words">{words}</span>
+				<span class="port">星港 ›</span>
+			</button>
+			{#if stops.length}
+				<button
+					type="button"
+					class="stops-btn"
+					aria-expanded={showStops}
+					data-halo-flight-stops-toggle={runId}
+					title="查看途经星球的站点日志"
+					on:click={toggleStops}
+				>
+					<span>站点 {stops.length}</span>
+				</button>
+			{/if}
+		</div>
+
+		{#if rescuedBanner && !quiet}
+			<div class="rescue-ok" role="status" data-halo-flight-rescued={runId}>
+				<img src={artUrl('icon-rocket')} alt="" />
+				<span>已恢复航行，继续往前飞！</span>
+				<button type="button" on:click={() => (rescuedBanner = false)} aria-label="知道了">×</button>
+			</div>
+		{/if}
+
+		{#if showStops && stops.length}
+			<div class="stops-panel" data-halo-flight-stops={runId}>
+				<ol class="stop-chips" aria-label="途经站点">
+					{#each stops as stop (stop.leg)}
+						<li>
+							<button
+								type="button"
+								class:is-on={activeStop?.leg === stop.leg}
+								data-halo-flight-stop={stop.leg}
+								on:click={() => (selectedLeg = stop.leg)}
+							>
+								<img src={artUrl(`planet-${stop.planetIdx}`)} alt="" />
+								<span>{stop.planet}</span>
+							</button>
+						</li>
+					{/each}
+				</ol>
+				{#if activeStop}
+					<div class="stop-detail" data-halo-flight-stop-detail>
+						<b>第 {activeStop.leg + 1} 站 · {activeStop.planet}</b>
+						<small>第 {activeStop.step} 步</small>
+						<p>{activeStop.note || (activeStop.leg === 0 && !steps ? '刚起飞，正在准备第一批动作' : '已路过这一站，继续向前探索')}</p>
+					</div>
+				{/if}
+			</div>
+		{/if}
+
+		{#if quiet > 0 && (onAsk || onNudge || (onHandoff && handoffRunners.length))}
+			<div class="rescue" data-halo-flight-rescue={runId}>
+				<div class="rescue-head">
+					<img src={artUrl('icon-anchor')} alt="" />
+					<span>星海救援 · 已静默 {quiet} 分钟{activeStop?.note ? `（末步：${activeStop.note}）` : ''}</span>
+				</div>
+				<div class="rescue-actions">
+					{#if onAsk}
+						<button type="button" data-halo-flight-rescue-ask on:click={onAsk}>旁聊问进度</button>
+					{/if}
+					{#if onNudge}
+						<button type="button" data-halo-flight-rescue-nudge on:click={onNudge}>催它一把</button>
+					{/if}
+					{#if onHandoff}
+						{#each handoffRunners as runner (runner)}
+							<button type="button" class="is-handoff" data-halo-flight-rescue-handoff={runner} on:click={() => onHandoff?.(runner)}>
+								换 {backgroundRunnerLabel(runner)} 接手
+							</button>
+						{/each}
+					{/if}
+				</div>
+			</div>
+		{/if}
 	</div>
 {/if}
 
 <style>
-	.flight {
+	.flight-wrap {
 		display: flex;
 		flex: 1 0 100%;
+		flex-direction: column;
+		gap: 6px;
+		min-width: 0;
+	}
+	.flight {
+		display: flex;
 		align-items: center;
 		gap: 4px;
 		min-width: 0;
@@ -109,6 +235,20 @@
 		min-width: 0;
 		text-align: left;
 	}
+	.stops-btn {
+		flex: none;
+		min-height: 34px;
+		padding: 0 10px;
+		border-radius: 999px;
+		background: rgba(255, 255, 255, 0.14);
+		color: #f4ecff;
+		font-size: 11px;
+		font-weight: 700;
+		white-space: nowrap;
+	}
+	.stops-btn:hover {
+		background: rgba(255, 255, 255, 0.24);
+	}
 	.leg {
 		position: absolute;
 		inset: 0;
@@ -136,7 +276,6 @@
 		left: 32px;
 		border-top: 2px dotted rgba(244, 236, 255, 0.34);
 	}
-	/* as wide as the way a ship can go: moving the rail by a share of itself moves the ship by it */
 	.rail {
 		position: absolute;
 		top: 10px;
@@ -208,12 +347,147 @@
 	.is-quiet .words {
 		color: #ffd58a;
 	}
+	.stops-panel {
+		display: flex;
+		flex-direction: column;
+		gap: 6px;
+		padding: 8px 10px;
+		border-radius: 12px;
+		background: rgba(26, 17, 64, 0.92);
+		color: #f4ecff;
+	}
+	.stop-chips {
+		display: flex;
+		gap: 6px;
+		margin: 0;
+		padding: 0;
+		overflow-x: auto;
+		list-style: none;
+		scrollbar-width: none;
+	}
+	.stop-chips::-webkit-scrollbar {
+		display: none;
+	}
+	.stop-chips button {
+		display: inline-flex;
+		align-items: center;
+		gap: 4px;
+		min-height: 32px;
+		padding: 2px 9px 2px 4px;
+		border-radius: 999px;
+		background: rgba(255, 255, 255, 0.1);
+		color: #e4dcfa;
+		font-size: 11px;
+		font-weight: 600;
+		white-space: nowrap;
+	}
+	.stop-chips button.is-on {
+		background: #ffc83d;
+		color: #2a1440;
+	}
+	.stop-chips img {
+		width: 18px;
+		height: 18px;
+		object-fit: contain;
+	}
+	.stop-detail {
+		display: flex;
+		flex-wrap: wrap;
+		align-items: baseline;
+		gap: 2px 8px;
+		font-size: 11.5px;
+		line-height: 1.45;
+	}
+	.stop-detail small {
+		color: #cdbfea;
+		font-variant-numeric: tabular-nums;
+	}
+	.stop-detail p {
+		flex: 1 0 100%;
+		margin: 0;
+		color: #ece6ff;
+		overflow-wrap: anywhere;
+	}
+	.rescue {
+		display: flex;
+		flex-direction: column;
+		gap: 6px;
+		padding: 8px 10px;
+		border-radius: 12px;
+		background: #fff3d6;
+		box-shadow: inset 0 0 0 1.5px #d98d1a;
+		color: #4a2a05;
+	}
+	:global(.dark) .rescue {
+		background: rgba(217, 141, 26, 0.16);
+		box-shadow: inset 0 0 0 1px rgba(255, 200, 61, 0.45);
+		color: #ffe2a8;
+	}
+	.rescue-head {
+		display: flex;
+		align-items: center;
+		gap: 6px;
+		font-size: 11.5px;
+		font-weight: 700;
+	}
+	.rescue-head img {
+		width: 18px;
+		height: 18px;
+		flex: none;
+	}
+	.rescue-head span {
+		min-width: 0;
+		overflow: hidden;
+		text-overflow: ellipsis;
+		white-space: nowrap;
+	}
+	.rescue-actions {
+		display: flex;
+		flex-wrap: wrap;
+		gap: 6px;
+	}
+	.rescue-actions button {
+		min-height: 36px;
+		padding: 0 11px;
+		border-radius: 10px;
+		background: #ffc83d;
+		box-shadow: inset 0 0 0 1.5px #2a1440;
+		color: #2a1440;
+		font-size: 12px;
+		font-weight: 700;
+	}
+	.rescue-actions button.is-handoff {
+		background: #fffdf8;
+	}
+	.rescue-ok {
+		display: flex;
+		align-items: center;
+		gap: 6px;
+		padding: 5px 10px;
+		border-radius: 10px;
+		background: #d5f7e4;
+		color: #164935;
+		font-size: 11.5px;
+		font-weight: 700;
+	}
+	.rescue-ok img {
+		width: 18px;
+		height: 18px;
+	}
+	.rescue-ok span {
+		flex: 1;
+	}
+	.rescue-ok button {
+		min-width: 28px;
+		min-height: 28px;
+		border-radius: 999px;
+	}
 	@keyframes flight-bob {
 		50% {
 			transform: translateY(-2.5px) rotate(-1.5deg);
 		}
 	}
-	@media (prefers-reduced-motion: reduce) {
+	@media (prefers-reduced-motion: reduce), (max-width: 767px), (hover: none) and (pointer: coarse) {
 		.ship {
 			animation: none;
 		}

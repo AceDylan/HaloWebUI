@@ -9,7 +9,7 @@
 	import fileSaver from 'file-saver';
 	const { saveAs } = fileSaver;
 
-	import { onMount, getContext, tick } from 'svelte';
+	import { onDestroy, onMount, getContext, tick } from 'svelte';
 	import { trackShiftKey } from '$lib/utils/shift-key';
 	import { goto } from '$app/navigation';
 	const i18n = getContext('i18n');
@@ -46,7 +46,22 @@
 	import ArrowUpTray from '$lib/components/icons/ArrowUpTray.svelte';
 	import ArrowDownTray from '$lib/components/icons/ArrowDownTray.svelte';
 	import { cloneSettingsSnapshot } from '$lib/utils/settings-dirty';
-	import { archiveAssistant, sourceLabel } from '$lib/apis/assistant-library';
+	import {
+		archiveAssistant,
+		getAssistantStats,
+		sourceLabel,
+		type AssistantUsageStat
+	} from '$lib/apis/assistant-library';
+	import { playOn } from '$lib/components/orbit/on';
+	import {
+		dormantOf,
+		matchesDexFilter,
+		rankOf,
+		type DexFilter
+	} from '$lib/components/orbit/assistant-dex';
+	import { tasteOf } from '$lib/components/orbit/blind';
+	import { closeSave, openSave, save } from '$lib/components/orbit/save';
+	import AssistantDexBar from '$lib/components/orbit/AssistantDexBar.svelte';
 	import {
 		assistantArchived,
 		assistantSource,
@@ -93,6 +108,11 @@
 
 	let showVersions = false;
 	let versionsModelId: string | null = null;
+	let dexFilter: DexFilter = 'all';
+	let dexStats: Record<string, AssistantUsageStat> = {};
+	let dexReady = false;
+	let dexAttempted = false;
+	let saveOpenedOwner = '';
 
 	$: favoriteRefs = normalizeFavoriteRefs($settings?.assistantFavorites);
 	$: archivedCount = (models ?? []).filter((m) => assistantArchived(rowMeta(m))).length;
@@ -127,6 +147,9 @@
 		};
 	};
 
+	$: activeLibraryRows = (models ?? []).filter((m) => !assistantArchived(rowMeta(m)));
+	$: if (!$playOn && dexFilter !== 'all') dexFilter = 'all';
+	$: if (loaded && $playOn && !dexAttempted) loadDex();
 	$: if (models) {
 		const matched = models.filter((m) => {
 			const meta = rowMeta(m);
@@ -141,8 +164,9 @@
 
 			const matchesSource = sourceFilter === 'all' || assistantSourceKind(meta) === sourceFilter;
 			const matchesArchive = showArchived || !assistantArchived(meta);
+			const matchesDex = !$playOn || !dexReady || matchesDexFilter(dexFilter, m, dexStats);
 
-			return matchesSearch && matchesVisibility && matchesSource && matchesArchive;
+			return matchesSearch && matchesVisibility && matchesSource && matchesArchive && matchesDex;
 		});
 		filteredModels = sortFavoritesFirst(matched, (m) => modelRef(m.id), favoriteRefs);
 	}
@@ -283,6 +307,25 @@
 
 	// A failed load says so and offers to retry instead of a spinner that never ends.
 	let loadError = '';
+	const loadDex = () => {
+		if (!$playOn || dexAttempted) return;
+		dexAttempted = true;
+		const uid = $user?.id ?? '';
+		if (uid && saveOpenedOwner !== uid) {
+			if (saveOpenedOwner) closeSave(saveOpenedOwner);
+			saveOpenedOwner = uid;
+			void openSave(uid).catch(() => undefined);
+		}
+		void getAssistantStats(localStorage.token)
+			.then((res) => {
+				dexStats = res?.stats ?? {};
+				dexReady = true;
+			})
+			.catch(() => {
+				dexReady = false;
+			});
+	};
+
 	const load = async () => {
 		loadError = '';
 		try {
@@ -291,11 +334,18 @@
 			group_ids = groups.map((group) => group.id);
 
 			loaded = true;
+			loadDex();
 		} catch (error) {
 			loadError = formatError(error);
 		}
 	};
 	onMount(load);
+	onDestroy(() => {
+		if (saveOpenedOwner) {
+			closeSave(saveOpenedOwner);
+			saveOpenedOwner = '';
+		}
+	});
 
 	// Shift held: delete without asking (synchronous, so the listeners go with the page)
 	onMount(() => trackShiftKey((down) => (shiftKey = down)));
@@ -322,6 +372,14 @@
 	/>
 
 	<div class="space-y-4">
+		{#if $playOn && dexReady && activeLibraryRows.length > 0}
+			<AssistantDexBar
+				rows={activeLibraryRows}
+				stats={dexStats}
+				bind:filter={dexFilter}
+				ready={Boolean(saveOpenedOwner)}
+			/>
+		{/if}
 		<div class="workspace-toolbar-row">
 			<div class="workspace-count-pill">
 				{filteredModels.length} {$i18n.t('Assistants')}
@@ -494,8 +552,14 @@
 			{@const meta = rowMeta(model)}
 			{@const archived = assistantArchived(meta)}
 			{@const favorite = favoriteRefs.includes(modelRef(model.id))}
+			{@const stat = dexStats[model.id]}
+			{@const rank = $playOn && dexReady ? rankOf(stat?.total_uses ?? 0) : null}
+			{@const dormant = $playOn && dexReady ? dormantOf(stat, model.created_at) : null}
+			{@const blindTaste = $playOn && dexReady ? tasteOf($save, 'd', model.id) : null}
 			<div
-				class="glass-item flex flex-col cursor-pointer w-full px-4 py-3 transition"
+				class="glass-item flex flex-col cursor-pointer w-full px-4 py-3 transition {rank?.key === 'unlit'
+					? 'opacity-85'
+					: ''}"
 				data-halo-card
 				id="model-item-{model.id}"
 			>
@@ -560,6 +624,36 @@
 									{/if}
 									{#if archived}
 										<span class="halo-chip" data-archived-badge>{tr('已归档', 'Archived')}</span>
+									{/if}
+									{#if rank}
+										<span
+											class="halo-chip tabular-nums {rank.key === 'ace'
+												? '!bg-amber-100 !text-amber-900 dark:!bg-amber-900/40 dark:!text-amber-200'
+												: rank.key === 'vet'
+													? '!bg-violet-100 !text-violet-900 dark:!bg-violet-900/40 dark:!text-violet-200'
+													: rank.key === 'unlit'
+														? 'opacity-70'
+														: ''}"
+											data-dex-rank={rank.key}
+											title={stat?.total_uses
+												? `聊天 ${stat.chat_uses} · 精答 ${stat.answer_uses} · 讨论 ${stat.discuss_uses}`
+												: '还没派过活，用一次即可点亮'}
+										>
+											{rank.level > 0 ? `Lv.${rank.level} ${rank.title} · ${stat?.total_uses ?? 0}次` : rank.title}
+										</span>
+									{/if}
+									{#if blindTaste && blindTaste.shown > 0}
+										<span class="halo-chip tabular-nums" data-dex-taste>
+											盲选 {blindTaste.won}/{blindTaste.shown}
+										</span>
+									{/if}
+									{#if dormant?.dormant}
+										<span
+											class="halo-chip tabular-nums !bg-gray-100 !text-gray-600 dark:!bg-gray-800 dark:!text-gray-300"
+											data-dex-dormant
+										>
+											吃灰 {dormant.days} 天
+										</span>
 									{/if}
 								</div>
 							</div>

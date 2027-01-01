@@ -80,10 +80,11 @@
 		play('tap');
 		place = to;
 	}
-	function openChat(chatId: string) {
+	function openChat(target: string) {
 		holdClose.set(null);
 		box.close();
-		if (chatId) void goto(`/c/${chatId}`);
+		if (!target) return;
+		void goto(target.startsWith('/') ? target : `/c/${target}`);
 	}
 	function leaveTo(mission: Mission) {
 		box.close();

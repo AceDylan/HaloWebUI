@@ -13,6 +13,7 @@ from pydantic import BaseModel
 from open_webui.models.chats import Chats
 from open_webui.models.models import Models
 from open_webui.utils import assistant_library as lib
+from open_webui.utils.assistant_stats import assistant_stats
 from open_webui.utils.access_control import can_read_resource, can_write_resource, has_permission
 from open_webui.utils.auth import get_verified_user
 
@@ -55,6 +56,12 @@ async def list_library(request: Request, user=Depends(get_verified_user)):
         "may_write": _may_write(request, user),
         "favorites": lib.favorites_of(user),
     }
+
+
+@router.get("/stats")
+async def stats(user=Depends(get_verified_user)):
+    """Per-assistant usage counts for the signed-in user (专家图鉴与熟练度卡)."""
+    return {"stats": assistant_stats(user.id)}
 
 
 @router.get("/templates")

@@ -1,6 +1,9 @@
 <script lang="ts">
 	import type { AnswerRun, DeepQuestion, DeepResearch } from '$lib/apis/answers';
 	import { domainOf } from '$lib/components/discuss/model';
+	import { playOn } from '$lib/components/orbit/on';
+	import { beaconsFromAnswerRun } from '$lib/components/orbit/beacon-map';
+	import BeaconRadar from '$lib/components/orbit/BeaconRadar.svelte';
 	import { deepSpent, questionTitle } from './model';
 
 	/**
@@ -28,6 +31,7 @@
 	$: failed = deep.rounds.flatMap((r) => r.queries).filter((q) => q.status === 'error').length;
 	$: searchingFor = (id: string) =>
 		live && round?.status === 'running' ? round.queries.filter((q) => q.q === id && (q.status === 'running' || q.status === 'waiting')).map((q) => q.text) : [];
+	$: liveBeacons = $playOn && live ? beaconsFromAnswerRun(run, live) : [];
 	// follows the run until the user opens or closes it
 	let open = !deep.researched;
 	let touched = false;
@@ -53,6 +57,12 @@
 			><path d="m3 4.5 3 3 3-3" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round" /></svg
 		>
 	</summary>
+
+	{#if liveBeacons.length}
+		<div class="px-3 pt-2">
+			<BeaconRadar beacons={liveBeacons} live={true} />
+		</div>
+	{/if}
 
 	<ol class="flex flex-col">
 		{#each deep.questions as q, i (q.id)}

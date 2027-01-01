@@ -82,6 +82,11 @@
 					step={run.step}
 					{quiet}
 					owner={$user?.id ?? ''}
+					lastActivity={run.last_activity}
+					onAsk={() => ask(run)}
+					onNudge={() => compose(`/${run.agent} 补充 先汇报一下当前卡在哪一步`)}
+					handoffRunners={hermesHandoffRunners(run.agent)}
+					onHandoff={(runner) => compose(hermesHandoffText(runner, run.run_id))}
 				/>
 			{:catch}<!-- an old page after an update -->{/await}
 		{/if}

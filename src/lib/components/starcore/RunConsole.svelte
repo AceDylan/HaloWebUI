@@ -2,6 +2,9 @@
 	import '$lib/components/teams/teams.css';
 	import './starcore.css';
 	import { onDestroy } from 'svelte';
+	import { launch } from '$lib/components/orbit/launch';
+	import { playOn } from '$lib/components/orbit/on';
+	import { user } from '$lib/stores';
 	import RunRail from './RunRail.svelte';
 	import RunSigil from './RunSigil.svelte';
 	import RunTelemetry from './RunTelemetry.svelte';
@@ -42,6 +45,7 @@
 	let className = '';
 	export { className as class };
 
+	$: showPortWait = live && !compact && $playOn && Boolean($user?.id);
 	$: sigil =
 		sigilState ??
 		(live ? 'live' : tone === 'done' || tone === 'arriving' ? 'done' : tone === 'attention' ? 'failed' : 'idle');
@@ -97,7 +101,7 @@
 		</div>
 		{#if $$slots.aside}<div class="sc-aside"><slot name="aside" /></div>{/if}
 	</header>
-	{#if steps.length || telemetry.length || $$slots.default || $$slots.actions}
+	{#if steps.length || telemetry.length || $$slots.default || $$slots.actions || showPortWait}
 		<div class="sc-stage" data-tone={tone} data-live={live ? 'true' : undefined} {...stageAttrs}>
 			{#if steps.length}
 				<RunRail {steps} {tone} {kind} size={variant} label={railLabel} hook={railHook} listAttrs={railAttrs} dense={compact || dense} />
@@ -105,7 +109,26 @@
 			{#if !compact}
 				{#if telemetry.length}<RunTelemetry items={telemetry} />{/if}
 				<slot />
-				{#if $$slots.actions}<div class="sc-actions" data-sc-actions><slot name="actions" /></div>{/if}
+				{#if $$slots.actions || showPortWait}
+					<div class="sc-actions" data-sc-actions>
+						{#if showPortWait}
+							<button
+								type="button"
+								class="tm-btn-ghost sc-port-wait"
+								data-halo-wait-port={kind}
+								title="边等边去星港玩一会儿，跑完或等你确认会自动叫你回来"
+								on:click={() => void launch('port')}
+							>
+								<svg class="size-3.5 shrink-0" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.6" aria-hidden="true">
+									<path d="M10 3.2c2.3 1.7 3.3 4.3 3.1 7.3l1.9 2.4-3 .6h-4l-3-.6 1.9-2.4C6.7 7.5 7.7 4.9 10 3.2Zm-1.5 12.3L10 17l1.5-1.5" stroke-linecap="round" stroke-linejoin="round" />
+									<circle cx="10" cy="8.3" r="1.3" fill="currentColor" stroke="none" />
+								</svg>
+								<span>边等边去星港</span>
+							</button>
+						{/if}
+						<slot name="actions" />
+					</div>
+				{/if}
 			{/if}
 		</div>
 	{/if}

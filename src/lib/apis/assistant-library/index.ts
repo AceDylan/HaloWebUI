@@ -112,8 +112,19 @@ const request = async <T>(token: string, method: string, path: string, body?: un
 
 const q = (value: string) => encodeURIComponent(value);
 
+export type AssistantUsageStat = {
+	chat_uses: number;
+	answer_uses: number;
+	discuss_uses: number;
+	total_uses: number;
+	last_used_at: number | null;
+};
+
 export const listLibrary = (token: string) =>
 	request<{ assistants: LibraryEntry[]; may_write: boolean; favorites: string[] }>(token, 'GET', '/');
+
+export const getAssistantStats = (token: string) =>
+	request<{ stats: Record<string, AssistantUsageStat> }>(token, 'GET', '/stats');
 
 export type TemplateEntry = { ref: string; id: string; name: string; emoji: string; description: string; groups: string[] };
 

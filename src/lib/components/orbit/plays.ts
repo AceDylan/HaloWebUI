@@ -13,8 +13,8 @@ export interface PlayOf {
 	icon: string;
 	/** when it comes up, and what one does */
 	when: string;
-	/** the page of it (a key of utils/destinations.ts), and the address */
-	page: 'studio' | 'discuss' | 'video' | 'answer' | 'teams';
+	/** the page of it (a key of utils/destinations.ts, or 'chat' for home), and the address */
+	page: 'chat' | 'studio' | 'discuss' | 'video' | 'answer' | 'teams';
 	href: string;
 	/** what came of it so far; '' before the first time */
 	told: (s: OrbitSave) => string;
@@ -32,6 +32,16 @@ export const plays: PlayOf[] = [
 		page: 'studio',
 		href: '/workspace/images?tab=workbench',
 		told: (s) => (num(s, 'blind.i') ? `挑过 ${num(s, 'blind.i')} 次` : '')
+	},
+	{
+		id: 'blind-chat',
+		kind: 'blind',
+		name: '聊天蒙眼比',
+		icon: 'icon-mirror',
+		when: '普通对话多模型同问或打开「并排对比」时，点「蒙眼比」遮住模型名挑出更好的一版。',
+		page: 'chat',
+		href: '/',
+		told: (s) => (num(s, 'blind.c') ? `挑过 ${num(s, 'blind.c')} 次` : '')
 	},
 	{
 		id: 'blind-answer',

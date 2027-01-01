@@ -4,7 +4,10 @@
 	import { onMount, tick, getContext } from 'svelte';
 	import { createEventDispatcher } from 'svelte';
 
-	import { mobile, settings, models } from '$lib/stores';
+	import { mobile, settings, models, user } from '$lib/stores';
+	import { playOn } from '$lib/components/orbit/on';
+	import { blindOrder } from '$lib/components/orbit/blind';
+	import ChatBlindBar, { type BlindChoiceItem } from '$lib/components/orbit/ChatBlindBar.svelte';
 
 	import { generateMoACompletion } from '$lib/apis';
 	import { updateChatById } from '$lib/apis/chats';
@@ -57,6 +60,52 @@
 	let groupedMessageIds = {};
 	let groupedMessageIdsIdx = {};
 	let selectedModelIdx = null;
+	let blindActive = false;
+	let blindPick: string | 'tie' | 'peek' | null = null;
+
+	const BLIND_LETTERS = ['甲', '乙', '丙', '丁', '戊', '己'];
+
+	$: groupKeys = Object.keys(groupedMessageIds).filter(
+		(idx) => groupedMessageIdsIdx[idx] !== undefined && groupedMessageIds[idx]?.messageIds?.length > 0
+	);
+	$: allFinished =
+		groupKeys.length >= 2 &&
+		groupKeys.every((idx) => {
+			const mid = groupedMessageIds[idx].messageIds[groupedMessageIdsIdx[idx]];
+			return history.messages[mid]?.done === true;
+		});
+	$: canBlind = $playOn && !readOnly && !discussionMessageId && allFinished;
+	$: masked = blindActive && blindPick === null;
+	$: displayKeys =
+		blindActive && groupKeys.length >= 2
+			? blindOrder(`multi:${parentMessage?.id ?? messageId}`, groupKeys.length).map((i) => groupKeys[i])
+			: groupKeys;
+	$: blindItems = displayKeys.map((idx): BlindChoiceItem => {
+		const mid = groupedMessageIds[idx].messageIds[groupedMessageIdsIdx[idx]];
+		const msg = history.messages[mid];
+		const m = findModelByIdentity($models, msg?.model);
+		return {
+			id: mid,
+			model: msg?.model || msg?.modelName || mid,
+			label: m ? getModelChatDisplayName(m) : msg?.modelName || msg?.model || '模型'
+		};
+	});
+	const toggleBlind = () => {
+		if (blindActive) {
+			blindActive = false;
+			blindPick = null;
+		} else if (canBlind) {
+			blindActive = true;
+			blindPick = null;
+		}
+	};
+	const voteBlind = (choice: string | 'tie' | 'peek', modelIdx?: string) => {
+		blindPick = choice;
+		if (choice !== 'tie' && choice !== 'peek' && modelIdx !== undefined) {
+			selectedModelIdx = modelIdx;
+			onGroupClick(choice, modelIdx);
+		}
+	};
 
 	let message = history.messages?.[messageId];
 	$: message = history.messages?.[messageId];
@@ -289,6 +338,28 @@
 		/>
 	{:else}
 		<div>
+		{#if canBlind}
+			<div class="mb-2 flex flex-wrap items-center justify-between gap-2 px-1" data-halo-multi-blind>
+				<span class="text-xs text-gray-500 dark:text-gray-400">
+					{#if masked}
+						模型名已遮住，先挑出最合心意的一版，再揭晓并计入「我的眼光」。
+					{:else}
+						{groupKeys.length} 个模型已答完，可以蒙眼挑出更好的一版。
+					{/if}
+				</span>
+				<button
+					type="button"
+					class="inline-flex min-h-8 items-center gap-1 rounded-full border px-3 py-1 text-xs font-semibold transition {blindActive
+						? 'border-amber-500/60 bg-amber-100 text-amber-950 dark:bg-amber-900/40 dark:text-amber-200'
+						: 'border-gray-200 bg-white text-gray-700 hover:bg-gray-50 dark:border-gray-700 dark:bg-gray-850 dark:text-gray-200'}"
+					aria-pressed={blindActive}
+					data-halo-multi-blind-toggle
+					on:click={toggleBlind}
+				>
+					{blindActive ? '退出蒙眼比' : '蒙眼比'}
+				</button>
+			</div>
+		{/if}
 		<div
 			class="flex snap-x snap-mandatory overflow-x-auto scrollbar-hidden"
 			id="responses-container-{chatId}-{parentMessage.id}"
@@ -309,7 +380,7 @@
 							on:keydown={handleTabKeydown}
 							on:wheel|passive={handleTabWheel}
 						>
-							{#each Object.keys(groupedMessageIds) as modelIdx}
+							{#each displayKeys as modelIdx, displayIdx}
 								{#if groupedMessageIdsIdx[modelIdx] !== undefined && groupedMessageIds[modelIdx].messageIds.length > 0}
 									{@const _messageId =
 										groupedMessageIds[modelIdx].messageIds[groupedMessageIdsIdx[modelIdx]]}
@@ -327,13 +398,17 @@
 											onGroupClick(_messageId, modelIdx);
 										}}
 									>
-										{tabModel
-											? getModelDisplayParts(tabModel).base || tabModel.name
-											: history.messages[_messageId]?.modelName || history.messages[_messageId]?.model}
-										{#if tabModel && getModelDisplayParts(tabModel).connection}
-											<span class="ml-1 text-2xs font-medium text-gray-500 dark:text-gray-400">
-												{getModelDisplayParts(tabModel).connection}
-											</span>
+										{#if masked}
+											回答{BLIND_LETTERS[displayIdx] ?? displayIdx + 1}
+										{:else}
+											{tabModel
+												? getModelDisplayParts(tabModel).base || tabModel.name
+												: history.messages[_messageId]?.modelName || history.messages[_messageId]?.model}
+											{#if tabModel && getModelDisplayParts(tabModel).connection}
+												<span class="ml-1 text-2xs font-medium text-gray-500 dark:text-gray-400">
+													{getModelDisplayParts(tabModel).connection}
+												</span>
+											{/if}
 										{/if}
 									</button>
 								{/if}
@@ -346,6 +421,7 @@
 							groupedMessageIds[selectedModelIdx].messageIds[
 								groupedMessageIdsIdx[selectedModelIdx]
 							]}
+						{@const tabBlindIdx = displayKeys.indexOf(String(selectedModelIdx))}
 						<div role="tabpanel">
 							{#key history.currentId}
 								{#if message}
@@ -376,6 +452,7 @@
 										{branchingMessageId}
 										{branchSupported}
 										{readOnly}
+										blindLabel={masked ? `回答${BLIND_LETTERS[Math.max(0, tabBlindIdx)] ?? tabBlindIdx + 1}` : ''}
 									/>
 								{/if}
 							{/key}
@@ -383,7 +460,7 @@
 					{/if}
 				</div>
 			{:else}
-				{#each Object.keys(groupedMessageIds) as modelIdx}
+				{#each displayKeys as modelIdx, displayIdx}
 					{#if groupedMessageIdsIdx[modelIdx] !== undefined && groupedMessageIds[modelIdx].messageIds.length > 0}
 						{@const _messageId =
 							groupedMessageIds[modelIdx].messageIds[groupedMessageIdsIdx[modelIdx]]}
@@ -398,7 +475,7 @@
 										$mobile ? 'min-w-full' : 'min-w-80'
 									}`}"
 							on:click={() => {
-								onGroupClick(_messageId, modelIdx);
+								if (!masked) onGroupClick(_messageId, modelIdx);
 							}}
 						>
 							{#key history.currentId}
@@ -430,14 +507,71 @@
 										{branchingMessageId}
 										{branchSupported}
 										{readOnly}
+										blindLabel={masked ? `回答${BLIND_LETTERS[displayIdx] ?? displayIdx + 1}` : ''}
 									/>
 								{/if}
 							{/key}
+							{#if masked}
+								<div class="mt-3 flex justify-end border-t border-gray-100 pt-2.5 dark:border-gray-800">
+									<button
+										type="button"
+										class="min-h-9 rounded-xl bg-[#ffc83d] px-3.5 py-1.5 text-xs font-bold text-[#2a1440] shadow-[inset_0_0_0_1.5px_#2a1440]"
+										data-halo-multi-blind-pick={BLIND_LETTERS[displayIdx] ?? displayIdx + 1}
+										on:click|stopPropagation={() => voteBlind(_messageId, modelIdx)}
+									>
+										就选回答{BLIND_LETTERS[displayIdx] ?? displayIdx + 1}
+									</button>
+								</div>
+							{/if}
 						</div>
 					{/if}
 				{/each}
 			{/if}
 		</div>
+
+		{#if masked}
+			<div class="mt-2 flex flex-wrap items-center justify-end gap-2 px-1" data-halo-multi-blind-actions>
+				{#if $settings?.displayMultiModelResponsesInTabs}
+					{#each displayKeys as modelIdx, displayIdx}
+						{@const _messageId = groupedMessageIds[modelIdx].messageIds[groupedMessageIdsIdx[modelIdx]]}
+						<button
+							type="button"
+							class="min-h-9 rounded-xl bg-[#ffc83d] px-3 py-1.5 text-xs font-bold text-[#2a1440] shadow-[inset_0_0_0_1.5px_#2a1440]"
+							data-halo-multi-blind-pick={BLIND_LETTERS[displayIdx] ?? displayIdx + 1}
+							on:click={() => voteBlind(_messageId, modelIdx)}
+						>
+							就选回答{BLIND_LETTERS[displayIdx] ?? displayIdx + 1}
+						</button>
+					{/each}
+				{/if}
+				<button
+					type="button"
+					class="min-h-9 rounded-xl border border-gray-200 bg-white px-3 py-1.5 text-xs font-semibold text-gray-700 hover:bg-gray-50 dark:border-gray-700 dark:bg-gray-900 dark:text-gray-200"
+					data-halo-multi-blind-pick="tie"
+					on:click={() => voteBlind('tie')}
+				>
+					分不出高下
+				</button>
+				<button
+					type="button"
+					class="min-h-9 rounded-xl px-3 py-1.5 text-xs text-gray-500 hover:bg-gray-100 dark:text-gray-400"
+					data-halo-multi-blind-pick="peek"
+					on:click={() => voteBlind('peek')}
+				>
+					直接看名字
+				</button>
+			</div>
+		{:else if blindActive && blindPick !== null}
+			<div class="mt-2 px-1">
+				<ChatBlindBar
+					owner={$user?.id ?? ''}
+					rowId={`multi:${parentMessage?.id ?? messageId}`}
+					items={blindItems}
+					pickedId={blindPick}
+					switched={blindPick !== 'tie' && blindPick !== 'peek'}
+				/>
+			</div>
+		{/if}
 
 		{#if !readOnly}
 			{#if !Object.keys(groupedMessageIds).find((modelIdx) => {

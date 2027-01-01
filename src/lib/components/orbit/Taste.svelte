@@ -18,7 +18,7 @@
 	const BOARD = 5;
 	const boards: Array<{ of: TasteOf; name: string; empty: string }> = [
 		{ of: 'i', name: '画画，你常挑', empty: '生图开着「对比」时蒙眼挑几次，这里就会有数。' },
-		{ of: 'd', name: '回答，你常挑', empty: '讨论里打开「蒙眼挑」挑几次，这里就会有数。' }
+		{ of: 'd', name: '回答，你常挑', empty: '讨论或聊天对比里打开「蒙眼比」挑几次，这里就会有数。' }
 	];
 	let themes: ImageTaste[] = [];
 	$: known = themes.map((t) => ({ ...t, by: nameOfModel($save, t.model) })).filter((t) => t.by);
@@ -32,7 +32,7 @@
 
 	// only what this account can open
 	$: list = knownModels($models as Parameters<typeof knownModels>[0], $modelsStatus);
-	$: pages = new Set([...libraryDestinations($config, $user, list).map((d) => d.key), ...(teamsDestination($config, $user, list) ? ['teams'] : [])]);
+	$: pages = new Set(['chat', ...libraryDestinations($config, $user, list).map((d) => d.key), ...(teamsDestination($config, $user, list) ? ['teams'] : [])]);
 	$: open = plays.filter((play) => pages.has(play.page));
 
 	function go(href: string) {

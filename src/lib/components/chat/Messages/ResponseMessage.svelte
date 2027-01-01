@@ -114,6 +114,7 @@
 	import { flyAndScale } from '$lib/utils/transitions';
 	import Dropdown from '$lib/components/common/Dropdown.svelte';
 
+	import { artUrl } from '$lib/components/orbit/art';
 	import { playOn } from '$lib/components/orbit/on';
 	import { reportHasCrate } from '$lib/components/orbit/pilots';
 
@@ -780,6 +781,8 @@
 	export let isLastMessage = true;
 	export let readOnly = false;
 	export let forceExpandContent = false;
+	/** When non-empty (聊天蒙眼比), masks the model's avatar and name until revealed. */
+	export let blindLabel = '';
 
 	let buttonsContainerElement: HTMLDivElement;
 	let citationsRef: any = null;
@@ -1369,6 +1372,21 @@
 		? teamReport.body
 		: (reportNotice && splitRunReport(message?.content, reportNotice.runId)?.body) ||
 			message?.content;
+	const selectComparedBranch = (targetId: string) => {
+		const idx = Array.isArray(siblings) ? siblings.indexOf(targetId) : -1;
+		if (idx >= 0) {
+			gotoMessage(message, idx);
+			return;
+		}
+		if (history?.messages?.[targetId]) {
+			let leaf = targetId;
+			while (history.messages[leaf]?.childrenIds?.length) {
+				leaf = history.messages[leaf].childrenIds.at(-1);
+			}
+			history.currentId = leaf;
+			updateChat?.();
+		}
+	};
 </script>
 
 {#if journalEntry}
@@ -1376,7 +1394,12 @@
 {/if}
 
 {#if showCompare}
-	<BranchCompare bind:show={showCompare} {history} messageId={message.id} />
+	<BranchCompare
+		bind:show={showCompare}
+		{history}
+		messageId={message.id}
+		onSelectBranch={readOnly ? null : selectComparedBranch}
+	/>
 {/if}
 
 
@@ -1426,12 +1449,21 @@
 				class="halo-avatar relative flex"
 				data-halo-live={!message.done && !message.error ? '' : undefined}
 			>
-					<ModelIcon
-						src={modelAvatarSrc}
-						alt="model profile"
-						bare={true}
-						className="size-8 rounded-full"
-					/>
+					{#if blindLabel}
+						<img
+							src={artUrl('icon-mirror')}
+							alt={blindLabel}
+							class="size-8 rounded-full bg-amber-100 p-1 dark:bg-amber-900/40"
+							data-halo-blind-avatar
+						/>
+					{:else}
+						<ModelIcon
+							src={modelAvatarSrc}
+							alt="model profile"
+							bare={true}
+							className="size-8 rounded-full"
+						/>
+					{/if}
 				<!-- Only while the reply is being generated, in the sidebar's "running" blue. -->
 				{#if !message.done && !message.error}
 					<div
@@ -1449,12 +1481,20 @@
 					data-halo-inline-avatar
 					data-halo-live={!message.done && !message.error ? '' : undefined}
 				>
-					<ModelIcon
-						src={modelAvatarSrc}
-						alt=""
-						bare={true}
-						className="size-6 rounded-full"
-					/>
+					{#if blindLabel}
+						<img
+							src={artUrl('icon-mirror')}
+							alt=""
+							class="size-6 rounded-full bg-amber-100 p-0.5 dark:bg-amber-900/40"
+						/>
+					{:else}
+						<ModelIcon
+							src={modelAvatarSrc}
+							alt=""
+							bare={true}
+							className="size-6 rounded-full"
+						/>
+					{/if}
 					{#if !message.done && !message.error}
 						<span
 							class="absolute -bottom-0.5 -right-0.5 size-1.5 translate-x-px -translate-y-px bg-blue-500 rounded-full ring-1 ring-white dark:ring-gray-900 animate-pulse"
@@ -1462,7 +1502,16 @@
 						/>
 					{/if}
 				</span>
-				{#if hasVisibleDiscussion}
+				{#if blindLabel}
+					<span class="flex min-w-0 items-center gap-1.5" data-halo-blind-name>
+						<span class="line-clamp-1 font-semibold text-amber-800 dark:text-amber-300">
+							{blindLabel}
+						</span>
+						<span class="rounded-md bg-amber-100 px-1.5 py-0.5 text-2xs font-medium text-amber-900 dark:bg-amber-900/40 dark:text-amber-200">
+							蒙眼比中
+						</span>
+					</span>
+				{:else if hasVisibleDiscussion}
 					<div class="flex min-w-0 flex-wrap items-center gap-x-2 gap-y-0.5">
 						<span class="line-clamp-1 text-black dark:text-white font-semibold">
 							{tr('多模型讨论', 'Multi-model discussion')}
@@ -1944,7 +1993,16 @@
 										class="w-full flex flex-col relative {!message.done ? 'streaming-fade' : ''}"
 										id="response-content-container"
 									>
-										{#if hasVisibleDiscussion}
+										{#if blindLabel}
+					<span class="flex min-w-0 items-center gap-1.5" data-halo-blind-name>
+						<span class="line-clamp-1 font-semibold text-amber-800 dark:text-amber-300">
+							{blindLabel}
+						</span>
+						<span class="rounded-md bg-amber-100 px-1.5 py-0.5 text-2xs font-medium text-amber-900 dark:bg-amber-900/40 dark:text-amber-200">
+							蒙眼比中
+						</span>
+					</span>
+				{:else if hasVisibleDiscussion}
 											<DiscussionPanel discussion={message.discussion} />
 										{/if}
 										{#if videoTask}

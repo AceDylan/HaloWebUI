@@ -52,6 +52,8 @@
 	import FinishChips from '$lib/components/discuss/FinishChips.svelte';
 	import { artUrl } from '$lib/components/orbit/art';
 	import { playOn } from '$lib/components/orbit/on';
+	import { beaconsFromAnswerRun } from '$lib/components/orbit/beacon-map';
+	import BeaconRadar from '$lib/components/orbit/BeaconRadar.svelte';
 	import FigureCheck from './FigureCheck.svelte';
 	import { pickChecks, verdictsOf, type Verdict } from './source-check';
 	import { cardDesigning, linkCitations, modelById, pictureStep, retryText, seconds, tokens } from '$lib/components/discuss/model';
@@ -775,8 +777,16 @@
 					{#if run.plan.note && assistant?.action === 'direct'}
 						<p class="-mt-3 px-1 text-xs text-amber-600 dark:text-amber-300">{run.plan.note}</p>
 					{/if}
-				{:else if run.research}
-					<ResearchPanel research={run.research} />
+				{:else if run.research || ($playOn && liveNow && run.status === 'researching')}
+					{#if $playOn && liveNow}
+						{@const liveBeacons = beaconsFromAnswerRun(run, liveNow)}
+						{#if liveBeacons.length}
+							<BeaconRadar beacons={liveBeacons} live={true} />
+						{/if}
+					{/if}
+					{#if run.research}
+						<ResearchPanel research={run.research} />
+					{/if}
 				{/if}
 				{#if deep && run.status === 'done'}
 					<DeepDig

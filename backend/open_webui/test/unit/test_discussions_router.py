@@ -355,6 +355,45 @@ def test_a_blind_pick_is_kept_once_and_the_list_names_no_one_before_it(env):
     assert "covered" not in row()
 
 
+def test_where_one_stands_in_a_debate_is_kept_before_and_after_it(env):
+    async def scenario():
+        detail = await _create(env, mode="debate")
+        early = await api.keep_side(detail["id"], api.SideForm(ask_id=detail["asks"][0]["id"], when="before", side="unsure"), USER)
+        await _settle(detail["id"])
+        return detail, early
+
+    detail, early = asyncio.run(scenario())
+    chat_id, ask_id = detail["id"], detail["asks"][0]["id"]
+    assert detail["sides"] == {} and early["before"] == "unsure"
+
+    def side(**form):
+        return asyncio.run(api.keep_side(chat_id, api.SideForm(**{"ask_id": ask_id, "when": "after", "side": "con", **form}), USER))
+
+    for form, status in (({"when": "before"}, 409), ({"by": "s9"}, 400), ({"ask_id": "nobody"}, 404)):
+        with pytest.raises(HTTPException) as cap:
+            side(**form)
+        assert cap.value.status_code == status
+    assert side()["after"] == "con"
+    moved = side(by="s2")
+    assert {k: moved[k] for k in ("before", "after", "by")} == {"before": "unsure", "after": "con", "by": "s2"}
+    assert asyncio.run(api.get_discussion(chat_id, USER))["sides"] == {ask_id: moved}
+    # not moved after all: nobody did it
+    assert "by" not in side(side="unsure", by="s2")
+
+
+def test_one_who_took_no_side_first_is_not_asked_again_and_other_formats_have_none(env):
+    async def scenario(mode):
+        detail = await _create(env, mode=mode)
+        await _settle(detail["id"])
+        return detail
+
+    for mode, status in (("debate", 409), ("roundtable", 404)):
+        detail = asyncio.run(scenario(mode))
+        with pytest.raises(HTTPException) as cap:
+            asyncio.run(api.keep_side(detail["id"], api.SideForm(ask_id=detail["asks"][0]["id"], when="after", side="pro"), USER))
+        assert cap.value.status_code == status
+
+
 @pytest.mark.parametrize("extra", [{}, {"mode": "roundtable", "blind": True}, {"mode": "compare"}])
 def test_other_discussions_are_never_covered(env, extra):
     async def scenario():

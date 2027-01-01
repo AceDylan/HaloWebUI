@@ -25,6 +25,7 @@
 		undoSeatAssistant,
 		type DiscussAsk,
 		type DiscussCard,
+		type DiscussSideNote,
 		type DiscussTurn,
 		makeDiscussionCard,
 		makeDiscussionPicture,
@@ -57,6 +58,7 @@
 	import { playOn } from '$lib/components/orbit/on';
 	import { canPick, coverAsk, isCovered } from './blind-table';
 	import { aliasesOf, aliasLine } from './review-table';
+	import { hasSides } from '$lib/components/orbit/debate';
 	import ReviewScores from './ReviewScores.svelte';
 	import { MAX_NOTES, answeredBy, cardable, cardsOpen, cardText, raisedAt } from './cards';
 	import {
@@ -120,6 +122,7 @@
 
 	// 蒙眼挑: what is shown of a question whose names are still covered is a copy without them
 	$: picks = discussion?.picks ?? {};
+	$: sides = discussion?.sides ?? {};
 	$: hidden = new Set($playOn ? asks.filter((a) => isCovered(a, !!picks[a.id])).map((a) => a.id) : []);
 	$: shownAsks = hidden.size ? asks.map((a) => (hidden.has(a.id) ? coverAsk(a) : a)) : asks;
 
@@ -410,6 +413,9 @@
 		}
 	};
 
+	const noteSide = (askId: string, note: DiscussSideNote) => {
+		if (discussion) discussion = { ...discussion, sides: { ...sides, [askId]: note } };
+	};
 	// 蒙眼挑: one pick for each question, on every device; not being able to keep it must not keep
 	// the conclusion away
 	let picking = false;
@@ -969,9 +975,19 @@
 						{#if !folded}
 							<ClarifyCard {chatId} {ask} />
 						{/if}
+						{#if !concluded && $playOn && $user?.id && hasSides(ask)}
+							{#await import('$lib/components/orbit/DebateSide.svelte') then { default: DebateSide }}
+								<DebateSide {ask} {chatId} owner={$user.id} note={sides[ask.id]} onNote={(note) => noteSide(ask.id, note)} />
+							{:catch}<!-- an old page after an update -->{/await}
+						{/if}
 						{#if concluded}
 							<ConclusionCard {...conclusionProps} />
 							<ReviewScores {ask} />
+							{#if $playOn && $user?.id && hasSides(ask) && sides[ask.id]}
+								{#await import('$lib/components/orbit/DebateSide.svelte') then { default: DebateSide }}
+									<DebateSide {ask} {chatId} owner={$user.id} note={sides[ask.id]} onNote={(note) => noteSide(ask.id, note)} />
+								{:catch}<!-- an old page after an update -->{/await}
+							{/if}
 							{#if $playOn && $user?.id && ask.blind && picks[ask.id] && !hidden.has(ask.id)}
 								{#await import('$lib/components/orbit/BlindVote.svelte') then { default: BlindVote }}
 									<BlindVote {ask} owner={$user.id} note={picks[ask.id]} />

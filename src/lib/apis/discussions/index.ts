@@ -202,6 +202,8 @@ export type DiscussConclusion = {
 	endedAt?: number | null;
 	/** 蒙眼挑: whose first answer the moderator found best (a seat, or 'tie'); absent when it did not say */
 	best?: string;
+	/** 正反辩论: which side the moderator found argued better; absent when it did not say */
+	winner?: 'pro' | 'con' | 'tie';
 	/** The moderator rejected the attached images; it concluded from the text only. */
 	imagesDropped?: boolean;
 	retry?: DiscussRetry | null;
@@ -289,6 +291,8 @@ export type Discussion = {
 	outcomes?: Record<string, DiscussOutcomeNote>;
 	/** 蒙眼挑, by question */
 	picks?: Record<string, DiscussPickNote>;
+	/** 先选边 of a 正反辩论, by question */
+	sides?: Record<string, DiscussSideNote>;
 	/** Creating it again returned the discussion already started for this question. */
 	deduplicated?: boolean;
 };
@@ -322,6 +326,10 @@ export type DiscussionSummary = {
 /** 蒙眼挑: the seat picked before the names were shown; tie: none was clearly better; peek: the names
  * were asked for first. */
 export type DiscussPickNote = { pick: string; at: number };
+
+/** 先选边: where one stood before the conclusion and after it, and who changed one's mind (a seat,
+ * or 'none' of them). */
+export type DiscussSideNote = { before?: 'pro' | 'con' | 'unsure'; after?: 'pro' | 'con' | 'unsure'; by?: string; at: number };
 
 /** How a conclusion turned out: 照做了，挺好 / 照做了，不理想 / 没照它做 / 还没定 / 别问这条. */
 export type DiscussOutcome = 'good' | 'bad' | 'no' | 'later' | 'skip';
@@ -409,6 +417,14 @@ export const getDiscussionLookBack = (token: string) =>
 	request<{ item: DiscussLookBack | null }>(token, 'GET', '/look-back');
 export const pickDiscussionAnswer = (token: string, chatId: string, askId: string, pick: string) =>
 	request<DiscussPickNote>(token, 'POST', `/${id(chatId)}/pick`, { ask_id: askId, pick });
+export const keepDiscussionSide = (
+	token: string,
+	chatId: string,
+	askId: string,
+	when: 'before' | 'after',
+	side: 'pro' | 'con' | 'unsure',
+	by?: string
+) => request<DiscussSideNote>(token, 'POST', `/${id(chatId)}/side`, { ask_id: askId, when, side, ...(by ? { by } : {}) });
 export const noteDiscussionOutcome = (token: string, chatId: string, askId: string, value: DiscussOutcome) =>
 	request<DiscussOutcomeNote>(token, 'POST', `/${id(chatId)}/outcome`, { ask_id: askId, value });
 

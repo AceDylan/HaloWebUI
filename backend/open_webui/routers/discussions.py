@@ -115,6 +115,8 @@ class UndoAssistantForm(BaseModel):
 _recent = RecentCreates(CHAT_KEY, META_KEY, LIVE)
 # 蒙眼挑: question id → {"pick", "at"}, in the chat's meta (noting it moves nothing in the list)
 PICKS_KEY = "discussion_picks"
+# 先选边 (正反辩论): question id → {"before", "after", "by", "at"}, kept the same way
+SIDES_KEY = "discussion_sides"
 
 
 def _raise(exc: DiscussError):
@@ -204,6 +206,7 @@ def _detail(chat_id: str, user) -> dict:
         "report": (chat.meta or {}).get("dispatch_report"),
         "outcomes": (chat.meta or {}).get("discussion_outcomes") or {},
         "picks": (chat.meta or {}).get(PICKS_KEY) or {},
+        "sides": (chat.meta or {}).get(SIDES_KEY) or {},
         "updated_at": chat.updated_at,
         "created_at": chat.created_at,
         "setup": _setup_of(chat),
@@ -1964,6 +1967,45 @@ async def keep_pick(chat_id: str, form: PickForm, user=Depends(get_verified_user
         return picks[form.ask_id]
     entry = {"pick": form.pick, "at": room.now_ms()}
     Chats.set_chat_meta_value_by_id(chat_id, PICKS_KEY, {**picks, form.ask_id: entry})
+    return entry
+
+
+class SideForm(BaseModel):
+    ask_id: str = Field(max_length=120)
+    when: Literal["before", "after"]
+    side: Literal["pro", "con", "unsure"]
+    # who changed the user's mind: a seat of that question, or none of them
+    by: Optional[str] = Field(default=None, max_length=40)
+
+
+@router.post("/{chat_id}/side")
+async def keep_side(chat_id: str, form: SideForm, user=Depends(get_verified_user)):
+    """先选边 of a debate: where the user stands before the conclusion, and again after it. It
+    reaches no model; what was said before cannot be changed once the conclusion is there."""
+    chat = _own(chat_id, user)
+    live = LIVE.get(chat_id)
+    asks = ([live.ask] if live else []) + _asks_of(chat)
+    ask = next((a for a in asks if a.get("id") == form.ask_id and a.get("mode") == "debate"), None)
+    if ask is None:
+        raise HTTPException(status_code=404, detail="没有这场辩论")
+    if form.by and form.by != "none" and form.by not in {seat.get("id") for seat in ask.get("seats") or []}:
+        raise HTTPException(status_code=400, detail="没有这位参与者")
+    sides = (chat.meta or {}).get(SIDES_KEY) or {}
+    entry = dict(sides.get(form.ask_id) or {})
+    concluded = (ask.get("conclusion") or {}).get("status") == "done"
+    if form.when == "before":
+        if concluded:
+            raise HTTPException(status_code=409, detail="结论已经出来了")
+        entry["before"] = form.side
+    elif not concluded or not entry.get("before"):
+        raise HTTPException(status_code=409, detail="听完结论才能再选")
+    else:
+        entry["after"] = form.side
+        entry.pop("by", None)
+        if form.by and form.side != entry["before"]:
+            entry["by"] = form.by
+    entry["at"] = room.now_ms()
+    Chats.set_chat_meta_value_by_id(chat_id, SIDES_KEY, {**sides, form.ask_id: entry})
     return entry
 
 

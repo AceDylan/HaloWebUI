@@ -12,6 +12,7 @@ const api = vi.hoisted(() => ({
 	interjectDiscussion: vi.fn(),
 	answerDiscussion: vi.fn(),
 	pickDiscussionAnswer: vi.fn(),
+	keepDiscussionSide: vi.fn(),
 	stopDiscussion: vi.fn(),
 	concludeDiscussion: vi.fn(),
 	continueDiscussion: vi.fn(),
@@ -763,7 +764,7 @@ describe('DiscussRoom', () => {
 			turns: [turn(1, 's1', '用 Postgres。'), turn(1, 's2', '用 MongoDB。'), turn(2, 's1', 'A 漏了备份。', { scores: { s2: 6 } }), turn(2, 's2', 'A 说得对。', { scores: { s1: 9 } })],
 			conclusion: { status: 'done', content: '## 结论\n好', model: 'm-b', name: 'claude-chat' }
 		};
-		api.getDiscussion.mockResolvedValue(discussion(ask as any));
+		api.getDiscussion.mockResolvedValue(discussion(ask as unknown as ReturnType<typeof runningAsk>));
 		const target = await mount();
 		await until(() => !!target.querySelector('[data-discuss-scores]'));
 		const rows = (Array.from(target.querySelectorAll('[data-discuss-scores] li')) as HTMLElement[]).map((li) => li.textContent!.replace(/\s+/g, ' ').trim());
@@ -775,11 +776,55 @@ describe('DiscussRoom', () => {
 		app.$destroy();
 		app = null;
 		document.body.innerHTML = '';
-		api.getDiscussion.mockResolvedValue(discussion({ ...ask, blind: true } as any));
+		api.getDiscussion.mockResolvedValue(discussion({ ...ask, blind: true } as unknown as ReturnType<typeof runningAsk>));
 		const covered = await mount();
 		await until(() => !!covered.querySelector('[data-discuss-blind]'));
 		expect(covered.querySelector('[data-discuss-scores]')).toBeFalsy();
 		expect(document.body.innerHTML).not.toMatch(/gpt-chat|claude-chat/);
+	});
+
+	it('正反辩论 asks where one stands before it and after it, and says who changed one\'s mind', async () => {
+		const sided = [{ ...seats[0], role: '正方' }, { ...seats[1], role: '反方' }];
+		const turn = (round: number, seat: string) => ({ id: `r${round}-${seat}`, round, seat, status: 'done', content: '说过了' });
+		const running = { ...runningAsk(), mode: 'debate', rounds: 2, seats: sided, turns: [turn(1, 's1'), turn(1, 's2')] };
+		const note: Record<string, unknown> = { at: Date.now() };
+		api.keepDiscussionSide.mockImplementation(async (_t: string, _c: string, _a: string, when: string, side: string, by?: string) => ({ ...Object.assign(note, { [when]: side }, by ? { by } : {}) }));
+		stores.user.set({ id: 'u1', role: 'user' });
+		try {
+			api.getDiscussion.mockResolvedValue(discussion(running as unknown as ReturnType<typeof runningAsk>));
+			const target = await mount();
+			await until(() => !!target.querySelector('[data-halo-side="before"]'));
+			target.querySelector('[data-halo-side-pick="pro"]').click();
+			await until(() => !!target.querySelector('[data-halo-side="wait"]'));
+			expect(target.querySelector('[data-halo-side-pick="pro"]').getAttribute('aria-pressed')).toBe('true');
+			app.$destroy();
+			app = null;
+			document.body.innerHTML = '';
+			const over = { ...running, status: 'done', endedAt: Date.now(), conclusion: { status: 'done', content: '## 结论\n好', model: 'm-b', name: 'claude-chat', winner: 'con' } };
+			api.getDiscussion.mockResolvedValue({ ...discussion(over as unknown as ReturnType<typeof runningAsk>), sides: { ask1: { ...note } } });
+			const later = await mount();
+			await until(() => !!later.querySelector('[data-halo-side="after"]'));
+			expect(later.querySelector('[data-discuss-winner]').textContent).toBe('反方更有道理');
+			later.querySelector('[data-halo-side-pick="con"]').click();
+			await until(() => !!later.querySelector('[data-halo-side="who"]'));
+			later.querySelector('[data-halo-side-by="s2"]').click();
+			await until(() => !!later.querySelector('[data-halo-side="done"]'));
+			const said = later.querySelector('[data-halo-side]').textContent.replace(/\s+/g, ' ');
+			expect(said).toContain('你从「偏正方」变成「偏反方」，是 claude-chat 说动的');
+			expect(said).toContain('主持人判反方更有道理');
+			expect(said).toContain('+30');
+			app.$destroy();
+			app = null;
+			document.body.innerHTML = '';
+			// the verdict is no game: it stays when the play layer is off
+			stores.settings.set({ playLayer: false });
+			const plain = await mount();
+			await until(() => !!plain.querySelector('[data-discuss-winner]'));
+			expect(plain.querySelector('[data-halo-side]')).toBeFalsy();
+		} finally {
+			stores.user.set(undefined);
+			stores.settings.set({});
+		}
 	});
 
 	it('retains an interjection draft when another device advanced the question', async () => {

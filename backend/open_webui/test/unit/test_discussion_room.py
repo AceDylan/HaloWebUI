@@ -1368,6 +1368,32 @@ def test_only_a_blind_question_asks_the_moderator_for_the_best_answer():
     assert live.ask["conclusion"]["content"] == "## 结论\n好" and live.ask["conclusion"]["best"] == "s2"
 
 
+@pytest.mark.parametrize("line,winner", [
+    ("胜方：正方", "pro"),
+    ("**胜方：** 反方，因为它给了数字。", "con"),
+    ("Winner: tie", "tie"),
+    ("胜方：分不出", "tie"),
+    ("胜方：正方和反方各有道理", None),
+])
+def test_the_winner_line_of_a_debate_is_taken_out_and_read(line, winner):
+    body = "## 结论\n看规模。胜方：不是这里\n\n## 下一步\n- 试一周"
+    assert room.take_winner(f"{body}\n\n{line}\n") == (body, winner)
+    assert room.take_winner(body) == (body, None)
+
+
+def test_only_a_debate_with_two_sides_is_asked_who_won():
+    script = {"a": [["A1"]], "b": [["B1"]], "c": [["## 结论\n看规模\n\n胜方：反方"]]}
+    live, _, calls, _ = _live(_setup(mode="debate", rounds=1, moderator="c"), script)
+    asyncio.run(live.run())
+    assert "「胜方：正方」" in calls[-1][1][0]["content"]
+    assert live.ask["conclusion"]["content"] == "## 结论\n看规模" and live.ask["conclusion"]["winner"] == "con"
+    renamed = _setup(mode="debate", rounds=1, moderator="c", roles={0: "保守派", 1: "激进派"})
+    for setup in (renamed, _setup(rounds=1, moderator="c")):
+        live, _, calls, _ = _live(setup, script)
+        asyncio.run(live.run())
+        assert "胜方" not in str(calls[-1]) and "winner" not in live.ask["conclusion"]
+
+
 def test_a_second_round_is_about_the_points_the_moderator_found_open():
     setup = _setup(rounds=2, moderator="c")
     look = '{"agree": false, "why": "规模估计不同", "points": ["a 说要上集群，b 说单机够用", "备份谁来做", "三", "四"]}'

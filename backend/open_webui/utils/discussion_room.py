@@ -113,6 +113,8 @@ BEST_TIE = "tie"
 # under; the line is taken out and kept by seat, for the page's table and for the moderator.
 SCORES_RE = re.compile(r"(?:^|\n)[ \t>*_#-]*(?:评分|打分|scores?)[*_]*\s*[:：][*_\s]*([^\n]+?)\s*$", re.I)
 _SCORE_RE = re.compile(r"(?<![A-Za-z])([A-Z])(?![A-Za-z])[\s*_]*[:：=（(得给-]?[\s*_]*(\d{1,2}(?:\.\d)?)(?!\d|\.\d)")
+# 正反辩论: the moderator ends with the side that argued better, kept the same way
+WINNER_RE = re.compile(r"(?:^|\n)[ \t>*_#-]*(?:胜方|winner)[*_]*\s*[:：][*_\s]*([^\n]+?)[ \t*_。.]*\s*$", re.I)
 _TIE_RE = re.compile(r"^(?:分不出|不分上下|难分|平手|没有|无|tie|none|no clear)", re.I)
 # 参与者复核: once the conclusion is written, every seat that spoke checks once that it is stated
 # right and that no fact in it is wrong; objections are added under the conclusion, nothing waits
@@ -539,6 +541,26 @@ def _review_key(ask: dict, seats: list[dict]) -> str:
         "In round 2 every reviewer saw the other answers under letters, and the letters differ from one reviewer to the "
         "next. Who they stand for (write names, never letters):\n" + "\n".join(lines)
     )
+
+
+def has_sides(seats: list[dict]) -> bool:
+    """A debate whose seats really stand as 正方 and 反方 (roles can be renamed)."""
+    roles = [str(seat.get("role") or "") for seat in seats]
+    return all(any(role.startswith(side) for role in roles) for side in ("正方", "反方"))
+
+
+def take_winner(content: str) -> tuple[str, Optional[str]]:
+    """The conclusion of a debate without its last 「胜方：…」 line, and the side it names (``pro``,
+    ``con`` or ``BEST_TIE``), None when the line is missing or names neither."""
+    found = WINNER_RE.search(content or "")
+    if not found:
+        return content, None
+    said, rest = found.group(1).strip().strip("「」“”\"'`[]").strip(), content[: found.start()].rstrip()
+    if _TIE_RE.match(said):
+        return rest, BEST_TIE
+    low = said.lower()
+    named = [side for side, words in (("pro", ("正方", "pro")), ("con", ("反方", "con"))) if any(w in low for w in words)]
+    return rest, named[0] if len(named) == 1 else None
 
 
 def _history_block(history: list[dict]) -> str:
@@ -1185,6 +1207,14 @@ def build_conclusion_messages(
             + "participants"
             + ("; 「最佳：分不出」 if none was clearly better." if lang == "zh" else "; `Best: tie` if none was clearly better.")
             if ask.get("blind")
+            else ""
+        )
+        + (
+            " After the last section, end with one line on its own: "
+            + ("「胜方：正方」 or 「胜方：反方」" if lang == "zh" else "`Winner: 正方` or `Winner: 反方`")
+            + " — the side that argued better, whatever your own view is"
+            + ("; 「胜方：分不出」 if neither clearly did." if lang == "zh" else "; `Winner: tie` if neither clearly did.")
+            if mode == "debate" and has_sides(seats)
             else ""
         )
     )
@@ -2294,6 +2324,7 @@ class LiveDiscussion:
             }
         )
         conclusion.pop("best", None)
+        conclusion.pop("winner", None)
         self.ask["status"] = "concluding"
         await self.send_state()
 
@@ -2344,6 +2375,10 @@ class LiveDiscussion:
                 conclusion["content"], best = take_best(conclusion["content"], self.ask["seats"])
                 if best:
                     conclusion["best"] = best
+            if self.setup["mode"] == "debate" and not self.ask.get("critique") and has_sides(self.ask["seats"]):
+                conclusion["content"], winner = take_winner(conclusion["content"])
+                if winner:
+                    conclusion["winner"] = winner
             conclusion["status"] = "done"
         except asyncio.CancelledError:
             conclusion["status"] = "stopped"

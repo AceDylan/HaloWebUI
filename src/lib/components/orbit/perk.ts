@@ -1,20 +1,21 @@
-/** What the plays woven into real work bring (蒙眼选, 找茬, 举牌, 抽查出处, 押一关, 补查): a few coins,
+/** What the plays woven into real work bring (蒙眼选, 找茬, 举牌, 抽查出处, 押一关, 补查, 辩论选边): a few coins,
  * once for each thing and only a few times a day, so that nobody presses for the coins' sake. */
 import type { OrbitSave } from '$lib/apis/hermes';
 import { hash } from './rand';
 import { addToday, earn, today } from './save';
 
-export type PerkKind = 'hunt' | 'blind' | 'card' | 'check' | 'bet' | 'dig';
+export type PerkKind = 'hunt' | 'blind' | 'card' | 'check' | 'bet' | 'dig' | 'side';
 
 /** Marks live in the day's counters, which the save keeps for 14 days, as the crates' do; `own` has
  * one list for everything that was ever bought. Nothing older than this pays. */
 export const PERK_DAYS = 13;
-const A_DAY: Record<PerkKind, number> = { hunt: Infinity, blind: 3, card: 2, check: 2, bet: Infinity, dig: 3 };
+const A_DAY: Record<PerkKind, number> = { hunt: Infinity, blind: 3, card: 2, check: 2, bet: Infinity, dig: 3, side: 2 };
 
 export const BLIND_COINS = 30;
 export const CARD_COINS = 40;
 export const CHECK_COINS = 60;
 export const DIG_COINS = 40;
+export const SIDE_COINS = 30;
 export const BET_COINS = { hit: 60, miss: 20 };
 
 export const markOf = (kind: string, id: string) => `${kind}.${hash(id).toString(36)}`;

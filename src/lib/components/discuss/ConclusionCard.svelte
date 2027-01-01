@@ -26,7 +26,8 @@
 		sectionKind,
 		seconds,
 		signoffText,
-		tokens
+		tokens,
+		WINNER
 	} from './model';
 
 	/** The moderator's conclusion of one question: the answer first, then agreements,
@@ -79,6 +80,7 @@
 		state === 'done' && !designing && ask.card?.status === 'failed' ? '卡片没生成，可在「更多」里重试' : '',
 		state === 'done' && pictureState(ask.illustration, $now) === 'failed' ? '配图没画成，可在「更多」里重试' : ''
 	];
+	$: won = state === 'done' && conclusion.winner ? WINNER[conclusion.winner] : '';
 	$: checked = state === 'done' ? signoffText(ask.signoff) : '';
 	// a stand-in seat writes it when the moderator cannot
 	$: writer = conclusion.standIn ? { model: conclusion.model, name: conclusion.name } : ask.moderator;
@@ -129,7 +131,7 @@
 				size={24}
 			/>
 			<div class="min-w-0 flex-1">
-				<div class="tm-eyebrow">{ask.critique ? '挑出来的问题' : '主持人结论'}</div>
+				<div class="tm-eyebrow">{ask.critique ? '挑出来的问题' : '主持人结论'}{#if won}<span class="ml-1.5 normal-case text-gray-800 dark:text-gray-100" data-discuss-winner={conclusion.winner}>{won}</span>{/if}</div>
 				<div class="truncate text-xs text-gray-500 dark:text-gray-400">
 					{writer.name}{conclusion.standIn ? ' 代写' : ''}
 					{#if retrying}

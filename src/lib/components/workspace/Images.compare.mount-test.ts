@@ -23,7 +23,9 @@ const studio = vi.hoisted(() => ({
 	importLegacyImageStudioItems: vi.fn(),
 	titleImageStudioItems: vi.fn(),
 	setGalleryFavorite: vi.fn(),
-	upsertImageStudioItems: vi.fn()
+	upsertImageStudioItems: vi.fn(),
+	keepComparePick: vi.fn(),
+	getImageTaste: vi.fn()
 }));
 vi.mock('$lib/apis/image-studio', () => studio);
 vi.mock('$lib/apis/auths', () => ({ getSessionUser: vi.fn(async () => ({ id: 'u1' })) }));
@@ -39,7 +41,10 @@ const prepApi = vi.hoisted(() => ({
 	setStudioFlow: vi.fn()
 }));
 vi.mock('$lib/apis/studio-prep', () => prepApi);
-vi.mock('$lib/apis/image-default-model', () => ({ getImageDefaultModelBrief: vi.fn(async () => ({ model: null })) }));
+const standing = vi.hoisted(() => ({ getImageDefaultModelBrief: vi.fn(), setImageDefaultModel: vi.fn() }));
+vi.mock('$lib/apis/image-default-model', () => standing);
+const orbit = vi.hoisted(() => ({ getOrbitState: vi.fn(), saveOrbitState: vi.fn() }));
+vi.mock('$lib/apis/hermes', async (original) => ({ ...(await original<Record<string, unknown>>()), ...orbit }));
 // bits-ui's Select needs pointer events the test DOM lacks: a native <select> stands in.
 vi.mock('$lib/components/common/HaloSelect.svelte', async () => ({
 	default: (await import('./test-stubs/SelectStub.svelte')).default
@@ -86,7 +91,9 @@ beforeEach(() => {
 	localStorage.token = 't';
 	localStorage.setItem('workspace:image-studio:server-migration:v1', JSON.stringify({ userId: 'u1' }));
 	stores.user.set({ id: 'u1', role: 'admin', permissions: {} } as unknown as Parameters<typeof stores.user.set>[0]);
-	stores.settings.set({} as unknown as Parameters<typeof stores.settings.set>[0]);
+	// 蒙眼选 (the names covered until one is picked) has its own tests below; everything else here is
+	// 对比 as it is with 游戏点缀 off
+	stores.settings.set({ playLayer: false } as unknown as Parameters<typeof stores.settings.set>[0]);
 	prepApi.getStudioFlow.mockResolvedValue({ flow: { writer: '', reviewer: '', approval: 'manual' } });
 	images.getImageUsageConfig.mockResolvedValue({ enabled: true });
 	images.getImageGenerationModels.mockResolvedValue([GPT, GEMINI, OFFIAGY]);
@@ -98,6 +105,12 @@ beforeEach(() => {
 		items
 	}));
 	studio.titleImageStudioItems.mockResolvedValue({ title: '', ids: [] });
+	studio.keepComparePick.mockResolvedValue({ kept: 2 });
+	studio.getImageTaste.mockResolvedValue({ themes: [] });
+	standing.getImageDefaultModelBrief.mockReset().mockResolvedValue({ model: null });
+	standing.setImageDefaultModel.mockReset().mockResolvedValue({});
+	orbit.getOrbitState.mockReset().mockResolvedValue({ n: {}, lo: {}, own: [], day: {}, pref: { mute: true }, doc: {}, at: 1 });
+	orbit.saveOrbitState.mockReset().mockImplementation(async (_token: string, save: unknown) => save);
 });
 
 afterEach(() => {
@@ -621,5 +634,114 @@ describe('Image studio 增强设置弹窗', () => {
 		await sleep(50);
 		expect(q(target, '[data-image-prompt-flow]').textContent).toBe('增强：gpt-chat · 你确认');
 		expect(q(target, '[data-image-reload-flow]')).toBeFalsy();
+	});
+});
+
+describe('Image studio 蒙眼选', () => {
+	type Drawn = { url: string; size?: string }[];
+	const names = /gpt-image|gemini|m-img|m-gem|offiagy/;
+	const results = (target: Element) => q(target, '[data-image-compare]');
+	const start = async () => {
+		stores.settings.set({} as unknown as Parameters<typeof stores.settings.set>[0]);
+		const target = await ready();
+		await click(target, '[data-image-compare-toggle]');
+		await click(target, '[data-image-compare-model="m-gem"]');
+		await type(target, '雪山日出');
+		const gpt = deferred<Drawn>();
+		const gem = deferred<Drawn>();
+		images.imageGenerations.mockImplementation(async (_token: string, payload: { model: string }) =>
+			payload.model === 'm-img' ? gpt.promise : gem.promise
+		);
+		return { target, gpt, gem };
+	};
+	const drawn = (name: string) => [{ url: `/api/v1/files/${name}/content`, size: '1024x1024' }];
+	/** the number a model's picture stands under */
+	const place = (target: Element, file: string) =>
+		q(target, `img[src="/api/v1/files/${file}/content"]`).closest('[data-image-compare-cell]')!.getAttribute('data-image-compare-cell');
+
+	it('covers every name, lights the pictures together, and says who it was once one is picked', async () => {
+		const { target, gpt, gem } = await start();
+		expect(q(target, '[data-image-studio-status]').textContent).toContain('到齐了一起亮出来');
+		submit(target);
+		await until(() => images.imageGenerations.mock.calls.length === 2);
+		gem.resolve(drawn('one'));
+		await until(() => q(target, '[data-image-compare-blind]').textContent!.includes('1/2'));
+		// nothing says which one was first
+		expect(target.querySelectorAll('[data-image-compare] img')).toHaveLength(0);
+		expect([...target.querySelectorAll('[data-image-compare-cell]')].map((el) => el.getAttribute('data-state'))).toEqual(['active', 'active']);
+		expect(results(target).outerHTML).not.toMatch(names);
+
+		gpt.resolve(drawn('two'));
+		await until(() => target.querySelectorAll('[data-image-compare] img').length === 2);
+		expect([...target.querySelectorAll('[data-image-compare-model]')].filter((el) => el.closest('[data-image-compare]')).map((el) => el.textContent)).toEqual(['1 号', '2 号']);
+		expect(results(target).outerHTML).not.toMatch(names);
+		expect(results(target).textContent).not.toContain('用时');
+
+		// large: a number too
+		const at = place(target, 'two');
+		(q(target, `[data-image-compare-cell="${at}"] [data-render-slot] button`) as HTMLButtonElement).click();
+		await until(() => !!document.querySelector('[data-image-preview-caption]'));
+		expect(document.querySelector('[data-image-preview-caption]')!.textContent!.trim()).toBe(`${at} 号`);
+
+		await click(target, `[data-image-compare-pick="${at}"]`);
+		await until(() => !!target.querySelector('[data-halo-blind-result]'));
+		expect(q(target, '[data-halo-blind-result]').textContent).toContain('这张是 gpt-image 画的');
+		expect(q(target, '[data-halo-blind-result]').textContent).toContain('挑中它 1 次，它一共出场 1 次');
+		expect(q(target, '[data-halo-blind-result]').textContent).toContain('+30');
+		expect(q(target, '[data-image-compare-cell="m-img"] .ic-cup')).toBeTruthy();
+		expect(q(target, '[data-image-compare-cell="m-gem"] [data-image-compare-adopt]')).toBeTruthy();
+		await until(() => studio.keepComparePick.mock.calls.length === 1);
+		const [, , shown, won] = studio.keepComparePick.mock.calls[0];
+		expect(shown.map((row: { model: string }) => row.model).sort()).toEqual(['m-gem', 'm-img']);
+		const filedGpt = filed().find((row) => row.kind === 'gallery' && row.data.url === '/api/v1/files/two/content')!;
+		expect(won).toBe(filedGpt.id);
+	});
+
+	it('看名字 is 对比 as it was: at once, in the order they were sent, and nothing is counted', async () => {
+		const { target, gpt, gem } = await start();
+		submit(target);
+		await until(() => images.imageGenerations.mock.calls.length === 2);
+		gem.resolve(drawn('one'));
+		await until(() => q(target, '[data-image-compare-blind]').textContent!.includes('1/2'));
+		await click(target, '[data-image-compare-peek]');
+		expect(cellState(target, 'm-gem')).toBe('done');
+		expect(cellState(target, 'm-img')).toBe('active');
+		gpt.resolve(drawn('two'));
+		await until(() => cellState(target, 'm-img') === 'done');
+		await sleep(60);
+		expect([...target.querySelectorAll('[data-image-compare-cell]')].map((el) => el.getAttribute('data-image-compare-cell'))).toEqual(['m-img', 'm-gem']);
+		expect(target.querySelector('[data-halo-blind-result]')).toBeFalsy();
+		expect(studio.keepComparePick).not.toHaveBeenCalled();
+	});
+
+	it('one that failed keeps its reason for later; with one picture only there is nothing to pick', async () => {
+		const { target, gpt, gem } = await start();
+		submit(target);
+		await until(() => images.imageGenerations.mock.calls.length === 2);
+		gpt.resolve(drawn('two'));
+		gem.reject('gemini-image: quota');
+		await until(() => cellState(target, 'm-gem') === 'failed');
+		expect(target.querySelector('[data-image-compare-blind]')).toBeFalsy();
+		expect(results(target).textContent).toContain('gpt-image');
+	});
+
+	it('offers the favourite as the default once it is clear, and only sets it when asked', async () => {
+		const { hash } = await import('$lib/components/orbit/rand');
+		const key = (model: string) => `taste.i.${hash(model).toString(36)}`;
+		orbit.getOrbitState.mockResolvedValue({ n: { [`${key('m-img')}.p`]: 8, [`${key('m-img')}.w`]: 6, [`${key('m-gem')}.p`]: 8, [`${key('m-gem')}.w`]: 2 }, lo: {}, own: [], day: {}, pref: { mute: true }, doc: {}, at: 1 });
+		const { target, gpt, gem } = await start();
+		submit(target);
+		await until(() => images.imageGenerations.mock.calls.length === 2);
+		gpt.resolve(drawn('two'));
+		gem.resolve(drawn('one'));
+		await until(() => target.querySelectorAll('[data-image-compare] img').length === 2);
+		await click(target, `[data-image-compare-pick="${place(target, 'two')}"]`);
+		await until(() => !!target.querySelector('[data-halo-blind-result] .offer button'));
+		expect(q(target, '[data-halo-blind-result]').textContent).toContain('Hermes 里的配图和封面也会跟着换');
+		expect(standing.setImageDefaultModel).not.toHaveBeenCalled();
+		await click(target, '[data-halo-blind-result] .offer button');
+		await until(() => standing.setImageDefaultModel.mock.calls.length === 1);
+		expect(standing.setImageDefaultModel).toHaveBeenCalledWith('t', 'm-img');
+		await until(() => !target.querySelector('[data-halo-blind-result] .offer'));
 	});
 });

@@ -4,6 +4,10 @@
 	 * the same render slot as a single run (作参考图 / 预览 / 发到对话 / 做视频 / 下载), 重试 for
 	 * a failed one only, and 以后用它 (leave 对比, keep this model). Phones: one column; from
 	 * 600px two; three only where the results area itself is wide enough (container query).
+	 *
+	 * Covered (蒙眼选, orbit/blind.ts): the cells stand in another order with a number for a name, and
+	 * nothing that tells them apart (who was first, a note, an error's words) is shown until one is
+	 * picked or the names are asked for.
 	 */
 	import '$lib/components/starcore/starcore.css';
 	import RenderSlot from '$lib/components/starcore/RenderSlot.svelte';
@@ -12,7 +16,8 @@
 	import ArrowsPointingOut from '$lib/components/icons/ArrowsPointingOut.svelte';
 	import ArrowDownTray from '$lib/components/icons/ArrowDownTray.svelte';
 	import ChatBubble from '$lib/components/icons/ChatBubble.svelte';
-	import { compareCellSeconds, type CompareCell } from '$lib/utils/image-compare';
+	import { compareCellSeconds, requestRatio, type CompareCell } from '$lib/utils/image-compare';
+	import { artUrl } from '$lib/components/orbit/art';
 
 	export let cells: CompareCell[] = [];
 	/** The parent's clock (ms), ticking while a model draws. */
@@ -30,6 +35,17 @@
 	export let onAdopt: (index: number) => void = () => {};
 	export let onCheck: (index: number) => void = () => {};
 	export let onForget: (index: number) => void = () => {};
+	/** Where each cell stands; null: as they were sent. */
+	export let order: number[] | null = null;
+	/** The names are covered. `lit`: every picture is there, so one can be picked. */
+	export let cover: { lit: boolean } | null = null;
+	/** The cell picked while its name was covered. */
+	export let winner = -1;
+	/** 1–3 pick while covered: off while something lies over the page. */
+	export let keys = true;
+	export let onPick: (index: number) => void = () => {};
+	export let onNone: (end: 'tie' | 'none') => void = () => {};
+	export let onPeek: () => void = () => {};
 
 	const STATUS: Record<CompareCell['state'], [string, string]> = {
 		active: ['running', '出图中'],
@@ -46,24 +62,57 @@
 	};
 	const slotState = (cell: CompareCell) =>
 		cell.state === 'done' ? 'ready' : cell.state === 'failed' ? 'failed' : 'rendering';
+
+	$: places = order && order.length === cells.length ? order : cells.map((_, i) => i);
+	// while covered every cell waits for the last one: who was first would say who it is
+	$: looks = cells.map((cell) => (cover && !cover.lit && cell.state !== 'unknown' ? 'active' : cell.state));
+	$: since = Math.min(...cells.map((cell) => cell.startedAt));
+	$: drawn = cells.filter((cell) => cell.state === 'done').length;
+	const onKey = (event: KeyboardEvent) => {
+		if (!cover?.lit || !keys || event.metaKey || event.ctrlKey || event.altKey || event.repeat) return;
+		if ((event.target as HTMLElement | null)?.closest?.('input, textarea, select, [contenteditable="true"]')) return;
+		const index = places[Number(event.key) - 1];
+		if (index === undefined || cells[index].state !== 'done') return;
+		event.preventDefault();
+		onPick(index);
+	};
 </script>
 
-<div class="ic-wrap" data-image-compare>
+<svelte:window on:keydown={onKey} />
+
+<div class="ic-wrap" data-image-compare data-covered={cover ? 'true' : undefined}>
+	{#if cover}
+		<div class="ic-blind" role="status" data-image-compare-blind>
+			<p>
+				{#if cover.lit}先别管是谁画的，挑你最喜欢的一张
+				{:else}到齐了一起亮出来，先不说哪张是谁画的 · {drawn}/{cells.length}{/if}
+			</p>
+			<button type="button" class="tm-btn-ghost shrink-0" data-image-compare-peek on:click={onPeek}>看名字</button>
+		</div>
+	{/if}
 	<div class="ic-grid" data-count={cells.length} data-image-compare-grid>
-		{#each cells as cell, index (`${cell.run.group?.id ?? ''}:${cell.run.group?.slot ?? index}`)}
-			{@const seconds = compareCellSeconds(cell, now)}
-			<article class="ic-cell" data-image-compare-cell={cell.value} data-state={cell.state}>
+		{#each places as index, place (`${cells[index].run.group?.id ?? ''}:${cells[index].run.group?.slot ?? index}`)}
+			{@const cell = cells[index]}
+			{@const look = looks[index]}
+			{@const name = cover ? `${place + 1} 号` : cell.label}
+			{@const seconds = !cover
+				? compareCellSeconds(cell, now)
+				: look === 'active'
+					? Math.max(0, Math.floor((now - (cover.lit ? cell.startedAt : since)) / 1000))
+					: null}
+			<article class="ic-cell" data-image-compare-cell={cover ? place + 1 : cell.value} data-state={look}>
 				<header class="ic-head">
-					<span class="ic-name" title={cell.label} data-image-compare-model>{cell.label}</span>
-					<StatusChip status={STATUS[cell.state][0]} label={STATUS[cell.state][1]} size="xs" />
+					{#if !cover && winner === index}<img class="ic-cup" src={artUrl('icon-cup')} alt="你挑的" />{/if}
+					<span class="ic-name" title={name} data-image-compare-model>{name}</span>
+					<StatusChip status={STATUS[look][0]} label={STATUS[look][1]} size="xs" />
 					{#if seconds !== null}
 						<span class="ic-time" data-image-compare-clock
-							>{cell.state === 'active' ? `已等 ${seconds}s` : `用时 ${seconds}s`}</span
+							>{look === 'active' ? `已等 ${seconds}s` : `用时 ${seconds}s`}</span
 						>
 					{/if}
 				</header>
 
-				{#if cell.state === 'unknown'}
+				{#if look === 'unknown'}
 					<div class="ic-unknown" role="status" data-image-compare-unknown>
 						<p>暂时确认不了结果，可能还在画。「查询结果」只读原来那次，不会再画一张。</p>
 						<div class="flex flex-wrap gap-1.5">
@@ -83,25 +132,25 @@
 					</div>
 				{:else}
 					<RenderSlot
-						state={slotState(cell)}
+						state={look === 'active' ? 'rendering' : slotState(cell)}
 						index={1}
-						ratio={cell.ratio}
-						waited={cell.state === 'active' ? seconds : null}
-						error={cell.error}
-						hint={cell.hint}
+						ratio={cover && look === 'active' ? requestRatio(cell.run.payload) : cell.ratio}
+						waited={look === 'active' ? seconds : null}
+						error={cover ? '这一格没画出来，原因等揭晓后再看。' : cell.error}
+						hint={cover ? '' : cell.hint}
 						{develop}
 					>
 						{#if cell.images[0]}
 							<button
 								type="button"
 								class="block size-full cursor-zoom-in"
-								aria-label="预览 {cell.label}"
+								aria-label="预览 {name}"
 								on:click={() => onPreview(index)}
-								><img src={cell.images[0].url} alt={cell.label} loading="lazy" /></button
+								><img src={cell.images[0].url} alt={name} loading="lazy" /></button
 							>
 						{/if}
 						<svelte:fragment slot="actions">
-							{#if cell.images[0]}
+							{#if cell.images[0] && !cover}
 								{@const url = cell.images[0].url}
 								<span class="sc-slot-pill pointer-events-none !bg-black/45 font-mono !text-2xs" data-meta
 									>{cell.images[0].size || cell.sizeLabel}</span
@@ -163,7 +212,11 @@
 					</RenderSlot>
 				{/if}
 
-				{#if cell.note || SAVE[cell.save] || cell.state === 'done'}
+				{#if cover}
+					{#if cover.lit && cell.state === 'done'}
+						<button type="button" class="ic-pick" data-image-compare-pick={place + 1} on:click={() => onPick(index)}>挑这张</button>
+					{/if}
+				{:else if cell.note || SAVE[cell.save] || cell.state === 'done'}
 					<footer class="ic-foot">
 						{#if cell.note}<span class="ic-note" data-image-compare-note>{cell.note}</span>{/if}
 						{#if SAVE[cell.save]}<span class="ic-save" data-image-compare-save={cell.save}>{SAVE[cell.save]}</span>{/if}
@@ -181,6 +234,12 @@
 			</article>
 		{/each}
 	</div>
+	{#if cover?.lit}
+		<div class="ic-none">
+			<button type="button" class="tm-btn-ghost" data-image-compare-none="tie" on:click={() => onNone('tie')}>分不出</button>
+			<button type="button" class="tm-btn-ghost" data-image-compare-none="none" on:click={() => onNone('none')}>都不行</button>
+		</div>
+	{/if}
 </div>
 
 <style>
@@ -207,6 +266,54 @@
 		.ic-grid {
 			grid-template-columns: minmax(0, 1fr);
 		}
+	}
+	.ic-blind {
+		display: flex;
+		align-items: center;
+		justify-content: space-between;
+		gap: 0.75rem;
+		margin-bottom: 0.75rem;
+		padding: 0.35rem 0.4rem 0.35rem 0.8rem;
+		border-radius: 0.9rem;
+		background: rgb(99 102 241 / 0.08);
+		font-size: 0.8125rem;
+		line-height: 1.3rem;
+		font-variant-numeric: tabular-nums;
+	}
+	.ic-blind p {
+		min-width: 0;
+		margin: 0;
+	}
+	.ic-blind button,
+	.ic-none button {
+		min-height: 2.5rem;
+	}
+	.ic-none {
+		display: flex;
+		justify-content: center;
+		gap: 0.6rem;
+		margin-top: 0.75rem;
+	}
+	.ic-none button {
+		flex: 0 1 9rem;
+	}
+	.ic-pick {
+		min-height: 2.75rem;
+		border-radius: 0.9rem;
+		background: #ffc83d;
+		box-shadow: inset 0 0 0 2px #2a1440;
+		color: #2a1440;
+		font-size: 0.875rem;
+		font-weight: 700;
+	}
+	.ic-pick:active {
+		transform: translateY(1px);
+	}
+	.ic-cup {
+		width: 1.6rem;
+		height: 1.6rem;
+		margin: -0.2rem 0;
+		object-fit: contain;
 	}
 	.ic-cell {
 		display: flex;

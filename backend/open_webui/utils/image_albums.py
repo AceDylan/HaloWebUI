@@ -62,6 +62,36 @@ def summary(rows: list[dict]) -> dict:
     return {"albums": list(found.values()), "unsorted": sum(1 for data in rows if data.get("album") not in NAMES)}
 
 
+# 蒙眼选: which model's pictures the user picks, per theme. The same bar as the whole tally on the page
+# (src/lib/components/orbit/blind.ts FAVOURITE).
+TASTE_SHOWN = 8
+TASTE_RATE = 0.6
+TASTE_LEAD = 3
+
+
+def taste(rows: list[dict]) -> list[dict]:
+    """The themes with a clear favourite, the most picked first. ``rows``: the gallery items' data; a
+    picture of a 对比 picked blind carries ``compare``: {"row", "model", "won"}."""
+    shown: dict[str, dict[str, set[str]]] = {}
+    won: dict[str, dict[str, set[str]]] = {}
+    for data in rows:
+        pick = data.get("compare")
+        if not isinstance(pick, dict) or not pick.get("model") or not pick.get("row"):
+            continue
+        theme, model, row = album_of(data), str(pick["model"]), str(pick["row"])
+        shown.setdefault(theme, {}).setdefault(model, set()).add(row)
+        if pick.get("won") is True:
+            won.setdefault(theme, {}).setdefault(model, set()).add(row)
+    out = []
+    for theme, models in shown.items():
+        counts = sorted(((len(won.get(theme, {}).get(model, ())), model) for model in models), reverse=True)
+        best, model = counts[0]
+        times = len(models[model])
+        if times >= TASTE_SHOWN and best / times > TASTE_RATE and best - (counts[1][0] if len(counts) > 1 else 0) >= TASTE_LEAD:
+            out.append({"album": theme, "name": NAMES[theme], "model": model, "shown": times, "won": best})
+    return sorted(out, key=lambda row: (-row["won"], row["album"]))
+
+
 def _prompt(items: list[tuple[str, dict]]) -> str:
     themes = "\n".join(f"- {key}：{name}" for key, name in NAMES.items())
     lines = []

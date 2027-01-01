@@ -24,7 +24,8 @@ const studio = vi.hoisted(() => ({
 	importLegacyImageStudioItems: vi.fn(),
 	titleImageStudioItems: vi.fn(),
 	setGalleryFavorite: vi.fn(),
-	upsertImageStudioItems: vi.fn()
+	upsertImageStudioItems: vi.fn(),
+	getImageTaste: vi.fn(async () => ({ themes: [] }))
 }));
 vi.mock('$lib/apis/image-studio', () => studio);
 const library = vi.hoisted(() => ({
@@ -108,6 +109,7 @@ beforeAll(async () => {
 
 beforeEach(() => {
 	for (const api of [images, studio, toasts, prepApi]) Object.values(api).forEach((fn) => fn.mockReset());
+	studio.getImageTaste.mockResolvedValue({ themes: [] });
 	library.getInspirationSummary.mockReset().mockResolvedValue(SUMMARY);
 	library.getInspirationItems.mockReset().mockImplementation(async (_token: string, opts: { offset?: number }) => ({
 		items: Array.from({ length: opts.offset ? 20 : 40 }, (_, i) => item(`${(opts.offset ?? 0) + i}`)),

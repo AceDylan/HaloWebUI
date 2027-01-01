@@ -97,6 +97,21 @@ export const setGalleryAlbum = (token: string, id: string, album: AlbumId) =>
 		body: JSON.stringify({ album })
 	}).then(parseJsonResponse<boolean>);
 
+/** 对比, picked blind: which of the pictures shown was the best (`won`: none when nothing was). */
+export const keepComparePick = (token: string, row: string, shown: { id: string; model: string }[], won: string | null) =>
+	fetch(`${IMAGE_STUDIO_API_BASE_URL}/compare-picks`, {
+		method: 'POST',
+		headers: headers(token, true),
+		body: JSON.stringify({ row, shown, won })
+	}).then(parseJsonResponse<{ kept: number }>);
+
+/** A theme whose pictures of one model were mostly picked. */
+export type ImageTaste = { album: AlbumId; name: string; model: string; shown: number; won: number };
+export const getImageTaste = (token: string) =>
+	fetch(`${IMAGE_STUDIO_API_BASE_URL}/taste`, { headers: headers(token) }).then(
+		parseJsonResponse<{ themes: ImageTaste[] }>
+	);
+
 export const upsertImageStudioItems = async (
 	token: string,
 	items: ImageStudioItemForm[]

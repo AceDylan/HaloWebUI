@@ -1,0 +1,42 @@
+/** What the plays woven into real work bring (蒙眼选, 找茬, 举牌, 抽查出处, 押一关, 补查): a few coins,
+ * once for each thing and only a few times a day, so that nobody presses for the coins' sake. */
+import type { OrbitSave } from '$lib/apis/hermes';
+import { hash } from './rand';
+import { addToday, earn, today } from './save';
+
+export type PerkKind = 'hunt' | 'blind' | 'card' | 'check' | 'bet' | 'dig';
+
+/** Marks live in the day's counters, which the save keeps for 14 days, as the crates' do; `own` has
+ * one list for everything that was ever bought. Nothing older than this pays. */
+export const PERK_DAYS = 13;
+const A_DAY: Record<PerkKind, number> = { hunt: Infinity, blind: 3, card: 2, check: 2, bet: Infinity, dig: 3 };
+
+export const BLIND_COINS = 30;
+export const CARD_COINS = 40;
+export const CHECK_COINS = 60;
+export const DIG_COINS = 40;
+export const BET_COINS = { hit: 60, miss: 20 };
+
+export const markOf = (kind: string, id: string) => `${kind}.${hash(id).toString(36)}`;
+export const marked = (s: OrbitSave, kind: string, id: string) => Object.values(s.day).some((row) => row[markOf(kind, id)]);
+/** To be used inside `change`. */
+export const mark = (s: OrbitSave, kind: string, id: string) => {
+	if (!marked(s, kind, id)) addToday(s, markOf(kind, id));
+};
+/** `at` in seconds: young enough that its mark is still kept. */
+export const recent = (at: number | null | undefined, now = Date.now() / 1000) => !!at && at > now - PERK_DAYS * 86400;
+
+/** What doing it now would bring. */
+export const perkWorth = (s: OrbitSave, kind: PerkKind, id: string, coins: number) =>
+	marked(s, kind, id) || today(s, `${kind}-n`) >= A_DAY[kind] ? 0 : coins;
+
+/** To be used inside `change`: marks it done, and says what it brought. */
+export function takePerk(s: OrbitSave, kind: PerkKind, id: string, coins: number): number {
+	const paid = perkWorth(s, kind, id, coins);
+	mark(s, kind, id);
+	if (paid) {
+		addToday(s, `${kind}-n`);
+		earn(s, paid);
+	}
+	return paid;
+}

@@ -214,7 +214,7 @@ def _trim_rows(db, user_id: str, kind: str, keep: int) -> list[str]:
     return ids
 
 
-def _patch_data_field(db, key: str, value: str | bool):
+def _patch_data_field(db, key: str, value: str | bool | dict):
     """Merge one studio-owned field into the current row inside UPDATE, never a stale copy."""
     if db.get_bind().dialect.name == "postgresql":
         return cast(ImageStudioItem.data, JSONB).op("||")(literal({key: value}, type_=JSONB))
@@ -388,6 +388,19 @@ class ImageStudioItemsTable:
             )
             db.commit()
             return count == 1
+
+    def set_compare_picks(self, user_id: str, picks: dict[str, dict]) -> int:
+        """Keep on each picture of a 对比 how it did when picked blind (utils/image_albums.py taste)."""
+        with get_db() as db:
+            count = 0
+            for item_id, pick in picks.items():
+                count += (
+                    db.query(ImageStudioItem)
+                    .filter_by(user_id=user_id, id=item_id, kind="gallery")
+                    .update({ImageStudioItem.data: _patch_data_field(db, "compare", pick)}, synchronize_session=False)
+                )
+            db.commit()
+            return count
 
     def gallery_data(self, user_id: str) -> list[tuple[str, dict]]:
         """Every gallery picture's id and data, newest first."""

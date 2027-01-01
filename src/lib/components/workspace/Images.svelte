@@ -159,6 +159,7 @@
 		type CompareCell
 	} from '$lib/utils/image-compare';
 	import ImageCompareResults from './ImageCompareResults.svelte';
+	import { blindEnded, blindOrder, endBlind, type BlindEnd } from '$lib/components/orbit/blind';
 	import ImageGridSplitModal from './ImageGridSplitModal.svelte';
 	import ImageAnnotateModal from './ImageAnnotateModal.svelte';
 	import AssetCardModal from './AssetCardModal.svelte';
@@ -1198,8 +1199,8 @@
 						`${prepWriter} enhances the prompt for you to confirm first, then ${compareNames} draw it at once, one each.`
 					)
 				: trText(
-						`${compareNames} 同时出图，各 1 张${referenceImages.length ? '，按参考图改' : ''}；先出好的先显示，各自进图库。`,
-						`${compareNames} draw it at once, one each; each shows as it arrives and goes to the gallery.`
+						`${compareNames} 同时出图，各 1 张${referenceImages.length ? '，按参考图改' : ''}；${$playOn ? '到齐了一起亮出来，先不说哪张是谁画的' : '先出好的先显示'}，各自进图库。`,
+						`${compareNames} draw it at once, one each; ${$playOn ? 'they show together, without names until you pick one,' : 'each shows as it arrives'} and go to the gallery.`
 					)
 		: promptPending
 			? trText(
@@ -2840,6 +2841,33 @@
 	let compareNow = Date.now();
 	let compareTimer: ReturnType<typeof setInterval> | null = null;
 
+	// 蒙眼选 (orbit/blind.ts): with 游戏点缀 on, the names of a row wait until one is picked. Which row
+	// that is, whether all its pictures were there once, and how it ended.
+	let blindRow = '';
+	let blindLit = false;
+	let blindEnd: BlindEnd | null = null;
+	const coverCompare = (groups: (string | undefined)[]) => {
+		// two rows picked up together are no one choice
+		blindRow = ($playOn && new Set(groups).size === 1 && groups[0]) || '';
+		blindLit = false;
+		blindEnd = blindRow ? blindEnded(blindRow) : null;
+	};
+	const finishBlind = (end: BlindEnd) => {
+		if (!blindRow || blindEnd !== null) return;
+		blindEnd = end;
+		endBlind(blindRow, end);
+		// a picture open large says its name from now on
+		if (previewCompareId) showCompareShot(previewCompareId);
+	};
+	$: compareDrawn = compareCells.filter((cell) => cell.state === 'done').length;
+	$: if (blindRow && !blindLit && compareCells.length && compareCells.every((cell) => cell.state === 'done' || cell.state === 'failed'))
+		blindLit = true;
+	// one picture alone is nothing to pick from
+	$: blindOn = !!blindRow && $playOn && compareCells.length > 1 && blindEnd !== 'peek' && !(blindLit && compareDrawn < 2 && !compareBusy);
+	$: compareCover = blindOn && blindEnd === null ? { lit: blindLit } : null;
+	$: compareOrder = blindOn ? blindOrder(blindRow, compareCells.length) : compareCells.map((_, i) => i);
+	$: blindWinner = blindOn && typeof blindEnd === 'number' ? compareCells.findIndex((cell) => cell.run.group?.slot === blindEnd) : -1;
+
 	$: compareOffered = modelOptions.map((option) => option.value);
 	$: canCompare = modelOptions.length >= COMPARE_MIN_MODELS;
 	$: if (compareMode && !canCompare) compareMode = false;
@@ -3032,6 +3060,7 @@
 		runView = null;
 		generatedImages = [];
 		compareFresh = false;
+		coverCompare([groupId]);
 		compareCells = runs.map(compareCellOf);
 		for (const run of runs) void runCompareCell(run, false);
 	};
@@ -3045,6 +3074,7 @@
 		}
 		lastPrompt = runs[0]?.record.prompt ?? lastPrompt;
 		compareFresh = false;
+		coverCompare(runs.map((run) => run.group?.id));
 		compareCells = runs.map(compareCellOf);
 		toast.info($i18n.t('Picking up the image you started generating'));
 		for (const run of runs) void runCompareCell(run, true, rejoin);
@@ -3110,11 +3140,12 @@
 		toast.success(trText(`以后用 ${cell.label} 出图`, `${cell.label} from now on`));
 	};
 
-	$: compareShots = compareCells.flatMap((cell) =>
-		cell.state === 'done'
-			? cell.images.map((image, i) => ({ id: `${cell.run.id}:${i}`, url: image.url, label: cell.label }))
-			: []
-	);
+	$: compareShots = compareOrder.flatMap((index, place) => {
+		const cell = compareCells[index];
+		if (cell?.state !== 'done' || (compareCover && !compareCover.lit)) return [];
+		const label = compareCover ? `${place + 1} 号` : cell.label;
+		return cell.images.map((image, i) => ({ id: `${cell.run.id}:${i}`, url: image.url, label }));
+	});
 	const showCompareShot = (id: string) => {
 		const shot = compareShots.find((item) => item.id === id);
 		if (!shot) return;
@@ -4154,6 +4185,11 @@
 									选 {COMPARE_MIN_MODELS}–{COMPARE_MAX_MODELS} 个模型（已选 {compareChosen.length} 个），每个出 1 张，同时发出，并排看。
 								</p>
 							{/if}
+							{#if $playOn && modelOptions.length > 1}
+								{#await import('$lib/components/orbit/TasteHint.svelte') then { default: TasteHint }}
+									<TasteHint names={new Map(modelOptions.map((option) => [option.value, option.label]))} />
+								{:catch}<!-- an old page after an update -->{/await}
+							{/if}
 							{#if !compareMode && usesOffiagyImage}
 								<p class="vp-note" data-image-studio-offiagy-note>
 									{trText(
@@ -4419,7 +4455,35 @@
 							onAdopt={adoptCompareModel}
 							onCheck={checkCompareCell}
 							onForget={forgetCompareCell}
+							order={compareOrder}
+							cover={compareCover}
+							winner={blindWinner}
+							keys={!previewOpen && activeTab === 'workbench'}
+							onPick={(index) => finishBlind(compareCells[index]?.run.group?.slot ?? index)}
+							onNone={finishBlind}
+							onPeek={() => finishBlind('peek')}
 						/>
+						{#if blindOn && blindEnd !== null && $user?.id}
+							{#await import('$lib/components/orbit/BlindPick.svelte') then { default: BlindPick }}
+								{#key blindRow}
+									<BlindPick
+										owner={$user.id}
+										row={blindRow}
+										end={blindEnd}
+										admin={$user.role === 'admin'}
+										shown={compareCells
+											.filter((cell) => cell.state === 'done')
+											.map((cell) => ({
+												slot: cell.run.group?.slot ?? -1,
+												value: cell.value,
+												label: cell.label,
+												id: `gallery_workbench_${cell.run.id}_0`,
+												filed: cell.save === 'done' || cell.save === 'handled'
+											}))}
+									/>
+								{/key}
+							{:catch}<!-- an old page after an update -->{/await}
+						{/if}
 					</RunConsole>
 				{/if}
 				{#if !compareCells.length || runView || unconfirmed}

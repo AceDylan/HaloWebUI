@@ -177,6 +177,8 @@ export const getMusicPage = async (token: string, q = '', before: string | null 
 		.then(parseJsonResponse<{ items: MusicFile[]; next: string | null }>);
 };
 
+/** What a finished version was asked to change (再改一版), word for word, and the files it is. */
+export type VideoAsked = { text: string; at: number; fileIds: string[] };
 export type VideoFinding = { at: number; end: number; sure: boolean; text: string; version: string };
 
 /** A video the workbench started (backend utils/video_tasks.py): its chat, as it stands now. */
@@ -239,6 +241,8 @@ export type VideoTask = {
 		checked: string;
 		fileIds: string[];
 	} | null;
+	/** done: what this version was asked to change (null: the first one, or asked in other words). */
+	asked?: VideoAsked | null;
 	/** The task shows 画面小样 first: sample (before the go-ahead) or batch (after it); null: no samples. */
 	samplePhase?: 'sample' | 'batch' | null;
 	/** background, but its runner is out of quota and goes on by itself once it resets

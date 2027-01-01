@@ -457,6 +457,28 @@ def _review(text: str, videos: list[dict]) -> Optional[dict]:
             "fileIds": [str(v.get("fileId")) for v in videos if v.get("fileId")]}
 
 
+_AGAIN_RE = re.compile(r"成片修改意见：(.+?)(?:\n在原来的工程上改，改好重新交付一版|\Z)", re.DOTALL)
+
+
+def _asked_for(messages: dict, reply: dict, made: list[dict], fresh: list[dict]) -> Optional[dict]:
+    """What the finished version was asked to change (再改一版), to hold the new one against: the
+    newest such message before this round, however often the work was resumed or handed over since;
+    None when another version came out after it."""
+    until, found = _stamp(reply), None
+    for message in messages.values():
+        if not isinstance(message, dict) or message.get("role") != "user" or _stamp(message) > until:
+            continue
+        said = _AGAIN_RE.search(str(message.get("content") or "")) if isinstance(message.get("content"), str) else None
+        if said and (found is None or _stamp(message) >= found[0]):
+            found = (_stamp(message), said.group(1).strip())
+    ours = {v.get("id") for v in fresh}
+    if not found or not fresh or any(
+        v.get("id") not in ours and found[0] * 1000 <= int(v.get("createdAt") or 0) for v in made
+    ):
+        return None
+    return {"text": found[1][:REPLY_TEXT_MAX], "at": found[0], "fileIds": [str(v.get("fileId")) for v in fresh if v.get("fileId")]}
+
+
 def _samples(text: str) -> dict:
     """The 画面小样 a round shows: Windows paths on the home PC, or our own pictures and short
     clips, and a poem's 诗画对照."""
@@ -903,6 +925,8 @@ def task_of(chat, user_id: str, videos: Optional[dict[str, list[dict]]] = None) 
         "samples": {"paths": [], "images": [], "videos": [], "table": ""},
         # done: what 自动审片 found in this round's video, to tick and send back (None: not reviewed)
         "review": None,
+        # done: what this version was asked to change, to hold it against (None: the first version)
+        "asked": None,
         # the task shows 画面小样 before the batch: sample (before the go-ahead), batch (after it)
         "samplePhase": None,
         # background, waiting for the runner's quota to reset: {"resumeAt": "22:41"} ("" unknown)
@@ -1044,6 +1068,7 @@ def task_of(chat, user_id: str, videos: Optional[dict[str, list[dict]]] = None) 
     if task["state"] == "done":
         # a runner's report; Hermes' own reply when it made the video itself
         task["review"] = _review((report or {}).get("content") or str(reply.get("content") or ""), fresh)
+        task["asked"] = _asked_for(messages, reply, made, fresh)
     if task["state"] == "done" and task["samplePhase"]:
         task["samplePhase"] = "batch"
     return task

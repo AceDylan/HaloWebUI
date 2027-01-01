@@ -12,7 +12,9 @@
 		revisionLines,
 		type VideoReviewNote as Note
 	} from '$lib/utils/video-review-notes';
+	import { askedItems, stillWrong, type AskedItem } from '$lib/utils/video-asked';
 	import { dropNote, putNote, shareNotes, type NotesWhere, type VideoNotesState } from '$lib/utils/video-notes-sync';
+	import VideoAskedList from './VideoAskedList.svelte';
 	import { pressedTwice, REASONS } from '$lib/utils/video-hunt';
 	import { editChatDraft } from '$lib/utils/chat-draft';
 	import { replyVideoTask, type LibraryVideo, type VideoTask } from '$lib/apis/video-studio';
@@ -36,6 +38,7 @@
 	let busy = false;
 	let active = false;
 	let where: NotesWhere = 'saving';
+	let checked: VideoNotesState['checked'] = {};
 	const share = shareNotes(owner, video, (state, now) => {
 		where = now;
 		showState(state);
@@ -56,6 +59,7 @@
 	};
 	const showState = (state: VideoNotesState) => {
 		dispatch('count', { id: video.id, count: state.rows.length });
+		checked = state.checked;
 		showRows(state.rows.map(({ id, at, text }) => ({ id, at, text })));
 	};
 	const load = () => {
@@ -147,6 +151,26 @@
 			toast.error('批注没能保存，请稍后再试');
 		}
 	};
+	// 上次让它改的: each place the last request named, held against this version
+	$: asked = task?.asked?.fileIds.includes(video.fileId) ? askedItems(task.asked) : [];
+	const judge = (item: AskedItem, ok: boolean) => {
+		const words = stillWrong(item);
+		const at = item.at ?? Math.max(0, Math.floor((player?.currentTime || 0) * 10) / 10);
+		const old = notes.find((note) => note.text === words);
+		let note: Note | null = null;
+		try {
+			share.edit((state) => {
+				let next = { ...state, checked: { ...state.checked, [item.key]: { ok, t: Math.max(Date.now(), (state.checked[item.key]?.t ?? 0) + 1) } } };
+				if (ok && old) next = dropNote(next, old.id);
+				else if (!ok && !old) next = putNote(next, (note = { id: uuid(), at, text: words }));
+				return next;
+			});
+		} catch {
+			toast.error('没能存上，再点一次');
+			return;
+		}
+		if (note) choose([...selected, (note as Note).id]);
+	};
 	const jump = (seconds: number) => {
 		if (player)
 			player.currentTime = Number.isFinite(player.duration)
@@ -224,6 +248,9 @@
 
 <svelte:window on:keydown={onKey} />
 
+{#if asked.length}
+	<VideoAskedList items={asked} {checked} {busy} on:jump={(event) => jump(event.detail)} on:judge={(event) => judge(event.detail.item, event.detail.ok)} />
+{/if}
 <section class="sc-well space-y-2 text-sm" aria-label="时间码批注" data-video-notes={where}>
 	<div class="flex flex-wrap items-center justify-between gap-2">
 		<span class="font-medium">时间码批注</span>

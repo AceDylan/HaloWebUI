@@ -273,3 +273,41 @@ it('a change just before it closes still goes out', async () => {
 	end();
 	await until(() => kept.now.rows.length === 3);
 });
+
+it('lists what the last request asked for over the new version, and turns what is still wrong into a note', async () => {
+	const kept = await server();
+	localStorage.clear();
+	const task = {
+		chatId: 'chat-A', messageId: 'm2', state: 'done', review: null,
+		asked: { text: '- [ ] 视频「样片.mp4」 · 0:12.5（文件 file-0）：字幕错\n补充要求：整体快一点', at: 1, fileIds: ['file-A'] }
+	};
+	await mount('alice', base, task);
+	const list = () => document.querySelector('[data-video-asked]') as HTMLElement;
+	const say = async (row: number, word: string) => {
+		const buttons = Array.from(list().querySelectorAll('[data-video-asked-row]')[row].querySelectorAll('button')) as HTMLElement[];
+		buttons.find((button) => button.textContent === word)!.click();
+		await tick();
+	};
+	expect(list().textContent).toContain('上次让它改的 2 处');
+	expect(list().textContent).toContain('还有 2 处没看');
+	(list().querySelector('li button') as HTMLElement).click();
+	expect(player.currentTime).toBe(11.5);
+	await say(0, '还没好');
+	expect(list().getAttribute('data-video-asked')).toBe('open');
+	expect(rows('jump').map((button) => button.textContent)).toEqual(['0:12.5']);
+	expect(document.body.textContent).toContain('上次没改好：字幕错');
+	expect((rows('select')[0] as HTMLInputElement).checked).toBe(true);
+	await say(1, '改好了');
+	expect(list().getAttribute('data-video-asked')).toBe('done');
+	expect(list().textContent).toContain('改好了 1 处，1 处已记进批注');
+	await until(() => Object.keys(kept.now.checked).length === 2);
+	// looked at again: it was fixed after all, and its note goes
+	(list().querySelector('[data-video-asked-head]') as HTMLElement).click();
+	await tick();
+	await say(0, '改好了');
+	expect(rows('jump')).toHaveLength(0);
+	// of another version's request nothing is listed
+	end();
+	await mount('alice', { ...base, fileId: 'file-Z' }, task);
+	expect(list()).toBeFalsy();
+});

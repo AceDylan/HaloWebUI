@@ -83,6 +83,10 @@ EXCERPT_CHARS = 1200  # of one page, kept with the run
 PAGE_EXCERPT_CHARS = 400  # of that, what the page is sent
 FINDINGS_PER_QUESTION = 16
 FINDING_CHARS = 400
+# 补查: one question of a finished report looked into again, with an allowance of its own (the run may
+# have used up all of its own), and only what it changes is written again.
+DIG_ROUNDS, DIG_SEARCHES, DIG_SOURCES, DIG_SECONDS = 2, 4, 8, 240
+MAX_DIGS = 3  # of one question
 # A run cut off by a restart goes on by itself this many times; after that the user decides.
 MAX_AUTO_RESUMES = 2
 
@@ -149,8 +153,10 @@ def public_deep(run: dict) -> None:
     """What the page needs of a run, in place: every progress event carries it, so the page text
     is cut short and what only the models read is left out."""
     deep = run["deep"]
+    deep["limits"] = {**(deep.get("limits") or {}), "digs": MAX_DIGS, "dig_searches": DIG_SEARCHES, "dig_sources": DIG_SOURCES}
     for question in deep.get("questions") or []:
         question["findings"] = len(question.get("findings") or [])
+        question.pop("tried", None)
     for section in deep.get("sections") or []:
         section.pop("content", None)
     for source in (run.get("research") or {}).get("sources") or []:
@@ -318,6 +324,33 @@ def read_messages(run: dict, question: dict, sources: list[dict], *, last: bool)
     ]
 
 
+def dig_messages(run: dict, question: dict) -> list[dict]:
+    """More queries for one question of a finished report, aimed at what it still misses."""
+    asked = [q["text"] for r in run["deep"]["rounds"] for q in r["queries"] if q["q"] == question["id"]]
+    asked += question.get("tried") or []
+    return [
+        {
+            "role": "system",
+            "content": (
+                "A web research left one point open. You write what to type into a search engine to settle it.\n"
+                f"Today is {_today()}.\n"
+                f"- At most {FIRST_QUERIES} queries: keywords that stand on their own, aimed only at what is missing, from another side than "
+                "the ones already run (an official source, another language, another wording, a related figure).\n"
+                'Reply with JSON only: {"queries": ["...", "..."]}'
+            ),
+        },
+        {
+            "role": "user",
+            "content": (
+                f"Subject: {run['question'][:1500]}\n\nThe question: {question['text']}\n\nStill missing:\n"
+                + ("\n".join(f"- {text}" for text in question["missing"]) or "- (no page answered it)")
+                + "\n\nQueries already run:\n"
+                + ("\n".join(f"- {text}" for text in asked) or "(none)")
+            ),
+        },
+    ]
+
+
 def _outline(run: dict) -> str:
     return "\n".join(f"{i}. {heading(q)}: {q['text']}" for i, q in enumerate(run["deep"]["questions"], 1))
 
@@ -427,6 +460,8 @@ class LiveDeepResearch(LiveAnswer):
     # the page text of this process's searches, by source number (the record keeps an excerpt)
     texts: dict = field(default_factory=dict)
     json_retry_delays: tuple = JSON_RETRY_DELAYS
+    # 补查 works within limits of its own: "rounds", "searches", "sources", "seconds"
+    allowance: dict = field(default_factory=dict)
     _clock: Optional[float] = None
 
     @property
@@ -514,7 +549,10 @@ class LiveDeepResearch(LiveAnswer):
 
     def _searches_left(self) -> int:
         planned = sum(1 for r in self.deep["rounds"] for q in r["queries"])
-        return max(0, MAX_SEARCHES - planned)
+        return max(0, self.allowance.get("searches", MAX_SEARCHES) - planned)
+
+    def _seconds_left(self) -> float:
+        return self.allowance.get("seconds", RESEARCH_SECONDS) - self._tick()
 
     def _questions(self) -> dict[str, dict]:
         return {q["id"]: q for q in self.deep["questions"]}
@@ -636,7 +674,7 @@ class LiveDeepResearch(LiveAnswer):
             another question in between must not say that this search is done."""
             async with searching:
                 item["status"] = "running"
-                left = max(5.0, RESEARCH_SECONDS - self._tick())
+                left = max(5.0, self._seconds_left())
                 self.deep["spent"]["searches"] += 1
                 try:
                     docs = await self.search_one(item["text"], min(SEARCH_SECONDS, left))
@@ -689,7 +727,7 @@ class LiveDeepResearch(LiveAnswer):
                 continue
             source = by_url.get(url)
             if source is None:
-                if len(sources) >= MAX_SOURCES:
+                if len(sources) >= self.allowance.get("sources", MAX_SOURCES):
                     continue
                 source = {
                     "n": max((s["n"] for s in sources), default=0) + 1,
@@ -714,7 +752,7 @@ class LiveDeepResearch(LiveAnswer):
             {**s, "text": relevant_excerpt(self.texts[s["n"]], terms, READ_CHARS) if s["n"] in self.texts else s["excerpt"]}
             for s in sources
         ]
-        last = current["n"] >= MAX_ROUNDS or not self._searches_left()
+        last = current["n"] >= self.allowance.get("rounds", MAX_ROUNDS) or not self._searches_left()
         try:
             raw = await self._ask_json(read_messages(self.run, question, pages, last=last), READ_SECONDS)
         except asyncio.CancelledError:
@@ -722,6 +760,7 @@ class LiveDeepResearch(LiveAnswer):
         except Exception as exc:
             # the section is written from the extracts instead
             log.info("deep research %s: reading for %s failed: %s", self.chat_id, question["id"], exc)
+            current["unread"] = True
             self._note(f"「{heading(question)}」的资料没能逐条整理，报告直接依据原文摘录")
             return
         numbers = set(question["sources"])
@@ -783,6 +822,109 @@ class LiveDeepResearch(LiveAnswer):
             self.save()
         await self.flush()
         answer.update({"status": "done", "endedAt": now_ms(), "thinking": False, "retry": None})
+
+    # -- 补查 --------------------------------------------------------------------------------
+
+    async def _dig_queries(self, question: dict) -> list[str]:
+        """What to search for now: what the reader of the last pages still wanted and was not asked
+        for lack of room, else queries written for what is missing."""
+        rounds = self.deep["rounds"]
+        asked = {q["text"].lower() for r in rounds for q in r["queries"]} | {text.lower() for text in question.get("tried") or []}
+        out = [
+            text
+            for r in reversed(rounds)
+            for item in r.get("next") or []
+            if item["q"] == question["id"]
+            for text in item["queries"]
+            if text.lower() not in asked
+        ]
+        if len(out) < FIRST_QUERIES:
+            try:
+                raw = await self._ask_json(dig_messages(self.run, question), PLAN_SECONDS)
+                out += [q for q in _queries(raw.get("queries"), FIRST_QUERIES) if q.lower() not in asked]
+            except asyncio.CancelledError:
+                raise
+            except Exception as exc:
+                log.info("deep research %s: queries to dig with failed: %s", self.chat_id, exc)
+        return list(dict.fromkeys(out))[:FIRST_QUERIES] or [f"{question['text'][:80]} {(question['missing'] or [''])[0][:40]}".strip()]
+
+    async def dig(self, question_id: str) -> Optional[dict]:
+        """Look into one question of this finished report again. What was found (and written anew: that
+        question's section, the conclusion and what is still open), or None when the searches brought
+        nothing new. Every other section keeps its text to the letter."""
+        run, deep = self.run, self.deep
+        question, research = self._questions()[question_id], run["research"]
+        facts, pages = set(question["findings"]), set(question["sources"])
+        last = max((r["n"] for r in deep["rounds"]), default=0)
+        self.allowance = {
+            "rounds": last + DIG_ROUNDS,
+            "searches": sum(len(r["queries"]) for r in deep["rounds"]) + DIG_SEARCHES,
+            "sources": len(research["sources"]) + DIG_SOURCES,
+            "seconds": deep["spent"]["seconds"] + DIG_SECONDS,
+        }
+        self._clock = time.monotonic()
+        try:
+            queries = await self._dig_queries(question)
+            for turn in range(1, DIG_ROUNDS + 1):
+                # (the 2nd round of a run and later ones take GAP_SOURCES pages a question)
+                current = {"n": max(2, last + turn), "status": "running", "queries": [_query(question_id, text) for text in queries]}
+                deep["rounds"].append(current)
+                if self.before_round is not None:
+                    await self.before_round()
+                try:
+                    async with asyncio.timeout(max(0.0, self._seconds_left()) + ROUND_GRACE_SECONDS):
+                        await self._round(current)
+                except asyncio.TimeoutError:
+                    log.info("deep research %s: digging ran out of time", self.chat_id)
+                    queries = []
+                current["status"] = "done"
+                failed = [q["error"] for q in current["queries"] if q["status"] == "error"]
+                if turn == 1 and len(failed) == len(current["queries"]):
+                    raise ValueError(f"没搜成：{failed[0]}")
+                queries = [text for item in current.get("next") or [] for text in item["queries"]][: self._searches_left()]
+                if not queries or self._seconds_left() < ROUND_MIN_SECONDS:
+                    break
+        finally:
+            self._tick()
+            self._clock = None
+        found = [n for n in question["sources"] if n not in pages]
+        if not found or not set(question["findings"]) - facts:
+            if found and any(r.get("unread") for r in deep["rounds"][-DIG_ROUNDS:] if r["n"] > last):
+                raise ValueError("找到了新网页，但没能读完，稍后再试一次")
+            return None
+        question["status"] = "thin" if question["missing"] else "done"
+        await self._rewrite(question, set(found))
+        return {
+            "q": question_id, "at": now_ms(), "added": len(found), "cleared": not question["missing"], "missing": list(question["missing"]),
+        }
+
+    async def _rewrite(self, question: dict, new: set[int]) -> None:
+        """The sections a 补查 changes, written apart from the report; then the whole of it put together
+        again in its order."""
+        run, deep = self.run, self.deep
+        changed = (question["id"], SUMMARY_KEY, GAPS_KEY)
+        deep["sections"] = [s for s in deep["sections"] if s["key"] not in changed]
+        deep["sections"] = self._sections()
+        sources = {s["n"]: s for s in run["research"]["sources"]}
+        questions = self._questions()
+        by_key = {s["key"]: s for s in deep["sections"]}
+        for key in changed:
+            section = by_key.get(key)
+            if section is None:
+                continue
+            if key == GAPS_KEY:
+                text = gaps_text(run)
+            else:
+                text = await self._write_section(section, "", questions.get(key), sources)
+            if key == question["id"]:
+                text += _dug_line(run, sorted(cited_numbers(text) & new))
+            section.update({"status": "done", "content": text})
+        tokens = deep["spent"]["tokens"]
+        run["answer"].update({
+            # (its times stay: they say how long the report took)
+            "content": self._assemble(), "status": "done", "thinking": False, "retry": None, "error": None,
+            **({"usage": {"total_tokens": tokens}} if tokens else {}),
+        })
 
     async def _write_section(self, section: dict, base: str, question: Optional[dict], sources: dict[int, dict]) -> str:
         if question is None:
@@ -907,6 +1049,107 @@ class LiveDeepResearch(LiveAnswer):
                     await self.after_done(run)
                 except Exception:
                     log.exception("deep research %s after-done hook failed", self.chat_id)
+
+
+@dataclass
+class LiveDig(LiveAnswer):
+    """补查 at work. ``worker`` does it on a copy of the run; the run itself stays as it is, done and
+    readable, until all of it is there, so a 补查 that fails or is stopped has changed nothing."""
+
+    question_id: str = ""
+    worker: Optional[LiveDeepResearch] = None
+    _rounds: int = 0
+    state_key = "dig"
+
+    @property
+    def dig(self) -> dict:
+        return self.run["deep"]["dig"]
+
+    def _question(self, run: dict) -> dict:
+        return next(q for q in run["deep"]["questions"] if q["id"] == self.question_id)
+
+    async def _progress(self, _event: dict) -> None:
+        deep, question = self.worker.deep, self._question(self.worker.run)
+        queries = [q for r in deep["rounds"][self._rounds:] for q in r["queries"]]
+        before = len(self.run["research"]["sources"])
+        self.dig.update({
+            "step": "writing" if question["status"] in ("done", "thin") and queries else question["status"] if queries else "planning",
+            "queries": [q["text"] for q in queries],
+            "found": len(self.worker.run["research"]["sources"]) - before,
+        })
+        await self.send_state()
+
+    async def run_all(self):
+        run, draft = self.run, self.worker.run
+        self._rounds = len(draft["deep"]["rounds"])
+        self.worker.emit = self._progress
+        try:
+            await self.send_state()
+            done = await self.worker.dig(self.question_id)
+            if done is None:
+                self.dig.update({"status": "done", "added": 0, "cleared": False})
+            else:
+                dig = self.dig
+                run["research"], run["answer"] = draft["research"], draft["answer"]
+                run["deep"] = {**draft["deep"], "dig": dig, "digs": [*(run["deep"].get("digs") or []), {**done, "card": bool(run.get("card"))}]}
+                run["card"] = None  # it says what the report said before; the page offers it again
+                dig.update({"status": "done", "added": done["added"], "cleared": done["cleared"]})
+        except asyncio.CancelledError:
+            self.dig["status"] = "stopped"
+        except Exception as exc:
+            log.warning("deep research %s: digging failed: %s", self.chat_id, exc)
+            self.dig.update({"status": "error", "error": _user_error(exc, 200)})
+        finally:
+            # what was asked and paid for is counted, whatever came of it
+            run["deep"]["spent"] = draft["deep"]["spent"]
+            self.dig.update({"step": None, "endedAt": now_ms()})
+            question = self._question(run)
+            if self.dig["status"] == "error":
+                question["digs"] = max(0, question["digs"] - 1)  # it was not looked into
+            elif self.dig["status"] == "done" and not self.dig["added"]:
+                # the next one asks something else
+                question["tried"] = [*(question.get("tried") or []), *self.dig["queries"]]
+            self.save()
+            await self.send_state()
+            await self.send("end", status=run["status"])
+            if LIVE.get(self.chat_id) is self:
+                LIVE.pop(self.chat_id)
+            if self.dig.get("added") and self.after_done is not None:
+                try:
+                    await self.after_done(run)
+                except Exception:
+                    log.exception("deep research %s after-dig hook failed", self.chat_id)
+
+
+def begin_dig(run: dict, question_id: str) -> dict:
+    """Marks it on the run; raises ValueError (for the user) when there is nothing to look into."""
+    deep = run["deep"]
+    question = next((q for q in deep["questions"] if q["id"] == question_id), None)
+    if question is None:
+        raise ValueError("没有这个小问题")
+    if question["status"] != "thin" and not question["missing"]:
+        raise ValueError("这一题已经查清了")
+    if int(question.get("digs") or 0) >= MAX_DIGS:
+        raise ValueError(f"这一题已经补查过 {MAX_DIGS} 次了")
+    question["digs"] = int(question.get("digs") or 0) + 1
+    deep["dig"] = {"q": question_id, "status": "running", "step": "planning", "queries": [], "found": 0, "startedAt": now_ms()}
+    return deep["dig"]
+
+
+def settle_dig(run: dict) -> bool:
+    """A 补查 whose worker is gone (a restart): it changed nothing. Whether there was one."""
+    dig = (run.get("deep") or {}).get("dig") if is_deep(run) else None
+    if not isinstance(dig, dict) or dig.get("status") != "running":
+        return False
+    dig.update({"status": "stopped", "step": None, "endedAt": now_ms()})
+    return True
+
+
+def _dug_line(run: dict, numbers: list[int]) -> str:
+    cites = "".join(f"[{n}]" for n in numbers)
+    if run.get("lang") == "zh":
+        return f"\n\n> 补查于 {_today()}" + (f"，新加了 {cites}。" if cites else "。")
+    return f"\n\n> Looked into again on {_today()}" + (f", adding {cites}." if cites else ".")
 
 
 def _query(question_id: str, text: str) -> dict:

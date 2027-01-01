@@ -12,6 +12,7 @@ const api = vi.hoisted(() => ({
 	stopAnswer: vi.fn(),
 	retryAnswer: vi.fn(),
 	confirmAnswer: vi.fn(),
+	digAnswer: vi.fn(),
 	revertAnswerUpgrade: vi.fn(),
 	deleteAnswer: vi.fn(),
 	makeAnswerCard: vi.fn(),
@@ -273,5 +274,97 @@ describe('深度研究', () => {
 		await until(() => !!document.querySelector('[data-answer-check]'));
 		expect(api.getAnswerExcerpts).toHaveBeenCalledWith('t', 'chat1');
 		await until(() => document.querySelector('[data-answer-check]')!.textContent!.includes('摘录的后半段'));
+	});
+
+	describe('补查没查清的', () => {
+		const REPORT = '## 结论\n\n值得装 [1]。\n\n## 电芯区别\n\n主要看循环寿命有多长 [2]。\n\n## 还没查清的\n\n- **电芯区别：** 循环寿命实测';
+		const written = (deep: Partial<DeepResearch> = {}, over: Partial<DeepRun> = {}) => {
+			const base = researching();
+			return {
+				...base,
+				status: 'done',
+				endedAt: Date.now(),
+				research: { ...base.research!, status: 'done' },
+				answer: { status: 'done', content: REPORT, startedAt: 1, endedAt: 2 },
+				deep: {
+					...base.deep,
+					researched: true,
+					questions: [base.deep.questions[0], question('q2', '电芯有什么区别？', { title: '电芯区别', status: 'thin', sources: [2], missing: ['循环寿命实测'] })],
+					limits: { ...base.deep.limits, digs: 3, dig_searches: 4, dig_sources: 8 },
+					...deep
+				},
+				...over
+			} as DeepRun;
+		};
+		const digOf = (over: Over = {}) => ({ q: 'q2', status: 'running', step: 'searching', queries: ['循环寿命 实测'], found: 0, startedAt: Date.now(), ...over }) as never;
+		const cleared = (over: Partial<DeepRun> = {}) =>
+			written(
+				{
+					questions: [researching().deep.questions[0], question('q2', '电芯有什么区别？', { title: '电芯区别', status: 'done', sources: [2, 3], digs: 1 })],
+					dig: digOf({ status: 'done', step: null, added: 1, cleared: true, endedAt: Date.now() }),
+					digs: [{ q: 'q2', at: Date.now(), added: 1, cleared: true, missing: [], card: true }]
+				},
+				over
+			);
+
+		it('looks into the one question again, and the report stays readable meanwhile', async () => {
+			stores.settings.set({ playLayer: false } as never); // the buttons are there without 游戏点缀
+			api.getAnswer.mockResolvedValue(detail(written()));
+			api.digAnswer.mockResolvedValue(detail(written({ dig: digOf() }, { executionId: 'worker2' }), { running: true }));
+			const target = await mount();
+			await until(() => !!target.querySelector('[data-deep-dig]'));
+			expect(textOf(target, '[data-deep-dig] header')).toContain('还有 1 题没查清');
+			expect(textOf(target, '[data-deep-dig] header')).toContain('最多再搜 4 次、读 8 页');
+			expect(target.querySelectorAll('[data-deep-dig-row]').length).toBe(1);
+			expect(!!target.querySelector('[data-halo-star-map]')).toBe(false);
+			target.querySelector<HTMLButtonElement>('[data-deep-dig-start]')!.click();
+			await until(() => !!target.querySelector('[data-deep-dig-now]'));
+			expect(api.digAnswer).toHaveBeenCalledWith('t', 'chat1', 'q2');
+			expect(textOf(target, '[data-deep-dig-now]')).toBe('在搜「循环寿命 实测」');
+			expect(textOf(target, '[data-answer-status]')).toBe('补查中');
+			expect(target.querySelector('[data-answer-answer]')!.getAttribute('data-answer-answer')).toBe('done');
+
+			// stopping it says so of the 补查, not of the report
+			const stopped = written({ dig: digOf({ status: 'stopped', step: null, endedAt: 2 }) }, { executionId: 'worker2' });
+			api.stopAnswer.mockResolvedValue({ ...detail(stopped), stopped: true, stop_state: 'stopped' });
+			target.querySelector<HTMLButtonElement>('[data-deep-dig-stop]')!.click();
+			await until(() => toasts.success.mock.calls.length > 0);
+			expect(api.stopAnswer).toHaveBeenCalledWith('t', 'chat1', 'worker2');
+			expect(textOf(target, '[data-deep-dig-result]')).toContain('停下了，报告没动');
+			expect(!!target.querySelector('[data-deep-dig-start]')).toBe(true);
+		});
+
+		it('says what came of it, and offers the chat the new text', async () => {
+			stores.settings.set({} as never);
+			const from = { origin: { chatId: 'chat0' } } as never;
+			api.getAnswer.mockResolvedValue({ ...detail(cleared(from)), report: { run_id: 'm1', message_id: 'x', chat_id: 'chat0' } });
+			const target = await mount();
+			await until(() => !!target.querySelector('[data-answer-outdated]'));
+			expect(textOf(target, '[data-deep-dig-result]')).toContain('「电芯区别」查清了，新加 1 个网页');
+			expect(textOf(target, '[data-deep-dig-stale]')).toContain('卡片');
+			await until(() => target.querySelectorAll('[data-halo-star-map] li[data-clear="true"]').length === 2);
+			expect(!!target.querySelector('[data-deep-dig-start]')).toBe(false);
+			await until(() => !!target.querySelector('[data-deep-dig-show]'));
+			api.reportBackAnswer.mockResolvedValue({});
+			api.getAnswer.mockResolvedValue({ ...detail(cleared(from)), report: { run_id: 'm1', message_id: 'y', chat_id: 'chat0', edition: 1 } });
+			target.querySelector<HTMLButtonElement>('[data-answer-bring]')!.click();
+			await until(() => !target.querySelector('[data-answer-outdated]'));
+			expect(textOf(target, '[data-answer-delivery]')).toContain('已发回原对话');
+		});
+
+		it('is not there when everything was found, nor for a report from before it', async () => {
+			const all = written({ questions: [researching().deep.questions[0]] });
+			api.getAnswer.mockResolvedValue(detail(all));
+			let target = await mount();
+			await until(() => !!target.querySelector('[data-answer-answer]'));
+			expect(!!target.querySelector('[data-deep-dig]')).toBe(false);
+			app!.$destroy();
+			document.body.innerHTML = '';
+			const old = written({ limits: researching().deep.limits });
+			api.getAnswer.mockResolvedValue(detail(old));
+			target = await mount();
+			await until(() => !!target.querySelector('[data-answer-answer]'));
+			expect(!!target.querySelector('[data-deep-dig]')).toBe(false);
+		});
 	});
 });

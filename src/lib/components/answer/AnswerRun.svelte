@@ -16,6 +16,7 @@
 	import {
 		confirmAnswer,
 		deleteAnswer,
+		digAnswer,
 		getAnswer,
 		makeAnswerCard,
 		makeAnswerPicture,
@@ -24,7 +25,8 @@
 		revertAnswerUpgrade,
 		stopAnswer,
 		type AnswerDetail,
-		type AnswerRun
+		type AnswerRun,
+		type DeepQuestion
 	} from '$lib/apis/answers';
 	import { refreshModels } from '$lib/services/models';
 	import { answerContinuation, citationEvidence } from '$lib/components/discuss/citation-handoff';
@@ -53,6 +55,7 @@
 	import { pickChecks, verdictsOf, type Verdict } from './source-check';
 	import { cardDesigning, linkCitations, modelById, pictureStep, retryText, seconds, tokens } from '$lib/components/discuss/model';
 	import AssistantAvatar from './AssistantAvatar.svelte';
+	import DeepDig from './DeepDig.svelte';
 	import DeepPanel from './DeepPanel.svelte';
 	import DeepQuestions from './DeepQuestions.svelte';
 	import type { HeadingItem } from '$lib/utils/headings';
@@ -66,6 +69,7 @@
 		isConfirming,
 		isDrawing,
 		isLive,
+		questionTitle,
 		retryLabel,
 		runStepsOf,
 		statusLabel,
@@ -113,6 +117,10 @@
 	// 深度研究: its questions are listed and wait for the user
 	$: deep = run?.deep ?? null;
 	$: confirming = isConfirming(run);
+	// 补查 of one question: the finished report stays as it is until that is done
+	$: digging = run?.status === 'done' && deep?.dig?.status === 'running';
+	// the text was changed since it went to that chat
+	$: outdated = delivered && !digging && (deep?.digs?.length ?? 0) > (detail?.report?.edition ?? 0);
 	$: ended = !!run && !liveNow && run.status !== 'done' && !confirming;
 	// the result going back to the chat it came from: on its way for a while after it was written
 	$: reportFrom = run?.illustration?.endedAt || run?.endedAt || 0;
@@ -130,8 +138,8 @@
 						? 'paused'
 						: 'waiting'
 	) as RunTone;
-	$: statusText = run ? (drawing ? '已答完 · 配图中' : deliveryLabel || statusLabel(run.status, deep)) : '';
-	$: chipStatus = liveNow || drawing ? 'running' : confirming ? 'waiting_user' : awaitingDelivery ? 'waiting_deps' : run?.status === 'done' ? 'done' : run?.status === 'error' ? 'failed' : 'stopped';
+	$: statusText = run ? (digging ? '补查中' : drawing ? '已答完 · 配图中' : deliveryLabel || statusLabel(run.status, deep)) : '';
+	$: chipStatus = liveNow || drawing || digging ? 'running' : confirming ? 'waiting_user' : awaitingDelivery ? 'waiting_deps' : run?.status === 'done' ? 'done' : run?.status === 'error' ? 'failed' : 'stopped';
 	$: stageLabel = !run
 		? ''
 		: drawing
@@ -224,7 +232,8 @@
 		document.getElementById(id)?.scrollIntoView({ behavior: calm ? 'auto' : 'smooth', block: 'start' });
 	};
 	// 抽查出处: three sentences of the finished answer, beside the pages they cite
-	$: checkKey = `${run?.id ?? ''}:${run?.executionId ?? answer?.endedAt ?? ''}`;
+	$: dug = deep?.digs ?? [];
+	$: checkKey = [run?.id ?? '', answer?.endedAt ?? run?.executionId ?? '', ...(dug.length ? [dug.length] : [])].join(':');
 	$: checks = answerState === 'done' && run?.status === 'done' && !liveNow ? pickChecks(answer?.content ?? '', sources, checkKey) : [];
 	let checking = false;
 	let checked: Verdict[] = [];
@@ -342,7 +351,9 @@
 			}
 			detail = res;
 			run = res.run;
-			const notice = stopNotice(res, res.run?.status);
+			// 「停止」 of a 补查 ends that, not the report
+			const dig = digging ? res.run?.deep?.dig : null;
+			const notice = stopNotice(res, dig ? dig.status : res.run?.status);
 			stopWatch = notice.pending ? { executionId, message: notice.message } : null;
 			if (notice.stopped) toast.success(notice.message);
 			else toast.info(notice.message);
@@ -391,6 +402,8 @@
 			}
 		}
 	};
+	const dig = (question: string) => act(() => digAnswer(localStorage.token, chatId, question));
+	$: sectionOf = (q: DeepQuestion) => contents.find((h) => h.text === questionTitle(q));
 	const retry = () => act(() => retryAnswer(localStorage.token, chatId));
 	const revert = () => act(() => revertAnswerUpgrade(localStorage.token, chatId), `已撤销对「${assistant?.name}」的升级`);
 	// 「生成 HTML 卡片」 / 「生成配图」: only when asked for; the run's state events carry them on
@@ -461,7 +474,7 @@
 		document.addEventListener('visibilitychange', onVisible);
 		// the socket carries every token; this only catches up when it is down or a tab slept
 		pollTimer = setInterval(() => {
-			if (!document.hidden && (stopWatch || ((liveNow || awaitingDelivery) && !$socket?.connected))) load();
+			if (!document.hidden && (stopWatch || ((liveNow || digging || awaitingDelivery) && !$socket?.connected))) load();
 		}, 3000);
 	});
 	onDestroy(() => {
@@ -650,7 +663,18 @@
 										><i class="sc-lamp" data-tone="moving" aria-hidden="true" />还在配图，画好后连图一起发回原对话…</span
 									>
 								{:else if delivered}
-									<span class="min-w-0 flex-1">已发回原对话，可以在那里接着追问。</span>
+									{#if outdated}
+										<span class="min-w-0 flex-1" data-answer-outdated>报告之后又补查过，原对话里还是旧的一份。</span>
+										<button
+											type="button"
+											class="tm-btn-ghost ad-jump !px-2.5 !py-1 !text-xs disabled:opacity-60"
+											disabled={bringing}
+											on:click={bring}
+											data-answer-bring>{bringing ? '正在同步…' : '把新的发过去'}</button
+										>
+									{:else}
+										<span class="min-w-0 flex-1">已发回原对话，可以在那里接着追问。</span>
+									{/if}
 									<button type="button" class="tm-btn-ghost ad-jump !px-2.5 !py-1 !text-xs" on:click={openResult} data-answer-open-result
 										>到原对话看结果 →</button
 									>
@@ -751,6 +775,18 @@
 				{:else if run.research}
 					<ResearchPanel research={run.research} />
 				{/if}
+				{#if deep && run.status === 'done'}
+					<DeepDig
+						{run}
+						{deep}
+						{busy}
+						owner={$user?.id ?? ''}
+						hasSection={sectionOf}
+						on:dig={(e) => dig(e.detail)}
+						on:stop={stop}
+						on:show={(e) => toSection(sectionOf(e.detail)?.id ?? '')}
+					/>
+				{/if}
 				{#if checks.length}
 					<button type="button" class="dc-chip -mt-3 min-h-10 w-fit" on:click={() => (checking = true)} data-answer-check-open>{checkLabel}</button>
 				{/if}
@@ -793,7 +829,7 @@
 									{/if}
 								</div>
 							</div>
-							{#if answer?.content && answerState === 'done' && run.status === 'done' && !liveNow}
+							{#if answer?.content && answerState === 'done' && run.status === 'done' && !liveNow && !digging}
 								<FinishChips
 									card={run.card}
 									illustration={run.illustration}
@@ -897,7 +933,7 @@
 			runKey={checkKey}
 			{chatId}
 			owner={$user?.id ?? ''}
-			endedAt={run?.endedAt}
+			endedAt={dug[dug.length - 1]?.at ?? run?.endedAt}
 			fetchMore={!!deep}
 			on:change={(event) => (checked = event.detail)}
 		/>

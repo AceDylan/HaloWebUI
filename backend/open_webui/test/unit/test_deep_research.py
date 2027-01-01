@@ -33,6 +33,7 @@ def _kind(messages):
     for kind, words in (
         ("plan", "You plan a web research"),
         ("queries", "You write search-engine keywords"),
+        ("dig", "A web research left one point open"),
         ("read", "You read web pages"),
         ("summary", "Write the opening of a research report"),
         ("section", "Write one section of a research report"),
@@ -67,6 +68,8 @@ def lab(env, monkeypatch):  # noqa: F811
         if kind == "queries":
             ids = [line.split(":", 1)[0] for line in user.split("Questions:\n", 1)[1].splitlines()]
             return json.dumps({"items": [{"id": i, "title": f"新标题{i}", "queries": [f"{i} 词一", f"-{i} 词二", f"{i} 词三"]} for i in ids]}, ensure_ascii=False)
+        if kind == "dig":
+            return json.dumps({"queries": ["官方年报", "statistics 2026"]}, ensure_ascii=False)
         if kind == "read":
             question = _between(user, "The question to answer: ", "\n")
             numbers = [int(part.split("]", 1)[0]) for part in user.split("New pages:\n\n", 1)[1].split("\n\n[")[0:] for part in [part.lstrip("[")]]
@@ -626,3 +629,138 @@ def test_an_ordinary_answer_carries_nothing_of_it():
     run["research"] = {"status": "done", "sources": [{"n": 1, "title": "t", "url": "https://a.example", "excerpt": "x"}]}
     run["answer"]["content"] = "没有引用"
     assert "https://a.example" in desk.stored_content(run)
+
+
+# ---------------------------------------------------------------------------------------------
+# 补查
+
+
+async def _dig(lab, chat_id, question="q2"):
+    """One question looked into again; the run as the page gets it afterwards."""
+    started = await api.dig_question(lab.request, chat_id, api.DigForm(question=question), USER)
+    assert started["running"] and started["run"]["status"] == "done" and started["run"]["deep"]["dig"]["status"] == "running"
+    await _settle(chat_id)
+    return (await api.get_answer(chat_id, USER))["run"]
+
+
+def _sections(text):
+    return dict(part.split("\n\n", 1) for part in f"\n{text}".split("\n## ")[1:])
+
+
+def test_digging_rewrites_one_question_and_leaves_the_rest_to_the_letter(lab):
+    async def run():
+        lab.gaps = 99  # every question still misses something when the report is written
+        chat_id = await _research(lab)
+        before = (await api.get_answer(chat_id, USER))["run"]
+        sources = len(before["research"]["sources"])
+        lab.gaps, lab.calls, asked = 0, [], len(lab.searched)
+        after = await _dig(lab, chat_id)
+        return before, after, sources, lab.searched[asked:]
+
+    before, after, sources, searched = asyncio.run(run())
+    assert [q["status"] for q in before["deep"]["questions"]] == ["thin"] * 3
+    dig, deep_run = after["deep"]["dig"], after["deep"]
+    assert dig["status"] == "done" and dig["cleared"] and dig["added"] == 4 == dig["found"]
+    assert [q["status"] for q in deep_run["questions"]] == ["thin", "done", "thin"]
+    # at most 4 searches and 8 pages, and no page is numbered anew
+    assert 1 <= len(searched) <= deep.DIG_SEARCHES and len(after["research"]["sources"]) <= sources + deep.DIG_SOURCES
+    assert after["research"]["sources"][:sources] == before["research"]["sources"]
+    # only that section, the conclusion and what is still open were written
+    assert [kind for kind, _, _ in lab.calls if kind in ("section", "summary")] == ["section", "summary"]
+    old, new = _sections(before["answer"]["content"]), _sections(after["answer"]["content"])
+    assert list(new) == list(old)
+    for title in ("标题1", "标题3"):
+        assert new[title] == old[title]
+    assert "补查于" in new["标题2"] and "标题2" in old["还没查清的"] and "标题2" not in new["还没查清的"]
+    assert after["answer"]["endedAt"] >= before["answer"]["endedAt"] and after["status"] == "done"
+
+
+def test_a_dig_that_finds_nothing_or_fails_changes_nothing(lab):
+    async def run():
+        lab.gaps = 99
+        chat_id = await _research(lab)
+        before = (await api.get_answer(chat_id, USER))["run"]
+        lab.pages = 0
+        empty = await _dig(lab, chat_id)
+        lab.pages, lab.search_fails = 3, True
+        failed = await _dig(lab, chat_id)
+        return before, empty, failed
+
+    before, empty, failed = asyncio.run(run())
+    assert empty["deep"]["dig"]["added"] == 0
+    for after, status in ((empty, "done"), (failed, "error")):
+        assert after["deep"]["dig"]["status"] == status and after["status"] == "done"
+        assert after["answer"] == before["answer"] and after["research"] == before["research"]
+        assert [q["missing"] for q in after["deep"]["questions"]] == [q["missing"] for q in before["deep"]["questions"]]
+        assert after["deep"]["spent"]["searches"] > before["deep"]["spent"]["searches"]
+    assert empty["deep"]["questions"][1]["digs"] == 1 == failed["deep"]["questions"][1]["digs"]  # a failed one is not counted
+    assert "没搜成" in failed["deep"]["dig"]["error"]
+
+
+def test_stopping_a_dig_keeps_the_report(lab):
+    async def run():
+        lab.gaps = 99
+        chat_id = await _research(lab)
+        before = (await api.get_answer(chat_id, USER))["run"]
+        lab.hold = (len(lab.searched), asyncio.Event())
+        started = await api.dig_question(lab.request, chat_id, api.DigForm(question="q1"), USER)
+        for _ in range(20):
+            await asyncio.sleep(0)
+        receipt = await api.stop_answer(chat_id, api.StopForm(execution_id=started["run"]["executionId"]), USER)
+        return before, receipt
+
+    before, receipt = asyncio.run(run())
+    assert receipt["stopped"] and not receipt["running"]
+    after = receipt["run"]
+    assert after["status"] == "done" and after["deep"]["dig"]["status"] == "stopped" and after["answer"] == before["answer"]
+
+
+def test_who_may_dig(lab):
+    async def run():
+        chat_id = await _research(lab)
+        refused = []
+
+        async def refuse(question="q2"):
+            with pytest.raises(HTTPException) as caught:
+                await api.dig_question(lab.request, chat_id, api.DigForm(question=question), USER)
+            refused.append(caught.value.status_code)
+
+        await refuse()  # nothing is missing
+        await refuse("q9")
+        lab.gaps, lab.hold = 99, None
+        second = await _research(lab, subject="热泵值不值得装")
+        stored = api._stored_run(api._own(second, USER))
+        for question in stored["deep"]["questions"]:
+            question["digs"] = deep.MAX_DIGS
+        api._persist(second, stored)
+        chat_id = second
+        await refuse()  # as often as it may
+        return refused
+
+    assert asyncio.run(run()) == [400, 400, 400]
+
+
+def test_a_dig_cut_off_by_a_restart_is_shown_as_stopped(lab):
+    async def run():
+        lab.gaps = 99
+        chat_id = await _research(lab)
+        stored = api._stored_run(api._own(chat_id, USER))
+        deep.begin_dig(stored, "q1")
+        api._persist(chat_id, stored)
+        return await api.get_answer(chat_id, USER)
+
+    detail = asyncio.run(run())
+    assert not detail["running"] and detail["run"]["status"] == "done" and detail["run"]["deep"]["dig"]["status"] == "stopped"
+
+
+def test_the_card_of_the_old_text_goes_with_it(lab):
+    async def run():
+        lab.gaps = 99
+        chat_id = await _research(lab)
+        stored = api._stored_run(api._own(chat_id, USER))
+        stored["card"] = {"status": "done", "html": "<p>旧的</p>"}
+        api._persist(chat_id, stored)
+        return await _dig(lab, chat_id)
+
+    after = asyncio.run(run())
+    assert after["card"] is None and after["deep"]["digs"][-1]["card"] is True

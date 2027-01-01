@@ -96,6 +96,25 @@ export type DeepQuestion = {
 	/** How many cited facts were noted. */
 	findings: number;
 	missing: string[];
+	/** How often it was looked into again (补查). */
+	digs?: number;
+};
+
+/** 补查: one question of a finished report looked into again; the report changes only once it is done. */
+export type DeepDig = {
+	q: string;
+	status: 'running' | 'done' | 'error' | 'stopped';
+	step?: 'planning' | 'searching' | 'reading' | 'writing' | null;
+	queries: string[];
+	/** New pages so far. */
+	found: number;
+	/** What the report has more; 0: nothing new was found, and it is as it was. */
+	added?: number;
+	/** Nothing is missing any more. */
+	cleared?: boolean;
+	error?: string;
+	startedAt: number;
+	endedAt?: number;
 };
 
 export type DeepRound = {
@@ -118,10 +137,23 @@ export type DeepResearch = {
 	researched: boolean;
 	sections: { key: string; title: string; status: 'waiting' | 'writing' | 'done' }[];
 	spent: { searches: number; seconds: number; tokens: number; providers: Record<string, number> };
-	limits: { questions: number; rounds: number; searches: number; sources: number; seconds: number };
+	limits: {
+		questions: number;
+		rounds: number;
+		searches: number;
+		sources: number;
+		seconds: number;
+		/** 补查 of one question: how often, and what one may take. */
+		digs?: number;
+		dig_searches?: number;
+		dig_sources?: number;
+	};
 	/** What did not go as planned, in words. */
 	notes: string[];
 	resumed: number;
+	/** The last 补查, and every one that changed the report. */
+	dig?: DeepDig | null;
+	digs?: { q: string; at: number; added: number; cleared: boolean; missing: string[]; card?: boolean }[];
 };
 
 export type AnswerRun = {
@@ -160,7 +192,8 @@ export type AnswerRun = {
 };
 
 export type AnswerDetail = {
-	report?: { run_id: string; message_id?: string; chat_id: string } | null;
+	/** ``edition``: how many 补查 the text sent there has in it. */
+	report?: { run_id: string; message_id?: string; chat_id: string; edition?: number } | null;
 	id: string;
 	title: string;
 	folder_id: string | null;
@@ -294,6 +327,10 @@ export const retryAnswer = (token: string, chatId: string) => request<AnswerDeta
 /** 「开始查」: the questions of a 深度研究 as the user left them. */
 export const confirmAnswer = (token: string, chatId: string, questions: string[]) =>
 	request<AnswerDetail>(token, 'POST', `/${id(chatId)}/confirm`, { questions });
+
+/** 「补查这一题」: one question a finished 深度研究 could not fully answer. */
+export const digAnswer = (token: string, chatId: string, question: string) =>
+	request<AnswerDetail>(token, 'POST', `/${id(chatId)}/dig`, { question });
 
 export const revertAnswerUpgrade = (token: string, chatId: string) => request<AnswerDetail>(token, 'POST', `/${id(chatId)}/revert`);
 

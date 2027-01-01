@@ -340,3 +340,31 @@ describe('装扮间', () => {
 		expect(await balance()).toBe(300);
 	});
 });
+
+describe('深度研究的星图', () => {
+	const planets = (status: string, missing: string[] = []) => [
+		{ id: 'q1', title: '价格走势', text: '', status: 'done', sources: [1], findings: 2, missing: [] },
+		{ id: 'q2', title: '电芯区别', text: '', status, sources: [2], findings: 1, missing }
+	];
+	it('keeps what is open in fog, and pays once for the one that was cleared', async () => {
+		await show(() => import('./StarMap.svelte'), { questions: planets('thin', ['循环寿命']), runId: 'run-1' });
+		expect(all('[data-halo-star-map] li').map((li) => li.getAttribute('data-clear'))).toEqual(['true', 'false']);
+		expect(q('[data-halo-star-coins]')).toBeFalsy();
+		app.$set({ questions: planets('done'), digs: [{ q: 'q2', at: Date.now(), cleared: true }] });
+		await sleep(20);
+		expect(all('[data-halo-star-map] li').map((li) => li.getAttribute('data-clear'))).toEqual(['true', 'true']);
+		const before = await balance();
+		await press('收下 40 星币');
+		expect((await balance()) - before).toBe(40);
+		expect(text()).toContain('收到 40 星币');
+		expect(q('[data-halo-star-coins]')).toBeFalsy();
+	});
+	it('a dig that did not clear it, or one from weeks ago, pays nothing', async () => {
+		const at = Date.now();
+		await show(() => import('./StarMap.svelte'), {
+			questions: planets('thin', ['循环寿命']), runId: 'run-2',
+			digs: [{ q: 'q2', at, cleared: false }, { q: 'q1', at: at - 20 * 86400_000, cleared: true }]
+		});
+		expect(q('[data-halo-star-coins]')).toBeFalsy();
+	});
+});

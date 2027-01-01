@@ -917,7 +917,7 @@
 										: d.status === 'error'
 											? 'bg-red-500/10 text-red-600 dark:text-red-300'
 											: 'bg-gray-500/10 text-gray-500 dark:text-gray-400'}"
-									data-answer-row-status={drawing ? 'drawing' : d.status}>{drawing ? '配图中' : statusLabel(d.status, d.deep)}</span
+									data-answer-row-status={drawing ? 'drawing' : d.status}>{drawing ? '配图中' : d.running && d.status === 'done' ? '补查中' : statusLabel(d.status, d.deep)}</span
 								>
 								<button
 									type="button"

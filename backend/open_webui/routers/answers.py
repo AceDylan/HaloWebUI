@@ -7,6 +7,7 @@ deleted like any chat. Every route is per user.
 import asyncio
 import logging
 import time
+from copy import deepcopy
 from typing import Optional
 
 from fastapi import APIRouter, Depends, HTTPException, Request
@@ -127,6 +128,8 @@ def _settle_interrupted(chat) -> None:
                 part["status"] = "stopped"
         if deep_research.is_deep(run):
             deep_research.settle_interrupted(run)
+        _persist(chat.id, run)
+    elif run and deep_research.settle_dig(run):
         _persist(chat.id, run)
 
 
@@ -469,7 +472,21 @@ def _deep_live(request: Request, user, chat_id: str, run: dict, common: dict) ->
     )
 
 
-def _start(request: Request, user, chat, run: dict) -> desk.LiveAnswer:
+def _dig_live(request: Request, user, chat_id: str, run: dict, common: dict, question_id: str) -> desk.LiveAnswer:
+    """The worker of a 补查: on a copy, which tells and keeps nothing by itself."""
+    draft = deepcopy(run)
+    worker = _deep_live(request, user, chat_id, draft, {**common, "run": draft, "persist": lambda _run: None, "after_done": None})
+
+    async def done(current: dict) -> None:
+        # the reply in the chat view has the new text, and no card made from the old one
+        from open_webui.utils import message_card
+
+        await message_card.tell(user.id, chat_id, current["id"], None, desk.stored_content(current))
+
+    return deep_research.LiveDig(**{**common, "after_done": done}, worker=worker, question_id=question_id)
+
+
+def _start(request: Request, user, chat, run: dict, dig: str = "") -> desk.LiveAnswer:
     chat_id = chat.id
     question = run["question"]
     may_write = _may_write_library(request, user)
@@ -586,7 +603,9 @@ def _start(request: Request, user, chat, run: dict) -> desk.LiveAnswer:
         "persist": lambda current: _persist(chat_id, current),
         "after_done": after_done,
     }
-    if deep_research.is_deep(run):
+    if dig:
+        live = _dig_live(request, user, chat_id, run, common, dig)
+    elif deep_research.is_deep(run):
         live = _deep_live(request, user, chat_id, run, common)
     else:
         live = desk.LiveAnswer(**common, search=search, inspect=inspect, recall=recall, can_browse=can_browse)
@@ -893,6 +912,11 @@ async def stop_answer(chat_id: str, form: StopForm, user=Depends(get_verified_us
     live = LIVE.get(chat_id)
     check_target(live.run if live else _stored_run(chat))
     had_worker = live is not None
+    if isinstance(live, deep_research.LiveDig):
+        # the report is done and stays; what ends is the 补查
+        outcome = await mode_stop.request_stop(LIVE, chat_id, live.state_key)
+        detail = _detail(chat_id, user)
+        return mode_stop.receipt(outcome, detail, ((detail.get("run") or {}).get("deep") or {}).get("dig", {}).get("status"), had_worker=True)
     outcome = await mode_stop.request_stop(LIVE, chat_id, "run")
     detail = _detail(chat_id, user)
     check_target(detail.get("run"))
@@ -927,6 +951,46 @@ async def confirm_questions(request: Request, chat_id: str, form: ConfirmForm, u
         run.update({"status": "researching", "endedAt": None, "error": None})
         _persist(chat_id, run)
         _start(request, user, chat, run)
+        return _detail(chat_id, user)
+    finally:
+        _preparing_retries.discard(chat_id)
+
+
+class DigForm(BaseModel):
+    question: str
+
+
+@router.post("/{chat_id}/dig")
+async def dig_question(request: Request, chat_id: str, form: DigForm, user=Depends(get_verified_user)):
+    """「补查这一题」: one question a finished 深度研究 could not fully answer, looked into again."""
+    from open_webui.utils import mode_card, mode_illustrate
+
+    _own(chat_id, user)
+    if chat_id in LIVE or chat_id in _preparing_retries:
+        raise HTTPException(status_code=409, detail="已经在补查了")
+    _preparing_retries.add(chat_id)
+    try:
+        models_map, ambiguous = await _models(request, user)
+        # Fresh state and capacity after the yield; no await before registration.
+        chat = _own(chat_id, user)
+        _settle_interrupted(chat)
+        chat = _own(chat_id, user)
+        run = _stored_run(chat)
+        if not deep_research.is_deep(run):
+            raise HTTPException(status_code=400, detail="这条不是深度研究")
+        if chat_id in LIVE or run.get("status") != "done":
+            raise HTTPException(status_code=409, detail="报告写完后才能补查")
+        if mode_card.busy(run.get("card")) or mode_illustrate.busy(run.get("illustration")):
+            raise HTTPException(status_code=409, detail="卡片或配图还在做，等它做完再补查")
+        _check_capacity(user)
+        _check_deep(request, user)
+        _stand_in_gone(run, models_map, ambiguous, user)
+        try:
+            deep_research.begin_dig(run, form.question)
+        except ValueError as exc:
+            raise HTTPException(status_code=400, detail=str(exc))
+        _persist(chat_id, run)
+        _start(request, user, chat, run, dig=form.question)
         return _detail(chat_id, user)
     finally:
         _preparing_retries.discard(chat_id)
@@ -1090,7 +1154,10 @@ async def report_back(request: Request, chat_id: str, user=Depends(get_verified_
     if chat_id in LIVE or run.get("status") != "done":
         raise HTTPException(status_code=409, detail="还没答完")
     try:
-        return await mode_dispatch.report_back(request, "answer", chat_id, run, quiet=True)
+        # a report 补查 has changed since goes there once more, as a message of its own
+        return await mode_dispatch.report_back(
+            request, "answer", chat_id, run, quiet=True, edition=len((run.get("deep") or {}).get("digs") or [])
+        )
     except mode_dispatch.ReportError as exc:
         raise HTTPException(status_code=exc.status_code, detail=exc.detail)
 

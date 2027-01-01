@@ -68,9 +68,9 @@ def test_the_models_answer_is_taken_picture_by_picture():
 
 
 def test_albums_count_page_and_move(monkeypatch):
-    _file("u1", ("p1", "橘猫"), ("p2", "黑猫"), ("p3", "雪山风景"))
-    _file("u2", ("q1", "橘猫"))
-    client = _client("u1")
+    _file("albums-u1", ("p1", "橘猫"), ("p2", "黑猫"), ("p3", "雪山风景"))
+    _file("albums-u2", ("q1", "橘猫"))
+    client = _client("albums-u1")
     found = client.get("/api/v1/image-studio/albums").json()
     by_id = {a["id"]: a for a in found["albums"]}
     assert (by_id["pets"]["count"], by_id["land"]["count"]) == (2, 1)

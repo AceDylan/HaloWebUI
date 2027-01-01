@@ -170,6 +170,8 @@ export type DiscussTurn = {
 	lookup?: { query: string; status?: ResearchLookup['status'] | 'skipped'; added?: number } | null;
 	/** 圆桌讨论 after round 1: where the seat stands (its 立场 line) */
 	stance?: DiscussStance | null;
+	/** 独立评审 round 2: the score this reviewer gave each other answer, by seat */
+	scores?: Record<string, number>;
 };
 
 export type DiscussStance = { kind: 'agree' | 'partial' | 'disagree'; text: string };

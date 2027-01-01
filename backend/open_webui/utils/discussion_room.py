@@ -109,6 +109,10 @@ STANCE_LABELS = {
 BLIND_MODES = ("compare", "review")
 BEST_RE = re.compile(r"(?:^|\n)[ \t>*_#-]*(?:最佳|best)[*_]*\s*[:：][*_\s]*([^\n]+?)[ \t*_。.]*\s*$", re.I)
 BEST_TIE = "tie"
+# 独立评审: each reviewer ends round 2 with the scores it gave, by the letters it saw the answers
+# under; the line is taken out and kept by seat, for the page's table and for the moderator.
+SCORES_RE = re.compile(r"(?:^|\n)[ \t>*_#-]*(?:评分|打分|scores?)[*_]*\s*[:：][*_\s]*([^\n]+?)\s*$", re.I)
+_SCORE_RE = re.compile(r"(?<![A-Za-z])([A-Z])(?![A-Za-z])[\s*_]*[:：=（(得给-]?[\s*_]*(\d{1,2}(?:\.\d)?)(?!\d|\.\d)")
 _TIE_RE = re.compile(r"^(?:分不出|不分上下|难分|平手|没有|无|tie|none|no clear)", re.I)
 # 参与者复核: once the conclusion is written, every seat that spoke checks once that it is stated
 # right and that no fact in it is wrong; objections are added under the conclusion, nothing waits
@@ -491,6 +495,52 @@ def take_best(content: str, seats: list[dict]) -> tuple[str, Optional[str]]:
     return rest, None
 
 
+def review_letters(seats: list[dict], viewer: Optional[str]) -> dict[str, str]:
+    """独立评审: the letter each other answer stands under for this reviewer (seat id → A, B, C...)."""
+    others = [seat["id"] for seat in seats if seat["id"] != viewer]
+    return {seat_id: chr(ord("A") + index) for index, seat_id in enumerate(others)}
+
+
+def asks_scores(mode: str, round_index: int) -> bool:
+    return mode == "review" and round_index >= 2
+
+
+def take_scores(content: str, letters: dict[str, str]) -> tuple[str, dict[str, float]]:
+    """A review without its last 「评分：A 8，B 6」 line, and the scores by seat id."""
+    found = SCORES_RE.search(content or "")
+    if not found:
+        return content, {}
+    seat_of = {letter: seat_id for seat_id, letter in letters.items()}
+    scores = {}
+    for letter, number in _SCORE_RE.findall(re.sub(r"/\s*10(?!\d)", "", found.group(1))):
+        value = float(number)
+        if letter in seat_of and 0 <= value <= 10:
+            scores[seat_of[letter]] = int(value) if value == int(value) else value
+    return (content[: found.start()].rstrip() or content, scores) if scores else (content, {})
+
+
+def _review_key(ask: dict, seats: list[dict]) -> str:
+    """For the moderator: which answer each reviewer's letters stand for, and the scores by name."""
+    by_id = {seat["id"]: seat for seat in seats}
+    answered = {t.get("seat") for t in ask.get("turns") or [] if t.get("round") == 1 and t.get("status") == "done"}
+    lines = []
+    for turn in ask.get("turns") or []:
+        if turn.get("round") != 2 or turn.get("status") != "done" or turn.get("seat") not in by_id:
+            continue
+        letters = review_letters(seats, turn["seat"])
+        said = ", ".join(f"{letter} = {_seat_title(by_id[seat_id])}" for seat_id, letter in letters.items() if seat_id in answered)
+        if not said:
+            continue
+        scores = ", ".join(f"{_seat_title(by_id[i])} {n}" for i, n in (turn.get("scores") or {}).items() if i in by_id)
+        lines.append(f"- {_seat_title(by_id[turn['seat']])}: {said}" + (f"; scores given: {scores}" if scores else ""))
+    if not lines:
+        return ""
+    return (
+        "In round 2 every reviewer saw the other answers under letters, and the letters differ from one reviewer to the "
+        "next. Who they stand for (write names, never letters):\n" + "\n".join(lines)
+    )
+
+
 def _history_block(history: list[dict]) -> str:
     if not history:
         return ""
@@ -828,8 +878,7 @@ def _transcript(ask: dict, seats: list[dict], *, upto_round: int, viewer: Option
     by_id = {seat["id"]: seat for seat in seats}
     letters: dict[str, str] = {}
     if anonymize:
-        others = [seat["id"] for seat in seats if seat["id"] != viewer]
-        letters = {seat_id: chr(ord("A") + index) for index, seat_id in enumerate(others)}
+        letters = review_letters(seats, viewer)
     blocks = []
     for round_index in range(1, upto_round):
         lines = []
@@ -981,6 +1030,12 @@ def build_turn_messages(
                 "honestly: do not agree just to end the discussion, and do not hold out over minor points."
                 + (" The 补查 line, if any, comes after it." if may_lookup(ask, seat["id"], round_index) else "")
                 if asks_stance(mode, round_index)
+                else ""
+            ),
+            (
+                f"- End your turn with one last line `{'评分：A 8，B 6' if ask.get('lang') == 'zh' else 'Scores: A 8, B 6'}`: "
+                "every answer you reviewed by its letter, with your 1-10 score for it."
+                if asks_scores(mode, round_index)
                 else ""
             ),
             (
@@ -1154,6 +1209,8 @@ def build_conclusion_messages(
             "Final stances:\n"
             + "\n".join(f"- {_seat_title(seat, ask)}: {labels[stance['kind']]}" + (f" — {stance['text']}" if stance.get("text") else "") for seat, stance in stances)
         )
+    if mode == "review":
+        parts.append(_review_key(ask, seats))
     interjections = _interjection_block(ask.get("interjections") or [])
     if interjections:
         parts.append(interjections)
@@ -1979,6 +2036,11 @@ class LiveDiscussion:
             turn.pop("stance", None)
             if asks_stance(self.setup["mode"], turn["round"]):
                 turn["stance"] = take_stance(turn["content"])
+            turn.pop("scores", None)
+            if asks_scores(self.setup["mode"], turn["round"]):
+                turn["content"], scores = take_scores(turn["content"], review_letters(self.setup["seats"], seat["id"]))
+                if scores:
+                    turn["scores"] = scores
         except asyncio.CancelledError:
             turn["status"] = "stopped"
             raise

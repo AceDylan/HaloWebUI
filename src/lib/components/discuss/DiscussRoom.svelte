@@ -56,6 +56,8 @@
 	import TurnCard from './TurnCard.svelte';
 	import { playOn } from '$lib/components/orbit/on';
 	import { canPick, coverAsk, isCovered } from './blind-table';
+	import { aliasesOf, aliasLine } from './review-table';
+	import ReviewScores from './ReviewScores.svelte';
 	import { MAX_NOTES, answeredBy, cardable, cardsOpen, cardText, raisedAt } from './cards';
 	import {
 		applyEvent,
@@ -969,6 +971,7 @@
 						{/if}
 						{#if concluded}
 							<ConclusionCard {...conclusionProps} />
+							<ReviewScores {ask} />
 							{#if $playOn && $user?.id && ask.blind && picks[ask.id] && !hidden.has(ask.id)}
 								{#await import('$lib/components/orbit/BlindVote.svelte') then { default: BlindVote }}
 									<BlindVote {ask} owner={$user.id} note={picks[ask.id]} />
@@ -1023,6 +1026,7 @@
 											seat={ask.seats[si]}
 											hue={hidden.has(ask.id) ? 226 : seatHue(si)}
 											canPick={hidden.has(ask.id) && turn.status === 'done' && canPick(ask)}
+											aliases={aliasLine(aliasesOf(ask, turn))}
 											picked={round === 1 && !hidden.has(ask.id) && $playOn && picks[ask.id]?.pick === turn.seat}
 											on:pick={() => pickAnswer(ask.id, turn.seat)}
 											sources={ask.research?.status === 'done' ? ask.research.sources : []}
@@ -1095,6 +1099,7 @@
 								</p>
 							{/if}
 
+							<ReviewScores {ask} />
 							<ConclusionCard {...conclusionProps} />
 							{#if ask.conclusion?.status === 'done' && (ask.interjections ?? []).some((note) => note.card)}
 								{#await import('./CardReview.svelte') then { default: CardReview }}

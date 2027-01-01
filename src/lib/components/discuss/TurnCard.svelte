@@ -28,6 +28,8 @@
 	export let canPick = false;
 	/** …and was */
 	export let picked = false;
+	/** 独立评审: who the letters in this reviewer's words stand for */
+	export let aliases = '';
 
 	const dispatch = createEventDispatcher<{ retry: string; raise: DiscussCard; pick: void }>();
 
@@ -155,6 +157,7 @@
 		{#if turn.imagesDropped}
 			<p class="mb-1.5 text-2xs text-amber-600 dark:text-amber-300" data-discuss-images-dropped>这个模型没能看图，按文字讨论</p>
 		{/if}
+		{#if aliases}<p class="mb-1.5 text-2xs leading-relaxed text-gray-500 dark:text-gray-400" data-discuss-aliases>{aliases}</p>{/if}
 		{#if turn.retry && turn.status === 'waiting'}
 			<p class="mb-1.5 text-2xs leading-relaxed text-amber-600 dark:text-amber-300" title={turn.retry.error ?? ''} data-discuss-retry-wait={turn.id}>
 				{statusText}，会自动接着说

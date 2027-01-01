@@ -756,6 +756,32 @@ describe('DiscussRoom', () => {
 		});
 	});
 
+	it('独立评审 says who A and B are and puts the scores in one place, but not while the names are covered', async () => {
+		const turn = (round: number, seat: string, content: string, more: object = {}) => ({ id: `r${round}-${seat}`, round, seat, status: 'done', content, ...more });
+		const ask = {
+			...runningAsk(), mode: 'review', status: 'done', endedAt: Date.now(),
+			turns: [turn(1, 's1', '用 Postgres。'), turn(1, 's2', '用 MongoDB。'), turn(2, 's1', 'A 漏了备份。', { scores: { s2: 6 } }), turn(2, 's2', 'A 说得对。', { scores: { s1: 9 } })],
+			conclusion: { status: 'done', content: '## 结论\n好', model: 'm-b', name: 'claude-chat' }
+		};
+		api.getDiscussion.mockResolvedValue(discussion(ask as any));
+		const target = await mount();
+		await until(() => !!target.querySelector('[data-discuss-scores]'));
+		const rows = (Array.from(target.querySelectorAll('[data-discuss-scores] li')) as HTMLElement[]).map((li) => li.textContent!.replace(/\s+/g, ' ').trim());
+		expect(rows).toEqual(['gpt-chat 9 claude-chat 给 9', 'claude-chat 6 gpt-chat 给 6']);
+		target.querySelector('[data-discuss-unfold]').click();
+		await until(() => !!target.querySelector('[data-discuss-turn="r2-s1"]'));
+		expect(target.querySelector('[data-discuss-turn="r2-s1"] [data-discuss-aliases]').textContent).toBe('这里的 A 是 claude-chat');
+		expect(target.querySelector('[data-discuss-turn="r1-s1"] [data-discuss-aliases]')).toBeFalsy();
+		app.$destroy();
+		app = null;
+		document.body.innerHTML = '';
+		api.getDiscussion.mockResolvedValue(discussion({ ...ask, blind: true } as any));
+		const covered = await mount();
+		await until(() => !!covered.querySelector('[data-discuss-blind]'));
+		expect(covered.querySelector('[data-discuss-scores]')).toBeFalsy();
+		expect(document.body.innerHTML).not.toMatch(/gpt-chat|claude-chat/);
+	});
+
 	it('retains an interjection draft when another device advanced the question', async () => {
 		const old = runningAsk();
 		const newer = { ...old, id: 'ask2', executionId: 'worker2' };

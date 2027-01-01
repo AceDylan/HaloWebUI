@@ -13,6 +13,7 @@ import type {
 	TurnStatus
 } from '$lib/apis/discussions';
 import { citationEvidence } from './citation-handoff';
+import { aliasesOf, aliasLine, scoreRows, shownScore } from './review-table';
 import { settleSteps, workedSeconds, type RunStep, type Span } from '$lib/components/starcore/run-model';
 
 /** 讨论台: the formats, the seat colours and the reducer for the live events. */
@@ -634,6 +635,8 @@ export const discussionMarkdown = (title: string, asks: DiscussAsk[]): string =>
 					const state = turn.status === 'error' && turn.content ? '中途出错' : turnStatusText(turn) || turn.status;
 					out.push(`\n（${state}${turn.error ? '：' + turn.error : ''}${turn.content ? '；发言不完整' : ''}）`);
 				}
+				const aliases = aliasLine(aliasesOf(ask, turn));
+				if (aliases && turn.content) out.push(`\n（${aliases}）`);
 				if (turn.content) {
 					out.push('\n' + speakerMarkdown(turn.content));
 					bodies.push(turn.content);
@@ -644,6 +647,11 @@ export const discussionMarkdown = (title: string, asks: DiscussAsk[]): string =>
 				bodies.push(note.text);
 			}
 		}
+		const scored = scoreRows(ask);
+		if (scored.length)
+			out.push(
+				`\n### 评审打的分\n\n${scored.map((row) => `- ${row.seat.label}：平均 ${shownScore(row.average)}（${row.by.map((one) => `${one.label} 给 ${shownScore(one.score)}`).join('，')}）`).join('\n')}`
+			);
 		const conclusion = ask.conclusion;
 		if (conclusion) {
 			const state = conclusion.status === 'done' ? '' : ' · 未完成';

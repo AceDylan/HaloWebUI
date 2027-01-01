@@ -187,6 +187,45 @@ def test_review_round_two_is_anonymous():
     assert "score from 1 to 10" in text
 
 
+@pytest.mark.parametrize("line,scores", [
+    ("评分：A 8，B 6", {"s1": 8, "s3": 6}),
+    ("**评分：** A：8 分；B：6.5 分", {"s1": 8, "s3": 6.5}),
+    ("Scores: A 8/10, B 10/10.", {"s1": 8, "s3": 10}),
+    ("打分：A（7），B（9）", {"s1": 7, "s3": 9}),
+    ("评分：A 8，C 9，B 12", {"s1": 8}),  # no answer C, and nothing is worth 12
+])
+def test_a_reviews_score_line_is_taken_out_and_kept_by_seat(line, scores):
+    letters = room.review_letters([{"id": "s1"}, {"id": "s2"}, {"id": "s3"}], "s2")
+    assert letters == {"s1": "A", "s3": "B"}
+    body = "A 的论据更全，评分：见最后。\nB 漏了备份。"
+    assert room.take_scores(f"{body}\n\n{line}\n", letters) == (body, scores)
+
+
+def test_a_review_without_scores_is_left_alone():
+    letters = {"s1": "A"}
+    assert room.take_scores("A 说得对，给 8 分。", letters) == ("A 说得对，给 8 分。", {})
+    assert room.take_scores("评分：都不错", letters) == ("评分：都不错", {})
+    assert room.take_scores("", letters) == ("", {})
+
+
+def test_the_moderator_is_told_who_the_letters_are_and_gets_the_scores_by_name():
+    setup = _setup(mode="review", seats=("a", "b", "c"), moderator="c")
+    script = {"a": [["A1"], ["A 好。\n\n评分：A 8，B 5"]], "b": [["B1"], ["都行。\n\n评分：A 6，B 7"]], "c": [["C1"], ["没有分数"], ["## 结论\n好"]]}
+    live, _, calls, _ = _live(setup, script)
+    asyncio.run(live.run())
+    second = [t for t in live.ask["turns"] if t["round"] == 2]
+    # A is b for the first reviewer and a for the second
+    assert [t.get("scores") for t in second] == [{"s2": 8, "s3": 5}, {"s1": 6, "s3": 7}, None]
+    assert second[0]["content"] == "A 好。"
+    asked = calls[3][1]
+    assert "「评分：A 8，B 6」".strip("「」") in asked[0]["content"] and "评分" not in calls[0][1][0]["content"]
+    told = calls[-1][1][1]["content"]
+    assert "- a: A = b, B = c; scores given: b 8, c 5" in told
+    assert "- b: A = a, B = c; scores given: a 6, c 7" in told and "- c: A = a, B = b\n" in told + "\n"
+    # no other format has letters
+    assert "letters" not in room.build_conclusion_messages(setup=_setup(), ask=_ask(_setup()), history=[])[1]["content"]
+
+
 def test_interjections_reach_later_rounds_and_the_moderator():
     setup = _setup()
     ask = _ask(setup)

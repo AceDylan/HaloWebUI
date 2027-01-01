@@ -1,6 +1,7 @@
 <script lang="ts">
-	import type { RunnerVoyage } from '$lib/apis/hermes';
-	import { onDestroy } from 'svelte';
+	import type { OrbitSave, RunnerVoyage } from '$lib/apis/hermes';
+	import { onDestroy, onMount } from 'svelte';
+	import { getGalleryAlbums, type GalleryAlbum } from '$lib/apis/image-studio';
 	import { cards, ownedOf } from './alchemy-data';
 	import { artUrl } from './art';
 	import { incomeOf, portLevel, portTitle, readLayout, buildingOf, takeIncome, waitingOf, type Item } from './base-data';
@@ -31,11 +32,16 @@
 	import { dayKey } from './rand';
 	import { change, num, save, today } from './save';
 	import { buzz, play } from './sfx';
+	import { featRows } from './feats';
 	import { species } from './fishing-data';
+	import { book, deeds, loadTotals, totals, weeks } from './records';
 	import { partOf } from './ship-data';
 	import { maps } from './tower-data';
 	import { loadToday, todayCounts } from './today';
 	import { calm, placeNames, type Place } from './ui';
+	import { loadVoyages } from './voyages';
+	import Waits from './Waits.svelte';
+	import { gainsOf, waitCount, waitsOf, waitsShown, type Gains } from './waits';
 	import { wornOf } from './wear';
 
 	export let voyages: RunnerVoyage[];
@@ -59,6 +65,58 @@
 	});
 	let opened: { crate: Crate; loot: Loot } | null = null;
 	let bulk: { count: number; loot: Loot } | null = null;
+	let all: { count: number; loot: Gains } | null = null;
+
+	/** medals, stamps and weeks are told once what they are counted from was read: a partial answer
+	 * would show too little, and a prize is taken by what is shown */
+	let known = false;
+	let albums: GalleryAlbum[] = [];
+	let gone = false;
+	onMount(() => {
+		void Promise.all([loadTotals(30_000), tasks ? loadVoyages(30_000) : null]).finally(() => (known = true));
+		getGalleryAlbums(localStorage.token).then(
+			(found) => !gone && (albums = found.albums),
+			() => undefined // the rest of the port does without it
+		);
+		return () => (gone = true);
+	});
+	$: facts = {
+		voyages,
+		missions,
+		counts: $todayCounts,
+		albums,
+		book: known ? $book : new Map<string, number>(),
+		weeks: known ? $weeks : []
+	};
+	$: waitsIn = (s: OrbitSave) =>
+		waitsOf({
+			...facts,
+			save: s,
+			rows: known ? featRows({ deeds: $deeds, totals: $totals, save: s, stamps: facts.book.size, portLevel: portLevel(s) }, tasks) : [],
+			income: waitingOf(s, income.rate, now),
+			now
+		});
+	$: waits = waitsIn($save);
+	/** what lies behind 成就墙 alone */
+	$: honors = waitCount(waits.filter((one) => one.id === 'feats' || one.id === 'stamps' || one.id === 'weeks'));
+	function takeAll() {
+		const before = $save;
+		let count = 0;
+		now = Date.now();
+		change((s) => {
+			// what this brings can win a medal of its own: that one too
+			for (let round = 0; round < 3; round++) {
+				const list = waitsIn(s);
+				count += waitCount(list);
+				for (const one of list) one.take(s);
+				if (!waitCount(list)) break;
+			}
+		});
+		opened = bulk = null;
+		all = { count, loot: gainsOf(before, $save) };
+		play('chest');
+		buzz(40);
+	}
 
 	const day = dayKey();
 	$: missions = missionsNow($save, day, tasks);
@@ -146,6 +204,7 @@
 </section>
 
 <div class="wrap">
+	{#if waitsShown(waits)}<Waits list={waits} {go} take={takeAll} />{/if}
 	<nav class="games" aria-label="去哪玩">
 		{#each doors as d (d.to)}
 			<button type="button" style:--bg={`url(${artUrl(d.bg)})`} on:click={() => go(d.to)}>
@@ -210,6 +269,7 @@
 		<button type="button" class="g-card dress" on:click={() => go('feats')}>
 			<img src={artUrl('icon-trophy')} alt="" />
 			<span><b>{tasks ? '成就墙、集邮册、每周颁奖' : '成就墙'}</b><small>在 HaloWebUI 里真正做过的事，换成奖章{tasks ? '、邮票和奖杯' : ''}</small></span>
+			{#if honors}<em class="num" aria-label={`有 ${honors} 样待领`}>{honors}</em>{/if}
 		</button>
 		<button type="button" class="g-card dress" on:click={() => go('wardrobe')}>
 			<img src={artUrl('icon-mirror')} alt="" />
@@ -239,20 +299,23 @@
 </div>
 </div>
 
-{#if opened || bulk}
-	{@const loot = opened ? opened.loot : bulk?.loot}
+{#if opened || bulk || all}
+	{@const loot = opened ? opened.loot : (bulk?.loot ?? all?.loot)}
 	<div class="g-veil">
-		<div class="g-sheet" role="dialog" aria-label="补给箱">
+		<div class="g-sheet" role="dialog" aria-label={all ? '收下的奖励' : '补给箱'}>
 			<img class="prize" src={artUrl('icon-chest-open')} alt="" />
 			{#if opened}
 				<h3>{crew[opened.crate.who].name} 的{nameOfCrate(opened.crate)}</h3>
 				<p class="title">{opened.crate.title}</p>
+			{:else if bulk}
+				<h3>打开了 {bulk.count} 个补给箱</h3>
 			{:else}
-				<h3>打开了 {bulk?.count} 个补给箱</h3>
+				<h3>{all?.count} 样都收下了</h3>
 			{/if}
 			{#if loot}
 				<div class="loot">
 					<span><img src={artUrl('icon-coin')} alt="星币" />+{loot.coins}</span>
+					{#if all?.loot.alloy}<span><img src={artUrl('icon-alloy')} alt="合金" />+{all.loot.alloy}</span>{/if}
 					{#if loot.shrimp}<span><img src={artUrl('icon-shrimp')} alt="蓝虾饵" />+{loot.shrimp}</span>{/if}
 					{#each loot.parts.slice(0, 4) as part}<span><img src={artUrl(`part-${part}`)} alt="" />{partOf(part)?.name}</span>{/each}
 					{#if loot.candy}<span><img src={artUrl('icon-candy')} alt="星糖" />+{loot.candy}</span>{/if}
@@ -262,7 +325,7 @@
 				{#if opened && crates.length}
 					<button type="button" class="g-btn is-gold" on:click={openOne}>再开一个（还有 {crates.length}）</button>
 				{/if}
-				<button type="button" class="g-btn" on:click={() => (opened = bulk = null)}>收下</button>
+				<button type="button" class="g-btn" on:click={() => (opened = bulk = all = null)}>{all ? '好' : '收下'}</button>
 			</div>
 		</div>
 	</div>
@@ -486,6 +549,21 @@
 	.dress > span:nth-child(2) {
 		flex: 1;
 		min-width: 0;
+	}
+	.num {
+		display: grid;
+		flex: none;
+		place-items: center;
+		min-width: 30px;
+		height: 30px;
+		padding: 0 8px;
+		border: 2.5px solid var(--ink);
+		border-radius: 999px;
+		background: var(--coral);
+		color: #fff;
+		font-size: 14px;
+		font-style: normal;
+		font-weight: 900;
 	}
 	.dress b {
 		display: block;

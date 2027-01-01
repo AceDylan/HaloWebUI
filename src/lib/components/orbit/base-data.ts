@@ -7,7 +7,7 @@
 import type { OrbitSave, RunnerVoyage } from '$lib/apis/hermes';
 import type { Fleet } from './orbit';
 import { pilotOf } from './orbit';
-import { addToday, atLeast, docOf, earn, num } from './save';
+import { add, addToday, atLeast, docOf, earn, num, own } from './save';
 import type { Place } from './ui';
 
 export interface Building {
@@ -246,6 +246,13 @@ export function forgeOf(save: OrbitSave, voyages: RunnerVoyage[]): { tasks: numb
 	const tasks = Math.min(FORGE_TASKS, voyages.filter((v) => v.at > since + 0.01 && pilotOf(v.agent) >= 0).length);
 	return { tasks, alloy: tasks * level };
 }
+/** To be used inside `change`. */
+export function takeForge(s: OrbitSave, voyages: RunnerVoyage[]) {
+	const { alloy } = forgeOf(s, voyages);
+	if (!alloy) return;
+	atLeast(s, 'forge.at', Math.max(...voyages.map((v) => v.at)));
+	add(s, 'alloy.in', alloy);
+}
 
 // ---- the port as a whole ----
 export const portLevel = (save: OrbitSave) => buildings.reduce((sum, b) => sum + levelOf(save, b.id), 0);
@@ -258,6 +265,17 @@ export const milestones = [
 	{ at: 48, coins: 3500, candy: 5, title: '群星之都' },
 	{ at: 66, coins: 6000, candy: 8, title: '不夜星城' }
 ];
+/** Those reached whose prize was not fetched. */
+export const goalsWaiting = (save: OrbitSave) => milestones.filter((m) => portLevel(save) >= m.at && !save.own.includes(`port.${m.at}`));
+/** To be used inside `change`. */
+export function takeGoals(s: OrbitSave, goals: readonly (typeof milestones)[number][]) {
+	for (const m of goals) {
+		if (s.own.includes(`port.${m.at}`)) continue;
+		own(s, `port.${m.at}`);
+		earn(s, m.coins);
+		add(s, 'candy.in', m.candy);
+	}
+}
 export const portTitle = (level: number) => milestones.filter((m) => level >= m.at).at(-1)?.title ?? '一片空甲板';
 
 // ---- the dormitory ----

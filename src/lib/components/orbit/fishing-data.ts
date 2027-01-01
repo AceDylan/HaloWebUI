@@ -1,7 +1,7 @@
 /** 星海垂钓: what swims where and when, the tackle, the day's orders. */
 import type { OrbitSave } from '$lib/apis/hermes';
 import { hash, pick, pickWeighted, seeded, shuffle } from './rand';
-import { num, today } from './save';
+import { atLeast, earn, num, today } from './save';
 
 export type Hour = 'dawn' | 'day' | 'dusk' | 'night';
 export type Weather = 'clear' | 'meteor' | 'aurora' | 'storm';
@@ -186,6 +186,11 @@ export function tankRate(save: OrbitSave): number {
 }
 export const tankCoins = (save: OrbitSave, now = Date.now()) =>
 	Math.floor(tankRate(save) * Math.min(TANK_HOURS, Math.max(0, (now / 1000 - num(save, 'tank.at')) / 3600)));
+/** To be used inside `change`. */
+export function takeTank(s: OrbitSave, coins: number) {
+	atLeast(s, 'tank.at', Math.floor(Date.now() / 1000));
+	earn(s, coins);
+}
 
 // ---- the day's orders ----
 export interface Order {

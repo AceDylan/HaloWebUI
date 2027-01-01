@@ -13,6 +13,7 @@
 		guests,
 		IDLE_HOURS,
 		idleCoins,
+		takeIdle,
 		idleRate,
 		knows,
 		larderOf,
@@ -180,10 +181,7 @@
 	function collect() {
 		const got = waiting;
 		if (got < 1) return;
-		change((s) => {
-			atLeast(s, 'dn.at', Math.floor(Date.now() / 1000));
-			earn(s, got);
-		});
+		change((s) => takeIdle(s, got));
 		now = Date.now();
 		play('coin');
 		buzz(30);

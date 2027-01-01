@@ -10,6 +10,7 @@
 		decorOf,
 		decors,
 		fits,
+		goalsWaiting,
 		forgeOf,
 		freeSpot,
 		incomeOf,
@@ -28,6 +29,8 @@
 		sizeOf,
 		sizes,
 		storedOf,
+		takeForge,
+		takeGoals,
 		takeIncome,
 		upCost,
 		waitingOf,
@@ -40,7 +43,7 @@
 	import Dorm from './Dorm.svelte';
 	import Scope from './Scope.svelte';
 	import { alloyOf, type Fleet } from './orbit';
-	import { add, addToday, atLeast, change, coinsOf, earn, num, own, save, write } from './save';
+	import { add, addToday, atLeast, change, coinsOf, num, save, write } from './save';
 	import { buzz, play } from './sfx';
 	import type { Place } from './ui';
 
@@ -73,7 +76,7 @@
 	$: waiting = waitingOf($save, income.rate, now);
 	$: forge = forgeOf($save, voyages);
 	$: total = portLevel($save);
-	$: due = milestones.filter((m) => total >= m.at && !$save.own.includes(`port.${m.at}`));
+	$: due = goalsWaiting($save);
 	$: goal = milestones.find((m) => total < m.at);
 	$: badges = [...(forge.alloy ? ['forge'] : []), ...(due.length ? ['dock'] : [])];
 	$: chosen = picked ? items.find((i) => i.kind === picked?.kind && i.x === picked.x && i.y === picked.y) ?? null : null;
@@ -104,10 +107,7 @@
 	function smelt() {
 		const got = forge;
 		if (!got.alloy) return;
-		change((s) => {
-			atLeast(s, 'forge.at', Math.max(...voyages.map((v) => v.at)));
-			add(s, 'alloy.in', got.alloy);
-		});
+		change((s) => takeForge(s, voyages));
 		play('chest');
 		tell(`${got.tasks} 件真任务的材料，炼出 ${got.alloy} 块合金`);
 	}
@@ -225,13 +225,7 @@
 	}
 	function claim() {
 		const list = due;
-		change((s) => {
-			for (const m of list) {
-				own(s, `port.${m.at}`);
-				earn(s, m.coins);
-				add(s, 'candy.in', m.candy);
-			}
-		});
+		change((s) => takeGoals(s, list));
 		play('chest');
 		tell(`「${list.at(-1)?.title}」达成，得 ${list.reduce((n, m) => n + m.coins, 0)} 星币`);
 	}

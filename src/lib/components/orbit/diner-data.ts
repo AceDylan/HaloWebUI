@@ -3,7 +3,7 @@ import type { OrbitSave } from '$lib/apis/hermes';
 import { levelOf } from './base-data';
 import { rarities, species, speciesOf } from './fishing-data';
 import { hash, pick, seeded } from './rand';
-import { docOf, num } from './save';
+import { atLeast, docOf, earn, num } from './save';
 
 export type Stove = 0 | 1 | 2 | 3;
 /** Pictures: static/port/kit-<art>.webp */
@@ -153,6 +153,11 @@ export const idleCoins = (save: OrbitSave, now = Date.now()) => {
 	const since = num(save, 'dn.at');
 	return since ? Math.floor(idleRate(save) * Math.min(IDLE_HOURS, Math.max(0, (now / 1000 - since) / 3600))) : 0;
 };
+/** To be used inside `change`. */
+export function takeIdle(s: OrbitSave, coins: number) {
+	atLeast(s, 'dn.at', Math.floor(Date.now() / 1000));
+	earn(s, coins);
+}
 /** The name over the door grows with the plates served. */
 export const fame = [
 	[0, '街角小摊'], [30, '人气小店'], [120, '排队名店'], [300, '一星餐厅'], [700, '二星餐厅'], [1500, '三星餐厅'], [3000, '银河传说']

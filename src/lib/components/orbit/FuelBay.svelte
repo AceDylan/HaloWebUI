@@ -62,7 +62,7 @@
 						{/if}
 					</h3>
 					{#if tank}<p class="line">{fuelLine(tank.who, tank.level)}</p>{/if}
-					<small class="from"><span>{meta.subtitle}</span><span>查询于 {formatQuotaShortTime(quota.checked_at)}</span></small>
+					<small class="from"><span>{meta.subtitle}</span><span>查询于 {formatQuotaShortTime(quota.checked_at, { withSeconds: true })}</span></small>
 				</div>
 			</header>
 			{#if windows.length}

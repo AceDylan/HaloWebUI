@@ -191,14 +191,14 @@
 					<div class="flex flex-col gap-0.5 pr-1 pb-2">
 						{#each chats as chat}
 							<a
-								class="flex items-center justify-between gap-3 rounded-xl px-3 py-2 text-sm hover:bg-gray-100 dark:hover:bg-gray-850 transition"
+								class="flex items-center justify-between gap-3 max-sm:flex-wrap max-sm:justify-start max-sm:gap-x-2 max-sm:gap-y-1.5 rounded-xl px-3 py-2 text-sm hover:bg-gray-100 dark:hover:bg-gray-850 transition"
 								href={chatHref(chat.id, chat.kind)}
 								draggable="false"
 								on:click|preventDefault={() => {
 									void openChat(chat);
 								}}
 							>
-								<div class="min-w-0 flex-1 text-left">
+								<div class="min-w-0 flex-1 text-left max-sm:basis-full">
 									<div class="line-clamp-1 text-gray-800 dark:text-gray-100">
 										{chat.title}
 									</div>

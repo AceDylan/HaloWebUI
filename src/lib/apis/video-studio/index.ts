@@ -35,6 +35,8 @@ export type LibraryVideo = {
 	cover?: string;
 	coverStatus?: 'generating' | 'ready' | 'failed';
 	coverError?: string;
+	/** 时间码批注 on it (read with the video that is opened) */
+	noteCount?: number;
 };
 
 const headers = (token: string) => ({ Accept: 'application/json', authorization: `Bearer ${token}` });
@@ -70,6 +72,30 @@ export const getVideoCovers = async (token: string, ids: string[]): Promise<Vide
 		rows.push(...batch);
 	}
 	return rows;
+};
+
+/** 时间码批注 of a video as every device shares them (backend utils/video_notes.py): `t` is when a note
+ * was last changed (ms), `gone` the deleted ones, `checked` which of the changes asked for last time
+ * were made. */
+export type VideoNotesState = {
+	rows: { id: string; at: number; text: string; t: number }[];
+	gone: Record<string, number>;
+	checked: Record<string, { ok: boolean; t: number }>;
+};
+export const getVideoNotes = async (token: string, id: string): Promise<VideoNotesState> =>
+	fetch(`${VIDEO_STUDIO_API_BASE_URL}/items/${encodeURIComponent(id)}/notes`, { headers: headers(token) }).then(
+		parseJsonResponse<VideoNotesState>
+	);
+/** Merged into what is kept; the whole comes back. */
+export const putVideoNotes = async (token: string, id: string, notes: VideoNotesState): Promise<VideoNotesState> => {
+	const body = JSON.stringify(notes);
+	return fetch(`${VIDEO_STUDIO_API_BASE_URL}/items/${encodeURIComponent(id)}/notes`, {
+		method: 'PUT',
+		headers: jsonHeaders(token),
+		body,
+		// the last change still goes out when the page closes; a browser takes no more than 64 KB that way
+		keepalive: body.length < 20_000
+	}).then(parseJsonResponse<VideoNotesState>);
 };
 
 export type Deleted = { deleted: boolean | number; freed: number; videos?: number };

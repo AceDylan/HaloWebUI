@@ -402,6 +402,17 @@ class ImageStudioItemsTable:
             db.commit()
             return count
 
+    def set_video_notes(self, user_id: str, item_id: str, notes: dict) -> bool:
+        """The notes on a library video (utils/video_notes.py); its other fields stay as they are now."""
+        with get_db() as db:
+            count = (
+                db.query(ImageStudioItem)
+                .filter_by(user_id=user_id, id=item_id, kind="video")
+                .update({ImageStudioItem.data: _patch_data_field(db, "notes", notes)}, synchronize_session=False)
+            )
+            db.commit()
+            return count == 1
+
     def gallery_data(self, user_id: str) -> list[tuple[str, dict]]:
         """Every gallery picture's id and data, newest first."""
         with get_db() as db:

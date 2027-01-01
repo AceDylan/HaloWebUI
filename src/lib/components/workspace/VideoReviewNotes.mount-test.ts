@@ -14,7 +14,7 @@ const action = vi.hoisted(() => ({
 vi.mock('$app/navigation', () => ({ goto: action.goto }));
 vi.mock('$lib/utils/clipboard', () => ({ copyToClipboard: action.copy }));
 vi.mock('svelte-sonner', () => ({ toast: action }));
-const studio = vi.hoisted(() => ({ replyVideoTask: vi.fn() }));
+const studio = vi.hoisted(() => ({ replyVideoTask: vi.fn(), getVideoNotes: vi.fn(), putVideoNotes: vi.fn() }));
 vi.mock('$lib/apis/video-studio', () => studio);
 
 const base: LibraryVideo = {
@@ -209,4 +209,67 @@ it('adds the 自动审片 findings of this version to the notes once', async () 
 	const saved = JSON.parse(localStorage.getItem(key) ?? '[]');
 	expect(saved).toHaveLength(3);
 	expect(saved[2]).toMatchObject({ at: 12.5, text: '（疑似）到 0:16.0，镜头停留过久' });
+});
+
+const until = async (check: () => boolean) => {
+	for (let i = 0; i < 200 && !check(); i++) await new Promise((done) => setTimeout(done, 10));
+	expect(check()).toBe(true);
+};
+/** The server of utils/video_notes.py, as far as one device can tell. */
+const server = async (rows: { id: string; at: number; text: string; t: number }[] = []) => {
+	const { emptyNotes, mergeNotes } = await import('$lib/utils/video-notes-sync');
+	const kept = { now: { ...emptyNotes(), rows } };
+	const copy = () => JSON.parse(JSON.stringify(kept.now));
+	studio.getVideoNotes.mockImplementation(async () => copy());
+	studio.putVideoNotes.mockImplementation(async (_token: string, _id: string, mine: typeof kept.now) => {
+		kept.now = mergeNotes(kept.now, mine);
+		return copy();
+	});
+	return kept;
+};
+const where = () => document.querySelector('[data-video-notes]')?.getAttribute('data-video-notes');
+
+it('brings the notes of this device to the account and those of the others here', async () => {
+	const kept = await server([{ id: 'phone', at: 30, text: '手机上标的', t: 5 }]);
+	await mount();
+	await until(() => where() === 'saved');
+	expect(rows('jump').map((button) => button.textContent)).toEqual(['0:02.3', '0:14.8', '0:30.0']);
+	expect(kept.now.rows.map((row) => row.text).sort()).toEqual(['先补标题\n再居中', '手机上标的', '最后的转场'].sort());
+	expect(document.body.textContent).toContain('批注跟着账号走');
+	// one deleted here is gone there too, and does not come back from an old copy
+	await click('delete', 2);
+	await click('confirm-delete');
+	await until(() => kept.now.rows.length === 2);
+	expect(Object.keys(kept.now.gone)).toEqual(['phone']);
+	// the same old notes on a second device are the same notes
+	end();
+	localStorage.clear();
+	localStorage.setItem(key, JSON.stringify(old));
+	await mount();
+	await until(() => where() === 'saved');
+	expect(rows('jump')).toHaveLength(2);
+});
+
+it('keeps writing here while the server cannot be reached, and sends it once it can', async () => {
+	studio.getVideoNotes.mockRejectedValue(new TypeError('offline'));
+	studio.putVideoNotes.mockRejectedValue(new TypeError('offline'));
+	await mount();
+	await until(() => where() === 'offline');
+	await click('capture');
+	expect(rows('jump')).toHaveLength(3);
+	expect(document.body.textContent).toContain('批注先留在这台设备');
+	expect(JSON.parse(localStorage.getItem(key)!)).toHaveLength(3);
+	const kept = await server();
+	window.dispatchEvent(new Event('online'));
+	await until(() => where() === 'saved');
+	expect(kept.now.rows).toHaveLength(3);
+});
+
+it('a change just before it closes still goes out', async () => {
+	const kept = await server();
+	await mount();
+	await until(() => where() === 'saved');
+	await click('capture');
+	end();
+	await until(() => kept.now.rows.length === 3);
 });

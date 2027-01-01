@@ -7,7 +7,8 @@
 	import { replyVideoTask, type LibraryVideo, type VideoFinding, type VideoTask } from '$lib/apis/video-studio';
 	import { clockLabel } from '$lib/utils/video-brief';
 	import { findingKey, huntCoins, huntId, huntOf, huntRequest, pressedTwice, REASONS, reasonsIn, shapeOf, toggleReason, versionUnclear } from '$lib/utils/video-hunt';
-	import { findingLine, noteTime, readReviewNotes, reviewNotesKey, type VideoReviewNote } from '$lib/utils/video-review-notes';
+	import { putChanges, shareNotes } from '$lib/utils/video-notes-sync';
+	import { findingLine, noteTime, type VideoReviewNote } from '$lib/utils/video-review-notes';
 	import { artUrl } from './art';
 	import { perkWorth, takePerk } from './perk';
 	import { add, change, closeSave, openSave, save } from './save';
@@ -49,11 +50,13 @@
 	].filter((row) => chosen.includes(row.id));
 	$: own = hunt.mine.filter((mark) => chosen.includes(mark.id));
 
-	const key = reviewNotesKey(owner, video);
+	// the same notes as the page's 时间码批注, on every device
+	const share = shareNotes(owner, video, (state) => (marks = state.rows.map(({ id, at, text }) => ({ id, at, text }))));
 	function keep(next: VideoReviewNote[]) {
+		const before = marks;
 		marks = next;
 		try {
-			localStorage.setItem(key, JSON.stringify(next));
+			share.edit((state) => putChanges(state, before, next));
 		} catch {
 			toast.error('标记没能保存在这台设备上，关掉窗口前先发去返工');
 		}
@@ -71,7 +74,8 @@
 	onMount(() => {
 		void openSave(owner);
 		try {
-			marks = readReviewNotes(localStorage.getItem(key));
+			marks = share.read().rows.map(({ id, at, text }) => ({ id, at, text }));
+			void share.sync(true);
 		} catch {
 			marks = [];
 		}
@@ -82,6 +86,7 @@
 		return () => {
 			player.removeEventListener('timeupdate', watch);
 			player.removeEventListener('ended', ended);
+			share.close();
 			closeSave(owner);
 		};
 	});

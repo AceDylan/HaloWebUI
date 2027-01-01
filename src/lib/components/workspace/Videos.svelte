@@ -1036,6 +1036,12 @@
 		watchTasks();
 	};
 
+	/** the card in the library says how many notes its video has */
+	const notesCounted = ({ id, count }: { id: string; count: number }) => {
+		if (videos.some((video) => video.id === id && (video.noteCount ?? 0) !== count))
+			videos = videos.map((video) => (video.id === id ? { ...video, noteCount: count } : video));
+	};
+
 	// back on this tab: refresh live tasks and throttled PC status
 	const onVisibility = () => {
 		if (document.visibilityState !== 'visible') return;
@@ -2329,7 +2335,7 @@
 						<div class="space-y-1 p-2">
 							<div class="line-clamp-2 text-sm font-medium text-gray-800 dark:text-gray-100" title={video.name}>{videoTitle(video)}</div>
 							<div class="flex items-center justify-between gap-2 text-xs text-gray-500">
-								<span class="truncate">{dateLabel(video.createdAt)}{video.size ? ` · ${formatFileSize(video.size)}` : ''}</span>
+								<span class="truncate">{dateLabel(video.createdAt)}{video.noteCount ? ` · 批注 ${video.noteCount}` : ''}{video.size ? ` · ${formatFileSize(video.size)}` : ''}</span>
 								<span class="flex shrink-0 items-center gap-0.5">
 									{#if video.chatId}
 										<a href="/c/{encodeURIComponent(video.chatId)}" class="rounded-full px-2 py-0.5 hover:bg-gray-100 hover:text-gray-800 dark:hover:bg-gray-800 dark:hover:text-gray-200" title="打开做这个视频的对话" data-video-chat>对话</a>
@@ -2468,6 +2474,7 @@
 					{player}
 					task={playingTask}
 					folded={huntOffered}
+					on:count={(event) => notesCounted(event.detail)}
 					on:updated={(event) => taskUpdated(event.detail)}
 				/>
 				{#if $user?.role === 'admin' && playing.chatId}

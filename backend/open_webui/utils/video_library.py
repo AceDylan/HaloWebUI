@@ -20,6 +20,7 @@ import json
 import logging
 import os
 import re
+import threading
 import time
 from typing import Optional
 
@@ -113,6 +114,12 @@ def video_form(
 # The cover drawn for a video once it is in (utils/video_cover.py): kept when the same video
 # is filed again (a reply recovered after a reconnect fetches it a second time).
 COVER_FIELDS = ("cover", "coverFileId", "coverStatus", "coverStartedAt", "coverAt", "coverModel", "coverError")
+# …and so are the notes written on it (utils/video_notes.py)
+KEPT_FIELDS = (*COVER_FIELDS, "notes")
+
+# A cover being drawn and a note being written both read a video's row and write it back: one at a
+# time, or the slower one would put the other's work back to what it was.
+ROW_LOCK = threading.RLock()
 
 
 # 画面小样 (skill video-studio「画面小样」): a reply or report whose first lines say 画面小样 and
@@ -147,10 +154,11 @@ def record_video(user_id: str, **kwargs) -> Optional[str]:
         return None
     try:
         form = video_form(**kwargs)
-        old = _get_video(user_id, form.id)
-        if old is not None:
-            form.data.update({key: old.data[key] for key in COVER_FIELDS if key in (old.data or {})})
-        ImageStudioItems.upsert_items(user_id, [form])
+        with ROW_LOCK:
+            old = _get_video(user_id, form.id)
+            if old is not None:
+                form.data.update({key: old.data[key] for key in KEPT_FIELDS if key in (old.data or {})})
+            ImageStudioItems.upsert_items(user_id, [form])
         return form.id
     except Exception as e:  # noqa: BLE001 — the video is already in the chat
         log.warning("Could not add a video to the video library: %s", e)
@@ -160,13 +168,14 @@ def record_video(user_id: str, **kwargs) -> Optional[str]:
 def set_video_fields(user_id: str, item_id: str, fields: dict) -> Optional[dict]:
     """Merges *fields* (None removes one) into a library video's data; None when it is not
     (or no longer) in the library."""
-    row = _get_video(user_id, item_id)
-    if row is None:
-        return None
-    data = {**(row.data or {}), **fields}
-    data = {key: value for key, value in data.items() if value is not None}
-    ImageStudioItems.upsert_items(user_id, [ImageStudioItemForm(id=item_id, kind=VIDEO_KIND, data=data)])
-    return data
+    with ROW_LOCK:
+        row = _get_video(user_id, item_id)
+        if row is None:
+            return None
+        data = {**(row.data or {}), **fields}
+        data = {key: value for key, value in data.items() if value is not None}
+        ImageStudioItems.upsert_items(user_id, [ImageStudioItemForm(id=item_id, kind=VIDEO_KIND, data=data)])
+        return data
 
 
 # The video studio's brief (src/lib/utils/video-brief.ts) starts with this line, after a runner's

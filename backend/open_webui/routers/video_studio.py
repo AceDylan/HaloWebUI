@@ -34,7 +34,7 @@ from open_webui.models.users import Users
 from open_webui.utils.auth import get_verified_user
 from open_webui.utils.hermes_notify import notify_token_configured, verify_notify_token
 from open_webui.utils.video_library import MediaDeleteError, RUN_VIDEOS_MAX, VIDEO_KIND, import_run_videos
-from open_webui.utils import video_tasks
+from open_webui.utils import video_notes, video_tasks
 
 log = logging.getLogger(__name__)
 
@@ -95,8 +95,39 @@ async def get_video_page(
             else:
                 data.pop("chatId", None)
                 data.pop("chatTitle", None)
+            # the notes themselves are read with the video that is opened
+            notes = video_notes.count(data)
+            data.pop(video_notes.FIELD, None)
+            if notes:
+                data["noteCount"] = notes
             shown.append(model.model_copy(update={"data": data}))
     return {"items": shown, "next": f"{shown[-1].created_at}:{shown[-1].id}" if len(page) > limit else None}
+
+
+class VideoNotesForm(BaseModel):
+    """What one device has (utils/video_notes.py): anything that is no note is left out."""
+
+    rows: list[dict] = Field(default_factory=list, max_length=video_notes.ROWS_MAX * 2)
+    gone: dict[str, float] = Field(default_factory=dict, max_length=video_notes.GONE_MAX * 2)
+    checked: dict[str, dict] = Field(default_factory=dict, max_length=video_notes.CHECKED_MAX * 2)
+
+
+@router.get("/items/{item_id}/notes")
+async def get_video_notes(item_id: str, user=Depends(get_verified_user)):
+    """时间码批注 of a library video, the same on every device."""
+    found = video_notes.notes_of(user.id, item_id)
+    if found is None:
+        raise HTTPException(404, "视频不存在")
+    return found
+
+
+@router.put("/items/{item_id}/notes")
+async def put_video_notes(item_id: str, form: VideoNotesForm, user=Depends(get_verified_user)):
+    """Merges what a device has into what is kept and returns the whole."""
+    found = video_notes.add_notes(user.id, item_id, form.model_dump())
+    if found is None:
+        raise HTTPException(404, "视频不存在")
+    return found
 
 
 class CoverLookup(BaseModel):

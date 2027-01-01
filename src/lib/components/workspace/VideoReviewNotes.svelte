@@ -8,11 +8,11 @@
 		appendRevisionLines,
 		findingNotes,
 		noteTime,
-		readReviewNotes,
 		reviewNotesKey,
 		revisionLines,
 		type VideoReviewNote as Note
 	} from '$lib/utils/video-review-notes';
+	import { dropNote, putNote, shareNotes, type NotesWhere, type VideoNotesState } from '$lib/utils/video-notes-sync';
 	import { pressedTwice, REASONS } from '$lib/utils/video-hunt';
 	import { editChatDraft } from '$lib/utils/chat-draft';
 	import { replyVideoTask, type LibraryVideo, type VideoTask } from '$lib/apis/video-studio';
@@ -25,7 +25,7 @@
 	export let task: VideoTask | null = null;
 	/** 自动审片's list is folded until one has looked for oneself (找茬): its points are not offered yet. */
 	export let folded = false;
-	const dispatch = createEventDispatcher<{ updated: VideoTask }>();
+	const dispatch = createEventDispatcher<{ updated: VideoTask; count: { id: string; count: number } }>();
 	let notes: Note[] = [];
 	let selected: string[] = [];
 	let editing: Note | null = null;
@@ -35,6 +35,11 @@
 	let manual = '';
 	let busy = false;
 	let active = false;
+	let where: NotesWhere = 'saving';
+	const share = shareNotes(owner, video, (state, now) => {
+		where = now;
+		showState(state);
+	});
 	$: taskDone = !!task && !!video.chatId && task.chatId === video.chatId && task.state === 'done';
 	// 自动审片 of the round this version belongs to, not added to the notes yet
 	$: found =
@@ -42,15 +47,20 @@
 			? findingNotes(task.review.findings, notes, uuid)
 			: [];
 	const key = () => reviewNotesKey(owner, video);
-	const read = () => readReviewNotes(localStorage.getItem(key()));
 	const showRows = (rows: Note[]) => {
+		// a list to copy by hand stays until something in it changed
+		if (JSON.stringify(rows) === JSON.stringify(notes)) return;
 		notes = rows;
 		selected = selected.filter((id) => rows.some((n) => n.id === id));
 		manual = '';
 	};
+	const showState = (state: VideoNotesState) => {
+		dispatch('count', { id: video.id, count: state.rows.length });
+		showRows(state.rows.map(({ id, at, text }) => ({ id, at, text })));
+	};
 	const load = () => {
 		try {
-			if (owner) showRows(read());
+			if (owner) showState(share.read());
 		} catch {
 			toast.error('批注暂时无法读取，原记录未更改');
 		}
@@ -58,6 +68,7 @@
 	onMount(() => {
 		active = true;
 		load();
+		if (owner) void share.sync(true);
 		const updated = (event: StorageEvent) => {
 			if (event.key === key() || event.key === null) load();
 		};
@@ -65,6 +76,7 @@
 		return () => {
 			active = false;
 			window.removeEventListener('storage', updated);
+			share.close();
 		};
 	});
 	$: ordered = [...notes].sort((a, b) => a.at - b.at);
@@ -105,18 +117,13 @@
 	// Re-read just before changing one row so another tab's unrelated edits survive.
 	const change = (original: Note | null, next: Note | null) => {
 		try {
-			const rows = read();
-			const index = original ? rows.findIndex((row) => matches(row, original)) : -1;
-			if (original && index < 0) {
-				showRows(rows);
+			const now = share.read();
+			if (original && !now.rows.some((row) => matches(row, original))) {
+				showState(now);
 				toast.warning('这条批注已在别处更改或删除，未覆盖当前记录');
 				return false;
 			}
-			if (index < 0 && next) rows.push(next);
-			else if (next) rows[index] = next;
-			else rows.splice(index, 1);
-			localStorage.setItem(key(), JSON.stringify(rows));
-			showRows(rows);
+			share.edit((state) => (next ? putNote(state, next) : original ? dropNote(state, original.id) : state));
 			return true;
 		} catch {
 			toast.error('批注没能保存，请保留输入的文字再试');
@@ -134,10 +141,8 @@
 	const addFound = () => {
 		if (!owner || !task?.review) return;
 		try {
-			const rows = read();
-			const added = findingNotes(task.review.findings, rows, uuid);
-			localStorage.setItem(key(), JSON.stringify([...rows, ...added]));
-			showRows([...rows, ...added]);
+			const review = task.review;
+			share.edit((state) => findingNotes(review.findings, state.rows, uuid).reduce((all, note) => putNote(all, note), state));
 		} catch {
 			toast.error('批注没能保存，请稍后再试');
 		}
@@ -219,7 +224,7 @@
 
 <svelte:window on:keydown={onKey} />
 
-<section class="sc-well space-y-2 text-sm" aria-label="时间码批注" data-video-notes>
+<section class="sc-well space-y-2 text-sm" aria-label="时间码批注" data-video-notes={where}>
 	<div class="flex flex-wrap items-center justify-between gap-2">
 		<span class="font-medium">时间码批注</span>
 		<span class="flex flex-wrap items-center gap-2">
@@ -408,9 +413,11 @@
 		>
 	{/if}
 	<p class="text-xs text-gray-500 dark:text-gray-400">
-		{video.chatId
-			? '批注保存在此设备；带入草稿不会发送或重新制作。'
-			: '这版视频没有关联对话；批注保存在此设备，可以复制清单。'}
+		{where === 'offline'
+			? '现在连不上，批注先留在这台设备，连上后会自动存到账号。'
+			: where === 'here'
+				? '批注保存在此设备。'
+				: '批注跟着账号走，别的设备打开也能看到。'}{video.chatId ? '带入草稿不会发送或重新制作。' : '这版视频没有关联对话，可以复制清单。'}
 	</p>
 </section>
 

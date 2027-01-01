@@ -97,7 +97,9 @@ export const galleryImagesOf = (run: StudioRun, images: GeneratedImage[]): Galle
 		negativePrompt: record.negativePrompt,
 		model: record.model,
 		size: img.size || record.parameters?.size || record.size,
-		createdAt: now
+		createdAt: now,
+		// a 对比 can be put together again from the gallery (backend utils/image_compares.py)
+		...(run.group ? { compare: { row: run.group.id, slot: run.group.slot, model: String(record.parameters?.modelId ?? run.payload.model ?? '') } } : {})
 	}));
 };
 

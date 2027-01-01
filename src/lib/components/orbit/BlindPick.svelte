@@ -4,7 +4,6 @@
 	import { onMount } from 'svelte';
 	import { toast } from 'svelte-sonner';
 	import { getImageDefaultModelBrief, setImageDefaultModel } from '$lib/apis/image-default-model';
-	import { keepComparePick } from '$lib/apis/image-studio';
 	import { artUrl } from './art';
 	import { favourite, keepPick, tasteOf, type BlindEnd } from './blind';
 	import { BLIND_COINS, perkWorth, takePerk } from './perk';
@@ -14,8 +13,10 @@
 	export let owner: string;
 	export let row: string;
 	export let end: BlindEnd;
-	/** the pictures that were there to pick from; `id`: its place in the gallery */
-	export let shown: { slot: number; value: string; label: string; id: string; filed: boolean }[];
+	/** the pictures that were there to pick from */
+	export let shown: { slot: number; value: string; label: string }[];
+	/** an old row opened again that was picked before: told again, never counted again */
+	export let settled = false;
 	/** an admin's default is also what Hermes draws with */
 	export let admin = false;
 
@@ -23,20 +24,14 @@
 	let paid = 0;
 	let isDefault = true;
 	let asking = false;
-	let told = false;
 
 	$: won = shown.find((cell) => cell.slot === end);
 	$: taste = won ? tasteOf($save, 'i', won.value) : null;
 	$: offer = ready && won && !isDefault && favourite($save, 'i', won.value);
-	// the gallery's rows are what the themes are counted from: written once all of them are there
-	$: if (!told && shown.length > 1 && shown.every((cell) => cell.filed)) {
-		told = true;
-		void keepComparePick(localStorage.token, row, shown.map(({ id, value }) => ({ id, model: value })), won?.id ?? null).catch(() => {});
-	}
 
 	onMount(() => {
 		void openSave(owner).finally(() => {
-			change((s) => {
+			if (!settled) change((s) => {
 				if (!keepPick(s, 'i', row, shown.map((cell) => cell.value), won?.value)) return;
 				paid = perkWorth(s, 'blind', row, BLIND_COINS);
 				takePerk(s, 'blind', row, BLIND_COINS);
@@ -78,8 +73,8 @@
 				<b>这张是 {won.label} 画的</b>
 				<small>你挑中它 {taste?.won} 次，它一共出场 {taste?.shown} 次</small>
 			{:else}
-				<b>{end === 'tie' ? '这次分不出' : '这次都不满意'}</b>
-				<small>各记一次出场，谁也不算赢</small>
+				<b>{end === 'gone' ? '当时挑的那张已经删了' : end === 'tie' ? '这次分不出' : '这次都不满意'}</b>
+				<small>{end === 'gone' ? '剩下的还能对着看' : '各记一次出场，谁也不算赢'}</small>
 			{/if}
 		</div>
 		{#if paid}<span class="coins"><img src={artUrl('icon-coin')} alt="星币" />+{paid}</span>{/if}

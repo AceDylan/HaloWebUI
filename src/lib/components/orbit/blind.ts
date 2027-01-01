@@ -8,9 +8,10 @@ import { add, num } from './save';
 /** Where each of a row's `n` stands while covered: the same for the same row, whatever reloads. */
 export const blindOrder = (row: string, n: number): number[] => shuffle([...Array(n).keys()], seeded(hash(`blind.${row}`)));
 
-/** peek: the names were asked for before picking. tie / none: no winner. A number: the place picked,
+/** peek: the names were asked for before picking. tie / none: no winner. gone: the one picked was
+ * deleted since. A number: the place picked,
  * as the row was sent (not as it was shown). */
-export type BlindEnd = 'peek' | 'tie' | 'none' | number;
+export type BlindEnd = 'peek' | 'tie' | 'none' | 'gone' | number;
 
 // ---- how a row ended, on this device: a picture row lives nowhere else ----
 const KEY = 'halo.blind.ended.v1';

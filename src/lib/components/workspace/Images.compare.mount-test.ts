@@ -25,6 +25,7 @@ const studio = vi.hoisted(() => ({
 	setGalleryFavorite: vi.fn(),
 	upsertImageStudioItems: vi.fn(),
 	keepComparePick: vi.fn(),
+	getKeptCompares: vi.fn(),
 	getImageTaste: vi.fn()
 }));
 vi.mock('$lib/apis/image-studio', () => studio);
@@ -691,7 +692,11 @@ describe('Image studio 蒙眼选', () => {
 		expect(q(target, '[data-image-compare-cell="m-img"] .ic-cup')).toBeTruthy();
 		expect(q(target, '[data-image-compare-cell="m-gem"] [data-image-compare-adopt]')).toBeTruthy();
 		await until(() => studio.keepComparePick.mock.calls.length === 1);
-		const [, , shown, won] = studio.keepComparePick.mock.calls[0];
+		const [, row, shown, won, end] = studio.keepComparePick.mock.calls[0];
+		expect(end).toBe('won');
+		// each picture knows its row and its place in it from the moment it is filed
+		const places = filed().filter((item) => item.kind === 'gallery').map((item) => item.data.compare as { row: string; slot: number; model: string });
+		expect(places.sort((a, b) => a.slot - b.slot)).toEqual([{ row, slot: 0, model: 'm-img' }, { row, slot: 1, model: 'm-gem' }]);
 		expect(shown.map((row: { model: string }) => row.model).sort()).toEqual(['m-gem', 'm-img']);
 		const filedGpt = filed().find((row) => row.kind === 'gallery' && row.data.url === '/api/v1/files/two/content')!;
 		expect(won).toBe(filedGpt.id);
@@ -711,7 +716,57 @@ describe('Image studio 蒙眼选', () => {
 		await sleep(60);
 		expect([...target.querySelectorAll('[data-image-compare-cell]')].map((el) => el.getAttribute('data-image-compare-cell'))).toEqual(['m-img', 'm-gem']);
 		expect(target.querySelector('[data-halo-blind-result]')).toBeFalsy();
-		expect(studio.keepComparePick).not.toHaveBeenCalled();
+		// another device need not cover them again
+		await until(() => studio.keepComparePick.mock.calls.length === 1);
+		expect(studio.keepComparePick.mock.calls[0].slice(3)).toEqual([null, 'peek']);
+	});
+
+	describe('最近的对比', () => {
+		const kept = (row: string, end: unknown) => ({
+			row, at: Date.now() - 86400_000, prompt: '一只橘猫在窗台', end,
+			pictures: [
+				{ id: `gallery_workbench_${row}-a_0`, url: `/api/v1/files/${row}-a/content`, size: '1024x1536', label: 'gpt-image', model: 'm-img', slot: 0 },
+				{ id: `gallery_workbench_${row}-b_0`, url: `/api/v1/files/${row}-b/content`, size: '1024x1024', label: 'gemini-image', model: 'm-gem', slot: 1 }
+			]
+		});
+		const list = async (rows: unknown[]) => {
+			studio.getKeptCompares.mockResolvedValue({ rows });
+			const { target } = await start();
+			await click(target, '[data-image-compares-open]');
+			await until(() => document.querySelectorAll('[data-image-compares-row]').length === rows.length);
+			return target;
+		};
+		const entry = (n: number) => document.querySelectorAll('[data-image-compares-row]')[n] as HTMLButtonElement;
+
+		it('opens an earlier row side by side; one not picked yet is covered and can be picked here', async () => {
+			const target = await list([kept('r2', null), kept('r1', 1)]);
+			expect(entry(0).textContent).toContain('还没挑');
+			expect(entry(0).textContent).not.toMatch(names);
+			expect(entry(1).textContent).toContain('你挑的是 gemini-image');
+			entry(0).click();
+			await until(() => target.querySelectorAll('[data-image-compare] img').length === 2);
+			expect(results(target).outerHTML).not.toMatch(names);
+			await click(target, `[data-image-compare-pick="${place(target, 'r2-b')}"]`);
+			await until(() => !!target.querySelector('[data-halo-blind-result]'));
+			expect(q(target, '[data-halo-blind-result]').textContent).toContain('这张是 gemini-image 画的');
+			await until(() => studio.keepComparePick.mock.calls.length === 1);
+			expect(studio.keepComparePick.mock.calls[0].slice(1)).toEqual([
+				'r2', [{ id: 'gallery_workbench_r2-a_0', model: 'm-img' }, { id: 'gallery_workbench_r2-b_0', model: 'm-gem' }], 'gallery_workbench_r2-b_0', 'won'
+			]);
+			expect(images.imageGenerations).not.toHaveBeenCalled();
+		});
+
+		it('a row settled on another device says so and counts nothing again', async () => {
+			const target = await list([kept('r3', 0)]);
+			entry(0).click();
+			await until(() => !!target.querySelector('[data-halo-blind-result]'));
+			const said = q(target, '[data-halo-blind-result]').textContent!;
+			expect(said).toContain('这张是 gpt-image 画的');
+			expect(said).not.toContain('+30');
+			expect(q(target, '[data-image-compare-cell="m-img"] .ic-cup')).toBeTruthy();
+			await sleep(60);
+			expect(studio.keepComparePick).not.toHaveBeenCalled();
+		});
 	});
 
 	it('one that failed keeps its reason for later; with one picture only there is nothing to pick', async () => {

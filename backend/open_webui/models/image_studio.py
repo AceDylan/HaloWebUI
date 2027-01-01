@@ -390,10 +390,20 @@ class ImageStudioItemsTable:
             return count == 1
 
     def set_compare_picks(self, user_id: str, picks: dict[str, dict]) -> int:
-        """Keep on each picture of a 对比 how it did when picked blind (utils/image_albums.py taste)."""
+        """Keep on each picture of a 对比 how it did when picked blind (utils/image_albums.py taste);
+        its place in the row, written when it was filed, stays."""
         with get_db() as db:
             count = 0
+            rows = (
+                db.query(ImageStudioItem.id, ImageStudioItem.data)
+                .filter(ImageStudioItem.user_id == user_id, ImageStudioItem.kind == "gallery", ImageStudioItem.id.in_(picks))
+                .all()
+            )
+            filed = {row.id: (row.data or {}).get("compare") for row in rows}
             for item_id, pick in picks.items():
+                was = filed.get(item_id)
+                if isinstance(was, dict) and was.get("row") == pick["row"]:
+                    pick = {**was, **pick}
                 count += (
                     db.query(ImageStudioItem)
                     .filter_by(user_id=user_id, id=item_id, kind="gallery")
@@ -412,6 +422,19 @@ class ImageStudioItemsTable:
             )
             db.commit()
             return count == 1
+
+    def compare_pictures(self, user_id: str, row: Optional[str] = None, limit: int = 120) -> list[tuple[str, dict, int]]:
+        """The newest gallery pictures that were drawn in a 对比: id, data, when (epoch seconds)."""
+        with get_db() as db:
+            query = db.query(ImageStudioItem.id, ImageStudioItem.data, ImageStudioItem.created_at).filter_by(
+                user_id=user_id, kind="gallery"
+            )
+            if row:
+                query = query.filter(ImageStudioItem.data["compare"]["row"].as_string() == row)
+            else:
+                query = query.filter(cast(ImageStudioItem.data, Text).like('%"compare"%'))
+            found = query.order_by(ImageStudioItem.created_at.desc(), ImageStudioItem.id.desc()).limit(limit).all()
+            return [(item.id, item.data or {}, item.created_at) for item in found]
 
     def gallery_data(self, user_id: str) -> list[tuple[str, dict]]:
         """Every gallery picture's id and data, newest first."""

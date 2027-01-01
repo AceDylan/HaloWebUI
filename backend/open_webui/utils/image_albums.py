@@ -71,12 +71,13 @@ TASTE_LEAD = 3
 
 def taste(rows: list[dict]) -> list[dict]:
     """The themes with a clear favourite, the most picked first. ``rows``: the gallery items' data; a
-    picture of a 对比 picked blind carries ``compare``: {"row", "model", "won"}."""
+    picture of a 对比 carries ``compare`` ({"row", "slot", "model"}, utils/image_compares.py), and once
+    its row was picked blind also ``won``: only those count."""
     shown: dict[str, dict[str, set[str]]] = {}
     won: dict[str, dict[str, set[str]]] = {}
     for data in rows:
         pick = data.get("compare")
-        if not isinstance(pick, dict) or not pick.get("model") or not pick.get("row"):
+        if not isinstance(pick, dict) or not pick.get("model") or not pick.get("row") or not isinstance(pick.get("won"), bool):
             continue
         theme, model, row = album_of(data), str(pick["model"]), str(pick["row"])
         shown.setdefault(theme, {}).setdefault(model, set()).add(row)

@@ -104,6 +104,9 @@
 		setGalleryFavorite,
 		getImageStudioItems,
 		importLegacyImageStudioItems,
+		getKeptCompares,
+		keepComparePick,
+		type KeptCompare,
 		upsertImageStudioItems,
 		type ImageStudioLegacyImportResult,
 		setGalleryAlbum,
@@ -159,6 +162,7 @@
 		type CompareCell
 	} from '$lib/utils/image-compare';
 	import ImageCompareResults from './ImageCompareResults.svelte';
+	import RecentCompares from './RecentCompares.svelte';
 	import { blindEnded, blindOrder, endBlind, type BlindEnd } from '$lib/components/orbit/blind';
 	import ImageGridSplitModal from './ImageGridSplitModal.svelte';
 	import ImageAnnotateModal from './ImageAnnotateModal.svelte';
@@ -2371,7 +2375,16 @@
 								id: 'redraw',
 								label: trText('再画', 'Draw again'),
 								run: () => redrawGalleryImage(previewGalleryImage)
-							}
+							},
+							...(previewGalleryImage.compare
+								? [
+										{
+											id: 'compare',
+											label: trText('当时的对比', 'Its comparison'),
+											run: () => void openCompareOf(previewGalleryImage?.compare?.row ?? '')
+										}
+									]
+								: [])
 						]
 					: []),
 				{
@@ -2846,10 +2859,16 @@
 	let blindRow = '';
 	let blindLit = false;
 	let blindEnd: BlindEnd | null = null;
+	/** said to the server, which keeps it on the pictures for every device */
+	let blindTold = false;
+	/** opened again after it was settled: nothing of it counts twice */
+	let blindOld = false;
 	const coverCompare = (groups: (string | undefined)[]) => {
 		// two rows picked up together are no one choice
 		blindRow = ($playOn && new Set(groups).size === 1 && groups[0]) || '';
 		blindLit = false;
+		blindTold = false;
+		blindOld = false;
 		blindEnd = blindRow ? blindEnded(blindRow) : null;
 	};
 	const finishBlind = (end: BlindEnd) => {
@@ -2866,6 +2885,21 @@
 	$: blindOn = !!blindRow && $playOn && compareCells.length > 1 && blindEnd !== 'peek' && !(blindLit && compareDrawn < 2 && !compareBusy);
 	$: compareCover = blindOn && blindEnd === null ? { lit: blindLit } : null;
 	$: compareOrder = blindOn ? blindOrder(blindRow, compareCells.length) : compareCells.map((_, i) => i);
+	$: blindFiled = compareCells.filter((cell) => cell.state === 'done' && (cell.save === 'done' || cell.save === 'handled'));
+	// the gallery's rows are what the themes are counted from: written once all of them are there
+	$: if (blindRow && blindEnd !== null && !blindTold && compareDrawn > 1 && blindFiled.length === compareDrawn && !compareBusy) tellBlind(blindEnd);
+	const tellBlind = (end: BlindEnd) => {
+		blindTold = true;
+		const shown = blindFiled.map((cell) => ({ id: `gallery_workbench_${cell.run.id}_0`, model: cell.value, slot: cell.run.group?.slot }));
+		const won = shown.find((cell) => cell.slot === end)?.id ?? null;
+		void keepComparePick(
+			localStorage.token,
+			blindRow,
+			shown.map(({ id, model }) => ({ id, model })),
+			won,
+			won ? 'won' : end === 'peek' || end === 'tie' ? end : 'none'
+		).catch(() => {});
+	};
 	$: blindWinner = blindOn && typeof blindEnd === 'number' ? compareCells.findIndex((cell) => cell.run.group?.slot === blindEnd) : -1;
 
 	$: compareOffered = modelOptions.map((option) => option.value);
@@ -3081,6 +3115,53 @@
 	};
 
 	// 重试: only this model again, a new id
+	// 最近的对比 (RecentCompares.svelte): a row opened again from the gallery, on any device
+	let showCompares = false;
+	const openKeptCompare = (kept: KeptCompare) => {
+		if (loading || compareBusy) {
+			toast.info(trText('这次还在出图，出完再看以前的对比。', 'Still drawing. Open an earlier comparison afterwards.'));
+			return;
+		}
+		showCompares = false;
+		previewOpen = false;
+		activeTab = 'workbench';
+		runView = null;
+		generatedImages = [];
+		lastPrompt = kept.prompt;
+		compareFresh = false;
+		const cells = kept.pictures.map((picture): StudioCompareCell => {
+			const id = picture.id.replace(/^gallery_workbench_/, '').replace(/_0$/, '');
+			const payload = { client_request_id: id, prompt: kept.prompt, model: picture.model };
+			const cell = compareCellOf({
+				ownerId: pageOwner,
+				id,
+				startedAt: kept.at,
+				payload,
+				record: { prompt: kept.prompt, model: picture.label, size: picture.size, parameters: { modelId: picture.model } },
+				group: { id: kept.row, slot: picture.slot }
+			});
+			const drawn = parseImageSize(picture.size);
+			return { ...cell, state: 'done', save: 'done', images: [{ url: picture.url, size: picture.size }], ...(drawn ? { ratio: drawn.aspectValue } : {}) };
+		});
+		coverCompare([kept.row]);
+		if (blindRow && kept.end !== null) {
+			blindTold = true;
+			blindEnd = kept.end;
+		}
+		blindOld = blindEnd !== null;
+		compareCells = cells;
+		void tick().then(() => resultsSectionElement?.scrollIntoView?.({ behavior: 'smooth', block: 'start' }));
+	};
+	const openCompareOf = async (row: string) => {
+		try {
+			const kept = (await getKeptCompares(localStorage.token, row)).rows[0];
+			if (kept) openKeptCompare(kept);
+			else toast.info(trText('同一次的别的图已经删了，没有可以对着看的。', 'The other pictures of that comparison are gone.'));
+		} catch {
+			toast.error(trText('没打开，请稍后再试。', 'Could not open it. Try again later.'));
+		}
+	};
+
 	const retryCompareCell = (index: number) => {
 		const cell = compareCells[index];
 		if (!cell || cell.state !== 'failed' || !promptFlow) return;
@@ -4183,6 +4264,7 @@
 							{#if compareMode}
 								<p class="vp-note" data-image-compare-hint>
 									选 {COMPARE_MIN_MODELS}–{COMPARE_MAX_MODELS} 个模型（已选 {compareChosen.length} 个），每个出 1 张，同时发出，并排看。
+									<button type="button" class="ml-1 underline underline-offset-2 hover:text-gray-900 dark:hover:text-white" on:click={() => (showCompares = true)} data-image-compares-open>最近的对比</button>
 								</p>
 							{/if}
 							{#if $playOn && modelOptions.length > 1}
@@ -4471,15 +4553,10 @@
 										row={blindRow}
 										end={blindEnd}
 										admin={$user.role === 'admin'}
+										settled={blindOld}
 										shown={compareCells
 											.filter((cell) => cell.state === 'done')
-											.map((cell) => ({
-												slot: cell.run.group?.slot ?? -1,
-												value: cell.value,
-												label: cell.label,
-												id: `gallery_workbench_${cell.run.id}_0`,
-												filed: cell.save === 'done' || cell.save === 'handled'
-											}))}
+											.map((cell) => ({ slot: cell.run.group?.slot ?? -1, value: cell.value, label: cell.label }))}
 									/>
 								{/key}
 							{:catch}<!-- an old page after an update -->{/await}
@@ -5535,6 +5612,10 @@
 		if (assetDeleteTarget) void deleteAssetCard(assetDeleteTarget);
 	}}
 />
+
+{#if showCompares}
+	<RecentCompares bind:show={showCompares} on:open={(event) => openKeptCompare(event.detail)} />
+{/if}
 
 <Modal bind:show={showFlowSetting} size="md">
 	<div class="flex flex-col gap-3 px-5 pb-5 pt-4 text-gray-800 dark:text-gray-100" data-image-flow-dialog>

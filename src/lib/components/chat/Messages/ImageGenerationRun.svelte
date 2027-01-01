@@ -1,6 +1,8 @@
 <script lang="ts">
 	import { getContext } from 'svelte';
 	import { readable, type Readable } from 'svelte/store';
+	import { user } from '$lib/stores';
+	import { playOn } from '$lib/components/orbit/on';
 	import '$lib/components/teams/teams.css';
 	import { translateWithDefault } from '$lib/i18n';
 	import { now } from '$lib/components/teams/clock';
@@ -109,6 +111,11 @@
 				<svelte:fragment slot="cell" let:item let:index><slot name="cell" {item} {index} /></svelte:fragment>
 				<svelte:fragment slot="actions" let:item let:index><slot name="actions" {item} {index} /></svelte:fragment>
 			</RenderBay>
+			{#if $playOn && $user?.id && live && prompt.trim()}
+				{#await import('$lib/components/orbit/PromptForgeBar.svelte') then { default: PromptForgeBar }}
+					<PromptForgeBar {messageId} {prompt} {live} owner={$user.id} />
+				{:catch}<!-- optional play layer -->{/await}
+			{/if}
 			<slot name="footer" />
 		</RunConsole>
 	{:else}

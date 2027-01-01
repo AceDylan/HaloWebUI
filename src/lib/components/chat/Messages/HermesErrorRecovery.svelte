@@ -26,12 +26,16 @@
 	import Shuffle from 'lucide-svelte/icons/shuffle';
 
 	import { getHermesModelOptions, type HermesModelOptions } from '$lib/apis/hermes';
+	import { user } from '$lib/stores';
+	import { playOn } from '$lib/components/orbit/on';
 	import Spinner from '$lib/components/common/Spinner.svelte';
 	import { hermesModelChoices } from '$lib/utils/hermes-model-choices';
 	import { composerPanelStyle, listenViewport, portal } from '../MessageInput/composer-panel';
 
 	/** The model the failed reply ran with ('' when it was hermes' default). */
 	export let usedModel = '';
+	export let errorText = '';
+	export let messageId = '';
 	export let onContinue: () => void = () => {};
 	export let onRetryWithModel: (choice: HermesModelChoice) => void = () => {};
 
@@ -169,6 +173,12 @@
 		onRetryWithModel({ model: choice.model, provider: choice.provider });
 	};
 </script>
+
+{#if $playOn && $user?.id && (errorText || messageId)}
+	{#await import('$lib/components/orbit/FaultDoctorBar.svelte') then { default: FaultDoctorBar }}
+		<FaultDoctorBar {errorText} {messageId} owner={$user.id} recovered={busy} />
+	{:catch}<!-- optional play layer -->{/await}
+{/if}
 
 <div class="hermes-recovery" data-hermes-recovery>
 	<button

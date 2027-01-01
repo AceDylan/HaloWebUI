@@ -235,5 +235,71 @@ export const plays: PlayOf[] = [
 			times(s, 'scout')
 				? `拆包 ${times(s, 'scout')} 份，收进 ${num(s, 'scout.picks')} 条精选情报`
 				: ''
+	},
+	{
+		id: 'chat-sort',
+		kind: 'sort',
+		name: '对话分拣快闪赛',
+		icon: 'icon-parcel',
+		when: '在「全部对话」弹窗里把未归类的旧对话按提示一键分拣进文件夹，支持连击与撤回。',
+		page: 'chat',
+		href: '/',
+		told: (s) =>
+			num(s, 'sort.moved')
+				? `已分拣 ${num(s, 'sort.moved')} 条对话（最高连击 x${num(s, 'sort.best') || 1}）`
+				: ''
+	},
+	{
+		id: 'plan-audit',
+		kind: 'audit',
+		name: '出征沙盘体检',
+		icon: 'icon-blueprint',
+		when: '协作台批准计划前自动扫出缺测试、单点过载或未审查等盲区，一键带入重规划意见。',
+		page: 'teams',
+		href: '/teams',
+		told: (s) =>
+			times(s, 'audit')
+				? `战前点兵 ${times(s, 'audit')} 次${num(s, 'audit.flagged') ? `，揪出 ${num(s, 'audit.flagged')} 处隐患` : ''}`
+				: ''
+	},
+	{
+		id: 'inbox-sweep',
+		kind: 'sweep',
+		name: '舰桥清舱值班',
+		icon: 'icon-crate',
+		when: '在任务收件箱里把待处理和未读结果清零，每天可领一次舰桥清舱值班奖。',
+		page: 'chat',
+		href: '/',
+		told: (s) => (times(s, 'sweep') ? `累计清舱值班 ${times(s, 'sweep')} 天` : '')
+	},
+	{
+		id: 'fault-doctor',
+		kind: 'medic',
+		name: '星舰急诊室',
+		icon: 'icon-hammer',
+		when: 'Hermes 后台回复报错中断时自动诊断病因、指明最稳恢复按钮，动手抢修给排障补贴。',
+		page: 'chat',
+		href: '/',
+		told: (s) => (times(s, 'medic') ? `完成急诊排障 ${times(s, 'medic')} 次` : '')
+	},
+	{
+		id: 'prompt-forge',
+		kind: 'forge',
+		name: '暗房配方预热',
+		icon: 'icon-cauldron',
+		when: '聊天生图等待期挑手牌拼增强提示词，或在灵感库拆三选一灵感盲盒直接带进工作台。',
+		page: 'studio',
+		href: '/workspace/images?tab=workbench',
+		told: (s) => (times(s, 'forge') ? `调配配方 / 拆盲盒 ${times(s, 'forge')} 次` : '')
+	},
+	{
+		id: 'memory-vault',
+		kind: 'vault',
+		name: '记忆舱安全换舱',
+		icon: 'icon-battery',
+		when: '长对话上下文快满时在仪表盘查看舱压等级，高压区点击「总结后在新对话继续」领安全换舱奖。',
+		page: 'chat',
+		href: '/',
+		told: (s) => (times(s, 'vault') ? `安全换舱续航 ${times(s, 'vault')} 次` : '')
 	}
 ];

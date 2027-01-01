@@ -15,8 +15,9 @@
 		chatHref
 	} from '$lib/utils/chat-kind';
 
-	import { getChatList, getChatListBySearchText } from '$lib/apis/chats';
-	import { folders as folderStore, pendingMessageReveal, showArchivedChats } from '$lib/stores';
+	import { getChatList, getChatListBySearchText, updateChatFolderIdById } from '$lib/apis/chats';
+	import { folders as folderStore, pendingMessageReveal, showArchivedChats, user } from '$lib/stores';
+	import { playOn } from '$lib/components/orbit/on';
 	import { snippetParts } from '$lib/utils/search-snippet';
 
 	import Modal from '$lib/components/common/Modal.svelte';
@@ -97,6 +98,13 @@
 		await goto(chatHref(chat.id, chat.kind));
 	};
 
+	const moveChatFolder = async (chatId: string, folderId: string | null) => {
+		await updateChatFolderIdById(localStorage.token, chatId, folderId);
+		if (chats) {
+			chats = chats.map((c) => (c.id === chatId ? { ...c, folder_id: folderId } : c));
+		}
+	};
+
 	$: if (show) {
 		searchValue = '';
 		resetList('');
@@ -149,6 +157,17 @@
 				</div>
 			</div>
 			<hr class="border-gray-100 dark:border-gray-850 my-2" />
+
+			{#if $playOn && $user?.id && !searchValue.trim() && chats && chats.length > 0 && ($folderStore ?? []).length > 0}
+				{#await import('$lib/components/orbit/ChatSortBar.svelte') then { default: ChatSortBar }}
+					<ChatSortBar
+						{chats}
+						folders={$folderStore ?? []}
+						owner={$user.id}
+						onMoveFolder={moveChatFolder}
+					/>
+				{:catch}<!-- optional play layer -->{/await}
+			{/if}
 
 			<div class="max-h-[22rem] overflow-y-auto">
 				{#if chats === null && failedPage === null}

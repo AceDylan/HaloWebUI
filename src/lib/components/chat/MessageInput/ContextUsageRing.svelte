@@ -3,6 +3,10 @@
 
 	import Dropdown from '$lib/components/common/Dropdown.svelte';
 	import Spinner from '$lib/components/common/Spinner.svelte';
+	import { chatId, user } from '$lib/stores';
+	import { playOn } from '$lib/components/orbit/on';
+	import { claimVaultHandoffReward } from '$lib/components/orbit/memory-vault';
+	import { change } from '$lib/components/orbit/save';
 	import { flyAndScale } from '$lib/utils/transitions';
 	import {
 		CONTEXT_FULL_RATIO,
@@ -83,6 +87,12 @@
 				{/if}
 			</div>
 
+			{#if $playOn && $user?.id}
+				{#await import('$lib/components/orbit/MemoryVaultBar.svelte') then { default: MemoryVaultBar }}
+					<MemoryVaultBar ratio={usage.ratio} owner={$user.id} />
+				{:catch}<!-- optional play layer -->{/await}
+			{/if}
+
 			{#if canHandoff}
 				<button
 					type="button"
@@ -90,6 +100,11 @@
 					disabled={handingOff}
 					data-halo-context-handoff
 					on:click={() => {
+						if ($playOn && $user?.id && usage.ratio >= 0.65) {
+							change((s) => {
+								claimVaultHandoffReward(s, $chatId || `ctx-${Math.round(usage.tokens)}`, usage.ratio);
+							});
+						}
 						show = false;
 						onHandoff();
 					}}

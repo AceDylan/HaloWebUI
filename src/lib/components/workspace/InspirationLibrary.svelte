@@ -6,6 +6,8 @@
 	 */
 	import { onDestroy, tick } from 'svelte';
 	import { toast } from 'svelte-sonner';
+	import { user } from '$lib/stores';
+	import { playOn } from '$lib/components/orbit/on';
 	import {
 		getInspirationItems,
 		getInspirationSummary,
@@ -296,6 +298,12 @@
 					</button>
 				{/each}
 			</div>
+		{/if}
+
+		{#if $playOn && $user?.id && items.length >= 3 && !asked}
+			{#await import('$lib/components/orbit/InspirationBlindBox.svelte') then { default: InspirationBlindBox }}
+				<InspirationBlindBox {items} owner={$user.id} onUse={use} />
+			{:catch}<!-- optional play layer -->{/await}
 		{/if}
 
 		{#if items.length}

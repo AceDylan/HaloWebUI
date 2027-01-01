@@ -1,6 +1,8 @@
 <script lang="ts">
 	import DecisionNote from '$lib/components/common/DecisionNote.svelte';
 	import { createEventDispatcher } from 'svelte';
+	import { user } from '$lib/stores';
+	import { playOn } from '$lib/components/orbit/on';
 
 	import type { HermesModel, Team, TeamExecutor, TeamPlanMember, TeamsMeta } from '$lib/apis/teams';
 	import PlanCritique from './PlanCritique.svelte';
@@ -117,6 +119,35 @@
 	};
 	$: strategy = strategyOf(plan, team);
 	$: memberOf = new Map((plan?.members ?? []).map((m) => [m.name, m]));
+	$: planAuditInput = plan
+		? {
+				teamId: team.id,
+				tasks: plan.tasks.map((t) => ({
+					key: t.key,
+					title: t.title,
+					description: t.description,
+					member: t.member,
+					depends_on: t.depends_on
+				})),
+				members: plan.members.map((m) => {
+					const mr = memberRunner(m);
+					return {
+						name: m.name,
+						executor: mr.actual ?? m.executor,
+						blocked: mr.actual === null,
+						changed: mr.changed
+					};
+				}),
+				layersCount: layers.length,
+				widestLayer: widest,
+				repoChange: Boolean(plan.project && plan.repo_change !== false && team.delivery_policy !== 'analysis'),
+				autoDeploy: team.auto_deploy !== false,
+				hasReview:
+					plan.project?.deploy_profile?.codex_review !== false &&
+					plan.codex_review !== false &&
+					!(plan.workflow === 'work' && plan.codex_review !== true)
+			}
+		: null;
 
 	const optionLabel = (name: string) => {
 		const info = runnersBy.get(name as TeamExecutor);
@@ -738,6 +769,20 @@
 		</DeckPanel>
 
 		</div>
+
+		{#if $playOn && $user?.id && planAuditInput && planAuditInput.tasks.length > 0}
+			{#await import('$lib/components/orbit/PlanAuditBar.svelte') then { default: PlanAuditBar }}
+				<PlanAuditBar
+					auditInput={planAuditInput}
+					{editable}
+					owner={$user.id}
+					onPrefillReplan={(note) => {
+						feedback = note;
+						showFeedback = true;
+					}}
+				/>
+			{:catch}<!-- optional play layer -->{/await}
+		{/if}
 
 		{#if team.plan_critique}
 			<PlanCritique

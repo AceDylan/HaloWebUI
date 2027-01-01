@@ -2218,6 +2218,10 @@
 											{#if hermesRecovery}
 												<HermesErrorRecovery
 													usedModel={hermesUsedModel}
+													errorText={typeof message.error === 'string'
+														? message.error
+														: (message.error?.content ?? '')}
+													messageId={message.id}
 													onContinue={() => {
 														noticeHermesDownOnSend();
 														submitMessage(message.id, '继续');

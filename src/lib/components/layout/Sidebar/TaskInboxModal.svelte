@@ -245,6 +245,15 @@
 	$: endedItems = matching(inbox?.ended ?? [], sourceFilter, term);
 	$: hiddenItems = matching(inbox?.hidden ?? [], sourceFilter, term);
 	$: combined = [...attentionItems, ...runningItems, ...endedItems];
+	$: sweepCounts = inbox
+		? {
+				attention: inbox.attention.length,
+				running: inbox.running.length,
+				ended: inbox.ended.length,
+				unread: [...inbox.attention, ...inbox.running, ...inbox.ended].filter((i) => i.unread).length,
+				failed: inbox.ended.filter((i) => i.status === 'failed').length
+			}
+		: null;
 	$: visibleItems = hiddenOnly ? hiddenItems : unreadOnly ? combined.filter(i => i.unread) :
 		failedOnly ? endedItems.filter(i => i.status === 'failed') :
 		tab === 'all' ? combined : tab === 'attention' ? attentionItems : tab === 'running' ? runningItems : endedItems;
@@ -478,6 +487,22 @@
 			{/if}
 		</div>
 		<!-- Bucket tabs -->
+		{#if $playOn && $user?.id && sweepCounts && !loading}
+			{#await import('$lib/components/orbit/InboxSweepBar.svelte') then { default: InboxSweepBar }}
+				<InboxSweepBar
+					counts={sweepCounts}
+					owner={$user.id}
+					onFocusPending={() => {
+						if (inbox?.attention.length) {
+							pickTab('attention');
+						} else {
+							pickTab('all');
+							unreadOnly = true;
+						}
+					}}
+				/>
+			{:catch}<!-- optional play layer -->{/await}
+		{/if}
 		<div class="flex flex-wrap items-center gap-1.5 px-5 pb-2">
 			<button type="button" class="inline-flex items-center gap-1.5 rounded-full px-3 py-2 text-xs font-medium transition {!special && tab === 'all'
 				? 'bg-[var(--sidebar-active-bg)] text-[var(--sidebar-active-fg)]'

@@ -9,11 +9,17 @@
 	import { artUrl } from './art';
 	import { towerProfileOf } from './auto-tower';
 	import { FAVOURITE, nameOfModel, tasteList, type TasteOf } from './blind';
+	import { sortStatsOf } from './chat-sort';
 	import { patrolStatsOf } from './cron-fleet';
 	import { scoutStatsOf } from './digest-scout';
+	import { medicStatsOf } from './fault-doctor';
+	import { sweepStatsOf } from './inbox-sweep';
 	import { INTEL_TAGS, intelProfileOf } from './intel-officer';
+	import { vaultStatsOf } from './memory-vault';
 	import { leftToday } from './perk';
+	import { auditStatsOf } from './plan-audit';
 	import { plays } from './plays';
+	import { forgeStatsOf } from './prompt-forge';
 	import { quoteProfileOf } from './quote-catch';
 	import { reviewStatsOf } from './review-score';
 	import { save } from './save';
@@ -51,12 +57,24 @@
 	$: patrolStats = patrolStatsOf($save);
 	$: clapperStats = clapperStatsOf($save);
 	$: scoutStats = scoutStatsOf($save);
+	$: sortStats = sortStatsOf($save);
+	$: auditStats = auditStatsOf($save);
+	$: sweepStats = sweepStatsOf($save);
+	$: medicStats = medicStatsOf($save);
+	$: forgeStats = forgeStatsOf($save);
+	$: vaultStats = vaultStatsOf($save);
 	$: hasOpsRecords =
 		quoteProfile.runs > 0 ||
 		inspectStats.runs > 0 ||
 		patrolStats.days > 0 ||
 		clapperStats.runs > 0 ||
-		scoutStats.runs > 0;
+		scoutStats.runs > 0 ||
+		sortStats.moved > 0 ||
+		auditStats.runs > 0 ||
+		sweepStats.days > 0 ||
+		medicStats.fixed > 0 ||
+		forgeStats.mixes > 0 ||
+		vaultStats.handoffs > 0;
 
 	function go(href: string) {
 		leave();
@@ -192,6 +210,42 @@
 							<li>
 								<b>📰 链接情报拆包</b>
 								<small>拆包 {scoutStats.runs} 份 · 精选 {scoutStats.picks} 条干货</small>
+							</li>
+						{/if}
+						{#if sortStats.moved > 0}
+							<li>
+								<b>🗂️ 对话分拣整理</b>
+								<small>已分拣 {sortStats.moved} 条 · 最高连击 x{sortStats.bestStreak || 1}</small>
+							</li>
+						{/if}
+						{#if auditStats.runs > 0}
+							<li>
+								<b>📋 出征沙盘体检</b>
+								<small>点兵 {auditStats.runs} 次 · 标出隐患 {auditStats.flagged} 处</small>
+							</li>
+						{/if}
+						{#if sweepStats.days > 0}
+							<li>
+								<b>🧹 舰桥清舱值班</b>
+								<small>清零打卡 {sweepStats.days} 天</small>
+							</li>
+						{/if}
+						{#if medicStats.fixed > 0}
+							<li>
+								<b>🩺 星舰急诊排障</b>
+								<small>完成排障 {medicStats.fixed} 次</small>
+							</li>
+						{/if}
+						{#if forgeStats.mixes > 0}
+							<li>
+								<b>🎨 暗房配方与盲盒</b>
+								<small>调色 / 拆盒 {forgeStats.mixes} 次</small>
+							</li>
+						{/if}
+						{#if vaultStats.handoffs > 0}
+							<li>
+								<b>🔋 记忆舱安全换舱</b>
+								<small>无损换舱 {vaultStats.handoffs} 次</small>
 							</li>
 						{/if}
 					</ol>

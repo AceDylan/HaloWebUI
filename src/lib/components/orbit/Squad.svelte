@@ -37,7 +37,8 @@
 	$: album = members.map((_, i) => num($save, `sq.m.${i}`));
 	$: arena = levelOf($save, 'arena');
 	$: won = members.map((_, i) => num($save, `sq.x.${i}`));
-	$: beaten = Math.min(ranks.length, num($save, 'sq.rank'));
+	// fifteen rounds won before there were ranks are the first of them
+	$: beaten = Math.min(ranks.length, Math.max(num($save, 'sq.rank'), best >= ROUNDS ? 1 : 0));
 	$: rank = Math.max(1, Math.min(beaten + 1, ranks.length, Number($save.pref['sq.rank'] ?? beaten + 1)));
 
 	const tell = (text: string) => {

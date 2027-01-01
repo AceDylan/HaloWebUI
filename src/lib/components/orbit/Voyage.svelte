@@ -153,7 +153,7 @@
 					<p><b>大招「{pilots[pilot].ult}」</b>{pilots[pilot].ultNote}</p>
 					<p><img src={artUrl(`icon-${pilots[pilot].weapon}`)} alt="" />开局带「{weapons.find((w) => w.id === pilots[pilot].weapon)?.name}」，{pilots[pilot].trait}</p>
 					<small>
-						等级来自 {crew[pilot].name} 真做完的 {fleet.tasks[pilot]} 件任务，伤害 +{Math.round(levels[pilot] * 1.5)}%{#if bonus > 0}；出勤加成让星币 +{Math.round(bonus * 100)}%{/if}
+						等级来自 {crew[pilot].name} 真做完的 {fleet.tasks[pilot]} 件任务，伤害 +{Math.round(levels[pilot] * 1.5)}%{#if bonus > 0}；出勤、停机坪和远征等级让星币 +{Math.round(bonus * 100)}%{/if}
 					</small>
 				</section>
 

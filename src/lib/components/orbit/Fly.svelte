@@ -337,7 +337,7 @@
 						<p class="score">{result.score.toLocaleString('en-US')} 分</p>
 					{/if}
 					<p>坚持 {clockText(result.run.t)} · 击落 {result.run.kills} · Lv.{result.run.level}</p>
-					<p class="gain"><img src={artUrl('icon-coin')} alt="星币" />+{result.coins}{#if bonus > 0}<small>含出勤加成 {Math.round(bonus * 100)}%</small>{/if}</p>
+					<p class="gain"><img src={artUrl('icon-coin')} alt="星币" />+{result.coins}{#if bonus > 0}<small>含加成 {Math.round(bonus * 100)}%</small>{/if}</p>
 					<p class="gear">{gearText(result.run)}</p>
 				</div>
 				<div class="g-acts">

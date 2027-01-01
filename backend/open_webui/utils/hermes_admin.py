@@ -388,6 +388,92 @@ async def restart_gateway(request, user):
     return {"restarting": body.get("restarting") is True, "active": _count(body.get("active")) or 0}
 
 
+# ---- which models really work (星港's 调度塔) ----
+
+_CALL_SPANS = ("today", "week", "month")
+_CALL_KEYS = ("n", "bad", "gone", "ms", "tokens")
+_FAULT_KINDS = {"limit", "auth", "refuse", "slow", "cut", "down"}
+_SOURCES = {"halo", "camera", "codex", "claude", "check"}
+
+
+def _cells(raw) -> dict:
+    out = {}
+    for name, cell in (raw or {}).items() if isinstance(raw, dict) else ():
+        if isinstance(name, str) and isinstance(cell, dict) and len(out) < 120:
+            cost = cell.get("cost")
+            out[name[:120]] = {
+                **{key: _count(cell.get(key)) or 0 for key in _CALL_KEYS},
+                "cost": round(cost, 4) if isinstance(cost, (int, float)) and not isinstance(cost, bool) and cost > 0 else 0,
+            }
+    return out
+
+
+def _call(raw) -> dict:
+    return {
+        "id": _text(raw.get("id"))[:40],
+        "model": _text(raw.get("model"))[:120],
+        "upstream": _text(raw.get("upstream"))[:120],
+        "channel": _text(raw.get("channel"))[:60],
+        "at": _count(raw.get("at")) or 0,
+        "ms": _count(raw.get("ms")) or 0,
+        "source": raw.get("source") if raw.get("source") in _SOURCES else "halo",
+    }
+
+
+def _dicts(raw, most: int) -> list[dict]:
+    return [one for one in raw if isinstance(one, dict)][:most] if isinstance(raw, list) else []
+
+
+def normalize_model_calls(body: dict) -> dict:
+    """Only what the page shows, each in its own type: counts, names and kinds of failure."""
+    counts = lambda raw: {  # noqa: E731
+        name[:120]: n for name, n in raw.items() if isinstance(name, str) and _count(n)
+    } if isinstance(raw, dict) else {}
+    return {
+        "at": _count(body.get("at")) or 0,
+        "midnight": _count(body.get("midnight")) or 0,
+        **{span: _cells(body.get(span)) for span in _CALL_SPANS},
+        "days": [counts(day) for day in _dicts(body.get("days"), 7)],
+        "running": [_call(one) for one in _dicts(body.get("running"), 40)],
+        "latest": {
+            name[:120]: {key: value for key, value in _call(one).items() if key in ("upstream", "channel", "at", "ms")}
+            for name, one in (body.get("latest") or {}).items()
+            if isinstance(name, str) and isinstance(one, dict)
+        } if isinstance(body.get("latest"), dict) else {},
+        "hours": {
+            name[:120]: [_count(n) or 0 for n in row[:24]]
+            for name, row in (body.get("hours") or {}).items()
+            if isinstance(name, str) and isinstance(row, list)
+        } if isinstance(body.get("hours"), dict) else {},
+        "sources": {name: n for name, n in counts(body.get("sources")).items() if name in _SOURCES},
+        "feed": [
+            {**_call(one), "ok": one.get("ok") is True, "gone": one.get("gone") is True}
+            for one in _dicts(body.get("feed"), 20)
+        ],
+        "faults": [
+            {
+                "model": _text(one.get("model"))[:120],
+                "channel": _text(one.get("channel"))[:60],
+                "kind": one["kind"],
+                "n": _count(one.get("n")) or 0,
+                "at": _count(one.get("at")) or 0,
+                "status": _count(one.get("status")) or 0,
+            }
+            for one in _dicts(body.get("faults"), 12)
+            if one.get("kind") in _FAULT_KINDS
+        ],
+        "served": [name[:120] for name in body.get("served") or [] if isinstance(name, str)][:400]
+        if isinstance(body.get("served"), list)
+        else [],
+    }
+
+
+async def model_calls(request, user, since: int) -> dict:
+    return normalize_model_calls(
+        await _admin_call(request, user, "GET", f"/v1/halo-teams/model-calls?since={int(since)}", timeout=20)
+    )
+
+
 # ---- the chat's health light (GET /api/v1/hermes/health) ----
 
 # One answer per user for this long: every open chat tab asks once a minute, and

@@ -4,7 +4,9 @@
 	import { getGalleryAlbums, type GalleryAlbum } from '$lib/apis/image-studio';
 	import { cards, ownedOf } from './alchemy-data';
 	import { artUrl } from './art';
-	import { heroes } from './heroes';
+	import { byDuty, crewBook, dutyNames, dutyWaiting, loadCrew, onDuty, roster } from './crew-live';
+	import { heroDeeds } from './heroes';
+	import { ROUNDS, gateStars, STAGES, worlds } from './gate-data';
 	import { incomeOf, portLevel, portTitle, readLayout, buildingOf, takeIncome, waitingOf, type Item } from './base-data';
 	import BaseView from './BaseView.svelte';
 	import {
@@ -19,7 +21,6 @@
 		missionsNow,
 		missionStreak,
 		nameOfCrate,
-		nextLevelAt,
 		pilotLevel,
 		ranks,
 		takeCrates,
@@ -58,7 +59,7 @@
 
 	let pier: HTMLElement;
 	let line = '';
-	let talker = 2;
+	let talker = '';
 	let lineLeft: ReturnType<typeof setTimeout>;
 	let now = Date.now();
 	const clock = setInterval(() => (now = Date.now()), 20_000);
@@ -77,13 +78,14 @@
 	let albums: GalleryAlbum[] = [];
 	let gone = false;
 	onMount(() => {
-		void Promise.all([loadTotals(30_000), tasks ? loadVoyages(30_000) : null]).finally(() => (known = true));
+		void Promise.all([loadTotals(30_000), tasks ? loadVoyages(30_000) : null, tasks ? loadCrew(30_000) : null]).finally(() => (known = true));
 		getGalleryAlbums(localStorage.token).then(
 			(found) => !gone && (albums = found.albums),
 			() => undefined // the rest of the port does without it
 		);
 		return () => (gone = true);
 	});
+	$: duty = known ? dutyWaiting($save, $crewBook, voyages) : [];
 	$: facts = {
 		totals: known ? $totals : {},
 		voyages,
@@ -91,7 +93,8 @@
 		counts: $todayCounts,
 		albums,
 		book: known ? $book : new Map<string, number>(),
-		weeks: known ? $weeks : []
+		weeks: known ? $weeks : [],
+		duty
 	};
 	$: waitsIn = (s: OrbitSave) =>
 		waitsOf({
@@ -140,10 +143,15 @@
 	$: levels = Object.fromEntries(tracks.map((t) => [t.place, standingOf($save, t).level]));
 	$: captain = captainLevel($save);
 	$: toFetch = handbookWaiting($save, now);
+	// who of the partners really works, by the gateway and by what HaloWebUI keeps
+	$: up = byDuty($roster).filter(onDuty);
+	$: asleep = $roster.filter((one) => one.duty === 'rest').length;
+	$: deedsOfAll = heroDeeds($totals.models, fleet.tasks);
 	/** The way into each game, and how far one has come in it. */
 	$: doors = $save && ([
 		{ to: 'voyage', art: 'ship-0', bg: 'space-2', far: count('star.') ? `已通 ${count('star.')} / ${chapters.length} 关` : '割草、升级、打首领' },
 		{ to: 'tower', art: 'tower-cannon', bg: 'space-1', far: count('td.star.') ? `守住 ${count('td.star.')} / ${maps.length} 处` : '摆炮塔，挡虫群' },
+		{ to: 'gate', art: 'boss-fault-limit', bg: 'gateway', far: gateStars($save) ? `${gateStars($save)} / ${ROUNDS * worlds.length * STAGES * 3} 星` : '四人小队，回合制' },
 		{ to: 'squad', art: 'squad-1', bg: 'space-3', far: num($save, 'sq.best') ? `最多赢 ${num($save, 'sq.best')} 轮` : '招人、升星、打擂台' },
 		{ to: 'deck', art: 'bld-yard-1', bg: 'yard', far: num($save, 'dk.n') ? (num($save, 'dk.heat') ? `通关到危险 ${num($save, 'dk.heat')}` : `最深 ${num($save, 'dk.best')} 层`) : '爬塔组牌' },
 		{ to: 'fishing', art: 'fish-bluefin', bg: 'sea-0', far: `图鉴 ${species.filter((s) => num($save, `fish.${s.id}`) > 0).length} / ${species.length}` },
@@ -151,14 +159,14 @@
 		{ to: 'cargo', art: 'cargo-freighter', bg: 'space-0', far: num($save, 'cargo.sent') ? `送出 ${num($save, 'cargo.sent')} 船` : '定时任务来发船' },
 		{ to: 'treasure', art: 'icon-chest-open', bg: 'cave', far: `叠叠乐第 ${num($save, 'stack.level') + 1} 关` },
 		{ to: 'alchemy', art: 'icon-cauldron', bg: 'lab', far: ownedOf($save).length ? `卡册 ${ownedOf($save).length} / ${cards.length}` : '六类卡，配一张画' },
+		{ to: 'crew', art: 'hero-index-1', bg: 'control', far: `${up.length} 位在岗${asleep ? `，${asleep} 位休眠` : ''}` },
 		{ to: 'base', art: 'bld-dock-0', bg: 'space-3', far: `${portTitle(portLevel($save))} · ${portLevel($save)} 级` }
 	] satisfies Array<{ to: Place; art: string; bg: string; far: string }>);
 
-	function talk(i: number) {
-		talker = i;
-		const lines = crew[i].lines;
-		line = lines[(lines.indexOf(line) + 1) % lines.length];
-		play('tap', 1 + i * 0.12);
+	function talk({ hero, who }: (typeof up)[number]) {
+		talker = hero.name;
+		line = hero.lines[(hero.lines.indexOf(line) + 1) % hero.lines.length];
+		play('tap', 1 + (who % 6) * 0.1);
 		clearTimeout(lineLeft);
 		lineLeft = setTimeout(() => (line = ''), 6000);
 	}
@@ -204,7 +212,7 @@
 <div class="g-roll">
 <section class="hero">
 	<BaseView {items} fixed on:tap={knock} />
-	{#if line}<div class="say" aria-live="polite"><b>{crew[talker].name}</b>{line}</div>{/if}
+	{#if line}<div class="say" aria-live="polite"><b>{talker}</b>{line}</div>{/if}
 	<div class="till">
 		{#if crates.length}<button type="button" class="g-btn is-small" aria-label={`码头上有 ${crates.length} 个补给箱，去看看`} on:click={() => pier.scrollIntoView({ block: 'center', behavior: calm() ? 'auto' : 'smooth' })}><img src={artUrl('icon-crate')} alt="" />{crates.length}</button>{/if}
 		<button type="button" class="g-btn is-small is-gold" disabled={waiting < 1} on:click={collect}><img src={artUrl('icon-coin')} alt="星币" />{waiting < 1 ? '攒着呢' : `收 ${waiting}`}</button>
@@ -225,7 +233,7 @@
 			<button type="button" style:--bg={`url(${artUrl(d.bg)})`} on:click={() => go(d.to)}>
 				<img src={artUrl(d.art)} alt="" loading="lazy" />
 				<span><b>{placeNames[d.to]}</b><small>{d.far}</small></span>
-				<em class="lvl" aria-label={`${levels[d.to]} 级`}>{levels[d.to]}</em>
+				{#if levels[d.to]}<em class="lvl" aria-label={`${levels[d.to]} 级`}>{levels[d.to]}</em>{/if}
 			</button>
 		{/each}
 	</nav>
@@ -289,7 +297,7 @@
 		</button>
 		<button type="button" class="g-card dress" on:click={() => go('dex')} data-halo-port-dex>
 			<img src={artUrl('boss-quest-0')} alt="" />
-			<span><b>战斗图鉴</b><small>给每个模块挑战场，看 {heroes.length} 位伙伴和打倒过的怪，收各处的补给</small></span>
+			<span><b>战斗图鉴</b><small>给每个模块挑战场，看打倒过的怪，收各处的补给</small></span>
 			{#if supplies}<em class="num" aria-label={`有 ${supplies} 份补给待领`}>{supplies}</em>{/if}
 		</button>
 		<button type="button" class="g-card dress" on:click={() => go('taste')}>
@@ -301,22 +309,26 @@
 			<span><b>装扮间</b><small>给 HaloWebUI 里的任务条、头像、启动画面和完成音效换样子</small></span>
 		</button>
 	</div>
-	<section class="crew" aria-label="船员">
-		{#each crew as c, i}
-			{@const n = fleet.tasks[i]}
+	<section class="crew" aria-label="在岗的伙伴">
+		{#each up.slice(0, 6) as c (c.hero.id)}
+			{@const n = deedsOfAll.get(c.hero.id) ?? num($save, `gt.duty.${c.hero.id}`)}
 			{@const lv = pilotLevel(n)}
-			<button type="button" class="g-card" style:--tint={c.tint} on:click={() => talk(i)}>
-				<span class="pic"><PilotFace who={i} frame={wornOf($save, 'frame', i)} size={68} /></span>
+			{@const did = [c.tasks.today ? `${c.tasks.today} 件任务` : '', c.calls.today.n ? `${c.calls.today.n} 次调用` : '', !c.calls.today.n && c.said.today ? `${c.said.today} 次回答` : ''].filter(Boolean).join('、')}
+			<button type="button" class="g-card" style:--tint={c.hero.tint} on:click={() => talk(c)} data-halo-port-hand={c.hero.id}>
+				<span class="pic">{#if c.who < 3}<PilotFace who={c.who} frame={wornOf($save, 'frame', c.who)} size={68} />{:else}<img src={artUrl(`hface-${c.hero.id}`)} alt="" loading="lazy" />{/if}</span>
 				<span class="who">
-					<b>{c.name}</b><small>{c.role}</small>
+					<b>{c.hero.name}</b><small>{c.hero.role}</small><i class:is-busy={c.duty === 'busy'}>{dutyNames[c.duty]}</i>
 				</span>
 				<span class="lv">
-					<span class="g-tag">Lv.{lv}</span>
-					<span class="g-bar"><i style:width={`${((n - (lv - 1) ** 2) / (lv ** 2 - (lv - 1) ** 2)) * 100}%`} style:background={c.color}></i></span>
+					<span class="g-tag">{n ? `Lv.${lv}` : '新来的'}</span>
+					<span class="g-bar"><i style:width={`${n ? ((n - (lv - 1) ** 2) / (lv ** 2 - (lv - 1) ** 2)) * 100 : 0}%`} style:background={c.hero.color}></i></span>
 				</span>
-				<small>{n} 件任务 · 今天 {fleet.today[i]} 件 · 再 {nextLevelAt(n) - n} 件升级</small>
+				<small>今天 {did || '还没开工'}{c.last ? ` · ${c.last.upstream}` : ''}</small>
 			</button>
 		{/each}
+		<button type="button" class="g-card all" on:click={() => go('crew')} data-halo-port-crew>
+			<b>调度塔</b><small>{up.length} 位在岗{asleep ? `，${asleep} 位休眠` : ''}。谁接的哪个模型、哪条渠道，跑了多少次，都在这里</small>
+		</button>
 	</section>
 	<p class="foot">
 		共完成 {fleet.total} 件真任务{#if next} · 再 {next[0] - fleet.total} 件升为「{next[1]}」{/if}
@@ -412,7 +424,12 @@
 	}
 	@media (min-width: 600px) {
 		.games {
-			grid-template-columns: repeat(5, minmax(0, 1fr));
+			grid-template-columns: repeat(4, minmax(0, 1fr));
+		}
+	}
+	@media (min-width: 900px) {
+		.games {
+			grid-template-columns: repeat(6, minmax(0, 1fr));
 		}
 	}
 	.games .lvl {
@@ -578,6 +595,33 @@
 	}
 	.pic {
 		grid-row: span 2;
+	}
+	.pic > img {
+		width: 68px;
+		height: 68px;
+		object-fit: cover;
+	}
+	.who i {
+		margin-left: auto;
+		padding: 0 7px;
+		border: 2px solid var(--ink);
+		border-radius: 99px;
+		background: #bff0d6;
+		font-size: 11px;
+		font-style: normal;
+		font-weight: 850;
+	}
+	.who i.is-busy {
+		background: var(--gold);
+	}
+	.crew button.all {
+		display: block;
+		background: #e6ddff;
+	}
+	.all b {
+		display: block;
+		font-size: 16px;
+		font-weight: 900;
 	}
 	.dress {
 		display: flex;

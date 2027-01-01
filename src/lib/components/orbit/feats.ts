@@ -6,6 +6,7 @@ import { cards as deckCards, relics } from './deck-data';
 import { dishes, masteryOf } from './diner-data';
 import { fishStars, KNOWN, species } from './fishing-data';
 import type { Deeds } from './deeds';
+import { fighters, gateStars, grownOf } from './gate-data';
 import { atMost, earn, num, own } from './save';
 import { STAMP_KINDS } from './stamps';
 import { weeksTaken } from './weeks';
@@ -102,6 +103,11 @@ export const feats: Feat[] = [
 	{ id: 'stack', name: '叠叠高手', about: '叠叠寻宝过的关', unit: '关', steps: [5, 20, 60, 150, 300, 500], value: (f) => num(f.save, 'stack.level'), art: 'icon-chest' },
 	{ id: 'jigsaw', name: '严丝合缝的图', about: '拼好的图', unit: '幅', steps: [3, 15, 60, 200, 600], value: (f) => sumOf(f.save, 'jig.'), art: 'icon-album' },
 	{ id: 'brew', name: '坩埚不凉', about: '炼过的灵感配方', unit: '张', steps: [5, 40, 200, 800, 2500], value: (f) => num(f.save, 'brew'), art: 'icon-cauldron' },
+	{ id: 'gates', name: '破门而入', about: '星门讨伐拿到的星星', unit: '颗', steps: [6, 40, 144, 300, 500, 720], value: (f) => gateStars(f.save), art: 'gateway' },
+	{ id: 'faults', name: '故障克星', about: '讨伐过的故障首领', unit: '只', steps: [1, 7, 30, 100, 250, 600], value: (f) => num(f.save, 'gt.faults'), art: 'boss-fault-down' },
+	{ id: 'corridor', name: '走不到头', about: '无尽回廊到过的层', unit: '层', steps: [5, 15, 30, 50, 75, 100], value: (f) => num(f.save, 'gt.tower'), art: 'bld-scope-1' },
+	{ id: 'coach', name: '带得出去', about: '伙伴的等级加起来', unit: '级', steps: [30, 100, 250, 500, 800, 1200], value: (f) => fighters.reduce((n, one) => n + (num(f.save, `gt.x.${one.id}`) ? grownOf(f.save, one.id).level : 0), 0), art: 'icon-drill' },
+	{ id: 'roster', name: '点名册', about: '伙伴真干活攒下的出勤分', unit: '分', steps: [200, 2000, 10000, 40000, 120000, 400000], value: (f) => sumOf(f.save, 'gt.duty.'), crew: true, art: 'icon-ticket' },
 	{ id: 'foes', name: '见一个打一个', about: '任务战斗里打倒的怪', unit: '只', steps: [100, 1000, 5000, 20000, 60000, 150000], value: (f) => sumOf(f.save, 'foe.'), art: 'boss-quest-0' },
 	{ id: 'heart', name: '住在一起', about: '三位驾驶员的好感加起来', unit: '点', steps: [10, 50, 150, 400, 1000], value: (f) => sumOf(f.save, 'heart.'), art: 'icon-heart' },
 	{ id: 'garden', name: '越住越像家', about: '买过的装饰', unit: '件', steps: [10, 40, 100, 200, 400], value: (f) => sumOf(f.save, 'deco.'), art: 'deco-wheel' },

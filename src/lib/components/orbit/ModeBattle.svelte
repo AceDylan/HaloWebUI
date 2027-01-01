@@ -1,8 +1,10 @@
 <script lang="ts">
 	// A run of 精答 / 讨论 / 生图 / 视频 / 协作 in its console as a small fight, in place of the rail.
 	import type { RunKind, RunStep, RunTone, TelemetryItem } from '$lib/components/starcore/run-model';
+	import { models } from '$lib/stores';
 	import Battle from './Battle.svelte';
 	import { foldFight } from './fight-fold';
+	import { underOf } from './heroes';
 	import { castOf, modeBlows, modeSays, modeView, type Player } from './mode-fight';
 
 	export let kind: RunKind;
@@ -23,6 +25,7 @@
 		last = now;
 		lastSeed = id;
 	}
+	$: players = cast.map((one) => ({ ...one, model: underOf(one.model, $models) }));
 	$: view = modeView(kind, seed, steps);
 	$: won = tone === 'done' || tone === 'arriving';
 </script>
@@ -32,7 +35,7 @@
 	mini
 	module={kind}
 	{view}
-	party={castOf(kind, steps, cast)}
+	party={castOf(kind, steps, players)}
 	say={won ? '打完了，结果在下面' : modeSays(steps, telemetry)}
 	mood={won ? 'won' : tone === 'waiting' || tone === 'attention' || tone === 'paused' ? 'pause' : 'fight'}
 	label={`${label ? `${label}：` : ''}${view.title}`}

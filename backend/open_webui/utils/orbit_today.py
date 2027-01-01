@@ -23,12 +23,14 @@ MAX_CHATS = 200
 CACHE_SECONDS = 15
 
 TOTALS_CACHE_SECONDS = 60
+CREW_CACHE_SECONDS = 20
 MAX_MODELS = 200  # answers are told by model: the most used ones
 DAY = 86400
 
 _lock = threading.Lock()
 _cache: dict[str, tuple[float, int, dict[str, int]]] = {}
 _totals: dict[tuple[str, int], tuple[float, dict[str, Any]]] = {}
+_crews: dict[tuple[str, int], tuple[float, dict[str, Any]]] = {}
 
 
 def _messages(chat: Any) -> list[dict]:
@@ -132,6 +134,24 @@ def longest_streak(days: set[int]) -> int:
     return best
 
 
+def _bases(db: Any) -> dict[str, str]:
+    """An assistant is only as good as the model behind it: {assistant's id: that model}."""
+    from open_webui.models.models import Model
+
+    rows = db.query(Model.id, Model.base_model_id).filter(Model.base_model_id.isnot(None)).all()
+    return {own: base for own, base in rows if base}
+
+
+def _by_base(answers: list, bases: dict[str, str]) -> dict[str, int]:
+    """Answers by the model that wrote them, whatever assistant it was dressed as."""
+    out: dict[str, int] = {}
+    for model, count in answers:
+        if model:
+            name = bases.get(model, model)
+            out[name] = out.get(name, 0) + count
+    return out
+
+
 def _count_totals(user_id: str, offset_s: int) -> dict[str, Any]:
     from sqlalchemy import func
 
@@ -162,6 +182,7 @@ def _count_totals(user_id: str, offset_s: int) -> dict[str, Any]:
             .limit(MAX_MODELS)
             .all()
         )
+        bases = _bases(db)
     kinds = dict.fromkeys(("answer_desk", "discussion_room", "video_task", "auto_route"), 0)
     for _, meta in chats:
         for key in kinds:
@@ -180,7 +201,7 @@ def _count_totals(user_id: str, offset_s: int) -> dict[str, Any]:
         "discussions": kinds["discussion_room"],
         "films": kinds["video_task"],
         "autos": kinds["auto_route"],
-        "models": {model: count for model, count in answers if model},
+        "models": _by_base(answers, bases),
     }
 
 
@@ -197,4 +218,110 @@ def totals(user_id: str, offset_minutes: int) -> dict[str, Any]:
         if len(_totals) > 200:
             _totals.clear()
         _totals[(user_id, offset_s)] = (now, found)
+    return found
+
+
+# ---- who works where: 星港's 调度塔 ----
+# A chat's kind, by the mark its feature leaves in the chat's meta; the first that fits.
+_ROOMS = (
+    ("answer", "answer_desk"),
+    ("discuss", "discussion_room"),
+    ("video", "video_task"),
+    ("auto", "auto_route"),
+)
+
+
+def _members(plans: list) -> dict[str, int]:
+    """Who sat in the teams that were let loose: {runner: how many times}."""
+    out: dict[str, int] = {}
+    for plan in plans:
+        members = plan.get("members") if isinstance(plan, dict) else None
+        for member in members if isinstance(members, list) else ():
+            runner = member.get("runner") if isinstance(member, dict) else None
+            if isinstance(runner, str) and runner:
+                out[runner[:40]] = out.get(runner[:40], 0) + 1
+    return out
+
+
+def _count_crew(user_id: str, midnight: int) -> dict[str, Any]:
+    from sqlalchemy import case, func
+
+    from open_webui.models.agent_teams import AgentTeam
+    from open_webui.models.chats import Chat, ChatMessage
+    from open_webui.models.image_studio import ImageStudioItem
+
+    with get_db() as db:
+        bases = _bases(db)
+        spans = {}
+        for span, since in (("today", midnight), ("week", midnight - 6 * DAY), ("month", midnight - 29 * DAY)):
+            spans[span] = _by_base(
+                db.query(ChatMessage.model, func.count())
+                .filter(
+                    ChatMessage.user_id == user_id,
+                    ChatMessage.role == "assistant",
+                    ChatMessage.model.isnot(None),
+                    ChatMessage.created_at >= since,
+                )
+                .group_by(ChatMessage.model)
+                .all(),
+                bases,
+            )
+        month = midnight - 29 * DAY
+        room = case(*((Chat.meta[mark].as_string().isnot(None), name) for name, mark in _ROOMS), else_="chat")
+        rooms: dict[str, dict[str, int]] = {}
+        for name, model, count in (
+            db.query(room, ChatMessage.model, func.count())
+            .join(Chat, Chat.id == ChatMessage.chat_id)
+            .filter(
+                ChatMessage.user_id == user_id,
+                ChatMessage.role == "assistant",
+                ChatMessage.model.isnot(None),
+                ChatMessage.created_at >= month,
+            )
+            .group_by(room, ChatMessage.model)
+            .all()
+        ):
+            at = rooms.setdefault(name, {})
+            base = bases.get(model, model)
+            at[base] = at.get(base, 0) + count
+        drawn: dict[str, int] = {}
+        for (data,) in (
+            db.query(ImageStudioItem.data)
+            .filter(
+                ImageStudioItem.user_id == user_id,
+                ImageStudioItem.kind == "gallery",
+                ImageStudioItem.created_at >= month,
+            )
+            .all()
+        ):
+            model = (data or {}).get("model") if isinstance(data, dict) else None
+            if isinstance(model, str) and model:
+                drawn[model[:120]] = drawn.get(model[:120], 0) + 1
+        plans = (
+            db.query(AgentTeam.plan)
+            .filter(AgentTeam.user_id == user_id, AgentTeam.approved_at.isnot(None), AgentTeam.created_at >= month)
+            .all()
+        )
+    if drawn:
+        rooms["image"] = drawn
+    crewed = _members([plan for (plan,) in plans])
+    if crewed:
+        rooms["team"] = crewed
+    return {**spans, "rooms": rooms}
+
+
+def crew(user_id: str, midnight: int) -> dict[str, Any]:
+    """Answers by model today, in the last seven days and in the last thirty, and in which feature
+    each model worked these thirty days. ``midnight``: the start of the day where one asks."""
+    now = time.time()
+    midnight = int(min(max(midnight, now - WINDOW_SECONDS), now))
+    with _lock:
+        kept = _crews.get((user_id, midnight))
+        if kept and now - kept[0] < CREW_CACHE_SECONDS:
+            return kept[1]
+    found = _count_crew(user_id, midnight)
+    with _lock:
+        if len(_crews) > 100:
+            _crews.clear()
+        _crews[(user_id, midnight)] = (now, found)
     return found

@@ -1,6 +1,6 @@
 <script lang="ts">
-	// 战斗图鉴: which world each part of HaloWebUI fights in, with a scene to try it; who fights there
-	// and what they have really done; whom they have met. And what real work has brought, by part.
+	// 战斗图鉴: which world each part of HaloWebUI fights in, with a scene to try it by who really
+	// works there; whom they have met. And what real work has brought, by part.
 	import { onMount } from 'svelte';
 	import { user } from '$lib/stores';
 	import { artUrl } from './art';
@@ -9,9 +9,8 @@
 	import { countVoyages, dexPage, SET_COINS, takeSet } from './dex';
 	import { chatFolded, fightFolded } from './fight-fold';
 	import { haulOf, haulWaiting, takeHauls } from './haul';
-	import { heroArt, heroDeeds, heroes } from './heroes';
-	import { playersOf } from './mode-fight';
-	import { nextLevelAt, pilotLevel, type Fleet } from './orbit';
+	import { crewOf, onDuty, roster, workersOf } from './crew-live';
+	import { castArt, heroOf } from './heroes';
 	import { playOn } from './on';
 	import { loadTotals, totals } from './records';
 	import { colorOf, rallyBlows, rallyView } from './reply-fight';
@@ -19,13 +18,13 @@
 	import { buzz, play } from './sfx';
 	import { dexOf, modules, styleFor, styleKey, styles, type BattleStyle, type Module } from './styles';
 	import { loadVoyages, voyages } from './voyages';
+	import type { Place } from './ui';
 	import { wornOf } from './wear';
 
-	export let fleet: Fleet;
+	export let go: (place: Place) => void;
 
 	const tabs = [
 		{ id: 'field', name: '战场' },
-		{ id: 'heroes', name: '伙伴' },
 		{ id: 'foes', name: '怪物' }
 	] as const;
 	let tab: (typeof tabs)[number]['id'] = 'field';
@@ -56,21 +55,8 @@
 		play('coin');
 		buzz(30);
 	}
-	// who stands in the trial scene: whoever usually works there
-	const CAST: Record<Module, string[]> = {
-		task: ['claude'],
-		chat: ['hermes'],
-		answer: ['gemini', 'gpt'],
-		discuss: ['claude', 'gemini', 'deepseek'],
-		image: ['gpt-image'],
-		video: ['codex'],
-		team: ['claude', 'codex', 'agy'],
-		auto: ['jev'],
-		cron: ['hermes'],
-		link: ['gemini'],
-		files: ['halo']
-	};
-	$: cast = CAST[picked];
+	// who stands in the trial scene: whoever really works there, by the books of the last thirty days
+	$: cast = workersOf(picked, $roster);
 	let stage: Battle;
 	// a round of it: never the blow that fells, so nothing here is counted as met
 	const ROUND: BeatKind[] = ['scout', 'web', 'forge', 'test', 'ship', 'other'];
@@ -90,21 +76,6 @@
 		play('tap');
 	}
 
-	// ---- 伙伴 ----
-	$: deeds = heroDeeds($totals.models, fleet.tasks);
-	let talker = '';
-	let line = '';
-	let quiet: ReturnType<typeof setTimeout>;
-	function talk(i: number) {
-		const { id, lines } = heroes[i];
-		line = lines[(lines.indexOf(talker === id ? line : '') + 1) % lines.length];
-		talker = id;
-		play('tap', 1 + (i % 6) * 0.1);
-		clearTimeout(quiet);
-		quiet = setTimeout(() => (talker = ''), 5000);
-	}
-	onMount(() => () => clearTimeout(quiet));
-
 	// ---- 怪物 ----
 	$: pages = styles.map((style) => dexPage($save, style));
 	$: met = pages.reduce((n, page) => n + page.met, 0);
@@ -114,7 +85,7 @@
 		play('win');
 		buzz(40);
 	}
-	$: dots = { field: Object.values(owed).some((n) => n > 0), heroes: false, foes: pages.some((page) => page.due) };
+	$: dots = { field: Object.values(owed).some((n) => n > 0), foes: pages.some((page) => page.due) };
 </script>
 
 <div class="g-tabs">
@@ -151,8 +122,8 @@
 					mini
 					module={picked}
 					{view}
-					hero={cast.length === 1 ? { pilot: playersOf([{ model: cast[0] }])[0].art, craft: 'craft-0', pet: wornOf($save, 'pet')?.art } : null}
-					party={cast.length > 1 ? playersOf(cast.map((model) => ({ model }))) : []}
+					hero={cast.length === 1 ? { pilot: castArt(cast[0]), craft: 'craft-0', pet: wornOf($save, 'pet')?.art } : null}
+					party={cast.length > 1 ? cast.map((id, i) => ({ art: castArt(id), name: heroOf(id).name, state: i ? 'ok' : 'on' })) : []}
 					say={world.about}
 					label={`${part.name}的战场：${world.name}`}
 				/>
@@ -160,6 +131,7 @@
 					<button type="button" class="g-btn is-gold" data-halo-dex-trial on:click={trial}>打一下试试</button>
 					<button type="button" class="g-btn" on:click={() => wear(world, true)}>全部模块都用「{world.name}」</button>
 				</div>
+				<p class="hands">{part.name}最近主要是 {#each cast as id, i}{i ? '、' : ''}<b>{heroOf(id).name}</b>{/each} 在做{#if !cast.some((id) => onDuty(crewOf(id, $roster)))}（近七天没动静）{/if}。<button type="button" class="link" data-halo-dex-crew on:click={() => go('crew')}>去调度塔看谁在岗</button></p>
 				<p class="brought">
 					{#if haul}
 						{#if known}{part.name}已经有 <b>{haul.done($totals)}</b> {haul.unit}，{/if}每{haul.unit.slice(0, 1)}带回 {haul.gives}。
@@ -176,24 +148,6 @@
 					<button type="button" aria-pressed={world.id === one.id} data-halo-dex-style={one.id} on:click={() => wear(one)}>
 						<span class="pic"><img class="bg" src={artUrl(one.id === 'space' ? 'space-2' : `bg-${one.id}`)} alt="" loading="lazy" /><img class="foe" src={artUrl(dexOf(one).find((foe) => foe.boss)?.art ?? '')} alt="" loading="lazy" /></span>
 						<b>{one.name}</b><small>{one.about}</small>
-					</button>
-				{/each}
-			</div>
-		{:else if tab === 'heroes'}
-			<p class="intro">谁在干活就由谁上场：聊天看用的模型，后台任务看执行的工具。等级来自真实的回答数和任务数。</p>
-			<div class="heroes">
-				{#each heroes as hero, i (hero.id)}
-					{@const n = deeds.get(hero.id) ?? 0}
-					{@const level = pilotLevel(n)}
-					<button type="button" class="g-card" class:is-new={known && !n} style:--tint={hero.tint} data-halo-dex-hero={hero.id} on:click={() => talk(i)}>
-						<span class="pic"><img src={artUrl(heroArt(hero.id, talker === hero.id ? 2 : 0))} alt="" loading="lazy" /></span>
-						<b>{hero.name}<small>{hero.role}</small></b>
-						<span class="of">{hero.of}</span>
-						{#if known}
-							<span class="lv"><span class="g-tag">{n ? `Lv.${level}` : '还没上过场'}</span><span class="g-bar"><i style:width={`${n ? ((n - (level - 1) ** 2) / (nextLevelAt(n) - (level - 1) ** 2)) * 100 : 0}%`} style:background={hero.color}></i></span></span>
-							<span class="of">{n ? `出场 ${n.toLocaleString('en-US')} 次，再 ${nextLevelAt(n) - n} 次升级` : '用一次它的模型就来'}</span>
-						{/if}
-						{#if talker === hero.id}<span class="say" aria-live="polite">{line}</span>{/if}
 					</button>
 				{/each}
 			</div>
@@ -404,74 +358,18 @@
 		font-weight: 650;
 		line-height: 1.55;
 	}
-	.heroes {
-		display: grid;
-		grid-template-columns: repeat(auto-fill, minmax(150px, 1fr));
-		gap: 10px;
-	}
-	.heroes button {
-		position: relative;
-		display: grid;
-		align-content: start;
-		gap: 4px;
-		text-align: left;
-	}
-	.heroes .pic {
-		display: grid;
-		height: 148px;
-		place-items: end center;
-		margin: -12px -12px 4px;
-		overflow: hidden;
-		border-bottom: 2.5px solid var(--ink);
-		border-radius: 17px 17px 0 0;
-		background: radial-gradient(circle at 50% 110%, #fff 0 34%, transparent 35%), var(--tint);
-	}
-	.heroes .pic img {
-		max-width: 96%;
-		height: 140px;
-		object-fit: contain;
-		object-position: 50% 100%;
-	}
-	.heroes .is-new .pic img {
-		opacity: 0.55;
-	}
-	.heroes b {
-		font-size: 16px;
-		font-weight: 900;
-	}
-	.heroes b small {
-		margin-left: 6px;
-		font-size: 12px;
-		font-weight: 750;
-		opacity: 0.75;
-	}
-	.of {
-		font-size: 11.5px;
+	.hands {
+		margin: 0;
+		font-size: 13.5px;
 		font-weight: 650;
-		line-height: 1.4;
-		opacity: 0.8;
 	}
-	.lv {
-		display: flex;
-		align-items: center;
-		gap: 6px;
-		margin-top: 2px;
-	}
-	.lv .g-bar {
-		flex: 1;
-	}
-	.heroes .say {
-		position: absolute;
-		top: 8px;
-		right: 8px;
-		left: 8px;
-		padding: 6px 10px;
-		border: 2.5px solid var(--ink);
-		border-radius: 13px;
-		background: #fff8e6;
-		font-size: 12.5px;
-		font-weight: 750;
-		line-height: 1.45;
+	.link {
+		padding: 2px;
+		border: 0;
+		background: none;
+		font-weight: 850;
+		text-decoration: underline;
+		cursor: pointer;
 	}
 	.book .head {
 		display: flex;

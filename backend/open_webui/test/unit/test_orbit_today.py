@@ -143,3 +143,54 @@ def test_totals_read_what_the_features_keep_for_this_user_only():
 def test_the_longest_row_of_days():
     assert orbit_today.longest_streak(set()) == 0
     assert orbit_today.longest_streak({5, 1, 2, 3, 9, 10}) == 3
+
+
+def test_answers_count_for_the_model_behind_an_assistant():
+    assert orbit_today._by_base([("asst-tea", 3), ("gpt-chat", 2), (None, 9), ("grok-chat", 1)], {"asst-tea": "gpt-chat"}) == {
+        "gpt-chat": 5,
+        "grok-chat": 1,
+    }
+
+
+def test_members_of_teams_are_told_by_their_runner():
+    plans = [{"members": [{"runner": "codex"}, {"runner": "offiagy"}, {"runner": None}, "x"]}, {"members": [{"runner": "codex"}]}, {}, None, {"members": 3}]
+    assert orbit_today._members(plans) == {"codex": 2, "offiagy": 1}
+
+
+def test_the_crew_is_told_by_span_and_by_feature_for_this_user_only():
+    from open_webui.models.agent_teams import AgentTeam
+    from open_webui.models.models import Model
+
+    midnight = NOW - 3600
+
+    def said(key, chat_id, model, at, user_id="crew-u", role="assistant"):
+        return ChatMessage(id=key, chat_id=chat_id, user_id=user_id, role=role, model=model, created_at=at, updated_at=at)
+
+    with get_db() as db:
+        db.add(Model(id="asst-crew", user_id="crew-u", base_model_id="gemini-chat", name="茶", params={}, meta={}, is_active=True, created_at=NOW, updated_at=NOW))
+        for key, meta in (("cr-1", {}), ("cr-2", {"answer_desk": {"id": "r"}}), ("cr-3", {"discussion_room": {"id": "d"}})):
+            db.add(Chat(id=key, user_id="crew-u", title="t", chat={}, created_at=NOW, updated_at=NOW, meta=meta))
+        db.add_all([
+            said("crm-1", "cr-1", "hermes-agent", NOW),
+            said("crm-2", "cr-1", "asst-crew", midnight - 2 * 86400),
+            said("crm-3", "cr-2", "gpt-chat", midnight - 20 * 86400),
+            said("crm-4", "cr-3", "gpt-chat", midnight - 40 * 86400),
+            said("crm-5", "cr-1", None, NOW, role="user"),
+            said("crm-6", "cr-1", "grok-chat", NOW, user_id="crew-v"),
+            ImageStudioItem(id="cri-1", user_id="crew-u", kind="gallery", data={"url": "x", "model": "gpt-image"}, created_at=NOW, updated_at=NOW),
+            ImageStudioItem(id="cri-2", user_id="crew-u", kind="gallery", data=None, created_at=NOW, updated_at=NOW),
+            AgentTeam(id="crt-1", user_id="crew-u", goal="g", title="t", status="approved", plan={"members": [{"runner": "codex"}]}, approved_at=NOW, created_at=NOW, updated_at=NOW),
+            AgentTeam(id="crt-2", user_id="crew-u", goal="g", title="t", status="approved", plan={"members": [{"runner": "agy"}]}, created_at=NOW, updated_at=NOW),
+        ])
+        db.commit()
+    found = orbit_today.crew("crew-u", midnight)
+    assert found["today"] == {"hermes-agent": 1}
+    assert found["week"] == {"hermes-agent": 1, "gemini-chat": 1}
+    assert found["month"] == {"hermes-agent": 1, "gemini-chat": 1, "gpt-chat": 1}
+    assert found["rooms"] == {
+        "chat": {"hermes-agent": 1, "gemini-chat": 1},
+        "answer": {"gpt-chat": 1},
+        "image": {"gpt-image": 1},
+        "team": {"codex": 1},
+    }
+    assert orbit_today.crew("crew-u", midnight) is found

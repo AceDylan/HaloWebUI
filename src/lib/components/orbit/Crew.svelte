@@ -1,0 +1,612 @@
+<script lang="ts">
+	// 调度塔: which partners really work. Everything here is read from the model gateway's own log and
+	// from what HaloWebUI keeps (crew-live.ts); a model the gateway has no channel for sleeps by itself.
+	import { onDestroy, onMount } from 'svelte';
+	import type { ModelCall } from '$lib/apis/hermes';
+	import { user } from '$lib/stores';
+	import { artUrl } from './art';
+	import { byDuty, crewBook, crewLost, type CrewNow, dutyNames, dutyWaiting, faultNames, liveOf, loadCrew, onDuty, rooms, roomOf, roster, takeDuty, wellOf } from './crew-live';
+	import { heroArt, heroDeeds, heroFor, heroOf } from './heroes';
+	import { nextLevelAt, pilotLevel, type Fleet } from './orbit';
+	import { loadTotals, totals } from './records';
+	import { change, num, save } from './save';
+	import { buzz, play } from './sfx';
+	import type { Place } from './ui';
+	import { loadVoyages, voyages } from './voyages';
+
+	export let fleet: Fleet;
+	export let go: (place: Place) => void;
+	/** out of the port, to a page of HaloWebUI */
+	export let leaveFor: (href: string) => void;
+
+	const tabs = [
+		{ id: 'crew', name: '在岗' },
+		{ id: 'line', name: '航线' },
+		{ id: 'use', name: '谁在用' }
+	] as const;
+	let tab: (typeof tabs)[number]['id'] = 'crew';
+	const admin = $user?.role === 'admin';
+	let known = false;
+	let now = Date.now();
+	// the running calls are looked at closely, the rest now and then; a hidden page asks nothing
+	const look = () => {
+		now = Date.now();
+		if (admin && document.visibilityState === 'visible') void loadCrew(tab === 'line' ? 4500 : 20_000);
+	};
+	const clock = setInterval(look, 5000);
+	onMount(() => {
+		void Promise.all([loadTotals(30_000), admin ? loadVoyages(30_000) : null, admin ? loadCrew(15_000) : null]).finally(() => (known = true));
+	});
+	onDestroy(() => {
+		clearInterval(clock);
+		clearTimeout(quiet);
+	});
+	$: if (tab) look();
+
+	$: book = $crewBook;
+	$: calls = book?.calls ?? null;
+	$: list = byDuty($roster);
+	$: up = list.filter(onDuty);
+	$: standby = list.filter((one) => one.duty === 'standby');
+	$: asleep = list.filter((one) => one.duty === 'rest');
+	$: sum = Object.values(calls?.today ?? {}).reduce((a, c) => ({ n: a.n + c.n, cost: a.cost + c.cost, bad: a.bad + c.bad }), { n: 0, cost: 0, bad: 0 });
+	$: why = !admin ? '网关的记录只有管理员看得到，这里按你自己的回答数显示。' : $crewLost ? '没连上 HaloWebUI 的记录，稍后会自动再试。' : book && !calls ? `网关记录暂时读不到：${book.offline ?? '没有回应'}。下面只有 HaloWebUI 自己的记录。` : '';
+
+	$: waiting = dutyWaiting($save, book, admin ? $voyages : []);
+	$: points = waiting.reduce((n, one) => n + one.points, 0);
+	let told = '';
+	function fetch() {
+		const pay = waiting;
+		change((s) => {
+			const got = takeDuty(s, pay);
+			told = `${got.slice(0, 5).map((one) => `${heroOf(one.id).name} +${number(one.points * 10)} 经验`).join('，')}${got.length > 5 ? ` 等 ${got.length} 位` : ''}，去星门讨伐用`;
+		});
+		play('chest');
+		buzz(40);
+	}
+
+	// ---- one of them, close up ----
+	let picked = '';
+	let line = '';
+	let quiet: ReturnType<typeof setTimeout>;
+	$: one = $roster.find((c) => c.hero.id === picked) ?? null;
+	$: deeds = heroDeeds($totals.models, fleet.tasks);
+	// who judges and who looks things up gives no answers: theirs is the work that was fetched
+	$: did = one ? (deeds.get(one.hero.id) ?? num($save, `gt.duty.${one.hero.id}`)) : 0;
+	$: live = liveOf(one ?? undefined);
+	function open(c: CrewNow) {
+		picked = c.hero.id;
+		line = '';
+		play('tap');
+	}
+	function talk() {
+		if (!one) return;
+		const { lines } = one.hero;
+		line = lines[(lines.indexOf(line) + 1) % lines.length];
+		clearTimeout(quiet);
+		quiet = setTimeout(() => (line = ''), 5000);
+		play('tap', 1.1);
+	}
+
+	// ---- 谁在用 ----
+	$: uses = rooms.map((room) => {
+		const by = $roster.flatMap((c) => c.rooms.filter((r) => r.room === room.id).map((r) => ({ c, n: r.n }))).sort((a, b) => b.n - a.n);
+		return { ...room, by, all: by.reduce((n, r) => n + r.n, 0) };
+	});
+
+	const number = (n: number) => Math.round(n).toLocaleString('en-US');
+	const secs = (ms: number) => (!ms ? '—' : ms >= 60_000 ? `${Math.round(ms / 6000) / 10} 分` : `${(ms / 1000).toFixed(ms < 10_000 ? 1 : 0)} 秒`);
+	const clockOf = (at: number) => new Date(at * 1000).toLocaleTimeString('zh-CN', { hour: '2-digit', minute: '2-digit', hour12: false });
+	const ago = (at: number) => {
+		const m = Math.max(0, (now / 1000 - at) / 60);
+		return m < 1 ? '刚刚' : m < 60 ? `${Math.floor(m)} 分钟前` : m < 1440 ? `${Math.floor(m / 60)} 小时前` : `${Math.floor(m / 1440)} 天前`;
+	};
+	const SOURCES: Record<ModelCall['source'], string> = { halo: 'HaloWebUI / Hermes', camera: '相机', codex: 'Codex', claude: 'Claude Code', check: '网关自检' };
+	const didOf = (c: CrewNow, span: 'today' | 'week' | 'month') => {
+		const parts = [c.calls[span].n ? `${number(c.calls[span].n)} 次调用` : '', c.tasks[span] ? `${c.tasks[span]} 件任务` : '', !c.calls[span].n && c.said[span] ? `${number(c.said[span])} 次回答` : ''].filter(Boolean);
+		return parts.join(' · ') || '0';
+	};
+	const nowOf = (c: CrewNow) => (c.last ? `${c.last.upstream} · ${c.last.channel}` : c.hero.id === 'hermes' ? '走 Hermes 自己的主模型' : c.tasks.month ? '走自己的命令行，不经过网关' : c.names[0] ?? '最近没有调用');
+	const tall = (c: CrewNow) => Math.max(1, ...c.hours);
+</script>
+
+<div class="g-tabs">
+	{#each tabs as t (t.id)}<button type="button" aria-pressed={tab === t.id} data-halo-crew-tab={t.id} on:click={() => (tab = t.id)}>{t.name}</button>{/each}
+</div>
+<div class="g-roll" data-halo-crew={tab}>
+	<div class="wrap">
+		{#if why}<p class="g-note say">{why}</p>{/if}
+		{#if tab === 'crew'}
+			<section class="top" style:--bg={`url(${artUrl('control')})`}>
+				<div class="stand" aria-hidden="true">{#each up.slice(0, 4) as c (c.hero.id)}<img src={artUrl(heroArt(c.hero.id, c.duty === 'busy' ? 1 : 0))} alt="" />{/each}</div>
+				<div class="plate">
+					<b>{known || book ? `${up.length} 位在岗` : '正在点名…'}</b>
+					{#if calls}<span>今天 {number(sum.n)} 次调用{sum.cost >= 0.01 ? `，$${sum.cost.toFixed(2)}` : ''}{sum.bad ? `，${sum.bad} 次失败` : ''}</span>{/if}
+					<button type="button" class="g-btn is-small is-gold" disabled={!points} on:click={fetch} data-halo-crew-pay>{points ? `收出勤 ${number(points)} 分` : '出勤分收过了'}</button>
+				</div>
+			</section>
+			{#if told}<p class="g-note say" aria-live="polite">{told} <button type="button" class="link" on:click={() => go('gate')}>去看看</button></p>{/if}
+			<div class="cards">
+				{#each up as c (c.hero.id)}
+					{@const well = wellOf(c.calls.week)}
+					<button type="button" class="g-card card" style:--tint={c.hero.tint} on:click={() => open(c)} data-halo-crew-hero={c.hero.id}>
+						<span class="face"><img src={artUrl(`hface-${c.hero.id}`)} alt="" loading="lazy" /></span>
+						<span class="who"><b>{c.hero.name}</b><small>{c.hero.role}</small><i class="lamp" class:is-busy={c.duty === 'busy'}>{dutyNames[c.duty]}</i></span>
+						<span class="ver" title={nowOf(c)}>{nowOf(c)}</span>
+						<span class="hours" aria-hidden="true">{#each c.hours as h}<i style:height={`${h ? Math.max(14, (h / tall(c)) * 100) : 4}%`} class:is-none={!h}></i>{/each}</span>
+						<span class="nums"><span>今天<b>{didOf(c, 'today')}</b></span><span>7 天<b>{didOf(c, 'week')}</b></span><span>回话<b>{secs(c.calls.week.ms)}</b></span><span>成功<b>{well === null ? '—' : `${well}%`}</b></span></span>
+					</button>
+				{/each}
+			</div>
+			{#if standby.length}
+				<h3>待命 <small>最近七天没派上用场，随时能叫</small></h3>
+				<div class="rest">{#each standby as c (c.hero.id)}<button type="button" class="mini" on:click={() => open(c)} data-halo-crew-hero={c.hero.id}><img src={artUrl(`hface-${c.hero.id}`)} alt="" loading="lazy" /><b>{c.hero.name}</b><small>{c.calls.month.n + c.said.month + c.tasks.month ? `30 天 ${number(c.calls.month.n + c.said.month + c.tasks.month)} 次` : '30 天没用过'}</small></button>{/each}</div>
+			{/if}
+			{#if asleep.length}
+				<h3>休眠舱 <small>网关里没有它们的渠道，接上就会醒</small></h3>
+				<div class="rest is-asleep">{#each asleep as c (c.hero.id)}<button type="button" class="mini" on:click={() => open(c)} data-halo-crew-hero={c.hero.id}><img src={artUrl(`hface-${c.hero.id}`)} alt="" loading="lazy" /><b>{c.hero.name}</b><small>{c.hero.of}</small></button>{/each}</div>
+			{/if}
+		{:else if tab === 'line'}
+			<section class="g-card">
+				<div class="head"><h3>正在跑</h3><span class="g-tag">{calls?.running.length ?? 0} 个请求 · {$roster.reduce((n, c) => n + c.out, 0)} 件任务</span></div>
+				{#if calls?.running.length || $roster.some((c) => c.out)}
+					<ul class="lanes">
+						{#each $roster.filter((c) => c.out) as c (c.hero.id)}<li><span class="from">后台任务</span><span class="track"><i></i></span><img src={artUrl(`hface-${c.hero.id}`)} alt="" /><div><b>{c.hero.name}</b><small>{c.out} 件在做</small></div></li>{/each}
+						{#each calls?.running ?? [] as call (call.id)}{@const hero = heroOf(heroFor(call.model))}<li><span class="from">{SOURCES[call.source]}</span><span class="track"><i></i></span><img src={artUrl(`hface-${hero.id}`)} alt="" /><div><b>{hero.name}</b><small>{call.model} → {call.upstream || '还没选定'} · {Math.max(0, Math.round(now / 1000 - call.at))} 秒</small></div></li>{/each}
+					</ul>
+				{:else}<p class="none">{calls ? '这会儿没有请求在跑。' : '读不到网关，看不到请求。'}</p>{/if}
+			</section>
+			{#if calls?.feed.length}
+				<section class="g-card">
+					<div class="head"><h3>刚刚</h3><span class="g-tag">最近 {calls.feed.length} 次</span></div>
+					<ul class="feed">
+						{#each calls.feed as call (call.id)}{@const hero = heroOf(heroFor(call.model))}
+							<li><img src={artUrl(`hface-${hero.id}`)} alt="" /><div><b>{hero.name}<small>{call.model}</small></b><small>{call.upstream} · {call.channel} · {SOURCES[call.source]}</small></div><span><i class:is-bad={!call.ok && !call.gone}>{call.ok ? '好了' : call.gone ? '对方先走' : '失败'}</i><small>{secs(call.ms)} · {clockOf(call.at)}</small></span></li>
+						{/each}
+					</ul>
+				</section>
+			{/if}
+			{#if calls}
+				<section class="g-card">
+					<div class="head"><h3>近 7 天的故障</h3>{#if calls.faults.length}<button type="button" class="g-btn is-small is-coral" on:click={() => go('gate')}>去讨伐</button>{/if}</div>
+					{#if calls.faults.length}
+						<ul class="feed">{#each calls.faults as f (`${f.kind}.${f.model}.${f.channel}`)}<li><img src={artUrl(`boss-fault-${f.kind}`)} alt="" /><div><b>{faultNames[f.kind].name}<small>{f.model}</small></b><small>{faultNames[f.kind].what}，{f.n} 次 · {ago(f.at)}。{faultNames[f.kind].do}</small></div></li>{/each}</ul>
+					{:else}<p class="none">一次失败都没有。</p>{/if}
+				</section>
+			{/if}
+		{:else}
+			<p class="lead">近 30 天，HaloWebUI 的每个功能由谁在干。点名字看详情，点功能直接过去。</p>
+			{#each uses as use (use.id)}
+				<section class="g-card use" data-halo-crew-room={use.id}>
+					<div class="head"><div><h3>{use.name}</h3><small>{use.about}</small></div><button type="button" class="g-btn is-small" on:click={() => leaveFor(use.href)}>打开</button></div>
+					{#if use.all}
+						<div class="split" aria-hidden="true">{#each use.by as r (r.c.hero.id)}<i style:flex-grow={r.n} style:background={r.c.hero.color}></i>{/each}</div>
+						<div class="folk">{#each use.by.slice(0, 6) as r (r.c.hero.id)}<button type="button" class="person" on:click={() => open(r.c)}><img src={artUrl(`hface-${r.c.hero.id}`)} alt="" loading="lazy" /><b>{r.c.hero.name}</b><small>{number(r.n)} {use.unit}</small></button>{/each}</div>
+					{:else}<p class="none">{known ? '近 30 天没用过。' : '正在数…'}</p>{/if}
+				</section>
+			{/each}
+		{/if}
+	</div>
+</div>
+
+{#if one}
+	{@const well = wellOf(one.calls.week)}
+	<div class="g-veil"><div class="g-sheet who-sheet" role="dialog" aria-label={one.hero.name} style:--tint={one.hero.tint} data-halo-crew-sheet={one.hero.id}>
+		<button type="button" class="big" aria-label={`和${one.hero.name}说话`} on:click={talk}><img src={artUrl(heroArt(one.hero.id, line ? 2 : one.duty === 'busy' ? 1 : 0))} alt="" class:is-off={one.duty === 'rest'} />{#if line}<span class="bubble" aria-live="polite">{line}</span>{/if}</button>
+		<h3>{one.hero.name} <small>{one.hero.role} · {dutyNames[one.duty]}</small></h3>
+		<p class="of">{one.hero.of}</p>
+		<dl>
+			<div><dt>现在接的是</dt><dd>{nowOf(one)}</dd></div>
+			{#if one.names.length}<div><dt>叫它的名字</dt><dd>{one.names.slice(0, 5).join('、')}</dd></div>{/if}
+			<div><dt>今天 / 7 天 / 30 天</dt><dd>{didOf(one, 'today')} / {didOf(one, 'week')} / {didOf(one, 'month')}</dd></div>
+			{#if one.calls.week.n}<div><dt>7 天平均回话</dt><dd>{secs(one.calls.week.ms)}，成功率 {well === null ? '—' : `${well}%`}{one.calls.week.cost >= 0.01 ? `，$${one.calls.week.cost.toFixed(2)}` : ''}</dd></div>{/if}
+			{#if one.last}<div><dt>上一次</dt><dd>{ago(one.last.at)}</dd></div>{/if}
+			{#if one.rooms.length}<div><dt>30 天都在</dt><dd>{one.rooms.slice(0, 5).map((r) => `${roomOf(r.room).name} ${number(r.n)} ${roomOf(r.room).unit}`).join('，')}</dd></div>{/if}
+			{#each one.faults.slice(0, 3) as f}<div><dt>{faultNames[f.kind].name}</dt><dd>{f.model} {faultNames[f.kind].what} {f.n} 次，{ago(f.at)}</dd></div>{/each}
+			<div><dt>从认识到现在</dt><dd>{did ? `${number(did)} {deeds.has(one.hero.id) ? '次' : '分出勤'}，Lv.${pilotLevel(did)}，再 ${nextLevelAt(did) - did} {deeds.has(one.hero.id) ? '次' : '分'}升级` : '还没出过场'}</dd></div>
+			<div><dt>带进星门讨伐</dt><dd>攻击 +{live.atk}%，速度 +{live.spd}，暴击率 +{live.crit}%</dd></div>
+		</dl>
+		<div class="g-acts"><button type="button" class="g-btn is-small" on:click={() => go('gate')}>去星门讨伐</button><button type="button" class="g-btn is-small is-gold" on:click={() => (picked = '')}>好</button></div>
+	</div></div>
+{/if}
+
+<style>
+	.wrap {
+		display: grid;
+		gap: 12px;
+		max-width: 1120px;
+		margin: 0 auto;
+		padding: 12px 12px 26px;
+	}
+	button {
+		color: var(--ink);
+	}
+	.say {
+		border: 2.5px solid var(--ink);
+		border-radius: 14px;
+	}
+	.link {
+		padding: 2px 4px;
+		border: 0;
+		background: none;
+		font-weight: 850;
+		text-decoration: underline;
+		cursor: pointer;
+	}
+	.top {
+		position: relative;
+		display: flex;
+		align-items: flex-end;
+		justify-content: space-between;
+		gap: 10px;
+		min-height: 186px;
+		padding: 12px;
+		overflow: hidden;
+		border: 3px solid var(--ink);
+		border-radius: 22px;
+		background: var(--bg) center / cover;
+	}
+	.stand {
+		display: flex;
+		flex: 1;
+		align-items: flex-end;
+		min-width: 0;
+		height: 160px;
+	}
+	.stand img {
+		min-width: 0;
+		height: 100%;
+		margin-right: -26px;
+		object-fit: contain;
+		object-position: 50% 100%;
+		filter: drop-shadow(0 4px 0 rgba(20, 8, 40, 0.35));
+	}
+	.plate {
+		position: relative;
+		display: grid;
+		gap: 5px;
+		max-width: 62%;
+		padding: 9px 13px 11px;
+		border: 3px solid var(--ink);
+		border-radius: 18px;
+		background: var(--paper);
+	}
+	.plate b {
+		font-size: 19px;
+		font-weight: 900;
+		line-height: 1.2;
+	}
+	.plate span {
+		font-size: 12.5px;
+		font-weight: 700;
+	}
+	.cards {
+		display: grid;
+		grid-template-columns: repeat(auto-fill, minmax(min(100%, 290px), 1fr));
+		gap: 11px;
+	}
+	.card {
+		display: grid;
+		grid-template-columns: 58px minmax(0, 1fr);
+		align-items: center;
+		gap: 3px 11px;
+		padding: 10px 12px;
+		background: linear-gradient(115deg, var(--tint), var(--paper) 62%);
+		text-align: left;
+		cursor: pointer;
+	}
+	.face {
+		grid-row: span 2;
+		width: 58px;
+		height: 58px;
+		overflow: hidden;
+		border: 2.5px solid var(--ink);
+		border-radius: 17px;
+		background: var(--paper);
+	}
+	.face img {
+		width: 100%;
+		height: 100%;
+		object-fit: cover;
+	}
+	.who {
+		display: flex;
+		align-items: baseline;
+		gap: 6px;
+	}
+	.who b {
+		font-size: 16px;
+		font-weight: 900;
+	}
+	.lamp {
+		margin-left: auto;
+		padding: 0 8px;
+		border: 2px solid var(--ink);
+		border-radius: 99px;
+		background: #bff0d6;
+		font-size: 11.5px;
+		font-style: normal;
+		font-weight: 850;
+	}
+	.lamp.is-busy {
+		background: var(--gold);
+	}
+	.ver {
+		overflow: hidden;
+		font-size: 12px;
+		font-weight: 700;
+		text-overflow: ellipsis;
+		white-space: nowrap;
+	}
+	.hours {
+		display: flex;
+		grid-column: 1 / -1;
+		align-items: flex-end;
+		gap: 2px;
+		height: 26px;
+		margin-top: 4px;
+	}
+	.hours i {
+		flex: 1;
+		min-height: 2px;
+		border-radius: 2px 2px 0 0;
+		background: #6a4fa8;
+	}
+	.hours i.is-none {
+		background: #cfc2e0;
+	}
+	.nums {
+		display: flex;
+		flex-wrap: wrap;
+		grid-column: 1 / -1;
+		gap: 2px 13px;
+		font-size: 11.5px;
+		font-weight: 650;
+	}
+	.nums b {
+		margin-left: 5px;
+		font-size: 12.5px;
+		font-weight: 900;
+	}
+	h3 {
+		margin: 0;
+		font-size: 16px;
+		font-weight: 900;
+	}
+	.wrap > h3 {
+		margin: 6px 3px -4px;
+	}
+	.rest {
+		display: grid;
+		grid-template-columns: repeat(auto-fill, minmax(104px, 1fr));
+		gap: 8px;
+	}
+	.mini,
+	.person {
+		display: grid;
+		justify-items: center;
+		min-width: 0;
+		padding: 7px 5px;
+		border: 2.5px solid var(--ink);
+		border-radius: 15px;
+		background: var(--paper);
+		cursor: pointer;
+	}
+	.mini img,
+	.person img {
+		width: 48px;
+		height: 48px;
+		object-fit: cover;
+	}
+	.mini b,
+	.person b {
+		font-size: 13px;
+		font-weight: 850;
+	}
+	.mini small,
+	.person small {
+		font-size: 11px;
+		text-align: center;
+	}
+	.is-asleep .mini {
+		background: #ddd4ea;
+	}
+	.is-asleep img,
+	.is-off {
+		filter: grayscale(1);
+		opacity: 0.55;
+	}
+	.head {
+		display: flex;
+		align-items: center;
+		justify-content: space-between;
+		gap: 10px;
+		margin-bottom: 6px;
+	}
+	.head .g-btn {
+		flex: none;
+	}
+	.none,
+	.lead {
+		margin: 4px 2px;
+		font-size: 13px;
+		font-weight: 650;
+	}
+	ul {
+		margin: 0;
+		padding: 0;
+		list-style: none;
+	}
+	.lanes li,
+	.feed li {
+		display: flex;
+		align-items: center;
+		gap: 10px;
+		padding: 7px 0;
+	}
+	.lanes li + li,
+	.feed li + li {
+		border-top: 2px dashed rgba(42, 20, 64, 0.16);
+	}
+	.lanes img,
+	.feed img {
+		flex: none;
+		width: 42px;
+		height: 42px;
+		object-fit: contain;
+	}
+	.lanes div,
+	.feed div {
+		flex: 1;
+		min-width: 0;
+	}
+	.lanes b,
+	.feed b {
+		display: block;
+		font-weight: 900;
+	}
+	.feed b small {
+		margin-left: 6px;
+	}
+	.lanes small,
+	.feed div > small {
+		display: block;
+		overflow-wrap: anywhere;
+	}
+	.feed li > span {
+		display: grid;
+		flex: none;
+		justify-items: end;
+	}
+	.feed i {
+		font-size: 12px;
+		font-style: normal;
+		font-weight: 850;
+		color: #157a4b;
+	}
+	.feed i.is-bad {
+		color: #c6352b;
+	}
+	.from {
+		flex: none;
+		padding: 1px 8px;
+		border: 2px solid var(--ink);
+		border-radius: 99px;
+		background: #d9ecff;
+		font-size: 11.5px;
+		font-weight: 800;
+	}
+	.track {
+		position: relative;
+		flex: 0 1 74px;
+		height: 4px;
+		border-radius: 9px;
+		background: repeating-linear-gradient(90deg, var(--ink) 0 6px, transparent 6px 11px);
+	}
+	.track i {
+		position: absolute;
+		top: -5px;
+		left: 40%;
+		width: 14px;
+		height: 14px;
+		border: 2.5px solid var(--ink);
+		border-radius: 50%;
+		background: var(--gold);
+	}
+	@media (hover: hover) and (pointer: fine) and (min-width: 768px) and (prefers-reduced-motion: no-preference) {
+		.track i {
+			animation: sail 1.7s linear infinite;
+		}
+	}
+	@keyframes sail {
+		from {
+			left: 0;
+			transform: translateX(-50%);
+		}
+		to {
+			left: 100%;
+			transform: translateX(-50%);
+		}
+	}
+	.split {
+		display: flex;
+		height: 14px;
+		overflow: hidden;
+		border: 2px solid var(--ink);
+		border-radius: 99px;
+	}
+	.split i {
+		flex: 1 0 0;
+		min-width: 2px;
+	}
+	.folk {
+		display: grid;
+		grid-template-columns: repeat(auto-fill, minmax(84px, 1fr));
+		gap: 7px;
+		margin-top: 9px;
+	}
+	.who-sheet .big {
+		position: relative;
+		display: grid;
+		width: 100%;
+		height: 176px;
+		place-items: end center;
+		border: 3px solid var(--ink);
+		border-radius: 18px;
+		background: radial-gradient(circle at 50% 110%, #fff 0 34%, transparent 35%), var(--tint);
+		cursor: pointer;
+	}
+	.who-sheet .big img {
+		height: 168px;
+		object-fit: contain;
+	}
+	.bubble {
+		position: absolute;
+		top: 8px;
+		right: 8px;
+		left: 8px;
+		padding: 6px 10px;
+		border: 2.5px solid var(--ink);
+		border-radius: 13px;
+		background: #fff8e6;
+		font-size: 13px;
+		font-weight: 750;
+	}
+	.who-sheet h3 {
+		margin-top: 9px;
+	}
+	.of {
+		font-size: 12.5px;
+		font-weight: 650;
+	}
+	dl {
+		display: grid;
+		gap: 5px;
+		margin: 9px 0 0;
+		text-align: left;
+	}
+	dl div {
+		display: grid;
+		grid-template-columns: 112px minmax(0, 1fr);
+		gap: 8px;
+	}
+	dt {
+		font-size: 12px;
+		font-weight: 700;
+		opacity: 0.8;
+	}
+	dd {
+		margin: 0;
+		font-size: 13px;
+		font-weight: 800;
+		overflow-wrap: anywhere;
+	}
+	@media (max-width: 420px) {
+		.lanes .track {
+			flex-basis: 26px;
+		}
+		.stand img:nth-child(n + 3) {
+			display: none;
+		}
+	}
+</style>

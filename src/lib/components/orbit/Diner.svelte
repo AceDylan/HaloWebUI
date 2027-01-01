@@ -40,10 +40,9 @@
 	} from './diner-data';
 	import { carry, cook, OPEN_SECONDS, settle, start, step, wantsOf, type Evening, type Pan } from './diner-engine';
 	import { speciesOf } from './fishing-data';
-	import { visitorsOf } from './haul';
+	import { roster, visitorsOf } from './crew-live';
 	import { heroAt } from './heroes';
 	import { crew, type Fleet } from './orbit';
-	import { totals } from './records';
 	import { dayKey } from './rand';
 	import { add, addToday, atLeast, buy, change, earn, num, own, prefer, save, write } from './save';
 	import { buzz, play } from './sfx';
@@ -111,7 +110,7 @@
 			mastery: Object.fromEntries(menu.map((id) => [id, masteryOf(num($save, `cook.${id}`))])),
 			crowd: crowd.stove,
 			tip: 1 + look.tip / 100,
-			crew: [...[0, 1, 2].filter((i) => fleet.today[i] > 0), ...visitorsOf($totals.models)]
+			crew: [...[0, 1, 2].filter((i) => fleet.today[i] > 0), ...visitorsOf($roster)]
 		});
 		if (special) change((s) => add(s, `eat.${special}`));
 		special = '';

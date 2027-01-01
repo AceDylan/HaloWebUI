@@ -42,6 +42,9 @@ POST /api/v1/hermes/gateway/estop (like ``hermes pause``/``resume``) and GET …
 newest redacted ERROR entries of errors.log) sit on the same section (plugin ``ops.py``); GET
 /api/v1/hermes/jobs/{id}/executions is a job's recent runs for the schedules page (admin).
 
+GET /api/v1/hermes/orbit-crew?since= — which models really work, for 星港's 调度塔 (admin): the model
+gateway's calls (plugin ``model_calls.py``) beside the answers and features of HaloWebUI itself.
+
 GET /api/v1/hermes/sessions — hermes sessions from another surface (Telegram,
 QQ, CLI); POST /api/v1/hermes/sessions/{id}/import turns one into a chat whose
 id is the hermes session id, so the chat continues that session. PATCH / DELETE
@@ -899,6 +902,18 @@ async def get_orbit_today(since: int = Query(ge=0), user=Depends(get_verified_us
 async def get_orbit_totals(offset: int = Query(default=0, ge=-840, le=840), user=Depends(get_verified_user)):
     """成就墙的累计次数：对话、图片、文件、精答、讨论、协作、视频、自动分流和各模型的回答，只数已有记录。offset 是本地时区比 UTC 快的分钟数。"""
     return {"totals": await asyncio.to_thread(orbit_today.totals, user.id, offset)}
+
+
+@router.get("/orbit-crew")
+async def get_orbit_crew(request: Request, since: int = Query(ge=0), user=Depends(get_admin_user)):
+    """星港「调度塔」：各模型真实干了多少活。calls 是模型网关的调用（经 Hermes 插件读，读不到时为 null，
+    原因写在 offline），halo 是 HaloWebUI 里的回答数和各功能用了谁。since 是本地零点的 Unix 秒。"""
+    calls, offline = None, None
+    try:
+        calls = await hermes_admin.model_calls(request, user, since)
+    except HermesSessionsError as e:
+        offline = e.detail[:200]
+    return {"calls": calls, "offline": offline, "halo": await asyncio.to_thread(orbit_today.crew, user.id, since)}
 
 
 def _require_quota_credentials(

@@ -1074,6 +1074,56 @@ export const getOrbitTotals = async (token: string): Promise<OrbitTotals> => {
 	return (await res.json()).totals as OrbitTotals;
 };
 
+/** Calls of one model in a stretch of time, as the model gateway logs them. */
+export type ModelCalls = { n: number; bad: number; gone: number; ms: number; tokens: number; cost: number };
+export type ModelCall = {
+	id: string;
+	model: string;
+	/** the version that really answered, and the channel it came over */
+	upstream: string;
+	channel: string;
+	/** seconds */
+	at: number;
+	ms: number;
+	source: 'halo' | 'camera' | 'codex' | 'claude' | 'check';
+};
+export type FaultKind = 'limit' | 'auth' | 'refuse' | 'slow' | 'cut' | 'down';
+export type ModelFault = { model: string; channel: string; kind: FaultKind; n: number; at: number; status: number };
+export type GatewayCalls = {
+	at: number;
+	midnight: number;
+	today: Record<string, ModelCalls>;
+	week: Record<string, ModelCalls>;
+	month: Record<string, ModelCalls>;
+	/** calls by model of each day, today first */
+	days: Array<Record<string, number>>;
+	running: ModelCall[];
+	latest: Record<string, Pick<ModelCall, 'upstream' | 'channel' | 'at' | 'ms'>>;
+	/** the last 24 hours by model, the present one last */
+	hours: Record<string, number[]>;
+	sources: Partial<Record<ModelCall['source'], number>>;
+	feed: Array<ModelCall & { ok: boolean; gone: boolean }>;
+	faults: ModelFault[];
+	/** names and patterns (gpt*) the gateway has a working channel for */
+	served: string[];
+};
+export type OrbitCrew = {
+	calls: GatewayCalls | null;
+	/** why there are no calls */
+	offline: string | null;
+	/** answers in HaloWebUI by model; `rooms`: in which feature, the last thirty days */
+	halo: Record<'today' | 'week' | 'month', Record<string, number>> & { rooms: Record<string, Record<string, number>> };
+};
+
+/** Which models really work: 星港's 调度塔 (admin only). `since`: this device's midnight, seconds. */
+export const getOrbitCrew = async (token: string, since: number): Promise<OrbitCrew> => {
+	const res = await fetch(`${WEBUI_API_BASE_URL}/hermes/orbit-crew?since=${Math.floor(since)}`, {
+		headers: jsonHeaders(token)
+	});
+	if (!res.ok) throw await detailOf(res);
+	return (await res.json()) as OrbitCrew;
+};
+
 // ---- Hermes 模型路由 (main model, fallback chain, sub-agents, auxiliary, media; admin only) ----
 
 export type HermesRoutingModel = {

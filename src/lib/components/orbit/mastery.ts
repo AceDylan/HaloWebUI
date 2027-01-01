@@ -8,7 +8,7 @@ import { hash, seeded, shuffle } from './rand';
 import { add, atLeast, earn, num, own } from './save';
 import type { Place } from './ui';
 
-export type TrackId = 'voyage' | 'tower' | 'squad' | 'deck' | 'fishing' | 'diner' | 'cargo' | 'treasure' | 'alchemy' | 'base';
+export type TrackId = 'voyage' | 'tower' | 'squad' | 'deck' | 'fishing' | 'diner' | 'cargo' | 'treasure' | 'alchemy' | 'base' | 'gate';
 export interface Track {
 	id: TrackId;
 	name: string;
@@ -36,7 +36,8 @@ export const tracks: Track[] = [
 	{ id: 'cargo', name: '物流', place: 'cargo', art: 'cargo-freighter', color: '#7ec27a', how: '送出的货、接通的航线', xp: (s) => num(s, 'cargo.sent') * 3 + sum(s, 'pipe.s.') * 10 },
 	{ id: 'treasure', name: '寻宝', place: 'treasure', art: 'icon-chest-open', color: '#d08a52', how: '叠叠乐的星星、拼好的图', xp: (s) => num(s, 'stack.stars') * 12 + sum(s, 'jig.') * 25 },
 	{ id: 'alchemy', name: '炼金', place: 'alchemy', art: 'icon-cauldron', color: '#46d39a', how: '炼过的配方、集到的卡、奇迹配方', xp: (s) => num(s, 'brew') * 12 + sum(s, 'card.', some) * 6 + s.own.filter((id) => id.startsWith('secret.')).length * 40 },
-	{ id: 'base', name: '建设', place: 'base', art: 'bld-dock-1', color: '#c79bff', how: '建筑等级、装饰、认出的星座、收过的租', xp: (s) => sum(s, 'lv.', (n) => 5 * n * n) + sum(s, 'deco.') * 4 + sum(s, 'sky.') * 20 + num(s, 'base.n') * 6 }
+	{ id: 'base', name: '建设', place: 'base', art: 'bld-dock-1', color: '#c79bff', how: '建筑等级、装饰、认出的星座、收过的租', xp: (s) => sum(s, 'lv.', (n) => 5 * n * n) + sum(s, 'deco.') * 4 + sum(s, 'sky.') * 20 + num(s, 'base.n') * 6 },
+	{ id: 'gate', name: '讨伐', place: 'gate', art: 'boss-fault-limit', color: '#ff7ab0', how: '打赢的场次、星星、故障首领、回廊层数、突破', xp: (s) => num(s, 'gt.won') * 5 + sum(s, 'gt.st.') * 8 + num(s, 'gt.faults') * 20 + num(s, 'gt.tower') * 8 + sum(s, 'gt.r.') * 25 }
 ];
 export const trackOf = (id: TrackId) => tracks.find((t) => t.id === id)!;
 
@@ -138,7 +139,9 @@ const pool: Bounty[] = [
 	{ key: 'stack', need: 6, text: '叠叠寻宝过 6 关', place: 'treasure', art: 'icon-chest' },
 	{ key: 'alchemy', need: 12, text: '炼 12 张灵感配方', place: 'alchemy', art: 'icon-cauldron' },
 	{ key: 'cargo', need: 60, text: '收 60 船货', place: 'cargo', art: 'cargo-whale' },
-	{ key: 'pipe', need: 6, text: '接通 6 次航线', place: 'cargo', art: 'cargo-station' }
+	{ key: 'pipe', need: 6, text: '接通 6 次航线', place: 'cargo', art: 'cargo-station' },
+	{ key: 'gate', need: 25, text: '星门讨伐打赢 25 场', place: 'gate', art: 'gear-3' },
+	{ key: 'gatefault', need: 5, text: '讨伐 5 只故障首领', place: 'gate', art: 'boss-fault-slow' }
 ];
 export const BOUNTIES = 5;
 export const BOUNTY_PRIZE: Prize = { coins: 500, candy: 0, shards: 25 };
@@ -146,8 +149,10 @@ export const BOUNTY_ALL: Prize = { coins: 1500, candy: 3, shards: 80 };
 /** Five, each in another game, the same for everybody that week. */
 export function bountiesOf(week: string): Bounty[] {
 	const rand = seeded(hash(`bounty.${week}`));
+	// 星门讨伐 opened in the middle of a week whose five were already hung out
+	const open = week < '2027-01-04' ? pool.filter((b) => b.place !== 'gate') : pool;
 	const seen = new Set<Place>();
-	return shuffle(pool, rand).filter((b) => !seen.has(b.place) && seen.add(b.place)).slice(0, BOUNTIES);
+	return shuffle(open, rand).filter((b) => !seen.has(b.place) && seen.add(b.place)).slice(0, BOUNTIES);
 }
 const DAY_MS = 86_400_000;
 export const weekOf = (now = Date.now()) => mondayOf(now / 1000);

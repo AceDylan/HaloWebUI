@@ -235,3 +235,50 @@ def test_an_extension_switch_waits_for_the_plugin_cli(monkeypatch):
     asyncio.run(admin.switch_extension(None, None, "plugins", "web/exa", True))
     assert calls == [("POST", "/extensions", {"kind": "plugins", "name": "web/exa", "enabled": True},
                       admin.EXTENSION_SWITCH_TIMEOUT)]
+
+
+def test_model_calls_keep_only_what_the_page_shows():
+    out = admin.normalize_model_calls({
+        "at": 100, "midnight": 50,
+        "today": {"gpt-chat": {"n": 3, "bad": 1, "gone": "x", "ms": 900, "tokens": 20, "cost": 0.123456, "key": "sk-abc"}, "bad": 3},
+        "week": None,
+        "days": [{"gpt-chat": 3, "none": 0}, "junk"],
+        "running": [{"id": "r", "model": "gpt-chat", "at": 99, "source": "root", "error": "sk-abc"}],
+        "latest": {"gpt-chat": {"upstream": "gpt-6", "channel": "main", "at": 90, "ms": 5, "id": "x"}},
+        "hours": {"gpt-chat": [1, "x"] * 20},
+        "sources": {"halo": 3, "root": 4},
+        "feed": [{"id": "f", "model": "gpt-chat", "ok": True, "gone": 1}],
+        "faults": [
+            {"model": "gpt-chat", "channel": "main", "kind": "limit", "n": 2, "at": 90, "status": 429, "error": "sk-abc"},
+            {"model": "gpt-chat", "kind": "anything", "n": 1},
+        ],
+        "served": ["gpt-chat", 4],
+    })
+    assert out["today"] == {"gpt-chat": {"n": 3, "bad": 1, "gone": 0, "ms": 900, "tokens": 20, "cost": 0.1235}}
+    assert out["week"] == {} and out["month"] == {}
+    assert out["days"] == [{"gpt-chat": 3}]
+    assert out["running"][0]["source"] == "halo"
+    assert out["latest"] == {"gpt-chat": {"upstream": "gpt-6", "channel": "main", "at": 90, "ms": 5}}
+    assert len(out["hours"]["gpt-chat"]) == 24
+    assert out["sources"] == {"halo": 3}
+    assert out["feed"][0]["ok"] is True and out["feed"][0]["gone"] is False
+    assert [one["kind"] for one in out["faults"]] == ["limit"]
+    assert out["served"] == ["gpt-chat"]
+    assert "sk-abc" not in str(out)
+
+
+def test_model_calls_of_an_odd_answer_are_empty():
+    out = admin.normalize_model_calls({"today": [], "days": {}, "latest": 3, "hours": [], "faults": "x", "served": "gpt"})
+    assert out["today"] == {} and out["latest"] == {} and out["faults"] == [] and out["served"] == [] and out["days"] == []
+
+
+def test_model_calls_ask_the_plugin_since_midnight(monkeypatch):
+    asked = []
+
+    async def fake_call(request, user, method, path, **more):
+        asked.append((method, path))
+        return {"at": 5}
+
+    monkeypatch.setattr(admin, "_admin_call", fake_call)
+    assert asyncio.run(admin.model_calls(None, None, 1234))["at"] == 5
+    assert asked == [("GET", "/v1/halo-teams/model-calls?since=1234")]

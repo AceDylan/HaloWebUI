@@ -19,6 +19,8 @@ export type Place =
 	| 'squad'
 	| 'alchemy'
 	| 'cargo'
+	| 'gate'
+	| 'crew'
 	| 'mastery'
 	| 'wardrobe'
 	| 'feats'
@@ -27,7 +29,7 @@ export type Place =
 	| 'taste'
 	| 'dex';
 /** where something is played: the rest only shows or sells */
-export type GamePlace = Exclude<Place, 'port' | 'mastery' | 'wardrobe' | 'feats' | 'stamps' | 'awards' | 'taste' | 'dex'>;
+export type GamePlace = Exclude<Place, 'port' | 'crew' | 'mastery' | 'wardrobe' | 'feats' | 'stamps' | 'awards' | 'taste' | 'dex'>;
 export const placeNames: Record<Place, string> = {
 	port: '星港',
 	base: '星港建设',
@@ -40,6 +42,8 @@ export const placeNames: Record<Place, string> = {
 	cargo: '星际物流',
 	treasure: '图库寻宝',
 	alchemy: '灵感炼金',
+	gate: '星门讨伐',
+	crew: '调度塔',
 	mastery: '舰长手册',
 	wardrobe: '装扮间',
 	feats: '成就墙',

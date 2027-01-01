@@ -6,10 +6,9 @@
 	import { artUrl, fitCanvas } from './art';
 	import { cellKey, gridOf, levelOf, linkedOf, sizeOf, spanOf, type Item } from './base-data';
 	import { drawBase, fitZoom, hitItem, nowHour, toCell, type Flight, type Lens, type Walker } from './base-draw';
-	import { visitorsOf } from './haul';
+	import { roster, visitorsOf } from './crew-live';
 	import { faceArt, heroAt } from './heroes';
 	import { crew, pilotOf } from './orbit';
-	import { totals } from './records';
 	import { save } from './save';
 	import { play } from './sfx';
 	import { calm } from './ui';
@@ -56,7 +55,9 @@
 		return !item ? 1 : item.kind === 'road' ? 5 : 0;
 	};
 	// the crew, and those of the other partners who are about today
-	$: about = [...crew.keys(), ...visitorsOf($totals.models)];
+	// (as text: the same ones again must not send everybody back to where they came in)
+	$: guests = visitorsOf($roster).join();
+	$: about = [...crew.keys(), ...(guests ? guests.split(',').map(Number) : [])];
 	function settleIn() {
 		const spots: Array<{ x: number; y: number; w: number }> = [];
 		for (let y = 0; y < size; y++) for (let x = 0; x < size; x++) if (open(x, y)) spots.push({ x, y, w: open(x, y) });

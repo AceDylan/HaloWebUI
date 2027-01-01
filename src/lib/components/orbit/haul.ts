@@ -2,9 +2,6 @@
  * tasks (orbit.ts). Counted from what the server says was done (`totals`), so it is the same on
  * every device and a thing done brings its piece once. */
 import type { OrbitSave, OrbitTotals } from '$lib/apis/hermes';
-import { heroDeeds, heroes } from './heroes';
-import { crew } from './orbit';
-import { dayKey, hash, seeded, shuffle } from './rand';
 import { add, atLeast, earn } from './save';
 import type { Module } from './styles';
 
@@ -56,12 +53,4 @@ export function takeHauls(s: OrbitSave, t: Partial<OrbitTotals>, only: readonly 
 		kind.pay(s, times);
 		atLeast(s, keyOf(kind), kind.done(t));
 	}
-}
-
-const VISITORS = 4;
-/** Who of the other partners is about in the port today: some of those who have answered, by the day. */
-export function visitorsOf(models: Record<string, number> | undefined, day = dayKey()): number[] {
-	const deeds = heroDeeds(models, []);
-	const known = heroes.map((_, who) => who).filter((who) => who >= crew.length && deeds.has(heroes[who].id));
-	return shuffle(known, seeded(hash(`visit.${day}`))).slice(0, VISITORS);
 }

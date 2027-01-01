@@ -213,7 +213,7 @@ const realPool: Mission[] = [
 	{ key: 'draw', real: 'draw', need: 1, icon: 'icon-album', text: '画一张新图', how: '生图工作台或对话里画的都算', href: '/workspace/images' },
 	{ key: 'ask', real: 'ask', need: 1, icon: 'icon-trophy', text: '用精答问一个问题', how: '它会挑最合适的助手来答', href: '/answer' },
 	{ key: 'discuss', real: 'discuss', need: 1, icon: 'icon-table', text: '让讨论台聊一个话题', how: '几个模型各说各的，再给结论', href: '/discuss' },
-	{ key: 'task', real: 'task', need: 1, icon: 'icon-crate', text: '派一件后台任务并做完', how: '做完的报告下面就有补给箱', href: '/', input: '/officlaude ' },
+	{ key: 'task', real: 'task', need: 1, icon: 'icon-crate', text: '派一件后台任务并做完', how: '「去做」会填好 /officlaude，写上要做的事发出去；做完的报告下面有补给箱', href: '/', input: '/officlaude ' },
 	{ key: 'paper', real: 'paper', need: 1, icon: 'icon-paper', text: '拿一份文件或截图提问', how: '拖进输入框，或点左边的 +', href: '/' },
 	{ key: 'voice', real: 'voice', need: 1, icon: 'icon-mic', text: '和 AI 用嘴聊两句', how: '输入框右边的实时语音', href: '/' },
 	// these two are kept by the save, as the plays they are (perk.ts)
@@ -268,6 +268,10 @@ const gamePool: Record<Plain['game'], Plain[]> = {
 	cargo: [
 		{ game: 'cargo', key: 'cargo', need: 8, text: '收 8 船货' },
 		{ game: 'cargo', key: 'pipe', need: 1, text: '接通一次航线' }
+	],
+	gate: [
+		{ game: 'gate', key: 'gate', need: 3, text: '星门讨伐打赢 3 场' },
+		{ game: 'gate', key: 'gatefault', need: 1, text: '讨伐一只故障首领' }
 	]
 };
 
@@ -284,7 +288,8 @@ const gameIcons: Record<Plain['game'], string> = {
 	deck: 'cardroom',
 	squad: 'squad-1',
 	alchemy: 'icon-cauldron',
-	cargo: 'cargo-freighter'
+	cargo: 'cargo-freighter',
+	gate: 'gear-3'
 };
 
 /** `tasks`: whether this account has background tasks at all. */

@@ -7,8 +7,8 @@ vi.mock('$lib/apis/hermes', () => ({ getOrbitState: vi.fn(), saveOrbitState: vi.
 
 import { foeAt, runBlows, runView } from './battle';
 import { countVoyages, dexPage, fell, SET_COINS, takeSet } from './dex';
-import { haulOf, haulsWaiting, haulWaiting, hauls, takeHauls, visitorsOf } from './haul';
-import { heroDeeds, heroes, heroFor, pilotArt, portArt } from './heroes';
+import { haulOf, haulsWaiting, haulWaiting, hauls, takeHauls } from './haul';
+import { heroDeeds, heroes, heroFor, pilotArt, portArt, underOf } from './heroes';
 import { castOf, playersOf } from './mode-fight';
 import { LEG_STEPS } from './orbit';
 import { EMPTY_FACTS, furthest, RALLY, rallyBlows, rallyView, replyFacts, replyHits, replyTally, toolKind } from './reply-fight';
@@ -34,6 +34,15 @@ describe('the partners', () => {
 			].map((id) => heroFor(id))
 		).toEqual(['hermes', 'claude', 'gpt', 'deepseek', 'gemini', 'glm', 'grok', 'kimi', 'mistral', 'qwen', 'minimax', 'image', 'gemini', 'gpt', 'claude', 'claude', 'agy', 'codex', 'halo', 'halo']);
 	});
+	it('judge and look things up under names of their own, whatever model does it today', () => {
+		expect(['auto-fast', 'gemini-decision', 'BAAI/bge-m3', 'Pro/BAAI/bge-reranker-v2-m3', 'text-embedding-3-large', 'auto-chat', 'gemini-flash', 'gpt-image-2.6-sunburst'].map((id) => heroFor(id))).toEqual(['jev', 'jev', 'index', 'index', 'index', 'halo', 'gemini', 'image']);
+	});
+	it('are found behind an assistant of one\'s own', () => {
+		const models = [{ id: 'asst-tea', info: { base_model_id: 'asst-base' } }, { id: 'asst-base', info: { base_model_id: '13c1.gemini-chat' } }, { id: 'loop', info: { base_model_id: 'loop' } }, { id: 'gpt-chat' }];
+		expect(underOf('asst-tea', models)).toBe('13c1.gemini-chat');
+		expect(heroFor(underOf('asst-tea', models), '品茶师')).toBe('gemini');
+		expect(['gpt-chat', 'loop', 'gone'].map((id) => underOf(id, models))).toEqual(['gpt-chat', 'loop', 'gone']);
+	});
 	it('come as many as four, whoever speaks among them', () => {
 		const five = ['claude', 'gpt', 'gemini', 'grok', 'kimi'].map((model) => ({ model, name: model }));
 		expect(playersOf(five).map((one) => one.art)).toEqual(['hero-claude', 'hero-gpt', 'hero-gemini', 'hero-grok']);
@@ -46,10 +55,6 @@ describe('the partners', () => {
 	it('have done what the answers by model and the tasks by pilot say', () => {
 		const deeds = heroDeeds({ 'claude-chat': 9, 'hermes-agent': 20, 'some-assistant': 2 }, [4, 1, 0]);
 		expect(Object.fromEntries(deeds)).toEqual({ claude: 13, hermes: 20, halo: 2, codex: 1 });
-		expect(visitorsOf({ 'claude-chat': 9 }, '2027-01-01')).toEqual([]);
-		const about = visitorsOf({ 'hermes-agent': 1, 'gpt-chat': 1, 'grok-chat': 1, 'kimi-chat': 1, 'glm-chat': 1 }, '2027-01-01');
-		expect(about).toHaveLength(4);
-		expect(about.every((who) => who > 2)).toBe(true);
 	});
 });
 

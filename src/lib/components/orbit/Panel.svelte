@@ -4,6 +4,7 @@
 	import { user } from '$lib/stores';
 	import type { GalleryImage } from '$lib/utils/image-studio-storage';
 	import { artUrl } from './art';
+	import { loadCrew } from './crew-live';
 	import { alloyOf, fleetOf, type Mission } from './orbit';
 	import { change, closeSave, coinsOf, openSave, prefer, save, saveSynced } from './save';
 	import { closeSound, play, setMuted } from './sfx';
@@ -25,6 +26,8 @@
 		diner: () => import('./Diner.svelte'),
 		cargo: () => import('./Cargo.svelte'),
 		alchemy: () => import('./Alchemy.svelte'),
+		gate: () => import('./Gate.svelte'),
+		crew: () => import('./Crew.svelte'),
 		mastery: () => import('./Mastery.svelte'),
 		wardrobe: () => import('./Wardrobe.svelte'),
 		feats: () => import('./Honor.svelte'),
@@ -59,7 +62,11 @@
 	$: muted = $save.pref.mute === true;
 	$: setMuted(muted);
 
-	const news = () => void (admin && loadVoyages());
+	const news = () => {
+		if (!admin) return;
+		void loadVoyages();
+		void loadCrew(10_000);
+	};
 
 	onMount(() => {
 		box.showModal();
@@ -112,7 +119,7 @@
 	on:close={() => dispatch('close')}
 >
 	<div class="shell">
-		<header>
+		<header class:is-tight={place === 'gate' || place === 'crew'}>
 			{#if place !== 'port'}
 				<button type="button" class="g-round" aria-label="回星港" on:click={() => go('port')}>
 					<svg viewBox="0 0 20 20" aria-hidden="true"><path d="M12.5 4.5 7 10l5.500 5.500" /></svg>
@@ -165,7 +172,11 @@
 						<svelte:component this={room.default} {fleet} {go} />
 					{:else if place === 'alchemy'}
 						<svelte:component this={room.default} {use} canReturn={!!onUse} />
-					{:else if place === 'mastery'}
+					{:else if place === 'mastery' || place === 'gate'}
+						<svelte:component this={room.default} {go} />
+					{:else if place === 'crew'}
+						<svelte:component this={room.default} {fleet} {go} leaveFor={openChat} />
+					{:else if place === 'dex'}
 						<svelte:component this={room.default} {go} />
 					{:else if place === 'taste'}
 						<svelte:component this={room.default} leave={() => box.close()} />
@@ -527,6 +538,10 @@
 	}
 	/* the outer screen of a foldable: the name of the place comes first */
 	@media (max-width: 380px) {
+		/* no game of these two spends alloy */
+		.is-tight .is-alloy {
+			display: none;
+		}
 		header :global(.g-round) {
 			width: 32px;
 			height: 32px;

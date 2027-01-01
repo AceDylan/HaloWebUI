@@ -17,7 +17,8 @@ export type HeroId =
 	| 'minimax'
 	| 'jev'
 	| 'image'
-	| 'halo';
+	| 'halo'
+	| 'index';
 
 export interface Hero {
 	id: HeroId;
@@ -44,19 +45,24 @@ export const heroes: Hero[] = [
 	{ id: 'mistral', name: 'Mistral', role: '风魔女', of: 'Mistral 系列', color: '#f07a1f', tint: '#ffe6c4', lines: ['风起来了，帽子按住。', '快去快回，茶还没凉。', '南边来的风，带着面包味。'] },
 	{ id: 'qwen', name: '千问', role: '执扇人', of: '通义千问系列', color: '#6a4fe0', tint: '#e6deff', lines: ['扇子一开，话就说完了。', '问一千次也不嫌多，这是名字里写着的。', '茶在左手边，小心烫。'] },
 	{ id: 'minimax', name: 'MiniMax', role: '场记', of: 'MiniMax 系列', color: '#f0657f', tint: '#ffe1e1', lines: ['第三场第二条，开始！', '刚才那条挺好，再保一条。', '帽子歪了是故意的。'] },
-	{ id: 'jev', name: 'Jev', role: '裁判', of: '判断和自动分流', color: '#e0408f', tint: '#ffdcee', lines: ['左边三票，右边三票，再想想。', '锤子落下就不改了。', '我只管判，不管劝。'] },
+	{ id: 'jev', name: '阿衡', role: '裁判', of: '快速判断和自动分流（auto-fast、gemini-decision）', color: '#e0408f', tint: '#ffdcee', lines: ['左边三票，右边三票，再想想。', '锤子落下就不改了。', '我只管判，不管劝。'] },
 	{ id: 'image', name: '绘绘', role: '画师', of: 'GPT Image 等生图模型', color: '#3a3350', tint: '#fff0c9', lines: ['头发是颜料染的，洗不掉。', '留白也算画，别催。', '这一笔下去，就有光了。'] },
-	{ id: 'halo', name: '小环', role: '见习生', of: '其余模型和自建助手', color: '#1c9aa0', tint: '#d4f5f2', lines: ['头上这个圈会发光，晚上找我很容易。', '我还在实习，不过什么都肯学。', '背包里有地图，还有三个饭团。'] }
+	{ id: 'halo', name: '小环', role: '见习生', of: '自动池和认不出的模型', color: '#1c9aa0', tint: '#d4f5f2', lines: ['头上这个圈会发光，晚上找我很容易。', '我还在实习，不过什么都肯学。', '背包里有地图，还有三个饭团。'] },
+	// the order is the saves' (a pilot, a guest and a resident are numbers in it): who is new comes last
+	{ id: 'index', name: '阿索', role: '馆藏员', of: '向量检索和重排（记忆、知识库、笔记）', color: '#8a6a3a', tint: '#e6efcf', lines: ['你上次说过的话，我放在第三排抽屉。', '说个大概就行，名字忘了我也找得到。', '一千张卡片，我一分钟翻完。'] }
 ];
 const byId = new Map(heroes.map((h) => [h.id, h]));
 export const heroOf = (id: HeroId) => byId.get(id) as Hero;
-export const heroAt = (who: number): Hero => heroes[who] ?? heroes[heroes.length - 1];
+export const heroAt = (who: number): Hero => heroes[who] ?? heroOf('halo');
 
 // The first that fits: what draws comes before its family, a runner before the model it runs.
 const FAMILIES: Array<[RegExp, HeroId]> = [
 	[/hermes/, 'hermes'],
+	[/\bbge|rerank|embedding|\bm3e\b/, 'index'],
 	[/codex/, 'codex'],
 	[/agy|antigravity/, 'agy'],
+	// what judges is known by its job, not by the family it happens to come from today
+	[/\bjev|auto-fast|decision/, 'jev'],
 	[/nano-?banana|gemini|gemma|imagen|\bveo/, 'gemini'],
 	[/image|dall-?e|flux|seedream|midjourney|diffusion|sdxl/, 'image'],
 	[/claude|anthropic|opus|sonnet|haiku/, 'claude'],
@@ -67,7 +73,6 @@ const FAMILIES: Array<[RegExp, HeroId]> = [
 	[/mistral|mixtral|ministral|magistral|devstral|codestral/, 'mistral'],
 	[/qwen|qwq|tongyi|通义|千问/, 'qwen'],
 	[/minimax|hailuo|abab/, 'minimax'],
-	[/\bjev|auto-(?:chat|fast|memory)|decision/, 'jev'],
 	[/gpt|openai|\bo[134](?:-|\b)/, 'gpt']
 ];
 /** Who stands for a model, by its id or its name; 小环 for what nobody else does. */
@@ -79,6 +84,17 @@ export function heroFor(...names: Array<string | null | undefined>): HeroId {
 		if (found) return found[1];
 	}
 	return 'halo';
+}
+
+/** An assistant of one's own is only a name on the door: who answers is the model under it. */
+export function underOf(id: string, models: ReadonlyArray<{ id: string; info?: unknown }>): string {
+	let at = id;
+	for (let step = 0; step < 3; step++) {
+		const info = models.find((m) => m.id === at)?.info as { base_model_id?: string | null } | undefined;
+		if (!info?.base_model_id || info.base_model_id === at) break;
+		at = info.base_model_id;
+	}
+	return at;
 }
 
 /** standing, striking, cheering */

@@ -664,6 +664,16 @@ async def _model_versions(request):
     return _json_response(await asyncio.to_thread(model_versions.handle, await _body(request)))
 
 
+async def _model_calls(request):
+    from . import model_calls
+
+    try:
+        since = float(request.query.get("since") or 0)
+    except ValueError:
+        since = 0
+    return _json_response(await asyncio.to_thread(model_calls.read, since))
+
+
 async def _model_sync_preview(request):
     from . import model_sync
 
@@ -1054,6 +1064,7 @@ def install(app: Any, adapter: Any) -> None:
     router.add_get(base + "/image-default", _wrap(adapter, _image_default_get))
     router.add_put(base + "/image-default", _wrap(adapter, _image_default_put))
     router.add_post(base + "/model-sync/versions", _wrap(adapter, _model_versions))
+    router.add_get(base + "/model-calls", _wrap(adapter, _model_calls))
     router.add_post(base + "/model-sync/preview", _wrap(adapter, _model_sync_preview))
     router.add_post(base + "/model-sync/apply", _wrap(adapter, _model_sync_apply))
     router.add_get(base + "/work-config", _wrap(adapter, _work_config_get))

@@ -12,7 +12,7 @@ const day = () => {
 };
 const now = Date.now() / 1000;
 const empty = () => ({ n: {} as Record<string, number>, lo: {}, own: [] as string[], day: {} as Record<string, Record<string, number>>, pref: { mute: true }, doc: {} as Record<string, { v: string; at: number }>, at: 1 });
-const api = vi.hoisted(() => ({ getOrbitState: vi.fn(), saveOrbitState: vi.fn(), getRunnerVoyages: vi.fn(), listHermesJobs: vi.fn(), getOrbitToday: vi.fn(), getOrbitTotals: vi.fn() }));
+const api = vi.hoisted(() => ({ getOrbitState: vi.fn(), saveOrbitState: vi.fn(), getRunnerVoyages: vi.fn(), listHermesJobs: vi.fn(), getOrbitToday: vi.fn(), getOrbitTotals: vi.fn(), getOrbitCrew: vi.fn() }));
 const studio = vi.hoisted(() => ({ getImageStudioItemPage: vi.fn(), setGalleryFavorite: vi.fn(), getGalleryAlbums: vi.fn(), getImageTaste: vi.fn() }));
 const nav = vi.hoisted(() => ({ goto: vi.fn() }));
 vi.mock('$lib/apis/hermes', () => api);
@@ -100,6 +100,7 @@ beforeEach(() => {
 	api.listHermesJobs.mockReset().mockResolvedValue([]);
 	api.getOrbitToday.mockReset().mockResolvedValue({});
 	api.getOrbitTotals.mockReset().mockResolvedValue({});
+	api.getOrbitCrew.mockReset().mockRejectedValue(new Error('offline'));
 	studio.getImageTaste.mockReset().mockResolvedValue({ themes: [] });
 	studio.getGalleryAlbums.mockReset().mockResolvedValue({ albums: [], unsorted: 0 });
 	studio.getImageStudioItemPage.mockReset().mockResolvedValue({ items: [], next: null });
@@ -167,7 +168,10 @@ describe('星港', () => {
 		const own = [...stampsOf(tripsOf([{ id: 'r1', agent: 'officlaude', at: now - 90, duration_s: 60 }])).values()].map((one) => `st.${one.id}`);
 		const { feats } = await import('./feats');
 		// what the hour and the day give a medal for was fetched
-		api.getOrbitState.mockResolvedValue({ ...empty(), own: [...own, ...feats.map((f) => `ft.${f.id}.0`)] });
+		const { dayKey } = await import('./rand');
+		// and so was the partner's pay for that task
+		const paid = { 'gt.c.claude': 240 };
+		api.getOrbitState.mockResolvedValue({ ...empty(), own: [...own, ...feats.map((f) => `ft.${f.id}.0`)], day: { [dayKey()]: paid, [dayKey(-1)]: paid } });
 		await open('port');
 		await sleep(40);
 		expect(document.body.textContent).toContain('写周报');
@@ -454,15 +458,114 @@ describe('战斗图鉴', () => {
 		expect(scene()).toBe('academy');
 		q('[data-halo-dex-trial]').click();
 		await sleep(20);
-		q('[data-halo-dex-tab=heroes]').click();
-		await sleep(20);
-		expect(document.querySelectorAll('[data-halo-dex-hero]')).toHaveLength(16);
-		expect(q('[data-halo-dex-hero=claude]').textContent).toContain('出场 12 次');
-		expect(q('[data-halo-dex-hero=codex]').textContent).toContain('出场 1 次');
-		expect(q('[data-halo-dex-hero=grok]').textContent).toContain('还没上过场');
+		// who stands there is who works there
+		expect(q('.hands').textContent).toContain('GPT');
 		q('[data-halo-dex-tab=foes]').click();
 		await sleep(20);
 		// three levels of the one task; the trial counted for nothing
 		expect(q('.intro').textContent).toContain('打倒过 3 /');
+	});
+});
+
+describe('调度塔 and 星门讨伐', () => {
+	const cell = (n: number, over = {}) => ({ n, bad: 0, gone: 0, ms: 4000, tokens: 10, cost: 0.5, ...over });
+	const book = () => ({
+		calls: {
+			at: now, midnight: now - 3600, today: { 'gpt-chat': cell(40), 'baai/bge-m3': cell(60) }, week: { 'gpt-chat': cell(90, { bad: 9 }), 'baai/bge-m3': cell(300) }, month: { 'gpt-chat': cell(400), 'glm-chat': cell(3) },
+			days: [{ 'gpt-chat': 40 }], running: [{ id: 'r', model: 'gpt-chat', upstream: 'gpt-6.2-sol', channel: 'main', at: now - 9, ms: 0, source: 'halo' }], latest: { 'gpt-chat': { upstream: 'gpt-6.2-sol', channel: 'main', at: now - 90, ms: 4100 } },
+			hours: { 'gpt-chat': Array(24).fill(2) }, sources: { halo: 100 }, feed: [{ id: 'f', model: 'baai/bge-m3', upstream: 'BAAI/bge-m3', channel: 'flow', at: now - 20, ms: 200, source: 'halo', ok: true, gone: false }],
+			faults: [{ model: 'gpt-chat', channel: 'main', kind: 'limit', n: 9, at: Math.floor(now) - 600, status: 429 }], served: ['gpt-chat', 'glm-chat', 'claude*']
+		},
+		offline: null,
+		halo: { today: { 'hermes-agent': 4 }, week: { 'hermes-agent': 20 }, month: { 'hermes-agent': 50 }, rooms: { chat: { 'hermes-agent': 50 }, answer: { 'gpt-chat': 7 } } }
+	});
+	const settled = async (selector: string) => vi.waitFor(() => expect(q(selector)).toBeTruthy(), 45_000);
+	beforeEach(async () => {
+		api.getOrbitCrew.mockResolvedValue(book());
+		// kept for a while, like the rest of the records
+		await (await import('./crew-live')).loadCrew();
+	});
+
+	it('shows who really works, who waits and who sleeps, and where each is used', async () => {
+		await open('crew');
+		await settled('[data-halo-crew-hero=gpt]');
+		const gpt = q('[data-halo-crew-hero=gpt]').textContent;
+		for (const one of ['正在忙', 'gpt-6.2-sol · main', '40 次调用', '90%']) expect(gpt).toContain(one);
+		expect(q('[data-halo-crew-hero=index]').textContent).toContain('在岗');
+		expect(q('.is-asleep [data-halo-crew-hero=qwen]')).toBeTruthy();
+		expect(q('.is-asleep [data-halo-crew-hero=glm]')).toBeFalsy();
+		q('[data-halo-crew-hero=gpt]').click();
+		await sleep(20);
+		expect(q('[data-halo-crew-sheet=gpt]').textContent).toContain('精答 7 次');
+		await press('好');
+		q('[data-halo-crew-tab=line]').click();
+		await sleep(20);
+		expect(document.body.textContent).toContain('gpt-chat → gpt-6.2-sol');
+		expect(document.body.textContent).toContain('限流门神');
+		q('[data-halo-crew-tab=use]').click();
+		await sleep(20);
+		expect(q('[data-halo-crew-room=answer]').textContent).toContain('7 次');
+		q('[data-halo-crew-room=answer] .g-btn').click();
+		expect(nav.goto).toHaveBeenCalledWith('/answer');
+	});
+	it('says why when the gateway cannot be read, and puts nobody to sleep for it', async () => {
+		api.getOrbitCrew.mockResolvedValue({ ...book(), calls: null, offline: '插件没有回应' });
+		await (await import('./crew-live')).loadCrew();
+		await open('crew');
+		await settled('[data-halo-crew-hero=hermes]');
+		expect(document.body.textContent).toContain('插件没有回应');
+		expect(q('.is-asleep')).toBeFalsy();
+	});
+	it('makes a boss of a real failure, fights it to the end and does not offer it again', async () => {
+		api.getOrbitState.mockResolvedValue({ ...empty(), n: { 'coin.in': 500, 'gt.x.claude': 9000, 'gt.x.codex': 9000, 'gt.x.agy': 9000, 'gt.x.gpt': 9000 }, pref: { mute: true, 'gt.auto': true, 'gt.speed': 3 } });
+		(globalThis as any).matchMedia = () => ({ matches: true, addEventListener: () => {}, removeEventListener: () => {} });
+		try {
+			await open('gate');
+			await settled('[data-halo-gate-tab=fault]');
+			expect(q('[data-halo-gate-step="1"]').disabled).toBe(true);
+			q('[data-halo-gate-tab=fault]').click();
+			await sleep(20);
+			expect(q('.fault').textContent).toContain('GPT（gpt-chat）被限流，9 次');
+			q('[data-halo-gate-fault=limit]').click();
+			await sleep(20);
+			q('[data-halo-gate-go]').click();
+			await vi.waitFor(() => expect(q('[data-halo-gate-result]')).toBeTruthy(), 45_000);
+			expect(q('[data-halo-gate-result]').dataset.haloGateResult).toBe('won');
+			const { get } = await import('svelte/store');
+			const { save } = await import('./save');
+			const s = get(save);
+			expect([s.n['gt.faults'], s.n['gt.won'], s.n['gt.fx.limit.gpt-chat']]).toEqual([1, 1, Math.floor(now) - 600]);
+			expect(s.doc['gate.bag'].v.split(';')).toHaveLength(2);
+			await press('好');
+			expect(q('[data-halo-gate-fault=limit]')).toBeFalsy();
+			expect(q('.fault').textContent).toContain('讨伐过了');
+		} finally {
+			delete (globalThis as any).matchMedia;
+		}
+	}, 90_000);
+	it('asks before a fight is left, and lets one dress a partner', async () => {
+		await open('gate');
+		await settled('[data-halo-gate-step="0"]');
+		q('[data-halo-gate-step="0"]').click();
+		await sleep(20);
+		q('[data-halo-gate-go]').click();
+		await sleep(30);
+		q('header [aria-label="关闭游戏"]').click();
+		await sleep(20);
+		expect(closed).toBe(0);
+		q('.g-sheet .g-acts .g-btn:last-child').click();
+		await sleep(30);
+		expect(q('[data-halo-gate-fight]')).toBeFalsy();
+		const { rollGear, putBag } = await import('./gate-data');
+		const { change } = await import('./save');
+		change((s) => putBag(s, [rollGear('a', () => 0.3, 1, 0, 0)]));
+		q('[data-halo-gate-tab=crew]').click();
+		await sleep(20);
+		q('[data-halo-gate-dress]').click();
+		await sleep(20);
+		expect(q('[data-halo-gate-slot="0"]').getAttribute('aria-label')).toContain('勇者远征');
+		q('[data-halo-gate-tab=bag]').click();
+		await sleep(20);
+		expect(q('[data-halo-gate-gear=a] .by')).toBeTruthy();
 	});
 });

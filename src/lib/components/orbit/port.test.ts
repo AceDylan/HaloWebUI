@@ -73,7 +73,7 @@ describe('真任务换来的东西', () => {
 		const days = Array.from({ length: 90 }, (_, i) => missionsOf(`day ${i}`));
 		expect(days.every((d) => d.length === 3 && d.filter((m) => !m.game && m.href).length === 2 && d[2].game)).toBe(true);
 		expect(days.every((d) => new Set(d.map((m) => m.key)).size === 3)).toBe(true);
-		expect(new Set(days.flat().map((m) => m.game ?? m.key)).size).toBe(20);
+		expect(new Set(days.flat().map((m) => m.game ?? m.key)).size).toBe(21);
 		expect(missionsOf('2027-01-01')).toEqual(missionsOf('2027-01-01'));
 		// an account without background tasks is never asked to send one
 		expect(Array.from({ length: 90 }, (_, i) => missionsOf(`day ${i}`, false)).flat().some((m) => m.real === 'task')).toBe(false);

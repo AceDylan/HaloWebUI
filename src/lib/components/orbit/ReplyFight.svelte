@@ -5,7 +5,8 @@
 	import { slide } from 'svelte/transition';
 	import { toast } from 'svelte-sonner';
 	import { chatFolded } from './fight-fold';
-	import { heroFor, heroOf } from './heroes';
+	import { models } from '$lib/stores';
+	import { heroFor, heroOf, underOf } from './heroes';
 	import { EMPTY_FACTS, furthest, replyFacts, replyHits, replyTally, type Status } from './reply-fight';
 	import { calm } from './ui';
 	import WorkScene from './WorkScene.svelte';
@@ -65,7 +66,8 @@
 		look();
 		leaving = setTimeout(() => (here = false), failed ? 0 : WON_MS);
 	}
-	$: who = heroOf(heroFor(model, name)).name;
+	$: real = underOf(model, $models);
+	$: who = heroOf(heroFor(real, name)).name;
 	function fold() {
 		chatFolded.set(true);
 		toast('回答时不再显示战斗画面，想看时去星港的「战斗图鉴」打开');
@@ -79,7 +81,7 @@
 			module="chat"
 			seed={id}
 			label={`${name || who} 在回答`}
-			who={{ model, name: name || who }}
+			who={{ model: real, name: name || who }}
 			say={over ? '答完了' : facts.doing}
 			left={replyTally(facts)}
 			mood={over && !failed ? 'won' : 'fight'}

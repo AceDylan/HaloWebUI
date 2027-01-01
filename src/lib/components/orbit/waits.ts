@@ -3,6 +3,7 @@
 import type { OrbitSave, OrbitTotals, RunnerVoyage, TodayCounts } from '$lib/apis/hermes';
 import type { AlbumId } from '$lib/apis/image-studio';
 import { pagesWaiting, takePages } from './album-data';
+import { type dutyWaiting, takeDuty } from './crew-live';
 import { forgeOf, goalsWaiting, takeForge, takeGoals, takeIncome } from './base-data';
 import { idleCoins, takeIdle } from './diner-data';
 import { takeFeats, type FeatRow } from './feats';
@@ -27,12 +28,14 @@ export interface WaitFacts {
 	/** what was really done, all told: empty until it was read */
 	totals: Partial<OrbitTotals>;
 	albums: ReadonlyArray<{ id: AlbumId; count: number }>;
+	/** what the partners' real work has earned them in 星门讨伐 */
+	duty?: ReturnType<typeof dutyWaiting>;
 	/** what the port has earned since it was last emptied */
 	income: number;
 	now: number;
 }
 export interface Wait {
-	id: 'crates' | 'hauls' | 'missions' | 'handbook' | 'feats' | 'stamps' | 'weeks' | 'goals' | 'pages' | 'income';
+	id: 'crates' | 'hauls' | 'duty' | 'missions' | 'handbook' | 'feats' | 'stamps' | 'weeks' | 'goals' | 'pages' | 'income';
 	name: string;
 	/** how many; of the income, how much */
 	count: number;
@@ -58,9 +61,11 @@ export function waitsOf(f: WaitFacts): Wait[] {
 	const forge = forgeOf(s, f.voyages);
 	const [idle, tank] = [idleCoins(s, f.now), tankCoins(s, f.now)];
 	const income = f.income + idle + tank;
+	const duty = f.duty ?? [];
 	const all: Wait[] = [
 		{ id: 'crates', name: '补给箱', count: crates.length, unit: '个', icon: 'icon-crate', place: null, take: (d) => void takeCrates(d, crates) },
 		{ id: 'hauls', name: '各处的补给', count: haulsWaiting(s, f.totals), unit: '份', icon: 'icon-box', place: 'dex', take: (d) => takeHauls(d, f.totals) },
+		{ id: 'duty', name: '伙伴出勤', count: new Set(duty.map((one) => one.id)).size, unit: '位', icon: 'icon-ticket', place: 'crew', take: (d) => void takeDuty(d, duty) },
 		{ id: 'missions', name: '今日三件事', count: missions.length, unit: '件', icon: 'icon-candy', place: null, take: (d) => missions.forEach((i) => takeMission(d, i)) },
 		{ id: 'handbook', name: '升级和悬赏', count: handbookWaiting(s, f.now), unit: '份', icon: 'icon-hat', place: 'mastery', take: (d) => takeHandbook(d, f.now) },
 		{ id: 'feats', name: '奖章', count: rows.reduce((n, row) => n + row.waiting.length, 0), unit: '枚', icon: 'icon-trophy', place: 'feats', take: (d) => void takeFeats(d, rows) },

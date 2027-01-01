@@ -9,6 +9,7 @@
 		type Card, type Mate, type Refund, type Talent
 	} from './deck-data';
 	import { bank, dailyOf, heatOpen, setOut, type Result, type Run } from './deck-engine';
+	import { crewOf, dutyNames, onDuty, roster, weekOf } from './crew-live';
 	import { heroes, heroOf } from './heroes';
 	import { dayKey } from './rand';
 	import { add, change, earn, keepRound, keptRound, num, own, prefer, save, stockOf } from './save';
@@ -40,6 +41,7 @@
 	$: heat = Math.min(most, Number($save.pref[`dk.heat${who}`] ?? most));
 	$: mate = mateOf(String($save.pref['dk.mate'] ?? 'halo')) ?? mates[0];
 	$: withMate = mateLevel($save, mate) ? mate : mates[0];
+	$: line = mates.map((m) => ({ m, one: crewOf(m.id, $roster) })).map(({ m, one }) => ({ m, duty: one.duty, did: onDuty(one) ? weekOf(one) + 1 : one.duty === 'rest' ? -1 : 0 })).sort((a, b) => b.did - a.did);
 	$: day = dayKey();
 	$: daily = dailyOf(day);
 	$: dailyBest = $save.day[day]?.['deck.daily'] ?? 0;
@@ -228,17 +230,17 @@
 			</div>
 		{:else if tab === 'mates'}
 			<div class="pad">
-				<p class="hint">每趟能带一位。升到 5 级要的碎片越来越多。</p>
+				<p class="hint">每趟能带一位。升到 5 级要的碎片越来越多。排在前面的是最近真在干活的伙伴；休眠的要等网关接上它的渠道才请得来。</p>
 				<div class="grid">
-					{#each mates as m (m.id)}
+					{#each line as { m, duty } (m.id)}
 						{@const level = mateLevel($save, m)}
 						{@const h = heroOf(m.id)}
 						<div class="g-card relic" class:is-pick={level && withMate.id === m.id} style:--tint={h.tint}>
 							<img src={artUrl(`hero-${m.id}-0`)} alt="" class:is-shade={!level} />
-							<div><b>{h.name} <span class="g-tag">{level ? `${level} 级` : h.role}</span></b><small>{m.about(Math.max(1, level))}{level && level < MATE_MAX ? ` → ${m.about(level + 1)}` : ''}</small>
+							<div><b>{h.name} <span class="g-tag">{level ? `${level} 级` : h.role}</span> <span class="g-tag" class:is-up={duty === 'busy' || duty === 'duty'}>{dutyNames[duty]}</span></b><small>{m.about(Math.max(1, level))}{level && level < MATE_MAX ? ` → ${m.about(level + 1)}` : ''}</small>
 								<span class="acts">
 									{#if level}<button type="button" class="g-btn is-small" disabled={withMate.id === m.id} on:click={() => (change((s) => prefer(s, 'dk.mate', m.id)), play('tap'))}>{withMate.id === m.id ? '同行中' : '带上'}</button>{/if}
-									{#if level < MATE_MAX}<button type="button" class="g-btn is-small is-gold" disabled={shards < mateCost(m, level)} on:click={() => levelUp(m)}><img src={artUrl('icon-star')} alt="碎片" />{mateCost(m, level)} {level ? '升级' : '请来'}</button>{/if}
+									{#if level < MATE_MAX}<button type="button" class="g-btn is-small is-gold" disabled={shards < mateCost(m, level) || (!level && duty === 'rest')} on:click={() => levelUp(m)}><img src={artUrl('icon-star')} alt="碎片" />{mateCost(m, level)} {level ? '升级' : '请来'}</button>{/if}
 								</span>
 							</div>
 						</div>
@@ -489,6 +491,9 @@
 	.relic.is-new > img,
 	.is-shade {
 		filter: brightness(0) opacity(0.3);
+	}
+	.relic .is-up {
+		background: #bff0d6;
 	}
 	.relic.is-pick {
 		background: #fff3c4;

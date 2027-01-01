@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { citedSentences, figuresIn, fixRequest, markShared, missingFigures, pickChecks, thickest } from './source-check';
+import { citedSentences, figureGaps, figureRequest, figuresIn, fixRequest, markShared, missingFigures, pickChecks, thickest } from './source-check';
 
 const source = (n: number, excerpt = '') => ({ n, title: `网页 ${n}`, url: `https://p${n}.example/`, excerpt });
 
@@ -81,6 +81,22 @@ describe('抽查出处: the figures', () => {
 		expect(missing('约 1.2 亿人', '共 1.3 亿人')).toEqual(['1.2 亿']);
 		expect(missing('发布于 2023 年，售价 3,999 元', '2024 年发布，售价 3999 元')).toEqual(['2023']);
 		expect(missing('没有任何数字的一句话', '随便什么')).toEqual([]);
+	});
+});
+
+describe('核对数字: the whole answer', () => {
+	const answer = ['出货量增长 37% [1]。', '均价 3,999 元 [2]。', '这一句没有数字可以核对 [1]。', '占比 62%，共 15 家 [3]。', '回落到 90 万台 [9]。', '没有标出处的 88%。'].join('\n');
+	const sources = [source(1, '增长 35%'), source(2, '售价 3999 元'), source(3)];
+	it('counts only what can be held against an excerpt, and says which figures were not there', () => {
+		const { held, gaps } = figureGaps(answer, sources);
+		expect(held).toBe(2);
+		expect(gaps.map((gap) => [gap.text, gap.figures, gap.sources.map((s) => s.n)])).toEqual([['出货量增长 37%。', ['37%'], [1]]]);
+		// the title counts as well: the year is often only there
+		expect(figureGaps('2026 年新增 45 GW [1]。', [{ ...source(1, '新增 45 GW'), title: '2026 年装机数据' }])).toEqual({ held: 1, gaps: [] });
+		// a fuller excerpt has it after all, and one more page can be read
+		const fuller = figureGaps(answer, sources, { '1': '全年来看增长了 37%', '3': '十五家' });
+		expect([fuller.held, fuller.gaps.map((gap) => gap.figures)]).toEqual([3, [['62%']]]);
+		expect(figureRequest(gaps)).toContain('1. 「出货量增长 37%。」没找到的数字：37%（出处 [1] 网页 1）');
 	});
 });
 

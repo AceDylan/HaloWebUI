@@ -52,6 +52,7 @@
 	import FinishChips from '$lib/components/discuss/FinishChips.svelte';
 	import { artUrl } from '$lib/components/orbit/art';
 	import { playOn } from '$lib/components/orbit/on';
+	import FigureCheck from './FigureCheck.svelte';
 	import { pickChecks, verdictsOf, type Verdict } from './source-check';
 	import { cardDesigning, linkCitations, modelById, pictureStep, retryText, seconds, tokens } from '$lib/components/discuss/model';
 	import AssistantAvatar from './AssistantAvatar.svelte';
@@ -237,7 +238,9 @@
 	$: checks = answerState === 'done' && run?.status === 'done' && !liveNow ? pickChecks(answer?.content ?? '', sources, checkKey) : [];
 	let checking = false;
 	let checked: Verdict[] = [];
-	$: checked = checks.length ? verdictsOf(checkKey) : [];
+	// said here or on another device, whichever got further
+	$: saidElsewhere = detail?.check?.key === checkKey ? detail.check.verdicts : [];
+	$: checked = checks.length ? [verdictsOf(checkKey), saidElsewhere].sort((a, b) => b.length - a.length)[0] : [];
 	$: checkLabel = !checked.length
 		? '抽查 3 句'
 		: checked.length < checks.length
@@ -882,6 +885,11 @@
 							{:else}
 								<p class="pt-1 text-sm text-gray-500 dark:text-gray-500">没有回答</p>
 							{/if}
+							{#if answer?.content && answerState === 'done' && run.status === 'done' && !liveNow && !digging && sources.length}
+								{#key checkKey}
+									<FigureCheck content={answer.content} {sources} {chatId} owner={$user?.id ?? ''} fetchMore={!!deep} />
+								{/key}
+							{/if}
 							{#if checks.length && $playOn}
 								<button type="button" class="ad-check" on:click={() => (checking = true)} data-answer-check-card>
 									<img src={artUrl('icon-glass')} alt="" />
@@ -935,7 +943,10 @@
 			owner={$user?.id ?? ''}
 			endedAt={dug[dug.length - 1]?.at ?? run?.endedAt}
 			fetchMore={!!deep}
-			on:change={(event) => (checked = event.detail)}
+			on:change={(event) => {
+				if (detail) detail = { ...detail, check: { key: checkKey, verdicts: event.detail, at: Date.now() } };
+				checked = event.detail;
+			}}
 		/>
 	{:catch}<!-- an old page after an update -->{/await}
 {/if}

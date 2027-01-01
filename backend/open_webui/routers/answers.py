@@ -8,10 +8,10 @@ import asyncio
 import logging
 import time
 from copy import deepcopy
-from typing import Optional
+from typing import Literal, Optional
 
 from fastapi import APIRouter, Depends, HTTPException, Request
-from pydantic import BaseModel
+from pydantic import BaseModel, Field
 
 from open_webui.models.chats import DISPATCHED_FROM_META_KEY, ChatForm, Chats
 from open_webui.socket.main import get_event_emitter
@@ -33,6 +33,8 @@ log = logging.getLogger(__name__)
 router = APIRouter()
 
 DEFAULT_TITLE = "新精答"
+# 抽查出处, in the chat's meta (noting it moves nothing in the list)
+CHECK_META_KEY = "answer_check"
 _recent = RecentCreates(CHAT_KEY, META_KEY, LIVE)
 # Like LIVE, scoped to this worker/event loop. Covers the yield while resolving the catalog.
 _preparing_retries: set[str] = set()
@@ -151,6 +153,8 @@ def _detail(chat_id: str, user) -> dict:
         # follow-ups asked in the chat afterwards
         "followups": max(0, sum(1 for m in messages.values() if m.get("role") == "user") - 1),
         "messageId": data.get("messageId"),
+        # 抽查出处: what the user said of its three sentences, and of which writing of the answer
+        "check": (chat.meta or {}).get(CHECK_META_KEY),
     }
 
 
@@ -899,6 +903,25 @@ async def source_excerpts(chat_id: str, user=Depends(get_verified_user)):
     run = _stored_run(_own(chat_id, user)) or {}
     sources = (run.get("research") or {}).get("sources") or []
     return {"excerpts": {str(source.get("n")): source.get("excerpt") or "" for source in sources}}
+
+
+class CheckForm(BaseModel):
+    # one writing of one answer (src/lib/components/answer/AnswerRun.svelte checkKey)
+    key: str = Field(min_length=1, max_length=200)
+    verdicts: list[Literal["yes", "no", "unsure"]] = Field(min_length=1, max_length=3)
+
+
+@router.post("/{chat_id}/check")
+async def keep_check(chat_id: str, form: CheckForm, user=Depends(get_verified_user)):
+    """抽查出处: what was said so far, for the user's other devices. One said on two at once: the
+    further one stands. Nothing is checked here and no model sees it."""
+    chat = _own(chat_id, user)
+    kept = (chat.meta or {}).get(CHECK_META_KEY) or {}
+    if kept.get("key") == form.key and len(kept.get("verdicts") or []) >= len(form.verdicts):
+        return kept
+    entry = {"key": form.key, "verdicts": list(form.verdicts), "at": desk.now_ms()}
+    Chats.set_chat_meta_value_by_id(chat_id, CHECK_META_KEY, entry)
+    return entry
 
 
 @router.post("/{chat_id}/stop")

@@ -124,6 +124,7 @@ beforeAll(async () => {
 beforeEach(() => {
 	handlers = {};
 	[...Object.values(api), ...Object.values(toasts)].forEach((fn) => fn.mockReset());
+	api.getAnswerExcerpts.mockResolvedValue({ excerpts: {} });
 	stores.models.set([{ id: 'f.claude-chat', name: 'claude-chat', selection_id: 'm-claude' }] as never);
 	stores.config.set({ features: {} } as never);
 	stores.socket.set({
@@ -268,8 +269,11 @@ describe('深度研究', () => {
 		// what it read is one line above the report, closed
 		expect(target.querySelector('[data-deep-panel]')!.hasAttribute('open')).toBe(false);
 		expect(textOf(target, '[data-answer-followup]')).toContain('到对话里继续追问');
-		// 抽查出处 reads the rest of what was kept of each page: the run has only its start
-		expect(api.getAnswerExcerpts).not.toHaveBeenCalled();
+		// what was kept of each page is read whole for 核对数字 and 抽查出处: the run has only its start
+		await until(() => api.getAnswerExcerpts.mock.calls.length === 1);
+		await sleep(20);
+		// 18% stands only in the part the run does not have: nothing is lost
+		expect(target.querySelector('[data-answer-figures]')).toBeFalsy();
 		target.querySelector<HTMLButtonElement>('[data-answer-check-open]')!.click();
 		await until(() => !!document.querySelector('[data-answer-check]'));
 		expect(api.getAnswerExcerpts).toHaveBeenCalledWith('t', 'chat1');

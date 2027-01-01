@@ -140,6 +140,27 @@ export function missingFigures(text: string, excerpts: string[]): string[] {
 	return [...new Set(figuresIn(text).filter((one) => !found(one)).map((one) => one.shown))];
 }
 
+export type FigureGap = CheckItem & { figures: string[] };
+/** Every cited sentence with a figure in it, held against the excerpts of the pages it cites. A
+ * sentence none of whose pages left an excerpt is not counted: nothing can be said about it.
+ * `more`: fuller excerpts by source number. */
+export function figureGaps(markdown: string, sources: ResearchSource[], more: Record<string, string> = {}): { held: number; gaps: FigureGap[] } {
+	const byN = new Map(sources.map((s) => [s.n, s]));
+	const gaps: FigureGap[] = [];
+	let held = 0;
+	for (const { text, cites } of citedSentences(markdown)) {
+		if (!figuresIn(text).length) continue;
+		const pages = cites.flatMap((n) => byN.get(n) ?? []);
+		const excerpts = pages.map((page) => more[page.n] || page.excerpt || '').filter((one) => one.trim());
+		if (!excerpts.length) continue;
+		held++;
+		// a year or a count often stands in the page's title alone
+		const figures = missingFigures(text, [...excerpts, ...pages.map((page) => page.title)]);
+		if (figures.length) gaps.push({ text, cites, sources: pages, missing: cites.filter((n) => !byN.has(n)), figures });
+	}
+	return { held, gaps };
+}
+
 // ---- what the two have in common ----------------------------------------------------------------
 
 const DULL = new Set('的是 了的 和的 一个 我们 可以 以及 因为 所以 但是 如果 这个 那个 这些 进行 通过 对于 需要 没有 不是 就是 也是 其中 目前 同时 成为 以上 以下 the and for that with from this are was were has have not but its can will into than which'.split(' '));
@@ -205,6 +226,14 @@ export function fixRequest(items: CheckItem[]): string {
 		return `${i + 1}. 「${text}」（出处 ${from}）`;
 	});
 	return `我抽查了你标的出处，这${items.length > 1 ? '几' : '一'}句和网页对不上，请重新核对，该改的改、该删的删，并说明依据：\n${lines.join('\n')}`;
+}
+
+/** …and for the ones whose figures no excerpt has. */
+export function figureRequest(gaps: FigureGap[]): string {
+	const lines = gaps.map(
+		({ text, sources, figures }, i) => `${i + 1}. 「${text}」没找到的数字：${figures.join('、')}（出处 ${sources.map((s) => `[${s.n}] ${s.title || s.url}`).join('；')}）`
+	);
+	return `这${gaps.length > 1 ? '几' : '一'}句里的数字，在你标的网页摘录里没找到。请重新核对：是自己算出来的，写明怎么算；网页里有的，引出原句；找不到依据的，改掉或删掉。\n${lines.join('\n')}`;
 }
 
 const KEY = 'halo.answer.check.v1';

@@ -15,7 +15,8 @@ const api = vi.hoisted(() => ({
 	makeAnswerCard: vi.fn(),
 	makeAnswerPicture: vi.fn(),
 	reportBackAnswer: vi.fn(),
-	getAnswerExcerpts: vi.fn()
+	getAnswerExcerpts: vi.fn(),
+	keepAnswerCheck: vi.fn()
 }));
 vi.mock('$lib/apis/answers', () => api);
 const orbit = vi.hoisted(() => ({ getOrbitState: vi.fn(), saveOrbitState: vi.fn(), getOrbitToday: vi.fn() }));
@@ -108,6 +109,7 @@ beforeAll(async () => {
 beforeEach(() => {
 	handlers = {};
 	Object.values(api).forEach((fn: any) => fn.mockReset());
+	api.keepAnswerCheck.mockResolvedValue({});
 	Object.values(toasts).forEach((fn: any) => fn.mockReset());
 	service.refreshModels.mockClear();
 	nav.goto.mockReset();
@@ -652,6 +654,43 @@ describe('抽查出处', () => {
 		const { coinsOf, save } = await import('$lib/components/orbit/save');
 		expect(coinsOf(get(save))).toBe(60);
 		stores.user.set(undefined);
+	});
+
+	it('goes on where another device got to, and says so to the others', async () => {
+		localStorage.removeItem('halo.answer.check.v1');
+		const run = finished({ executionId: 'w3', answer: { status: 'done', content, startedAt: 1000, endedAt: 9500 } });
+		api.getAnswer.mockResolvedValue({ ...detail(run, { running: false }), check: { key: `${run.id}:9500`, verdicts: ['no', 'yes'], at: 1 } });
+		const target = await mount();
+		await until(() => !!target.querySelector('[data-answer-check-open]'));
+		expect(text(target, '[data-answer-check-open]')).toContain('还有 1 句');
+		(target.querySelector('[data-answer-check-open]') as HTMLElement).click();
+		await until(() => !!dialog());
+		expect(words()).toContain('抽查出处 3/3');
+		press('[data-answer-check-say="unsure"]');
+		await until(() => text(target, '[data-answer-check-open]').includes('抽查过 3 句'));
+		expect(api.keepAnswerCheck).toHaveBeenCalledWith('t', 'chat1', `${run.id}:9500`, ['no', 'yes', 'unsure']);
+	});
+
+	it('holds every cited figure against the excerpts, whether or not 游戏点缀 is on', async () => {
+		stores.user.set({ id: 'u1', role: 'user' });
+		stores.settings.set({ playLayer: false });
+		localStorage.removeItem('chat-input-chat1::u1');
+		try {
+			api.getAnswer.mockResolvedValue(detail(finished(), { running: false }));
+			const target = await mount();
+			await until(() => !!target.querySelector('[data-answer-figures-open]'));
+			expect(text(target, '[data-answer-figures-open]')).toContain('带出处的 2 句数字里，有 1 句在摘录里没找到');
+			(target.querySelector('[data-answer-figures-open]') as HTMLElement).click();
+			await until(() => !!target.querySelector('[data-answer-figures-chat]'));
+			expect(text(target, '[data-answer-figures]')).toContain('没找到 37%');
+			nav.goto.mockClear();
+			(target.querySelector('[data-answer-figures-chat]') as HTMLElement).click();
+			expect(nav.goto).toHaveBeenCalledWith('/c/chat1');
+			expect(JSON.parse(localStorage.getItem('chat-input-chat1::u1')!).prompt).toContain('没找到的数字：37%');
+		} finally {
+			stores.user.set(undefined);
+			stores.settings.set({});
+		}
 	});
 
 	it('works without coins when 游戏点缀 is off, and is not there without sources or while it is written', async () => {

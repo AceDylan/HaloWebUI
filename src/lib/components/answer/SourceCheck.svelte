@@ -2,9 +2,7 @@
 	// 抽查出处: three sentences of an answer, each beside what the page it cites says. One judges
 	// first and is told about the figures afterwards. Works the same with 游戏点缀 off, without coins.
 	import { createEventDispatcher, onMount } from 'svelte';
-	import { goto } from '$app/navigation';
-	import { toast } from 'svelte-sonner';
-	import { getAnswerExcerpts } from '$lib/apis/answers';
+	import { getAnswerExcerpts, keepAnswerCheck } from '$lib/apis/answers';
 	import Modal from '$lib/components/common/Modal.svelte';
 	import { artUrl } from '$lib/components/orbit/art';
 	import { playOn } from '$lib/components/orbit/on';
@@ -12,7 +10,7 @@
 	import { change, closeSave, openSave, save } from '$lib/components/orbit/save';
 	import { buzz, play, setMuted } from '$lib/components/orbit/sfx';
 	import { domainOf } from '$lib/components/discuss/model';
-	import { editChatDraft } from '$lib/utils/chat-draft';
+	import { putInChat } from './to-chat';
 	import { fixRequest, keepVerdicts, markShared, missingFigures, thickest, type CheckItem, type Verdict } from './source-check';
 
 	export let show = false;
@@ -41,7 +39,7 @@
 	$: item = items[at];
 	$: said = verdicts[at];
 	$: pages = item?.sources.map((source) => ({ source, pieces: markShared(more[source.n] || source.excerpt || '', item.text) })) ?? [];
-	$: gone = item && said ? missingFigures(item.text, pages.map(({ pieces }) => pieces.map((piece) => piece.text).join(''))) : [];
+	$: gone = item && said ? missingFigures(item.text, [...pages.map(({ pieces }) => pieces.map((piece) => piece.text).join('')), ...item.sources.map((source) => source.title)]) : [];
 	$: wrong = items.filter((_, i) => verdicts[i] === 'no');
 	const count = (verdict: Verdict) => verdicts.filter((v) => v === verdict).length;
 
@@ -67,6 +65,8 @@
 		if (said || !item) return;
 		verdicts = [...verdicts, verdict];
 		keepVerdicts(runKey, verdicts);
+		// for the other devices; this one has it already
+		void keepAnswerCheck(localStorage.token, chatId, runKey, verdicts).catch(() => {});
 		dispatch('change', verdicts);
 		if (verdicts.length < items.length || !$playOn || !owner || !recent((endedAt ?? 0) / 1000)) return;
 		void openSave(owner).finally(() => {
@@ -91,13 +91,7 @@
 		}
 	}
 	function toChat() {
-		const words = fixRequest(wrong);
-		const done = editChatDraft(chatId, owner, (prompt) => (prompt.trim() ? `${prompt.trimEnd()}\n\n${words}` : words));
-		if (done === 'ok') {
-			show = false;
-			void goto(`/c/${encodeURIComponent(chatId)}`);
-		} else if (done === 'old') toast.warning('那个对话里有旧草稿，请先打开一次对话把它留住，再带过去');
-		else toast.error('没能写进对话的输入框，请稍后再试');
+		if (putInChat(chatId, owner, fixRequest(wrong))) show = false;
 	}
 </script>
 

@@ -204,6 +204,8 @@ export type AnswerDetail = {
 	/** Questions asked in the chat after the answer. */
 	followups: number;
 	messageId: string;
+	/** 抽查出处: what was said of its three sentences, and of which writing of the answer */
+	check?: { key: string; verdicts: ('yes' | 'no' | 'unsure')[]; at: number } | null;
 	/** Creating it again returned the run already started for this question. */
 	deduplicated?: boolean;
 };
@@ -318,6 +320,9 @@ export const getAnswer = (token: string, chatId: string) => request<AnswerDetail
 /** 深度研究 keeps more of each page than the run page is sent; by source number. */
 export const getAnswerExcerpts = (token: string, chatId: string) =>
 	request<{ excerpts: Record<string, string> }>(token, 'GET', `/${id(chatId)}/excerpts`);
+
+export const keepAnswerCheck = (token: string, chatId: string, key: string, verdicts: ('yes' | 'no' | 'unsure')[]) =>
+	request<NonNullable<AnswerDetail['check']>>(token, 'POST', `/${id(chatId)}/check`, { key, verdicts });
 
 export const stopAnswer = (token: string, chatId: string, executionId: string) =>
 	request<AnswerDetail & ModeStopReceipt>(token, 'POST', `/${id(chatId)}/stop`, { execution_id: executionId });

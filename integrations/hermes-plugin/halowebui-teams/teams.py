@@ -78,6 +78,21 @@ STATUS_BY_KIND = {
 ATTEMPT_END_KINDS = {"completed", "crashed", "timed_out", "stale", "reclaimed", "rate_limited",
                      "spawn_failed", "protocol_violation", "gave_up", "blocked", "review_requested"}
 QUIET_KINDS = {"heartbeat", "claim_extended", "reclaim_deferred"}
+# Attempts that did not hold. Not a question asked (blocked), a review, a stop, a claim taken back
+# after a restart, or an account out of quota (rate_limited).
+FAILED_OUTCOMES = {"crashed", "timed_out", "spawn_failed", "protocol_violation", "gave_up"}
+
+
+def run_failed(outcome: Any, meta: Any) -> bool:
+    """An attempt that failed at its work. A runner's own failure closes the attempt as blocked and is
+    told by its phase; with a ``fail_kind`` the runner could not work at all (not there, signed out,
+    no network, out of quota), which says nothing about the work."""
+    meta = meta if isinstance(meta, dict) else {}
+    if meta.get("fail_kind") or meta.get("session_lost"):
+        return False
+    return str(outcome or "") in FAILED_OUTCOMES or meta.get("runner_phase") == "failed"
+
+
 _lock = threading.RLock()
 
 
@@ -916,6 +931,7 @@ def snapshot(team_id: str, owner: Optional[str] = None) -> dict:
                 "started_at": task.started_at,
                 "completed_at": task.completed_at,
                 "attempts": len(runs),
+                "failed_runs": sum(run_failed(r.outcome, _json(r.metadata)) for r in runs),
                 "current_run": current,
                 "result": redact(task.result, 1200, one_line=False) if task.result else "",
                 "block_reason": _block_reason(task, last_events.get(task.id)),

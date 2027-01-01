@@ -11,6 +11,7 @@ exec python -m pytest -q -p no:cacheprovider \
     tests/test_local_inspect.py \
     tests/test_log_polling.py \
     tests/test_review_gate.py \
+    tests/test_run_record.py \
     tests/test_delivery_receipts.py \
     tests/test_stop_receipts.py \
     tests/test_fallback_receipts.py \

@@ -9,11 +9,14 @@ installDominoDom('http://localhost/');
 const now = Math.floor(Date.now() / 1000);
 const empty = () => ({ n: {} as Record<string, number>, lo: {}, own: [] as string[], day: {} as Record<string, Record<string, number>>, pref: { mute: true } as Record<string, unknown>, doc: {}, at: 1 });
 const api = vi.hoisted(() => ({ getOrbitState: vi.fn(), saveOrbitState: vi.fn(), getRunnerVoyages: vi.fn(), getOrbitToday: vi.fn() }));
+const teams = vi.hoisted(() => ({ sendTeamMessage: vi.fn() }));
 const studio = vi.hoisted(() => ({ getGalleryAlbums: vi.fn(), sortGalleryAlbums: vi.fn() }));
 const nav = vi.hoisted(() => ({ goto: vi.fn(async () => {}) }));
 const opened = vi.hoisted(() => ({ launch: vi.fn() }));
 vi.mock('$lib/apis/hermes', () => api);
 vi.mock('$lib/apis/image-studio', () => studio);
+vi.mock('$lib/apis/teams', () => teams);
+vi.mock('svelte-sonner', () => ({ toast: { success: vi.fn(), error: vi.fn(), info: vi.fn(), warning: vi.fn() } }));
 vi.mock('$app/navigation', () => nav);
 vi.mock('./launch', () => opened);
 
@@ -45,6 +48,7 @@ beforeEach(() => {
 	g.localStorage.clear?.();
 	g.localStorage.token = 'tok';
 	coins = 0;
+	teams.sendTeamMessage.mockReset();
 	api.getOrbitState.mockReset().mockResolvedValue({ ...empty(), n: { 'coin.in': coins } });
 	api.saveOrbitState.mockReset().mockImplementation(async (_t: string, s: unknown) => s);
 	api.getRunnerVoyages.mockReset().mockResolvedValue({ live: true, running: [], voyages: [] });
@@ -213,7 +217,7 @@ describe('协作台的闯关条', () => {
 	const task = (id: string, seq: number, more = {}) => ({ id, key: id, seq, title: `做 ${id}`, executor: 'codex', attempts: 1, parents: [], ...more });
 	it('follows the work, opens a task, and settles once it is accepted', async () => {
 		const onPick = vi.fn();
-		const tasks = [task('t2', 2, { parents: ['t1'], step: 'review', step_label: '审阅修复', attempts: 2 }), task('t1', 1)];
+		const tasks = [task('t2', 2, { parents: ['t1'], title: '审阅修复', attempts: 4, failed_runs: 1 }), task('t1', 1)];
 		await show(() => import('./RaidStrip.svelte'), {
 			teamId: 'team-9',
 			tasks,
@@ -235,6 +239,74 @@ describe('协作台的闯关条', () => {
 		await press('结算 255');
 		expect(await balance()).toBe(255);
 		expect(text()).toContain('战利品已收');
+	});
+
+	describe('押一关', () => {
+		const loop = (fix: object = {}) => [
+			task('t1', 1, { step: 'dev', step_label: '后端开发' }),
+			task('t2', 2, { step: 'frontend', step_label: '前端开发', parents: ['t1'] }),
+			task('t3', 3, { step: 'review', step_label: '审阅', parents: ['t2'] }),
+			task('t4', 4, { step: 'fix', step_label: '修复', parents: ['t3'], ...fix })
+		];
+		const at = (...subs: string[]) => new Map(subs.map((sub, i) => [`t${i + 1}`, { status: sub === 'done' ? 'done' : 'running', sub_status: sub }]));
+		it('lights the stages that can be bet on, reminds one that has not started, and pays either way', async () => {
+			const onPick = vi.fn();
+			teams.sendTeamMessage.mockResolvedValue({ comment_id: 1, delivery: 'next' });
+			await show(() => import('./RaidStrip.svelte'), { teamId: 'team-7', tasks: loop(), states: at('running', 'waiting_deps'), phase: 'running', onPick });
+			await press('押一关');
+			const stages = () => all('ol li button');
+			expect(stages().map((b) => b.disabled)).toEqual([false, false, true, true, true]);
+			stages()[0].click();
+			await sleep(20);
+			expect(q('[data-halo-bet-sheet]').textContent).toContain('它已经开工了，这次只押，不提醒');
+			await press('换一关');
+			stages()[1].click();
+			await sleep(20);
+			expect(onPick).not.toHaveBeenCalled();
+			expect(q('[data-halo-bet-sheet] textarea').value).toContain('把怎么验证的写进结果');
+			await press('押下');
+			expect(teams.sendTeamMessage.mock.calls.map((call: unknown[]) => call.slice(1))).toEqual([['team-7', 't2', expect.stringContaining('这一步用户最不放心')]]);
+			expect(text()).toContain('押了「前端开发」，等它过审');
+			expect(q('.hand')).toBeTruthy();
+			// changed, without a reminder
+			await press('改押');
+			stages()[0].click();
+			await sleep(20);
+			await press('押下');
+			expect(teams.sendTeamMessage).toHaveBeenCalledTimes(1);
+			expect(text()).toContain('押了「后端开发」');
+			stages()[0].click();
+			expect(onPick).toHaveBeenCalledWith('t1');
+			app.$set({ states: at('done', 'done', 'done', 'running') });
+			await sleep(20);
+			expect(text()).toContain('等它过审');
+			expect(q('[data-halo-bet]')).toBeFalsy();
+			app.$set({ states: at('done', 'done', 'done', 'done') });
+			await sleep(20);
+			expect(text()).toContain('押中了，「后端开发」被打回 1 次');
+			await press('收下 60');
+			expect(await balance()).toBe(60);
+			expect(q('[data-halo-bet-line]')).toBeFalsy();
+		});
+		it('keeps the bet when the reminder does not get through, and pays less when it passed at once', async () => {
+			teams.sendTeamMessage.mockRejectedValue(new Error('offline'));
+			await show(() => import('./RaidStrip.svelte'), { teamId: 'team-8', tasks: loop({ result: '无需修复：T3 审阅结论为通过，自动跳过。' }), states: at('queued', 'waiting_deps'), phase: 'running' });
+			await press('押一关');
+			all('ol li button')[0].click();
+			await sleep(20);
+			await press('押下');
+			expect(text()).toContain('押了「后端开发」');
+			app.$set({ states: at('done', 'done', 'done', 'done') });
+			await sleep(20);
+			expect(text()).toContain('「后端开发」一次就过了');
+			await press('收下 20');
+			expect(await balance()).toBe(20);
+		});
+		it('is not there for a team that ended', async () => {
+			await show(() => import('./RaidStrip.svelte'), { teamId: 'team-6', tasks: loop(), states: at('stopped', 'waiting_deps'), phase: 'stopped' });
+			expect(q('[data-halo-raid]')).toBeTruthy();
+			expect(q('[data-halo-bet]')).toBeFalsy();
+		});
 	});
 });
 

@@ -1390,6 +1390,7 @@
 											layers={team.plan?.layers ?? null}
 											acceptance={conclusionBrief?.status === 'ready' ? acceptance : null}
 											finishedAt={live?.team.completed_at}
+											{phase}
 											onPick={selectTask}
 										/>
 									{:catch}<!-- an old page after an update -->{/await}

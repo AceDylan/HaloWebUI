@@ -488,6 +488,8 @@ export type LiveTask = {
 	started_at: number | null;
 	completed_at: number | null;
 	attempts: number;
+	/** of those, the ones that crashed, timed out or gave up (absent from an older plugin) */
+	failed_runs?: number;
 	current_run: Record<string, any> | null;
 	result: string;
 	block_reason: string;

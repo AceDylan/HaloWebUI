@@ -74,15 +74,21 @@
 		lastRuns = list;
 	}
 	$: report = ended && $playOn && $user?.id ? reportOf(history, ended.run) : null;
-	const seeReport = (id: string) =>
-		document.getElementById(`message-${id}`)?.scrollIntoView({ behavior: 'smooth', block: 'start' });
+	// Not smooth: older messages get their real height on the way, and it would stop halfway. Once
+	// more when they have settled.
+	function seeReport(id: string) {
+		const go = () => document.getElementById(`message-${id}`)?.scrollIntoView({ block: 'start' });
+		go();
+		setTimeout(go, 320);
+	}
 
 	// What the runner last reported: its own words ("在做：核对部署…"), or — a runner that
 	// narrates nothing yet — its last tool call ("最近：Bash: npm test"), shown as code.
 	const COMMAND_RE = /^[A-Za-z][\w.-]*(?:#\d+)?:\s/;
 	const describeActivity = (text: string | null | undefined) => {
 		const value = String(text ?? '').trim();
-		return { text: value, command: COMMAND_RE.test(value) };
+		const command = COMMAND_RE.test(value);
+		return { text: command ? value : value.replace(/[`*]{1,3}/g, ''), command };
 	};
 </script>
 

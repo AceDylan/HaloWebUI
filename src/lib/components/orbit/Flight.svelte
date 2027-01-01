@@ -163,7 +163,7 @@
 					{/if}
 				</svelte:fragment>
 				<svelte:fragment slot="side">
-					{#if expNodes.length && !met}
+					{#if showExpedition && expNodes.length}
 						<button type="button" class="b-chip" aria-expanded={showExpedition} data-halo-flight-exp-toggle={runId} title="随船探险：沿途随机奇遇与路线抉择" on:click={toggleExpedition}>探险 {expPending || expNodes.length}</button>
 					{/if}
 					<button type="button" class="b-chip" title="边等边去星港玩一会儿" data-halo-background-runner-port={runId} on:click={() => launch('port')}>星港 ›</button>

@@ -165,6 +165,29 @@ describe('HermesQuickReplies', () => {
 		expect(onSend).toHaveBeenCalledWith('做建议清单第 2 项，没选的先留着不做，按发布流程做', true);
 	});
 
+	it('keeps the list folded where it would cover the report: a phone, a low screen', async () => {
+		const { default: QuickReplies } = await import('./HermesQuickReplies.svelte');
+		const suggestions = [
+			{ n: 1, title: '甲', detail: '', on: true },
+			{ n: 2, title: '乙', detail: '', on: false }
+		];
+		const before = window.matchMedia;
+		try {
+			for (const [low, run] of [[true, 'run-low'], [false, 'run-high']] as const) {
+				window.matchMedia = ((query: string) => ({ matches: low && query.includes('max-height') })) as never;
+				const target = document.createElement('div');
+				document.body.appendChild(target);
+				app = new QuickReplies({ target, props: { replies: recommend, suggestions, runner: 'reclaude', runId: run, onSend: vi.fn() } });
+				await tick();
+				expect(target.querySelectorAll('input').length).toBe(low ? 0 : 2);
+				app.$destroy();
+				app = null;
+			}
+		} finally {
+			window.matchMedia = before;
+		}
+	});
+
 	it('does and publishes the whole list in one tap, offered while not all of it is ticked', async () => {
 		const { default: QuickReplies } = await import('./HermesQuickReplies.svelte');
 		const target = document.createElement('div');

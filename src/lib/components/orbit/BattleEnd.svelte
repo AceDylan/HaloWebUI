@@ -1,7 +1,7 @@
 <script lang="ts">
 	// How a fight ended that one was looking at: the chest drops in the scene, and then it lies in a
 	// narrow strip until it is opened or the report is read, for the report is what one wants to see.
-	import { createEventDispatcher, onDestroy, onMount } from 'svelte';
+	import { createEventDispatcher, onMount } from 'svelte';
 	import { backgroundRunnerLabel } from '$lib/utils/runner-stop';
 	import { artUrl } from './art';
 	import { runView, tally } from './battle';
@@ -31,11 +31,12 @@
 	export let onReport: () => void;
 
 	const SCENE_MS = 3200;
+	// the chat left above it while the scene is there: the report's suggestions may have taken the rest
+	const CHAT_MIN = 110;
 	const dispatch = createEventDispatcher<{ close: void }>();
-	let big = scene && won && !calm();
+	let big = false;
 	let ready = false;
 	let busy = false;
-	let timer: ReturnType<typeof setTimeout> | undefined;
 
 	$: who = pilotOf(agent);
 	$: last = runView(runId, steps, (level) => planetAt(runId, level));
@@ -51,10 +52,27 @@
 			if (won) play('win');
 		});
 		if (crated) void loadVoyages(crate.parcel ? 60_000 : 10 * 60_000);
-		if (big) timer = setTimeout(() => (big = false), SCENE_MS);
-		return () => closeSave(owner);
+		const stop = scene && won && !calm() ? showScene() : undefined;
+		return () => {
+			stop?.();
+			closeSave(owner);
+		};
 	});
-	onDestroy(() => clearTimeout(timer));
+
+	/** The scene for a moment, where the chat keeps its room; what opens beside it later ends it. */
+	function showScene() {
+		const chat = document.getElementById('messages-container');
+		const end = () => {
+			big = false;
+			clearTimeout(timer);
+			watch?.disconnect();
+		};
+		big = true;
+		const timer = setTimeout(end, SCENE_MS);
+		const watch = chat && 'ResizeObserver' in window ? new ResizeObserver(() => chat.clientHeight < CHAT_MIN && end()) : null;
+		if (chat) watch?.observe(chat);
+		return end;
+	}
 
 	async function open() {
 		if (busy || opened) return;

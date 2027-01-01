@@ -108,12 +108,12 @@
 		to ? hermesHandoffText(to, run, text) : text;
 
 	// What was ticked, added and chosen before (typing hides the row, a reload drops the page), or
-	// the recommended ones ticked and nothing else. Folded on a phone, where the list would
-	// push the report off the screen.
+	// the recommended ones ticked and nothing else. Folded on a phone and on the Fold's inner screen,
+	// where the list would push the report off the screen.
 	function restore(run: string, items: RunSuggestion[]) {
 		const draft = items.length ? readSuggestionDraft(run) : {};
 		ticks = draft.ticks ?? items.filter((item) => item.on).map((item) => item.n);
-		open = draft.open ?? !window.matchMedia?.('(max-width: 599px)').matches;
+		open = draft.open ?? !window.matchMedia?.('(max-width: 599px), (max-height: 859px)').matches;
 		note = draft.note ?? '';
 		doer = draft.doer && hermesHandoffRunners(runner).includes(draft.doer) ? draft.doer : '';
 	}

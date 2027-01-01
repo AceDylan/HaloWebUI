@@ -125,6 +125,50 @@ describe('BackgroundRunnerBanner', () => {
 		stores.user.set(undefined);
 	});
 
+	it('ends with the scene only while the chat keeps its room, and 看报告 goes to where the report starts', async () => {
+		const chat = document.createElement('div');
+		chat.id = 'messages-container';
+		let room = 300;
+		Object.defineProperty(chat, 'clientHeight', { get: () => room });
+		const said = document.createElement('div');
+		said.id = 'message-b';
+		const seen = vi.fn();
+		said.scrollIntoView = seen;
+		chat.appendChild(said);
+		document.body.appendChild(chat);
+		let resized = () => {};
+		vi.stubGlobal('ResizeObserver', class { constructor(run: () => void) { resized = run; } observe() {} disconnect() {} });
+		window.ResizeObserver = globalThis.ResizeObserver;
+		try {
+			const stores = await mount();
+			stores.user.set({ id: 'u1', role: 'admin' } as never);
+			const q = (sel: string) => target.querySelector(sel) as HTMLElement;
+			for (let i = 0; i < 100 && !q('[data-halo-battle]'); i++) await sleep(50);
+			stores.hermesBackgroundRuns.set([]);
+			const notice = { id: 'a', role: 'user', content: `[后台任务完成通知] reclaude 运行 ${RUN.run_id} 已结束，状态：success，会话：x。` };
+			const report = { id: 'b', role: 'assistant', parentId: 'a', content: '做完了', timestamp: Math.floor(Date.now() / 1000), done: true };
+			app.$set({ history: { currentId: 'b', messages: { a: notice, b: report } } });
+			for (let i = 0; i < 100 && !q('[data-mood="won"]'); i++) await sleep(20);
+			expect(q('[data-mood="won"]')).toBeTruthy();
+			resized();
+			await sleep(20);
+			expect(q('[data-mood="won"]')).toBeTruthy();
+			// the report's suggestions open below: the strip at once
+			room = 40;
+			resized();
+			await sleep(20);
+			expect(q('[data-mood="won"]')).toBeFalsy();
+			q('[data-halo-battle-report]').click();
+			await sleep(400);
+			expect(seen.mock.calls).toEqual([[{ block: 'start' }], [{ block: 'start' }]]);
+			stores.user.set(undefined);
+		} finally {
+			chat.remove();
+			Reflect.deleteProperty(window, 'ResizeObserver');
+			vi.unstubAllGlobals();
+		}
+	});
+
 	it('updates the model and effort per runner, including configuration-only and legacy reports', async () => {
 		const stores = await mount();
 		const label = () => target.querySelector('[data-runner-model]').textContent.trim();

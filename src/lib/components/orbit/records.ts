@@ -20,6 +20,12 @@ export function stampOfRun(list: readonly RunnerVoyage[], all: Map<string, Stamp
 	return voyage && all.get(voyage.id);
 }
 
+/** The stamp of the task a run belongs to, whichever round of it that was. */
+export function stampOfTask(list: readonly RunnerVoyage[], all: Map<string, Stamp>, runId: string): Stamp | undefined {
+	const voyage = list.find((v) => v.id === runId || v.later?.includes(runId));
+	return voyage && all.get(voyage.id);
+}
+
 export const totals = writable<Partial<OrbitTotals>>({});
 let askedAt = 0;
 let asking: Promise<void> | null = null;

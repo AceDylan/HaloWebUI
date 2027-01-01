@@ -593,13 +593,13 @@ it('puts the stamp of a finished task on its row, and none with the games’ tou
 	const stores = await import('$lib/stores');
 	stores.user.set({ id: 'u1', role: 'admin' } as never);
 	const at = Date.now() / 1000 - 600;
-	api.getRunnerVoyages.mockResolvedValue({ live: true, voyages: [{ id: 'v1', run: 'r1', agent: 'codex', at, duration_s: 300 }] });
+	api.getRunnerVoyages.mockResolvedValue({ live: true, voyages: [{ id: 'v1', run: 'r1', later: ['r1', 'r3'], agent: 'codex', at, duration_s: 300 }] });
 	const row = (run_id: string, status: string) => ({
 		id: `runner-stat:${run_id}`, bucket: 'ended', kind: 'runner', source: 'telegram', title: run_id, status,
 		status_label: '', summary: '', href: null, run_id, timestamp: at
 	});
 	api.getTaskInbox.mockResolvedValue({
-		attention: [], running: [], ended: [row('r1', 'done'), row('r2', 'failed')], hidden: [],
+		attention: [], running: [], ended: [row('r3', 'done'), row('r2', 'failed')], hidden: [], // a chain stands under its last run
 		counts: { attention: 0, running: 0, ended: 2 }, source_status: {}
 	});
 	await mount();

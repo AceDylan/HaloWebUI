@@ -1,7 +1,7 @@
 <script lang="ts">
 	import { launch } from '$lib/components/orbit/launch';
 	import { playOn } from '$lib/components/orbit/on';
-	import { book, stampOfRun, stamps } from '$lib/components/orbit/records';
+	import { book, stampOfTask, stamps } from '$lib/components/orbit/records';
 	import { STAMP_KINDS } from '$lib/components/orbit/stamps';
 	import StampView from '$lib/components/orbit/StampView.svelte';
 	import { loadVoyages, recallVoyages, voyages } from '$lib/components/orbit/voyages';
@@ -703,7 +703,7 @@
 								</div>
 
 								{#if collects && item.run_id && item.status === 'done'}
-									{@const stamp = stampOfRun($voyages, $stamps, item.run_id)}
+									{@const stamp = stampOfTask($voyages, $stamps, item.run_id)}
 									{#if stamp}<span class="shrink-0 rotate-3 px-1" data-halo-task-inbox-stamp={stamp.id}><StampView {stamp} width="34px" words={false} /></span>{/if}
 								{/if}
 								<span class="mt-0.5 shrink-0 text-xs text-gray-500 dark:text-gray-500">

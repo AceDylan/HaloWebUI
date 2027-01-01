@@ -37,7 +37,7 @@ def test_a_chain_is_one_voyage_and_belongs_to_its_first_success():
     assert runner_voyages.listing() == [{
         # the report of run "b" is where its crate stands
         "id": "a", "run": "b", "agent": "offiagy", "at": NOW + 1, "duration_s": 9.5, "tool_calls": 3,
-        "project": "HaloWebUI", "title": "修舰桥"}]
+        "project": "HaloWebUI", "title": "修舰桥", "later": ["b", "c"]}]
 
 
 def test_voyages_outlive_the_runs_and_a_chain_that_lost_its_middle_is_not_counted_again():

@@ -982,6 +982,8 @@ export type RunnerVoyage = {
 	run?: string;
 	project?: string;
 	title?: string;
+	/** further runs of the same task */
+	later?: string[];
 };
 
 /** The fleet's log as the server keeps it: the same on every device, and it outlives the runs.

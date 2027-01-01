@@ -220,7 +220,15 @@ async def remember(runs: list[dict], full: bool, *, days: Optional[int] = None) 
 
 
 def listing() -> list[dict]:
-    """Every voyage, newest first."""
+    """Every voyage, newest first; the latest with the further runs of their chain (``later``): a
+    list of tasks shows a chain under its last run, whose id need not tell the first."""
     with _lock:
-        voyages = _load()["voyages"]
-    return sorted(({"id": k, **v} for k, v in voyages.items()), key=lambda v: v["at"], reverse=True)
+        book = _load()
+    found = sorted(({"id": k, **v} for k, v in book["voyages"].items()), key=lambda v: v["at"], reverse=True)
+    later: dict[str, list[str]] = {}
+    for run_id, (root, _) in book["roots"].items():
+        later.setdefault(root, []).append(run_id)
+    for voyage in found[:DETAILED]:
+        if voyage["id"] in later:
+            voyage["later"] = sorted(later[voyage["id"]])
+    return found

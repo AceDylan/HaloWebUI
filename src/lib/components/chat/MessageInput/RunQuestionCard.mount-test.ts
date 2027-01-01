@@ -115,6 +115,8 @@ describe('RunQuestionCard', () => {
 			await mount('QUESTION: 怎么做？\n- A. 保留（推荐）\n- B. 清理');
 			expect(inputs()).toEqual([]);
 			expect(target.querySelector('[role="status"]')?.textContent).toContain('已选：保留');
+			// in full and before the buttons: what is confirmed may be a release
+			expect(target.querySelector('[role="status"]')?.className).toMatch(/order-first(?!.*truncate)/);
 			expect(button('确认并继续').disabled).toBe(false);
 			button('打开选项').click();
 			await tick();

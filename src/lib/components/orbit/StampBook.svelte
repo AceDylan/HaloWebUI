@@ -23,7 +23,7 @@
 		<img src={artUrl('feat-stamps')} alt="" />
 		<div>
 			<b>{$book.size} / {STAMP_KINDS} 款</b>
-			<small>共 {pieces} 枚。2027 年起每份报告一枚。</small>
+			<small>共 {pieces} 枚。2027 年起每个任务一枚，接着做的算同一个。</small>
 		</div>
 		<button type="button" class="g-btn is-gold" disabled={!pay.coins} on:click={claim}>
 			<img src={artUrl('icon-coin')} alt="" />{pay.coins ? `新邮票 ${pay.coins}` : '都领了'}

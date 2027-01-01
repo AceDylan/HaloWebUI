@@ -235,7 +235,11 @@
 				>
 			{/each}
 		{/if}
-		<span class="min-w-0 flex-1 truncate text-xs text-gray-500 dark:text-gray-400" role="status">
+		<!-- folded, this is all one sees of the choices: in full, before the buttons, for one may be a release -->
+		<span
+			class="min-w-0 text-xs text-gray-500 dark:text-gray-400 {!open && !missing.length ? 'order-first basis-full leading-5' : 'flex-1 truncate'}"
+			role="status"
+		>
 			{#if unseen}
 				还有 {unseen} 题没看
 			{:else if missing.length}

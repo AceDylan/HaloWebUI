@@ -11,7 +11,7 @@ import { featRows, feats, freshFeats, noteFeats, takeFeats, waitingCoins } from 
 import { fuel, fuelLine, fuelOf, loadFuel, rememberFuel } from './fuel';
 import { coinsOf, emptySave, num } from './save';
 import { bookOf, edgeOf, feastOf, pageOf, special, specials, STAMP_KINDS, stampsOf, stampsWaiting, takeStamps } from './stamps';
-import { stampOfRun } from './records';
+import { stampOfRun, stampOfTask } from './records';
 import { flowerOf, giveFlower, takeWeek, weekCoins, weeksOf, weeksWaiting } from './weeks';
 
 const agents = ['officlaude', 'codex', 'agy'];
@@ -72,9 +72,11 @@ describe('集邮册', () => {
 		const all = [...[0, 1, 2].flatMap(pageOf), ...specials.map((one) => special(one.id))];
 		expect(all).toHaveLength(STAMP_KINDS);
 		expect(all.filter((one) => !picture(one.art))).toEqual([]);
-		const list = [{ ...task('2027-01-05', '08:00', 0), run: 'later' }, task('2027-01-05', '09:00', 1)];
+		const list = [{ ...task('2027-01-05', '08:00', 0), run: 'later', later: ['later', 'last'] }, task('2027-01-05', '09:00', 1)];
 		const stamps = stampsOf(tripsOf(list));
 		expect([stampOfRun(list, stamps, 'later')?.who, stampOfRun(list, stamps, list[1].id)?.who, stampOfRun(list, stamps, 'none')]).toEqual([0, 1, undefined]);
+		// a further round has none under its report, and the task's own in a list of tasks
+		expect([stampOfRun(list, stamps, 'last'), stampOfTask(list, stamps, 'last')?.who, stampOfTask(list, stamps, list[1].id)?.who]).toEqual([undefined, 0, 1]);
 		expect(bookOf(stamps).size).toBe(2);
 	});
 });

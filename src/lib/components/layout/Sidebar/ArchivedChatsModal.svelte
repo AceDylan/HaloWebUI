@@ -25,6 +25,8 @@
 	import Spinner from '$lib/components/common/Spinner.svelte';
 	import Tooltip from '$lib/components/common/Tooltip.svelte';
 	import UnarchiveAllConfirmDialog from '$lib/components/common/ConfirmDialog.svelte';
+	import { playOn } from '$lib/components/orbit/on';
+	import { user } from '$lib/stores';
 	const i18n = getContext('i18n');
 
 	export let show = false;
@@ -260,6 +262,16 @@
 				</div>
 			</div>
 			<hr class="border-gray-100 dark:border-gray-850 my-2" />
+			{#if show && $playOn && $user?.id && !loading && chats.length > 0}
+				{#await import('$lib/components/orbit/ArchiveDigBar.svelte') then { default: ArchiveDigBar }}
+					<ArchiveDigBar
+						{chats}
+						{total}
+						owner={$user.id}
+						onRestore={(id) => void unarchiveChatHandler(id)}
+					/>
+				{:catch}<!-- optional play layer -->{/await}
+			{/if}
 			<div class=" flex flex-col w-full sm:flex-row sm:justify-center sm:space-x-6">
 				<div class="w-full">
 					<div class="text-left text-sm w-full mb-3 max-h-[22rem] overflow-y-auto">

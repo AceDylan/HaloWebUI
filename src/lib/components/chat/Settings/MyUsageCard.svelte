@@ -4,7 +4,8 @@
 	// has analytics turned off (the read answers 403).
 	import { onMount } from 'svelte';
 
-	import { models } from '$lib/stores';
+	import { models, user } from '$lib/stores';
+	import { playOn } from '$lib/components/orbit/on';
 	import { getMyUsage, type MyUsage } from '$lib/apis/analytics';
 	import { buildModelIdentityLookup, parseModelSelectionId } from '$lib/utils/model-identity';
 	import { getModelChatDisplayName } from '$lib/utils/model-display';
@@ -79,6 +80,17 @@
 					<li class="text-gray-400">还有 {usage.models.length - SHOWN} 个模型</li>
 				{/if}
 			</ul>
+			{#if $playOn && $user?.id}
+				{#await import('$lib/components/orbit/PilotLicenseBar.svelte') then { default: PilotLicenseBar }}
+					<PilotLicenseBar
+						messageCount={usage.message_count}
+						totalTokens={usage.total_tokens}
+						models={usage.models}
+						resolveName={modelName}
+						owner={$user.id}
+					/>
+				{:catch}<!-- optional play layer -->{/await}
+			{/if}
 		{/if}
 	</section>
 {/if}

@@ -13,6 +13,8 @@
 	import Markdown from '../chat/Messages/Markdown.svelte';
 	import Image from './Image.svelte';
 	import GlobeAlt from '../icons/GlobeAlt.svelte';
+	import { playOn } from '$lib/components/orbit/on';
+	import { user } from '$lib/stores';
 	import {
 		formatToolDuration,
 		getToolCallInput,
@@ -47,6 +49,14 @@
 		: '';
 	$: runningStartedAt = runningToken ? getToolCallStartedAt(runningToken.attributes) : null;
 	$: nameSummary = summarizeToolNames(tokens.map((t) => t.attributes?.name ?? ''));
+	$: chainCalls =
+		expanded && $playOn && $user?.id && tokens.length >= 2
+			? tokens.map((t, idx) => ({
+					name: decode(t.attributes?.name ?? ''),
+					state: states[idx],
+					preview: getToolCallPreview(t.attributes?.arguments ?? '', 60)
+				}))
+			: [];
 
 	let now = Date.now() / 1000;
 	let clock: ReturnType<typeof setInterval> | null = null;
@@ -282,6 +292,11 @@
 	<!-- Expanded: chip grid + detail panel -->
 	{#if expanded}
 		<div class="mt-2 px-1 pb-1" transition:slide={{ duration: 200, easing: quintOut }}>
+			{#if $playOn && $user?.id && chainCalls.length >= 2}
+				{#await import('$lib/components/orbit/ToolChainBar.svelte') then { default: ToolChainBar }}
+					<ToolChainBar groupId={id} calls={chainCalls} owner={$user.id} />
+				{:catch}<!-- optional play layer -->{/await}
+			{/if}
 			<!-- One row per call: what ran, on what, how long, and whether it failed.
 			     Chips with the tool name alone said nothing about twenty "terminal" calls. -->
 			<div class="flex flex-col gap-px" data-halo-tool-rows>

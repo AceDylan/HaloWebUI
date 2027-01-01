@@ -22,7 +22,8 @@
 	import Tooltip from '$lib/components/common/Tooltip.svelte';
 	import '$lib/components/teams/teams.css';
 	import '$lib/components/starcore/starcore.css';
-	import { chatId } from '$lib/stores';
+	import { chatId, user } from '$lib/stores';
+	import { playOn } from '$lib/components/orbit/on';
 	import { WEBUI_BASE_URL } from '$lib/constants';
 	import { lockBodyScroll, unlockBodyScroll } from '$lib/utils/body-scroll-lock';
 	import { rememberFocus, trapTab } from '$lib/utils/focus-trap';
@@ -153,6 +154,13 @@
 	$: runningJobsCount = transcript.feed.filter(
 		(item) => item.kind === 'job' && item.job.state === 'running'
 	).length;
+	$: radioUserLines = transcript.lines.filter((line) => line.role === 'user').length;
+	$: radioAssistantLines = transcript.lines.filter((line) => line.role === 'assistant').length;
+	$: radioJobs = transcript.feed.filter((item) => item.kind === 'job');
+	$: radioJobsDone = radioJobs.filter(
+		(item) => item.kind === 'job' && item.job.state === 'done'
+	).length;
+	$: radioSessionKey = `${$chatId || 'live'}-${connectedAt ?? 0}`;
 	$: activeLevel = status === 'speaking' ? outputLevel : muted || micState !== 'ok' ? 0 : inputLevel;
 	$: orbScale = 1 + Math.min(0.2, activeLevel * 0.3);
 	$: liveChat = Boolean($chatId) && $chatId !== 'local';
@@ -824,6 +832,24 @@
 			<div class="px-4 pt-1.5 text-center text-xs text-gray-500 dark:text-gray-400">
 				Hermes 正在处理 {runningJobsCount} 个任务，挂断后它会继续做完{liveChat ? '，结果会写回这个对话' : ''}
 			</div>
+		{/if}
+
+		{#if $playOn && $user?.id}
+			{#await import('$lib/components/orbit/RadioDeckBar.svelte') then { default: RadioDeckBar }}
+				<RadioDeckBar
+					sessionKey={radioSessionKey}
+					{status}
+					{muted}
+					active={Boolean(session) && status !== 'ended'}
+					level={activeLevel}
+					elapsedSec={elapsedSeconds}
+					userLines={radioUserLines}
+					assistantLines={radioAssistantLines}
+					jobsTotal={radioJobs.length}
+					jobsDone={radioJobsDone}
+					owner={$user.id}
+				/>
+			{:catch}<!-- optional play layer -->{/await}
 		{/if}
 
 		<footer

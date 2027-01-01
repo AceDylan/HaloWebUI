@@ -9,6 +9,8 @@
 	import Spinner from '$lib/components/common/Spinner.svelte';
 	import Check from '$lib/components/icons/Check.svelte';
 	import Sparkles from '$lib/components/icons/Sparkles.svelte';
+	import { playOn } from '$lib/components/orbit/on';
+	import { user } from '$lib/stores';
 
 	/** The job while it runs (or just failed). */
 	export let job: StudioPrepJob | null = null;
@@ -127,4 +129,18 @@
 	</details>
 {:else if job?.status === 'error' && job.error}
 	<p class="text-xs text-red-600 dark:text-red-400" data-studio-prep="error">{job.error}</p>
+{/if}
+
+{#if $playOn && $user?.id && (running || result)}
+	{#await import('$lib/components/orbit/PrepPolishBar.svelte') then { default: PrepPolishBar }}
+		<PrepPolishBar
+			{running}
+			steps={job?.steps ?? []}
+			crewText={who}
+			{result}
+			{model}
+			owner={$user.id}
+			{onUndo}
+		/>
+	{:catch}<!-- optional play layer -->{/await}
 {/if}

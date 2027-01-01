@@ -246,7 +246,7 @@ describe('新开的七处', () => {
 		expect(text).toContain('Gemini 生图 9 次里挑中 7 次');
 		expect(text.indexOf('Gemini 生图')).toBeLessThan(text.indexOf('GPT 生图'));
 		expect(text).toContain('画「萌宠」多半挑 Gemini 生图');
-		expect(document.querySelectorAll('[data-halo-play]').length).toBe(31);
+		expect(document.querySelectorAll('[data-halo-play]').length).toBe(37);
 		expect(q('[data-halo-play="hunt"]').textContent).toContain('审过 2 部，一起找到 5 处，只有你看出来 1 处');
 		expect(q('[data-halo-play="check"]').textContent).toContain('今天的星币领完了，照样能玩');
 		expect(q('[data-halo-play="bet"]').textContent).not.toContain('今天还有');
@@ -277,7 +277,12 @@ describe('新开的七处', () => {
 			'selection-verify',
 			'cargo-audit',
 			'toolbox-craft',
-			'voyage-log'
+			'voyage-log',
+			'tool-chain',
+			'archive-dig',
+			'radio-deck',
+			'pilot-license',
+			'prompt-deck'
 		]);
 		q('[aria-label="去辩论先选边的地方"]').click();
 		expect(nav.goto).toHaveBeenLastCalledWith('/discuss');

@@ -60,7 +60,7 @@ vi.mock(
 );
 vi.mock('$lib/stores', async () => {
 	const { writable } = await import('svelte/store');
-	return { chatId: writable('') };
+	return { chatId: writable(''), settings: writable({ playLayer: false }), user: writable(null) };
 });
 vi.mock('lucide-svelte', async () => {
 	const { default: PassThrough } = await import('$lib/test-support/PassThrough.svelte');

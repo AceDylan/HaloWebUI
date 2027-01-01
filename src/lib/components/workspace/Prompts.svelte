@@ -8,6 +8,7 @@
 	import { goto } from '$app/navigation';
 	import { onMount, getContext } from 'svelte';
 	import { WEBUI_NAME, config, prompts as _prompts, user } from '$lib/stores';
+	import { playOn } from '$lib/components/orbit/on';
 
 	import {
 		createNewPrompt,
@@ -274,6 +275,12 @@
 					</div>
 				</div>
 			</div>
+
+			{#if $playOn && $user?.id}
+				{#await import('$lib/components/orbit/PromptDeckBar.svelte') then { default: PromptDeckBar }}
+					<PromptDeckBar {prompts} owner={$user.id} />
+				{:catch}<!-- optional play layer -->{/await}
+			{/if}
 
 			{#if filteredItems.length > 0}
 			<div class="grid gap-3 lg:grid-cols-2 xl:grid-cols-3">

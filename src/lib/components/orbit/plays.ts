@@ -23,7 +23,8 @@ export interface PlayOf {
 		| 'teams'
 		| 'schedules'
 		| 'toolbox'
-		| 'files';
+		| 'files'
+		| 'prompts';
 	href: string;
 	/** what came of it so far; '' before the first time */
 	told: (s: OrbitSave) => string;
@@ -387,6 +388,84 @@ export const plays: PlayOf[] = [
 		told: (s) =>
 			times(s, 'logbook')
 				? `归档 ${times(s, 'logbook')} 条长对话，定位 ${num(s, 'logbook.jumps')} 个高能航点`
+				: ''
+	},
+	{
+		id: 'prep-polish',
+		kind: 'prep',
+		name: '剧本与配方打磨台',
+		icon: 'icon-mix',
+		when: '生图或视频工作台运行「需求/提示词增强」时看工序进度，完成后评价是否采纳并统计采纳率。',
+		page: 'studio',
+		href: '/workspace/images?tab=workbench',
+		told: (s) =>
+			times(s, 'prep')
+				? `评价过 ${times(s, 'prep')} 次增强（直接采纳 ${num(s, 'prep.accept')} 次）`
+				: ''
+	},
+	{
+		id: 'tool-chain',
+		kind: 'chain',
+		name: '机舱工具连招仪',
+		icon: 'icon-bolt',
+		when: '对话里展开多步工具调用时查看动作构成与成功率，异常步骤一键复制排查单并签收日志。',
+		page: 'chat',
+		href: '/',
+		told: (s) =>
+			times(s, 'chain')
+				? `签收 ${times(s, 'chain')} 轮工具链，累计核对 ${num(s, 'chain.steps')} 步操作`
+				: ''
+	},
+	{
+		id: 'archive-dig',
+		kind: 'digchat',
+		name: '尘封星库考古台',
+		icon: 'icon-chest',
+		when: '在「已归档对话」弹窗盲挖一条旧记忆，一键跳转重温或手动召回列表领考古星币。',
+		page: 'chat',
+		href: '/',
+		told: (s) =>
+			times(s, 'digchat')
+				? `考古 ${times(s, 'digchat')} 次旧对话${num(s, 'digchat.recalled') ? `，召回 ${num(s, 'digchat.recalled')} 条` : ''}`
+				: ''
+	},
+	{
+		id: 'radio-deck',
+		kind: 'radio',
+		name: '星际无线电对讲舱',
+		icon: 'icon-mic',
+		when: '实时语音通话中实时展示频段与信号格，结束后一键复制通联纪要并签收通联日志。',
+		page: 'chat',
+		href: '/',
+		told: (s) =>
+			times(s, 'radio')
+				? `通联 ${times(s, 'radio')} 次，共聊 ${num(s, 'radio.turns')} 轮${num(s, 'radio.jobs') ? ` · 派活 ${num(s, 'radio.jobs')} 件` : ''}`
+				: ''
+	},
+	{
+		id: 'pilot-license',
+		kind: 'license',
+		name: '星舰驾驶执照月报',
+		icon: 'feat-voyage',
+		when: '在设置「我的用量」把近 30 天回复、Token 和主力座驾评成舰长执照，每月签注领津贴。',
+		page: 'chat',
+		href: '/settings/account',
+		told: (s) =>
+			times(s, 'license')
+				? `签注过 ${times(s, 'license')} 个月执照（最高 Lv.${num(s, 'license.max_lv') || 1}）`
+				: ''
+	},
+	{
+		id: 'prompt-deck',
+		kind: 'deck',
+		name: '指令卡组工坊',
+		icon: 'icon-pack',
+		when: '在「提示词」页查看卡组变量与配装度，手气抽一卡快速复制试跑（空库自带精选模板）。',
+		page: 'prompts',
+		href: '/workspace/prompts',
+		told: (s) =>
+			times(s, 'deck')
+				? `工坊抽卡试跑 ${times(s, 'deck')} 次`
 				: ''
 	}
 ];

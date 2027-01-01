@@ -31,6 +31,12 @@
 	import { sourceStatsOf } from './web-scout';
 	import { cargoStatsOf } from './cargo-audit';
 	import { debriefStatsOf } from './mission-debrief';
+	import { archiveDigStatsOf } from './archive-dig';
+	import { licenseStatsOf } from './pilot-license';
+	import { prepStatsOf } from './prep-polish';
+	import { deckStatsOf } from './prompt-deck';
+	import { radioStatsOf } from './radio-deck';
+	import { chainStatsOf } from './tool-chain';
 
 	/** out of the port, to the page of a play */
 	export let leave: () => void;
@@ -75,6 +81,12 @@
 	$: craftStats = craftStatsOf($save);
 	$: debriefStats = debriefStatsOf($save);
 	$: logbookStats = logbookStatsOf($save);
+	$: prepStats = prepStatsOf($save);
+	$: chainStats = chainStatsOf($save);
+	$: archiveDigStats = archiveDigStatsOf($save);
+	$: radioStats = radioStatsOf($save);
+	$: licenseStats = licenseStatsOf($save);
+	$: deckStats = deckStatsOf($save);
 	$: hasOpsRecords =
 		quoteProfile.runs > 0 ||
 		inspectStats.runs > 0 ||
@@ -92,7 +104,13 @@
 		cargoStats.days > 0 ||
 		craftStats.runs > 0 ||
 		debriefStats.runs > 0 ||
-		logbookStats.runs > 0;
+		logbookStats.runs > 0 ||
+		prepStats.runs > 0 ||
+		chainStats.runs > 0 ||
+		archiveDigStats.runs > 0 ||
+		radioStats.runs > 0 ||
+		licenseStats.months > 0 ||
+		deckStats.runs > 0;
 
 	function go(href: string) {
 		leave();
@@ -300,6 +318,42 @@
 							<li>
 								<b>📖 航线黑匣子</b>
 								<small>归档 {logbookStats.runs} 条长对话 · 定位 {logbookStats.jumps} 个航点</small>
+							</li>
+						{/if}
+						{#if prepStats.runs > 0}
+							<li>
+								<b>✨ 剧本配方打磨</b>
+								<small>评价 {prepStats.runs} 次 · 采纳率 {prepStats.acceptRate}%</small>
+							</li>
+						{/if}
+						{#if chainStats.runs > 0}
+							<li>
+								<b>⚡ 机舱工具连招</b>
+								<small>签收 {chainStats.runs} 轮 · 核对 {chainStats.steps} 步</small>
+							</li>
+						{/if}
+						{#if archiveDigStats.runs > 0}
+							<li>
+								<b>🏺 尘封星库考古</b>
+								<small>考古 {archiveDigStats.runs} 次{#if archiveDigStats.recalled > 0} · 召回 {archiveDigStats.recalled} 条{/if}</small>
+							</li>
+						{/if}
+						{#if radioStats.runs > 0}
+							<li>
+								<b>📻 无线电对讲舱</b>
+								<small>通联 {radioStats.runs} 次 · {radioStats.turns} 轮</small>
+							</li>
+						{/if}
+						{#if licenseStats.months > 0}
+							<li>
+								<b>🪪 星舰驾驶执照</b>
+								<small>签注 {licenseStats.months} 个月 · 最高 Lv.{licenseStats.maxLevel || 1}</small>
+							</li>
+						{/if}
+						{#if deckStats.runs > 0}
+							<li>
+								<b>🃏 指令卡组工坊</b>
+								<small>抽卡试跑 {deckStats.runs} 次</small>
 							</li>
 						{/if}
 					</ol>

@@ -1,7 +1,8 @@
 <script lang="ts">
 	import { createEventDispatcher, onDestroy, onMount, tick, type ComponentType } from 'svelte';
 	import { goto } from '$app/navigation';
-	import { user } from '$lib/stores';
+	import { config, user } from '$lib/stores';
+	import { postPortToHub } from '$lib/utils/hub-embed';
 	import type { GalleryImage } from '$lib/utils/image-studio-storage';
 	import {
 		answerOrbitApproval,
@@ -16,7 +17,7 @@
 	import { countAsk, loadErrands } from './errands';
 	import { change, closeSave, coinsOf, freshSave, openSave, prefer, save, saveSynced } from './save';
 	import { buzz, closeSound, play, setMuted } from './sfx';
-	import { backToRound, covered, holdClose, placeNames, portGo, resting, sheets, taskNews, type Place } from './ui';
+	import { backToRound, covered, holdClose, hubWindow, placeNames, portGo, resting, sheets, taskNews, type Place } from './ui';
 	import { startMission } from './today';
 	import { loadVoyages, recallVoyages, voyages, voyagesOffline } from './voyages';
 	import PortApprovalSheet from './PortApprovalSheet.svelte';
@@ -65,6 +66,9 @@
 	let ready = false;
 	/** put aside with a round under way: paused, behind a button that brings it back */
 	let parked = false;
+	/** on screen; and whether it closes because one goes on to a page of this site */
+	let shown = false;
+	let away = false;
 	let alchemySeed: GalleryImage | null = seedImage;
 	let activeAsk: PortAskItem | null = null;
 	let answeredAskKeys = new Set<string>();
@@ -76,6 +80,15 @@
 	$: fleet = fleetOf(admin ? $voyages : []);
 	$: coins = coinsOf($save);
 	$: alloy = alloyOf(fleet, $save);
+	// in a window of the Hub: it draws the frame, as large as ours would be
+	$: if (shown && $hubWindow) postPortToHub({ open: true, wide: place === 'base' }, $config?.hub_origin);
+	function gone() {
+		shown = false;
+		if ($hubWindow) postPortToHub({ open: false, away }, $config?.hub_origin);
+		hubWindow.set(0);
+		away = false;
+		if (!parked) dispatch('close');
+	}
 	$: muted = $save.pref.mute === true;
 	$: setMuted(muted);
 
@@ -100,6 +113,7 @@
 
 	onMount(() => {
 		box.showModal();
+		shown = true;
 		portGo.set((href) => void openChat(href));
 		orbitPanelOpen.set(true);
 		void openSave(owner).finally(() => {
@@ -137,7 +151,7 @@
 		activeAsk = null;
 	}
 
-	function leave() {
+	export function leave() {
 		if ($orbitApproval && !$orbitApproval.minimized) return;
 		if (activeAsk) {
 			activeAsk = null;
@@ -172,6 +186,7 @@
 		}
 		orbitPanelOpen.set(false);
 		releaseOrbitApproval();
+		away = !!target;
 		box.close();
 		if (!target) return;
 		void goto(target.startsWith('/') ? target : `/c/${target}`);
@@ -182,6 +197,7 @@
 		resting.set(false);
 		backToRound.set(null);
 		box.showModal();
+		shown = true;
 		orbitPanelOpen.set(true);
 		void freshSave();
 		void loadErrands(owner, admin);
@@ -192,8 +208,12 @@
 		parked = false;
 		dispatch('close');
 	}
-	function leaveTo(mission: Mission) {
+	function closeFor() {
+		away = true;
 		box.close();
+	}
+	function leaveTo(mission: Mission) {
+		closeFor();
 		void startMission(mission);
 	}
 	function use(image: GalleryImage) {
@@ -207,6 +227,7 @@
 	bind:this={box}
 	class="port"
 	class:is-wide={place === 'base'}
+	class:is-bare={$hubWindow > 0}
 	aria-label={placeNames[place]}
 	on:click={(e) => e.target === box && leave()}
 	on:cancel={(e) => {
@@ -229,7 +250,7 @@
 		e.preventDefault();
 		$holdClose();
 	}}
-	on:close={() => parked || dispatch('close')}
+	on:close={gone}
 >
 	<div class="shell">
 		<header class:is-tight={place === 'gate' || place === 'crew'}>
@@ -302,7 +323,7 @@
 					{:else if place === 'dex'}
 						<svelte:component this={room.default} {go} />
 					{:else if place === 'taste'}
-						<svelte:component this={room.default} leave={() => box.close()} />
+						<svelte:component this={room.default} leave={closeFor} />
 					{:else if honor(place)}
 						<svelte:component this={room.default} {place} {go} />
 					{:else if place === 'squad' || place === 'deck' || place === 'wardrobe'}
@@ -428,6 +449,15 @@
 			width: min(1600px, 94vw);
 			height: min(1120px, 92dvh);
 		}
+	}
+	/* the Hub's window is the frame */
+	dialog.is-bare {
+		width: 100vw;
+		height: 100dvh;
+		margin: 0;
+		border: 0;
+		border-radius: 0;
+		box-shadow: none;
 	}
 	dialog::backdrop {
 		background: rgba(30, 14, 52, 0.72);

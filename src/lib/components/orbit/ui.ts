@@ -9,6 +9,10 @@ export const holdClose = writable<(() => void) | null>(null);
 export const resting = writable(false);
 export const backToRound = writable<(() => void) | null>(null);
 
+/** Shown in a window the Bookmark Hub lays over its home page (it asks for it, see launch.ts): one more
+ * each time it asks, 0 when this is an ordinary window of ours. */
+export const hubWindow = writable(0);
+
 /** The sheets that lie open in a room, the last one on top: Esc and the phone's own way back close
  * that one first, and not the whole window (Panel.svelte). For onMount: what it returns takes it off. */
 export const sheets: Array<() => void> = [];

@@ -1,10 +1,11 @@
 import type { GalleryImage } from '$lib/utils/image-studio-storage';
 import { get } from 'svelte/store';
 import { toast } from 'svelte-sonner';
-import { backToRound, holdClose, type Place, placeNames, type YardCorner, yardCorner, yardLot } from './ui';
+import { backToRound, holdClose, hubWindow, type Place, placeNames, type YardCorner, yardCorner, yardLot } from './ui';
 
 let busy = false;
 let moveTo: ((place: Place) => void) | null = null;
+let leave: (() => void) | null = null;
 
 /** Opens 星港 at one of its places. `onUse`: the image studio takes a prompt back to its workbench. */
 export async function launch(
@@ -20,10 +21,11 @@ export async function launch(
 		const { default: Panel } = await import('./Panel.svelte');
 		const panel = new Panel({ target: document.body, props: { place, images, onUse, seedImage } });
 		moveTo = (to) => panel.$set({ place: to });
+		leave = () => panel.leave();
 		panel.$on('close', () => {
 			panel.$destroy();
 			busy = false;
-			moveTo = null;
+			moveTo = leave = null;
 		});
 	} catch {
 		busy = false;
@@ -42,9 +44,10 @@ export function portPathOf(path: string): { place: Place; corner: YardCorner; lo
 	if (CORNERS.includes(name)) return { place: 'base', corner: name as YardCorner, ...(lot ? { lot } : {}) };
 	return { place: name in placeNames ? (name as Place) : 'port', corner: '' };
 }
-export function launchPath(path: string): boolean {
+export function launchPath(path: string, inHubWindow = false): boolean {
 	const to = portPathOf(path);
 	if (!to) return false;
+	hubWindow.update((n) => (inHubWindow ? n + 1 : 0));
 	yardLot.set(to.lot ?? '');
 	yardCorner.set(to.corner);
 	// a round under way is not left for it
@@ -52,3 +55,5 @@ export function launchPath(path: string): boolean {
 	else if (!get(holdClose)) moveTo(to.place);
 	return true;
 }
+/** The Hub's window is to close (a click beside it): as × does, so a round under way asks first. */
+export const leavePort = () => leave?.();

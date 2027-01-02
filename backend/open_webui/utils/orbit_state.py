@@ -11,6 +11,9 @@ in the one way that lets two devices write in any order without wiping each othe
 - ``doc``  things laid out by hand (the port, a ship, a menu) as one text each: the later one of
   each, by its own ``at``.
 
+One thing is paid here: the till and the 竣工礼包 of 星港建设 (``collect``), so that the Bookmark Hub
+can take them without opening the port.
+
 What the games kept before 2027 (``users`` in the same file: aquarium, daily seals) is left as it
 was, so an older image still reads it, and is carried over into the first save made here.
 """
@@ -22,6 +25,7 @@ import os
 import re
 import threading
 import time
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from typing import Any
 
@@ -41,6 +45,8 @@ DAYS_KEEP = 14
 MAX_DOCS = 40  # 22 in use
 MAX_DOC_TEXT = 6000
 CLOCK_AHEAD_MS = 60_000
+TILL_HOURS = 12  # the till holds no more (SAFE_HOURS in orbit/base-data.ts)
+GIFT_COINS = 30  # a real thing finished in the city (GIFT_COINS in orbit/city-data.ts)
 
 _lock = threading.Lock()
 
@@ -229,3 +235,46 @@ def update_user_state(user_id: str, patch: Any) -> dict[str, Any]:
             book["games"][uid] = merged
             _save(book)
         return merged
+
+
+def _till(state: dict[str, Any], now: int) -> int:
+    """What the port earned since it was last emptied, by the hourly rate the page wrote down (noteRate)."""
+    rate, since = (state["doc"].get("till") or {}).get("v", ""), state["n"].get("base.at", 0)
+    if not re.fullmatch(r"[0-9]{1,7}", rate) or not since:
+        return 0
+    # the seconds are multiplied first: a full hour must not come out one coin short
+    return int(int(rate) * min(TILL_HOURS * 3600, max(0, now - since)) // 3600)
+
+
+def collect(user_id: str, city: dict[str, list[int]] | None, offset_minutes: int = 0) -> dict[str, Any]:
+    """Empties the till and opens the 竣工礼包, as 星港建设 does (takeIncome, openGifts).
+
+    ``city``: what was finished of each house (orbit_city.read). ``offset_minutes``: how far the clock of
+    the one who asks is ahead of UTC, for the count of their day. ``coins`` is all that was paid,
+    ``gifts`` how many gifts were in it; nothing waited, nothing is written.
+    """
+    uid = str(user_id or "").strip()
+    if not uid:
+        return {"coins": 0, "gifts": 0, "state": empty_state()}
+    with _lock:
+        book = _load()
+        state = _state_of(book, uid)
+        counts, now = state["n"], int(time.time())
+        rent = _till(state, now)
+        fresh = {house: row[0] for house, row in (city or {}).items() if row[0] > counts.get(f"gift.{house}", 0)}
+        gifts = int(sum(done - counts.get(f"gift.{house}", 0) for house, done in fresh.items()))
+        coins = rent + gifts * GIFT_COINS
+        if coins:
+            counts["coin.in"] = counts.get("coin.in", 0) + coins
+            counts.update({f"gift.{house}": done for house, done in fresh.items()})
+        if rent:
+            counts["base.at"] = now
+            counts["base.n"] = counts.get("base.n", 0) + 1
+            clock = datetime.fromtimestamp(now, timezone.utc) + timedelta(minutes=offset_minutes)
+            today = state["day"].setdefault(clock.strftime("%Y-%m-%d"), {})
+            today["base"] = today.get("base", 0) + 1
+            state["day"] = _latest_days(state["day"])
+        if coins:
+            book["games"][uid] = state
+            _save(book)
+        return {"coins": coins, "gifts": gifts, "state": state}

@@ -641,6 +641,56 @@ describe('调度塔 and 星门讨伐', () => {
 			delete (globalThis as any).matchMedia;
 		}
 	}, 90_000);
+	it("fills a window of the Hub, and says when it opens, changes size and goes", async () => {
+		app = undefined; // launch.ts makes and ends its own
+		const said: any[] = [];
+		const parent = Object.getOwnPropertyDescriptor(window, 'parent');
+		Object.defineProperty(window, 'parent', { configurable: true, value: { postMessage: (m: any, to: string) => said.push([m, to]) } });
+		try {
+			const { config } = await import('$lib/stores');
+			config.set({ hub_origin: 'https://hub.example' } as any);
+			const { hubWindow } = await import('./ui');
+			const { launchPath, leavePort } = await import('./launch');
+			const last = () => said.at(-1);
+			const port = (state: object) => [{ source: 'halowebui', type: 'port', ...state }, 'https://hub.example'];
+			// an ordinary window tells nobody
+			expect(launchPath('/port')).toBe(true);
+			await vi.waitFor(() => expect(q('dialog.port')).toBeTruthy());
+			await sleep(30);
+			expect([said.length, q('dialog').classList.contains('is-bare')]).toEqual([0, false]);
+			// it is open already: the Hub asks, and it goes there
+			expect(launchPath('/port/city', true)).toBe(true);
+			await sleep(30);
+			expect(last()).toEqual(port({ open: true, wide: true }));
+			expect(q('dialog').classList.contains('is-bare')).toBe(true);
+			q('[aria-label="回星港"]').click();
+			await sleep(20);
+			expect(last()).toEqual(port({ open: true, wide: false }));
+			// asked again while it is on screen: answered again
+			const told = said.length;
+			launchPath('/port', true);
+			await sleep(20);
+			expect(said.length).toBe(told + 1);
+			leavePort();
+			await sleep(20);
+			expect(last()).toEqual(port({ open: false, away: false }));
+			expect(q('dialog.port')).toBeFalsy();
+			leavePort();
+			// gone to a page: the Hub shows it in its chat tab
+			launchPath('/port', true);
+			await vi.waitFor(() => expect(last()).toEqual(port({ open: true, wide: false })));
+			const { portGo } = await import('./ui');
+			const { get } = await import('svelte/store');
+			get(portGo)?.('/workspace/notes');
+			await sleep(20);
+			expect(last()).toEqual(port({ open: false, away: true }));
+			expect(nav.goto).toHaveBeenCalledWith('/workspace/notes');
+			expect(get(hubWindow)).toBe(0);
+			config.set(undefined as any);
+		} finally {
+			if (parent) Object.defineProperty(window, 'parent', parent);
+		}
+	});
 	it('asks before a fight is left, and lets one dress a partner', async () => {
 		await open('gate');
 		await settled('[data-halo-gate-step="0"]');

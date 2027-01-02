@@ -48,6 +48,9 @@ gateway's calls (plugin ``model_calls.py``) beside the answers and features of H
 GET /api/v1/hermes/orbit-city — how far the houses of 数字城区 in 星港 have grown (admin): numbers only,
 written beside the saves by the host's hub-city sync (utils/orbit_city.py).
 
+POST /api/v1/hermes/orbit-collect?offset= — takes what the till of 星港建设 holds and its 竣工礼包 (admin),
+for the card on the Bookmark Hub's home page: {coins, gifts, state}.
+
 GET /api/v1/hermes/sessions — hermes sessions from another surface (Telegram,
 QQ, CLI); POST /api/v1/hermes/sessions/{id}/import turns one into a chat whose
 id is the hermes session id, so the chat continues that session. PATCH / DELETE
@@ -923,6 +926,16 @@ async def get_orbit_crew(request: Request, since: int = Query(ge=0), user=Depend
 async def get_orbit_city(user=Depends(get_admin_user)):
     """星港「数字城区」八栋楼的真实进度：每栋 [完成, 其中修复, 最近一次, 近 7 天, 待处理]。没同步过时为 null。"""
     return {"city": await asyncio.to_thread(orbit_city.read)}
+
+
+@router.post("/orbit-collect")
+async def collect_orbit_till(offset: int = Query(default=0, ge=-840, le=840), user=Depends(get_admin_user)):
+    """收下星港建设攒的星币和竣工礼包，不用打开星港（Hub 首页的数字城市卡片用）。offset 是本地时区比 UTC 快的分钟数。"""
+
+    def take():
+        return orbit_state.collect(user.id, orbit_city.read(), offset)
+
+    return await asyncio.to_thread(take)
 
 
 def _require_quota_credentials(

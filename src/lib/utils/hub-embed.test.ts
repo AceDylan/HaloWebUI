@@ -6,12 +6,15 @@ import {
 	HUB_REAUTH_GUARD_MS,
 	acceptHubBeacon,
 	acceptHubOpen,
+	acceptHubPortLeave,
 	acceptHubTaskWindow,
 	acceptHubTheme,
 	answerHubBeacon,
 	answerHubDesign,
 	answerHubReload,
 	askHubOpen,
+	postPortToHub,
+	wantsHubWindow,
 	askHubTaskWindow,
 	findHubBeacon,
 	followHubTheme,
@@ -715,5 +718,32 @@ describe('置顶小窗 opened by the Hub', () => {
 			expect(ask(path)).toBeNull();
 		expect(ask('/c/abc', 'https://evil.example')).toBeNull();
 		expect(ask('/c/abc', HUB, {})).toBeNull();
+	});
+});
+
+describe("星港 in a window on the Hub's home page", () => {
+	const post = vi.fn();
+	const parent = { postMessage: post };
+	const framed = { parent };
+	const from = (data: unknown, origin = HUB, source: unknown = parent) => ({ source, origin, data });
+
+	it('tells the Hub when the port is on screen and when it is gone', () => {
+		expect(postPortToHub({ open: true, wide: true }, HUB, framed)).toBe(true);
+		expect(post).toHaveBeenLastCalledWith({ source: 'halowebui', type: 'port', open: true, wide: true }, HUB);
+		expect(postPortToHub({ open: false, away: false }, HUB, framed)).toBe(true);
+		expect(post).toHaveBeenLastCalledWith({ source: 'halowebui', type: 'port', open: false, away: false }, HUB);
+		expect(postPortToHub({ open: false, away: false }, undefined, framed)).toBe(false);
+	});
+
+	it('knows a page meant for the window, and closes for the Hub alone', () => {
+		expect(wantsHubWindow(from({ source: 'hub', type: 'open', path: '/port/city', window: true }))).toBe(true);
+		expect(wantsHubWindow(from({ source: 'hub', type: 'open', path: '/port/city' }))).toBe(false);
+		expect(wantsHubWindow(from(null))).toBe(false);
+		const leave = { source: 'hub', type: 'port-leave' };
+		expect(acceptHubPortLeave(from(leave), HUB, framed, null)).toBe(true);
+		expect(acceptHubPortLeave(from(leave, 'https://evil.example'), HUB, framed, null)).toBe(false);
+		expect(acceptHubPortLeave(from(leave, HUB, {}), HUB, framed, null)).toBe(false);
+		expect(acceptHubPortLeave(from({ ...leave, source: 'x' }), HUB, framed, null)).toBe(false);
+		expect(acceptHubPortLeave(from('port-leave'), HUB, framed, null)).toBe(false);
 	});
 });

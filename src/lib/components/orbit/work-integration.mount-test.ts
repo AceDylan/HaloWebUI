@@ -26,6 +26,7 @@ const api = vi.hoisted(() => ({
 	getRunnerVoyages: vi.fn(),
 	listHermesJobs: vi.fn(),
 	getHermesJobExecutions: vi.fn(),
+	getHermesJobOutputs: vi.fn(),
 	getOrbitToday: vi.fn(),
 	getOrbitTotals: vi.fn(),
 	getOrbitCrew: vi.fn(),
@@ -126,6 +127,7 @@ beforeEach(async () => {
 	});
 	api.listHermesJobs.mockReset().mockResolvedValue([]);
 	api.getHermesJobExecutions.mockReset().mockResolvedValue([]);
+	api.getHermesJobOutputs.mockReset().mockResolvedValue([]);
 	api.getTaskInbox.mockReset().mockResolvedValue({ attention: [], running: [], ended: [], source_status: {} });
 	api.getTaskInboxAsk.mockReset().mockResolvedValue({ type: 'open' });
 	api.answerTaskInboxAsk.mockReset().mockResolvedValue(undefined);

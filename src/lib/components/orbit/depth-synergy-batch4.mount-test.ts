@@ -117,10 +117,11 @@ beforeEach(() => {
 	api.getRunnerVoyages.mockReset().mockResolvedValue({
 		live: true,
 		running: [],
+		// 各在不同的日子：三位同一天到齐会换成特殊邮票，同一天与否又随时区变（CI 是 UTC）
 		voyages: [
-			{ id: 'v1', agent: 'officlaude', at: Date.parse('2027-01-02T23:30:00+08:00') / 1000, title: '夜班1', duration_s: 1200 },
-			{ id: 'v2', agent: 'codex', at: Date.parse('2027-01-02T23:35:00+08:00') / 1000, title: '夜班2', duration_s: 1200 },
-			{ id: 'v3', agent: 'agy', at: Date.parse('2027-01-02T23:40:00+08:00') / 1000, title: '夜班3', duration_s: 1200 }
+			{ id: 'v1', agent: 'officlaude', at: Date.parse('2027-01-02T12:00:00+08:00') / 1000, title: '远洋1', duration_s: 1200 },
+			{ id: 'v2', agent: 'codex', at: Date.parse('2027-01-03T12:00:00+08:00') / 1000, title: '远洋2', duration_s: 1200 },
+			{ id: 'v3', agent: 'agy', at: Date.parse('2027-01-04T12:00:00+08:00') / 1000, title: '远洋3', duration_s: 1200 }
 		]
 	});
 	api.listHermesJobs.mockReset().mockResolvedValue([]);

@@ -9,6 +9,7 @@
 	import { fishingTideOf, tideRadarOf } from './fishing-tide';
 	import { offPlays } from './off';
 	import { loadToday, todayCounts } from './today';
+	import { covered } from './ui';
 	import {
 		baits,
 		caughtOf,

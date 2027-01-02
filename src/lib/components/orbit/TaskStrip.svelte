@@ -9,7 +9,7 @@
 	import { artUrl } from './art';
 	import { askDealtWith, askKeyOf, askOnCard, dealAsks, errandsFor, stock } from './errands';
 	import { offPlays } from './off';
-	import { fetchPortAsks, type PortAskItem } from './port-asks';
+	import { lookForAsks, type PortAskItem } from './port-asks';
 	import { save } from './save';
 	import { buzz, play } from './sfx';
 	import { getPackedTakeout, isTakeoutSettled, takeoutRevision } from './takeout-data';
@@ -59,8 +59,8 @@
 		lastAskScan = t;
 		try {
 			const skip = new Set([...answeredAskKeys, ...dismissedAskKeys]);
-			const found = await fetchPortAsks(token, skip);
-			if (!alive) return;
+			const found = await lookForAsks(token, skip);
+			if (!alive || !found) return;
 			const fresh = found.some((item) => !seenAskKeys.has(item.key));
 			for (const item of found) seenAskKeys.add(item.key);
 			asks = found;

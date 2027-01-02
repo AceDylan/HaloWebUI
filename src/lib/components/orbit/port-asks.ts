@@ -46,13 +46,14 @@ export async function portAsksOf(
 	return resolved.filter((row): row is PortAskItem => row !== null);
 }
 
-/** What waits now; nothing when the inbox cannot be read. */
-export async function fetchPortAsks(token: string, skipKeys: ReadonlySet<string> = new Set()): Promise<PortAskItem[]> {
-	if (!token) return [];
+/** What waits now; null when the inbox cannot be read, which does not say that nothing does. */
+export async function lookForAsks(token: string, skipKeys: ReadonlySet<string> = new Set()): Promise<PortAskItem[] | null> {
+	if (!token) return null;
 	try {
 		const inbox = await getTaskInbox(token, 7);
 		return await portAsksOf(token, inbox?.attention ?? [], skipKeys);
 	} catch {
-		return [];
+		return null;
 	}
 }
+export const fetchPortAsks = async (token: string, skipKeys: ReadonlySet<string> = new Set()) => (await lookForAsks(token, skipKeys)) ?? [];

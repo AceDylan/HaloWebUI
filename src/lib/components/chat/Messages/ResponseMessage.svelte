@@ -1386,7 +1386,7 @@
 		reportHasCrate(reportNotice.agent, message?.timestamp ?? 0)
 			? { runId: reportNotice.runId, agent: reportNotice.agent, at: message.timestamp }
 			: null;
-	// Walk back past the synthetic HermesRunNotice to find the user's real request prompt for TaskBingo & CrossReview.
+	// Walk back past the synthetic HermesRunNotice to find the user's real request prompt for the points to check & CrossReview.
 	$: runnerRequestPrompt = (() => {
 		if (!reportNotice || !history?.messages) return '';
 		let cursor = history.messages[(parentMessage as { parentId?: string } | undefined)?.parentId ?? ''];
@@ -2161,24 +2161,16 @@
 										{#if teamResultId && message?.done !== false}
 											<TeamResultBar teamId={teamResultId} />
 										{/if}
-										{#if crateReport && $user?.id}
-											{#await import('$lib/components/orbit/ReportCrate.svelte') then { default: ReportCrate }}
-												<ReportCrate {...crateReport} owner={$user.id} />
-											{:catch}<!-- an old page after an update -->{/await}
-										{/if}
-										{#if crossReviewInfo && reportNotice?.runId && $user?.id}
-											{#await import('$lib/components/orbit/ReviewVerdictBar.svelte') then { default: ReviewVerdictBar }}
-												<ReviewVerdictBar runId={reportNotice.runId} info={crossReviewInfo} owner={$user.id} />
-											{:catch}<!-- an old page after an update -->{/await}
-										{/if}
-										{#if bingoReport && $user?.id}
-											{#await import('$lib/components/orbit/TaskBingo.svelte') then { default: TaskBingo }}
-												<TaskBingo
-													runId={bingoReport.runId}
-													agent={bingoReport.agent}
-													{chatId}
+										{#if (crateReport || crossReviewInfo || bingoReport) && reportNotice?.runId && $user?.id}
+											{#await import('$lib/components/orbit/ReportCheck.svelte') then { default: ReportCheck }}
+												<ReportCheck
+													runId={reportNotice.runId}
+													agent={reportNotice.agent}
 													owner={$user.id}
-													prompt={bingoReport.prompt}
+													crateAt={crateReport?.at ?? null}
+													review={crossReviewInfo}
+													asked={bingoReport?.prompt ?? null}
+													{chatId}
 													reportText={renderedContent ?? ''}
 													messageElementId={`message-${message.id}`}
 												/>

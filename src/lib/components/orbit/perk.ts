@@ -33,7 +33,6 @@ export type PerkKind =
 	| 'logbook'
 	| 'prep'
 	| 'chain'
-	| 'digchat'
 	| 'radio'
 	| 'license'
 	| 'deck'
@@ -77,7 +76,6 @@ const A_DAY: Record<PerkKind, number> = {
 	logbook: 2,
 	prep: 3,
 	chain: 3,
-	digchat: 2,
 	radio: 2,
 	license: 1,
 	deck: 2,
@@ -117,7 +115,6 @@ export const CRAFT_COINS = 30;
 export const LOGBOOK_COINS = 30;
 export const PREP_COINS = 30;
 export const CHAIN_COINS = 25;
-export const DIGCHAT_COINS = 30;
 export const RADIO_COINS = 35;
 export const LICENSE_COINS = 50;
 export const DECK_COINS = 25;

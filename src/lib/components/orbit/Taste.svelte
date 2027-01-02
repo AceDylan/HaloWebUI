@@ -10,7 +10,6 @@
 		config,
 		models,
 		modelsStatus,
-		showArchivedChats,
 		showChatHistory,
 		showTaskInbox,
 		user
@@ -70,7 +69,7 @@
 	$: favIntelMeta = intelProfile.favoriteTag ? INTEL_TAGS.find((t) => t.key === intelProfile.favoriteTag) : null;
 	$: towerProfile = towerProfileOf($save);
 
-	const dialogs = { history: showChatHistory, inbox: showTaskInbox, archived: showArchivedChats };
+	const dialogs = { history: showChatHistory, inbox: showTaskInbox };
 	function go(play: { href: string; open?: keyof typeof dialogs }) {
 		leave();
 		if (play.open) dialogs[play.open].set(true);

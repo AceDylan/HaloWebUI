@@ -1,5 +1,5 @@
 // Unit tests for 玩法融入正事第八批:
-// prep-polish, tool-chain, archive-dig, radio-deck, pilot-license, prompt-deck, plays.
+// prep-polish, tool-chain, radio-deck, pilot-license, prompt-deck, plays.
 import { describe, expect, it } from 'vitest';
 import type { OrbitSave } from '$lib/apis/hermes';
 import {
@@ -16,12 +16,6 @@ import {
 	classifyToolName,
 	chainStatsOf
 } from './tool-chain';
-import {
-	analyzeArchivePage,
-	archiveDigStatsOf,
-	claimArchiveDigReward,
-	pickRelicChat
-} from './archive-dig';
 import {
 	buildRadioSummary,
 	claimRadioReward,
@@ -47,7 +41,6 @@ import {
 import {
 	CHAIN_COINS,
 	DECK_COINS,
-	DIGCHAT_COINS,
 
 	PREP_COINS,
 	RADIO_COINS
@@ -116,29 +109,6 @@ describe('batch 8: tool-chain (机舱工具连招仪)', () => {
 		expect(claimToolChainReward(s, 'grp-1', 3, 2)).toBe(CHAIN_COINS);
 		expect(claimToolChainReward(s, 'grp-1', 3, 2)).toBe(0);
 		expect(chainStatsOf(s)).toEqual({ runs: 1, steps: 3, issues: 2 });
-	});
-});
-
-describe('batch 8: archive-dig (尘封星库考古台)', () => {
-	it('analyzes archive scale/year span, picks distinct relic chat, and records recalls', () => {
-		const chats = [
-			{ id: 'c1', title: '2026 部署复盘', created_at: Date.UTC(2026, 4, 1) / 1000 },
-			{ id: 'c2', title: '2027 星港设计', created_at: Date.UTC(2027, 0, 1) / 1000 }
-		];
-		const sum = analyzeArchivePage(chats, 1195);
-		expect(sum.rankLabel).toBe('传奇深空星库');
-		expect(sum.spanLabel).toBe('2026–2027 年归档');
-
-		const first = pickRelicChat(chats, '', 0);
-		expect(first?.id).toBe('c1');
-		const second = pickRelicChat(chats, 'c1', 0);
-		expect(second?.id).toBe('c2');
-		expect(pickRelicChat([], '', 0.5)).toBeNull();
-
-		const s = freshSave();
-		expect(claimArchiveDigReward(s, 'c1', true)).toBe(DIGCHAT_COINS);
-		expect(claimArchiveDigReward(s, 'c1', true)).toBe(0);
-		expect(archiveDigStatsOf(s)).toEqual({ runs: 1, recalled: 1 });
 	});
 });
 
@@ -240,7 +210,6 @@ describe('batch 8: prompt-deck (指令卡组工坊) & plays registry', () => {
 		for (const id of [
 			'prep-polish',
 			'tool-chain',
-			'archive-dig',
 			'radio-deck',
 			'pilot-license',
 			'prompt-deck'

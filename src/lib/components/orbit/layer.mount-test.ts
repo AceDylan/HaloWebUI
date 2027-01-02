@@ -97,6 +97,32 @@ describe('任务条的航程', () => {
 	});
 });
 
+describe('报告下面的验收', () => {
+	const below = (more: Record<string, unknown> = {}) => show(() => import('./ReportCheck.svelte'), { runId: 'run-a1', agent: 'officlaude', owner: 'u1', crateAt: now, ...more });
+	it('is one strip for all that waits, and opens into its parts', async () => {
+		await below({ review: { reviewerWho: 2, authorWho: 1 }, asked: '把页面改成动画风，适配折叠屏，补上测试', reportText: '页面改成动画风了' });
+		const strip = q('[data-halo-report-check]');
+		expect(strip.textContent).toContain('补给箱没开 · 复核还没评 · 要求核对了 0/');
+		expect(q('[data-halo-report-crate]')).toBeFalsy();
+		expect(q('[data-halo-task-bingo]')).toBeFalsy();
+		strip.click();
+		await sleep(60);
+		expect(q('[data-halo-report-crate]')).toBeTruthy();
+		expect(q('[data-halo-bingo-grid]')).toBeTruthy();
+		q('[data-halo-review-pick="plus"]').click();
+		await sleep(30);
+		expect(strip.textContent).not.toContain('复核还没评');
+		strip.click();
+		await sleep(30);
+		expect(q('[data-halo-report-crate]')).toBeFalsy();
+	});
+	it('needs no strip for a single thing, nor for a request of one point', async () => {
+		await below({ asked: '早上好' });
+		expect(q('[data-halo-report-check]')).toBeFalsy();
+		expect(q('[data-halo-report-crate]')).toBeTruthy();
+	});
+});
+
 describe('报告下面的补给箱', () => {
 	const report = (more: Record<string, unknown> = {}) => show(() => import('./ReportCrate.svelte'), { runId: 'run-a1', agent: 'officlaude', at: now, ...more });
 	it('stands in the message without being sized as one of its pictures', async () => {

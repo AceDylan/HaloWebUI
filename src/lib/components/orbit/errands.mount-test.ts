@@ -17,7 +17,7 @@ const hermes = vi.hoisted(() => ({
 }));
 const discuss = vi.hoisted(() => ({ getDiscussionLookBack: vi.fn(), noteDiscussionOutcome: vi.fn() }));
 const studio = vi.hoisted(() => ({ getKeptCompares: vi.fn(), keepComparePick: vi.fn() }));
-const chats = vi.hoisted(() => ({ getChatList: vi.fn(), updateChatFolderIdById: vi.fn() }));
+const chats = vi.hoisted(() => ({ getChatList: vi.fn(), updateChatFolderIdById: vi.fn(), getArchivedChatCount: vi.fn(), getArchivedChatList: vi.fn(), archiveChatById: vi.fn() }));
 const folders = vi.hoisted(() => ({ getFolders: vi.fn() }));
 const memories = vi.hoisted(() => ({ getMemories: vi.fn(), deleteMemoryById: vi.fn(), addNewMemory: vi.fn(), setMemoryPinned: vi.fn() }));
 const bookmarks = vi.hoisted(() => ({ getBookmarks: vi.fn(), removeBookmark: vi.fn(), addBookmark: vi.fn() }));
@@ -67,6 +67,8 @@ beforeEach(async () => {
 	folders.getFolders.mockResolvedValue([]);
 	memories.getMemories.mockResolvedValue([]);
 	bookmarks.getBookmarks.mockResolvedValue([]);
+	chats.getArchivedChatCount.mockResolvedValue(0);
+	chats.getArchivedChatList.mockResolvedValue([]);
 	personal.saved.mockResolvedValue([]);
 	videos.getVideoPage.mockResolvedValue({ items: [], next: null });
 	saving = await import('./save');
@@ -145,6 +147,25 @@ describe('真事卡', () => {
 		q('[data-halo-errand-undo]').click();
 		await sleep();
 		expect(chats.updateChatFolderIdById).toHaveBeenLastCalledWith('tok', 'c1', null);
+	});
+	it('brings an old conversation out of the archive, and never archives one by mistake', async () => {
+		chats.getArchivedChatCount.mockResolvedValue(41);
+		chats.getArchivedChatList.mockResolvedValue([
+			{ id: 'new1', title: '上周归档的', updated_at: now() - 7 * DAY },
+			{ id: 'old1', title: '去年的架构笔记', updated_at: now() - 300 * DAY }
+		]);
+		chats.archiveChatById.mockResolvedValueOnce({ id: 'old1', archived: false });
+		const card = await deal();
+		expect(card.dataset.haloErrand).toBe('archive');
+		expect(card.textContent).toContain('去年的架构笔记');
+		q('[data-halo-errand-option=back]').click();
+		await sleep();
+		expect(chats.archiveChatById).toHaveBeenCalledTimes(1);
+		// somebody put it away again meanwhile: the undo must not take it out
+		chats.archiveChatById.mockResolvedValueOnce({ id: 'old1', archived: false }).mockResolvedValueOnce({ id: 'old1', archived: true });
+		q('[data-halo-errand-undo]').click();
+		await sleep();
+		expect(chats.archiveChatById).toHaveBeenCalledTimes(3);
 	});
 	it('does not show again today what was passed over, and nothing more once told to rest', async () => {
 		discuss.getDiscussionLookBack.mockResolvedValue({ item: { id: 'd1', ask_id: 'a1', title: '', question: '选哪台 NAS', preview: '选了四盘位', updated_at: now() - 40 * DAY } });

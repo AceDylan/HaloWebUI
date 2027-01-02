@@ -45,7 +45,9 @@
 		{ key: 'unclear', label: '没说清' }
 	];
 
-	let open = false;
+	/** unfolded from the start: where it was opened as part of 验收 (ReportCheck.svelte) */
+	export let open = false;
+
 	let ready = false;
 	let cards: BingoCard[] = [];
 	let focusedId: string | null = null;

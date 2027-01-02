@@ -4,7 +4,7 @@
  * be taken back asks once more. */
 import { get, writable } from 'svelte/store';
 import { addBookmark, getBookmarks, removeBookmark } from '$lib/apis/bookmarks';
-import { getChatList, updateChatFolderIdById } from '$lib/apis/chats';
+import { archiveChatById, getArchivedChatCount, getArchivedChatList, getChatList, updateChatFolderIdById } from '$lib/apis/chats';
 import { getDiscussionLookBack, noteDiscussionOutcome, type DiscussOutcome } from '$lib/apis/discussions';
 import { getFolders } from '$lib/apis/folders';
 import { getTaskInbox, hermesJobAction, listHermesJobs, type HermesJob, type OrbitSave, type TaskInboxItem } from '$lib/apis/hermes';
@@ -26,7 +26,7 @@ import type { WaitingKind } from './orbit';
 import { noteRescue, rescuing } from './rescue';
 import { add, addToday, change, closeSave, openSave, save, today } from './save';
 
-export type ErrandKind = 'ask' | 'cron' | 'outcome' | 'compare' | 'film' | 'sort' | 'memory' | 'draft' | 'bookmark';
+export type ErrandKind = 'ask' | 'cron' | 'outcome' | 'compare' | 'film' | 'sort' | 'memory' | 'draft' | 'bookmark' | 'archive';
 export interface ErrandOption {
 	id: string;
 	label: string;
@@ -332,6 +332,47 @@ async function bookmarks(now: number): Promise<Errand[]> {
 		}));
 }
 
+/** What the call does is turn it over: asked of one that was brought back elsewhere, it is turned back. */
+async function setArchived(id: string, wanted: boolean) {
+	const now = (await archiveChatById(token(), id)) as { archived?: boolean } | null;
+	if (now && typeof now.archived === 'boolean' && now.archived !== wanted) await archiveChatById(token(), id);
+}
+const ARCHIVE_PAGE = 20;
+/** One old conversation out of the archive, from any page of it. */
+async function archives(now: number): Promise<Errand[]> {
+	const count = await getArchivedChatCount(token());
+	if (!count) return [];
+	const page = 1 + Math.floor(Math.random() * Math.ceil(count / ARCHIVE_PAGE));
+	const list = (await getArchivedChatList(token(), { page, limit: ARCHIVE_PAGE })) as { id: string; title: string; updated_at: number }[];
+	const old = list.filter((one) => now - ms(one.updated_at) > 30 * DAY && now - stillAt(one.id) > 90 * DAY);
+	const one = old[Math.floor(Math.random() * old.length)];
+	if (!one) return [];
+	return [
+		{
+			key: `archive:${one.id}`,
+			kind: 'archive',
+			icon: 'icon-chest',
+			from: '归档里漂来一段旧对话',
+			title: clip(one.title, 80) || '没有标题的对话',
+			detail: `最后一次聊是 ${new Date(ms(one.updated_at)).toLocaleDateString('zh-CN')}`,
+			options: [
+				{ id: 'back', label: '放回列表', tone: 'gold' },
+				{ id: 'keep', label: '继续收着' }
+			],
+			href: `/c/${encodeURIComponent(one.id)}`,
+			hrefText: '打开看看',
+			act: async (option) => {
+				if (option === 'keep') {
+					noteStill([one.id]);
+					return { said: '好，还放在归档里，三个月内不再问它。' };
+				}
+				await setArchived(one.id, false);
+				return { said: '放回对话列表了。', undo: () => setArchived(one.id, true) };
+			}
+		}
+	];
+}
+
 // ---- the stock ----
 export const stock = writable<Errand[]>([]);
 /** whether it has been read at all: an empty stock before that says nothing */
@@ -376,7 +417,7 @@ export function loadErrands(who: string, admin: boolean, maxAgeMs = 3 * MINUTES)
 	askedAt = Date.now();
 	const now = Date.now();
 	const none = Promise.resolve<Errand[]>([]);
-	const sources = [admin ? asks() : none, admin ? crons() : none, outcomes(), compares(), memories(now), sorts(), drafts(now), bookmarks(now), films(now)];
+	const sources = [admin ? asks() : none, admin ? crons() : none, outcomes(), compares(), memories(now), sorts(), drafts(now), bookmarks(now), archives(now), films(now)];
 	const mine: Promise<void> = Promise.allSettled(sources)
 		.then((found) => {
 			if (who !== owner) return;

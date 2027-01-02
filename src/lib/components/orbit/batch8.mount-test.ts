@@ -1,5 +1,5 @@
 // Mount tests for 玩法融入正事第八批:
-// PrepPolishBar, ToolChainBar, ArchiveDigBar, RadioDeckBar,
+// PrepPolishBar, ToolChainBar, RadioDeckBar,
 // PilotLicenseBar, PromptDeckBar, and Taste integration.
 import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { ComponentType, SvelteComponent } from 'svelte';
@@ -63,7 +63,6 @@ let stores: typeof import('$lib/stores');
 let saveMod: typeof import('./save');
 let PrepPolishBar: ComponentType;
 let ToolChainBar: ComponentType;
-let ArchiveDigBar: ComponentType;
 let RadioDeckBar: ComponentType;
 let PilotLicenseBar: ComponentType;
 let PromptDeckBar: ComponentType;
@@ -75,7 +74,6 @@ beforeAll(async () => {
 	saveMod = await import('./save');
 	PrepPolishBar = (await import('./PrepPolishBar.svelte')).default;
 	ToolChainBar = (await import('./ToolChainBar.svelte')).default;
-	ArchiveDigBar = (await import('./ArchiveDigBar.svelte')).default;
 	RadioDeckBar = (await import('./RadioDeckBar.svelte')).default;
 	PilotLicenseBar = (await import('./PilotLicenseBar.svelte')).default;
 	PromptDeckBar = (await import('./PromptDeckBar.svelte')).default;
@@ -186,33 +184,6 @@ describe('batch 8 mount tests', () => {
 		q<HTMLButtonElement>('[data-halo-taste-off] button').click();
 		await sleep(15);
 		expect(q('[data-halo-taste-off]')).toBeFalsy();
-	});
-
-	it('ArchiveDigBar unearths an archived chat and invokes explicit restore callback', async () => {
-		const onRestore = vi.fn();
-		app = new ArchiveDigBar({
-			target: document.body,
-			props: {
-				chats: [
-					{ id: 'arc-1', title: '去年的架构笔记', created_at: Date.UTC(2026, 2, 10) / 1000 },
-					{ id: 'arc-2', title: '星港数值调优', created_at: Date.UTC(2027, 0, 1) / 1000 }
-				],
-				total: 1195,
-				owner: 'batch8-u',
-				onRestore
-			}
-		});
-		await sleep();
-		expect(q('[data-halo-archive-dig]')?.textContent).toContain('传奇深空星库');
-
-		q<HTMLButtonElement>('[data-halo-ad-dig]').click();
-		await sleep(15);
-		expect(q('[data-halo-ad-relic]')).toBeTruthy();
-
-		q<HTMLButtonElement>('[data-halo-ad-restore]').click();
-		await sleep(15);
-		expect(onRestore).toHaveBeenCalledTimes(1);
-		expect(q('[data-halo-ad-done]')?.textContent).toContain('+30 星币');
 	});
 
 	it('RadioDeckBar shows the band during a call, and rewinds its tape only afterwards', async () => {
@@ -380,8 +351,6 @@ describe('batch 8 mount tests', () => {
 				'prep.accept': 3,
 				'perk.chain': 3,
 				'chain.steps': 18,
-				'perk.digchat': 2,
-				'digchat.recalled': 1,
 				'perk.radio': 2,
 				'radio.turns': 6,
 				'perk.license': 1,
@@ -400,14 +369,12 @@ describe('batch 8 mount tests', () => {
 		const ops = q('[data-halo-taste-played]')?.textContent || '';
 		expect(ops).toContain('剧本与配方打磨台');
 		expect(ops).toContain('机舱工具连招');
-		expect(ops).toContain('尘封星库考古');
 		expect(ops).toContain('无线电对讲舱');
 		expect(ops).toContain('星舰驾驶执照');
 		expect(ops).toContain('指令卡组工坊');
 		for (const id of [
 			'prep-polish',
 			'tool-chain',
-			'archive-dig',
 			'radio-deck',
 			'pilot-license',
 			'prompt-deck'

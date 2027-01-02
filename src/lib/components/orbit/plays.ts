@@ -29,7 +29,7 @@ export interface PlayOf {
 	/** Where it can be met; empty: it comes up by itself in the work. */
 	href: string;
 	/** It lives in this dialog, not on a page. */
-	open?: 'history' | 'inbox' | 'archived';
+	open?: 'history' | 'inbox';
 	/** what came of it so far; '' before the first time */
 	told: (s: OrbitSave) => string;
 }
@@ -434,20 +434,6 @@ export const plays: PlayOf[] = [
 		told: (s) =>
 			times(s, 'chain')
 				? `带去排查过 ${times(s, 'chain')} 轮出错的工具链`
-				: ''
-	},
-	{
-		id: 'archive-dig',
-		kind: 'digchat',
-		name: '尘封星库考古台',
-		icon: 'icon-chest',
-		when: '在「已归档对话」里随手挖一条旧对话，重温或放回列表。',
-		page: 'chat',
-		href: '',
-		open: 'archived',
-		told: (s) =>
-			times(s, 'digchat')
-				? `考古 ${times(s, 'digchat')} 次旧对话${num(s, 'digchat.recalled') ? `，召回 ${num(s, 'digchat.recalled')} 条` : ''}`
 				: ''
 	},
 	{

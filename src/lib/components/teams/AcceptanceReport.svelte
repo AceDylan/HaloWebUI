@@ -1,12 +1,14 @@
 <script lang="ts">
 	import { teamFileUrl, type Acceptance, type AcceptanceEvidence } from '$lib/apis/teams';
-	import { acceptanceItems, gradeNote, RESULT_WORD } from './acceptance';
+	import { leadNote } from '$lib/utils/prefill';
+	import { acceptanceItems, acceptanceOpen, gradeNote, openItemsText, RESULT_WORD } from './acceptance';
 
 	/** 逐项验收: one row per requirement — its result, and the test or screenshot behind it. */
 	export let teamId: string;
 	export let acceptance: Acceptance;
 
 	$: items = acceptanceItems(acceptance);
+	$: open = acceptanceOpen(acceptance);
 	$: refills = acceptance.refills ?? [];
 	$: online = acceptance.online;
 
@@ -64,6 +66,15 @@
 						: '上线后核验：都通过'}
 		</p>
 	{/if}
+	{#if open.length}
+		<!-- into the box of 对负责人说 on the team's page, never sent by itself -->
+		<a
+			class="ar-open"
+			href="/teams/{teamId}"
+			on:click={() => leadNote.set({ id: teamId, text: openItemsText(acceptance) })}
+			data-acceptance-open>还有 {open.length} 项没过，交给负责人补齐</a
+		>
+	{/if}
 </div>
 
 <style>
@@ -78,6 +89,13 @@
 	}
 	.ar p {
 		margin: 0;
+	}
+	.ar-open {
+		width: fit-content;
+		padding: 0.35rem 0.8rem;
+		border-radius: 999px;
+		box-shadow: inset 0 0 0 1px hsl(var(--tm-ink) / 0.2);
+		font-weight: 600;
 	}
 	.ar-list {
 		display: grid;

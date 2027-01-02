@@ -1,6 +1,6 @@
 // Unit tests for 玩法融入正事第五批:
 // 塔台预判 (auto-tower), 验船安检 (ship-inspect), 巡航巡检 (cron-fleet),
-// 金句捕手 (quote-catch), 等片时想盯的地方 (video-clapper), 情报拆包 (digest-scout), and plays registry.
+// 说得好 (quote-catch), 等片时想盯的地方 (video-clapper), 情报拆包 (digest-scout), and plays registry.
 import { describe, expect, it } from 'vitest';
 import { emptySave } from './save';
 import {
@@ -23,11 +23,10 @@ import {
 } from './cron-fleet';
 import {
 	buildUnadoptedFollowup,
-	claimQuoteReward,
+	countQuotes,
 	evaluateCaughtQuotes,
 	extractKeySnippet,
 	matchQuoteInConclusion,
-	quoteProfileOf,
 	type CaughtQuote
 } from './quote-catch';
 import {
@@ -51,7 +50,6 @@ import {
 import { plays } from './plays';
 import {
 	INSPECT_COINS,
-	QUOTE_COINS,
 	SCOUT_COINS,
 	TOWER_COINS
 } from './perk';
@@ -164,7 +162,7 @@ describe('cron-fleet (定时任务巡航巡检)', () => {
 	});
 });
 
-describe('quote-catch (多模型讨论金句捕手)', () => {
+describe('quote-catch (说得好)', () => {
 	it('extracts sharp snippets, matches adopted views in conclusion, and builds follow-up for missed views', () => {
 		const snip = extractKeySnippet('## 观点\n- 优先用 PostgreSQL pgvector 做混合检索，运维成本远低于独立 Milvus 集群。');
 		expect(snip).toContain('pgvector');
@@ -200,9 +198,8 @@ describe('quote-catch (多模型讨论金句捕手)', () => {
 		expect(followup).not.toContain('pgvector');
 
 		const s = emptySave();
-		expect(claimQuoteReward(s, 'ask-1', [q1, q2], results)).toBe(QUOTE_COINS);
-		expect(claimQuoteReward(s, 'ask-1', [q1, q2], results)).toBe(0);
-		expect(quoteProfileOf(s)).toEqual({ runs: 1, picks: 2, hits: 1, hitRate: 50 });
+		countQuotes(s, results);
+		expect([s.n['quote.picks'], s.n['quote.hits']]).toEqual([2, 1]);
 	});
 });
 
@@ -268,9 +265,9 @@ describe('digest-scout (链接要点情报拆包)', () => {
 });
 
 describe('plays registry includes all 6 batch 5 modules', () => {
-	it('registers auto-tower, ship-inspect, cron-fleet, quote-catch, digest-scout', () => {
+	it('registers auto-tower, ship-inspect, cron-fleet, digest-scout', () => {
 		const ids = new Set(plays.map((p) => p.id));
-		for (const id of ['auto-tower', 'ship-inspect', 'cron-fleet', 'quote-catch', 'digest-scout']) {
+		for (const id of ['auto-tower', 'ship-inspect', 'cron-fleet', 'digest-scout']) {
 			expect(ids.has(id)).toBe(true);
 		}
 	});

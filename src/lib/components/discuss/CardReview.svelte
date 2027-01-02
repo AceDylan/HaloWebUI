@@ -1,12 +1,14 @@
 <script lang="ts">
-	// 举牌 looked back on: what one doubted, beside what its speaker said next. The verdict is kept on
+	// 举牌 looked back on: what one doubted, beside what its speaker said next, and whether what one
+	// liked made it into the conclusion. The verdict is kept on
 	// this device; with 游戏点缀 on, going through all of them brings a few coins once.
 	import { onMount } from 'svelte';
 	import type { DiscussAsk } from '$lib/apis/discussions';
 	import { artUrl } from '$lib/components/orbit/art';
 	import { playOn } from '$lib/components/orbit/on';
-	import { CARD_COINS, recent, takePerk } from '$lib/components/orbit/perk';
+	import { CARD_COINS, marked, recent, takePerk } from '$lib/components/orbit/perk';
 	import { change, closeSave, openSave, save } from '$lib/components/orbit/save';
+	import { buildUnadoptedFollowup, countQuotes, evaluateCaughtQuotes, type CaughtQuote } from '$lib/components/orbit/quote-catch';
 	import { buzz, play, setMuted } from '$lib/components/orbit/sfx';
 	import ReportMarkdown from '$lib/components/teams/ReportMarkdown.svelte';
 	import { CARDS, cardPairs, judge, verdictsOf, type Verdict } from './cards';
@@ -14,6 +16,9 @@
 
 	export let ask: DiscussAsk;
 	export let owner: string;
+	/** 说得好: kept by the play layer, so none without it */
+	export let quotes: CaughtQuote[] = [];
+	export let onFollowup: (text: string) => void = () => {};
 
 	let open = false;
 	let paid = 0;
@@ -21,16 +26,26 @@
 	let verdicts: Record<string, Verdict> = {};
 	$: verdicts = verdictsOf(ask.id);
 	$: left = pairs.filter((pair) => !verdicts[pair.key]).length;
+	$: found = evaluateCaughtQuotes(quotes, ask.conclusion?.content ?? '');
+	$: kept = found.filter((one) => one.adopted).length;
+	$: missed = buildUnadoptedFollowup(quotes, found);
 	$: sources = ask.research?.status === 'done' ? ask.research.sources : [];
 
 	const say = (key: string, verdict: Verdict) => {
 		const settled = left === 0;
 		judge(ask.id, key, verdict);
 		verdicts = { ...verdicts, [key]: verdict };
-		if (settled || pairs.some((pair) => !verdicts[pair.key]) || !$playOn || !owner || !recent((ask.endedAt ?? 0) / 1000)) return;
+		if (settled || pairs.some((pair) => !verdicts[pair.key])) return;
+		settle();
+	};
+	/** Everything gone through: once for a question, and not for one of long ago. */
+	const settle = () => {
+		if (!$playOn || !owner || !recent((ask.endedAt ?? 0) / 1000)) return;
 		void openSave(owner).finally(() => {
 			change((s) => {
+				if (marked(s, 'card', ask.id)) return;
 				paid = takePerk(s, 'card', ask.id, CARD_COINS);
+				countQuotes(s, found);
 			});
 			if (paid) {
 				setMuted($save.pref.mute === true);
@@ -40,6 +55,10 @@
 			closeSave(owner);
 		});
 	};
+	const look = () => {
+		open = !open;
+		if (open && !pairs.length && quotes.length) settle();
+	};
 	const label = (card: string | undefined) => CARDS.find((one) => one.card === card)?.label ?? '';
 
 	onMount(() => {
@@ -47,12 +66,12 @@
 	});
 </script>
 
-{#if pairs.length}
+{#if pairs.length || quotes.length}
 	<section class="cards" data-discuss-cards>
-		<button type="button" class="head" aria-expanded={open} on:click={() => (open = !open)}>
+		<button type="button" class="head" aria-expanded={open} on:click={look}>
 			{#if $playOn}<img src={artUrl('icon-hand')} alt="" />{/if}
-			<b>你举了 {pairs.length} 次牌</b>
-			<small>{left ? '看看后来怎么回应的' : `${pairs.filter((pair) => verdicts[pair.key] === 'yes').length} 次说服你了`}</small>
+			<b>你举了 {pairs.length + quotes.length} 次牌</b>
+			<small>{left ? '看看后来怎么回应的' : [pairs.length ? `${pairs.filter((pair) => verdicts[pair.key] === 'yes').length} 次说服你了` : '', quotes.length ? `${kept} 条说得好的，结论里有相近的说法` : ''].filter(Boolean).join(' · ')}</small>
 			{#if paid}<span class="coins"><img src={artUrl('icon-coin')} alt="星币" />+{paid}</span>{/if}
 			<i aria-hidden="true">{open ? '▴' : '▾'}</i>
 		</button>
@@ -83,6 +102,17 @@
 					</div>
 				</div>
 			{/each}
+			{#each quotes as quote (quote.turnId)}
+				{@const match = found.find((one) => one.turnId === quote.turnId)}
+				<div class="pair" data-discuss-quote={quote.turnId}>
+					<h4>{quote.seatLabel} 第 {quote.round} 轮 · 你说「说得好」 · {match?.adopted ? '结论里有相近的说法' : '结论里没找到'}</h4>
+					<p class="snip">「{quote.snippet}」</p>
+					{#if match?.adopted && match.matchedTerms.length}<small>按这几个词对上的：{match.matchedTerms.join(' · ')}</small>{/if}
+				</div>
+			{/each}
+			{#if missed}
+				<div class="pair"><button type="button" class="ask" on:click={() => onFollowup(missed)}>拿没写进去的去追问</button></div>
+			{/if}
 		{/if}
 	</section>
 {/if}
@@ -168,6 +198,20 @@
 		overflow-y: auto;
 		padding-right: 4px;
 		font-size: 13px;
+	}
+	.snip {
+		margin: 0;
+		font-size: 13px;
+		line-height: 1.55;
+		overflow-wrap: anywhere;
+	}
+	.ask {
+		min-height: 40px;
+		padding: 0 14px;
+		border-radius: 12px;
+		box-shadow: inset 0 0 0 1px var(--surface-border-strong);
+		font-size: 13px;
+		font-weight: 600;
 	}
 	.say {
 		display: grid;

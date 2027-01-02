@@ -1,6 +1,6 @@
 // Mount tests for 玩法融入正事第七批:
 // WebSearchScoutBar, SelectionVerifyBar, CargoAuditBar, ToolboxCraftBar,
-// MissionDebriefBar, VoyageLogBar, and Taste integration.
+// VoyageLogBar, and Taste integration.
 import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { ComponentType, SvelteComponent } from 'svelte';
 import { installDominoDom } from '$lib/test-support/domino-dom';
@@ -43,7 +43,6 @@ let WebSearchScoutBar: ComponentType;
 let SelectionVerifyBar: ComponentType;
 let CargoAuditBar: ComponentType;
 let ToolboxCraftBar: ComponentType;
-let MissionDebriefBar: ComponentType;
 let VoyageLogBar: ComponentType;
 let Taste: ComponentType;
 let app: SvelteComponent | null = null;
@@ -56,7 +55,6 @@ beforeAll(async () => {
 	SelectionVerifyBar = (await import('./SelectionVerifyBar.svelte')).default;
 	CargoAuditBar = (await import('./CargoAuditBar.svelte')).default;
 	ToolboxCraftBar = (await import('./ToolboxCraftBar.svelte')).default;
-	MissionDebriefBar = (await import('./MissionDebriefBar.svelte')).default;
 	VoyageLogBar = (await import('./VoyageLogBar.svelte')).default;
 	Taste = (await import('./Taste.svelte')).default;
 }, 120000);
@@ -253,46 +251,6 @@ describe('batch 7 mount tests', () => {
 		shared.enterTool('');
 	});
 
-	it('MissionDebriefBar grades mission, picks MVP, copies unmet followups, and signs off', async () => {
-		app = new MissionDebriefBar({
-			target: document.body,
-			props: {
-				input: {
-					teamId: 'team-99',
-					title: '星港第七批',
-					phase: 'completed',
-					done: 3,
-					total: 3,
-					tookSec: 300,
-					acceptanceVerdict: 'partial',
-					acceptanceItems: [
-						{ text: '功能可用', result: 'pass' },
-						{ text: '补充边界用例', result: 'fail' }
-					],
-					deployStatus: 'succeeded',
-					runners: ['Claude', 'Codex'],
-					crewNames: ['主程', '测试']
-				},
-				owner: 'batch7-u'
-			}
-		});
-		await sleep();
-		expect(q('[data-halo-mission-debrief]')?.getAttribute('data-halo-mission-debrief')).toBe('B');
-
-		q<HTMLButtonElement>('[data-halo-md-mvp="主程"]').click();
-		q<HTMLButtonElement>('[data-halo-md-copy]').click();
-		await sleep(15);
-		expect(nav.goto).toHaveBeenCalledWith('/teams/team-99');
-		const { leadNote, takeNote } = await import('$lib/utils/prefill');
-		expect(takeNote(leadNote, 'another')).toBe('');
-		expect(takeNote(leadNote, 'team-99')).toContain('补充边界用例');
-		expect(takeNote(leadNote, 'team-99')).toBe('');
-
-		q<HTMLButtonElement>('[data-halo-md-claim]').click();
-		await sleep(15);
-		expect(q('[data-halo-md-done]')?.textContent).toContain('+45 星币');
-	});
-
 	it('VoyageLogBar surfaces waypoints, jumps, starts excerpt, and archives logbook', async () => {
 		const onJump = vi.fn();
 		const onStartExcerpt = vi.fn();
@@ -333,8 +291,6 @@ describe('batch 7 mount tests', () => {
 				'cargo.touched': 9,
 				'perk.craft': 4,
 				'craft.saved_kb': 512,
-				'perk.debrief': 2,
-				'debrief.s': 1,
 				'perk.logbook': 2,
 				'logbook.jumps': 5
 			},
@@ -352,14 +308,12 @@ describe('batch 7 mount tests', () => {
 		expect(ops).toContain('选句证物官');
 		expect(ops).toContain('星港货舱盘点');
 		expect(ops).toContain('星港维修工坊');
-		expect(ops).toContain('远征结案授勋');
 		expect(ops).toContain('航线黑匣子');
 		for (const id of [
 			'web-scout',
 			'selection-verify',
 			'cargo-audit',
 			'toolbox-craft',
-			'mission-debrief',
 			'voyage-log'
 		]) {
 			expect(q(`[data-halo-play="${id}"]`)).toBeTruthy();

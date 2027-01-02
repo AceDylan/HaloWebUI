@@ -5,16 +5,16 @@ import type { OrbitSave } from '$lib/apis/hermes';
 import { change, docOf, save, write } from './save';
 
 const DOC = 'plays.off';
-/** one that became part of another */
-const NOW: Record<string, string> = { 'video-clapper': 'hunt' };
-export const offOf = (s: OrbitSave) => new Set(docOf(s, DOC).split(' ').filter(Boolean).map((id) => NOW[id] ?? id));
+/** one that became part of another; '' where that one cannot be turned off by itself */
+const NOW: Record<string, string> = { 'video-clapper': 'hunt', 'quote-catch': '', 'mission-debrief': '' };
+export const offOf = (s: OrbitSave) => new Set(docOf(s, DOC).split(' ').map((id) => NOW[id] ?? id).filter(Boolean));
 export const offPlays = derived(save, offOf);
 
 /** The ids (plays.ts) of those that come up by themselves, and so can be told to stay away. */
 export const MUTABLE = new Set([
 	'archive-dig', 'auto-tower', 'bingo', 'cargo-audit', 'chat-sort', 'cron-fleet', 'daylog', 'digest-scout', 'errand', 'fault-doctor', 'hunt',
-	'inbox-sweep', 'intel', 'memory-sort', 'memory-vault', 'mission-debrief', 'pilot-license', 'plan-audit', 'prep-polish',
-	'prompt-deck', 'prompt-forge', 'quote-catch', 'radio-deck', 'selection-verify', 'ship-inspect', 'tool-chain',
+	'inbox-sweep', 'intel', 'memory-sort', 'memory-vault', 'pilot-license', 'plan-audit', 'prep-polish',
+	'prompt-deck', 'prompt-forge', 'radio-deck', 'selection-verify', 'ship-inspect', 'tool-chain',
 	'toolbox-craft', 'voyage-log', 'web-scout', 'xrev'
 ]);
 

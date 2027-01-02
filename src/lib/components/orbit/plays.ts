@@ -125,10 +125,10 @@ export const plays: PlayOf[] = [
 		kind: 'card',
 		name: '举牌当裁判',
 		icon: 'icon-hand',
-		when: '圆桌讨论和正反辩论进行时，对着发言举牌，下一位要先回应；结束后逐条回看。',
+		when: '讨论时对着发言举牌：没说服我、要出处，下一位先回应；说得好的，看结论写没写进去。结束后逐条回看。',
 		page: 'discuss',
 		href: '/discuss',
-		told: (s) => (times(s, 'card') ? `回看过 ${times(s, 'card')} 场` : '')
+		told: (s) => (times(s, 'card') ? `回看过 ${times(s, 'card')} 场${num(s, 'quote.picks') ? `，说好的 ${num(s, 'quote.picks')} 条里 ${num(s, 'quote.hits')} 条写进了结论` : ''}` : '')
 	},
 	{
 		id: 'side',
@@ -265,19 +265,6 @@ export const plays: PlayOf[] = [
 		told: (s) => (times(s, 'fleet') ? `救回 ${times(s, 'fleet')} 船` : times(s, 'patrol') ? `巡过 ${times(s, 'patrol')} 天` : '')
 	},
 	{
-		id: 'quote-catch',
-		kind: 'quote',
-		name: '金句捕手',
-		icon: 'icon-star',
-		when: '讨论进行时押最多 3 条会写进结论的发言，结论出来看有没有相近的说法。',
-		page: 'discuss',
-		href: '/discuss',
-		told: (s) =>
-			times(s, 'quote')
-				? `验真 ${times(s, 'quote')} 场，押过 ${num(s, 'quote.picks')} 条（对上 ${num(s, 'quote.hits')} 条）`
-				: ''
-	},
-	{
 		id: 'digest-scout',
 		kind: 'scout',
 		name: '情报拆包',
@@ -408,19 +395,6 @@ export const plays: PlayOf[] = [
 		told: (s) =>
 			times(s, 'craft')
 				? `工坊加工 ${times(s, 'craft')} 次${num(s, 'craft.saved_kb') ? `，累计减重 ${num(s, 'craft.saved_kb')} KB` : ''}`
-				: ''
-	},
-	{
-		id: 'mission-debrief',
-		kind: 'debrief',
-		name: '远征结案授勋台',
-		icon: 'feat-podium',
-		when: '协作任务交付后给出 S/A/B/C 评级，选一位 MVP，没达标的合成清单。',
-		page: 'teams',
-		href: '/teams',
-		told: (s) =>
-			times(s, 'debrief')
-				? `结案授勋 ${times(s, 'debrief')} 次${num(s, 'debrief.s') ? `（S 级 ${num(s, 'debrief.s')} 次）` : ''}`
 				: ''
 	},
 	{

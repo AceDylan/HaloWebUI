@@ -19,7 +19,6 @@ export type PerkKind =
 	| 'tower'
 	| 'inspect'
 	| 'patrol'
-	| 'quote'
 	| 'scout'
 	| 'sort'
 	| 'audit'
@@ -31,7 +30,6 @@ export type PerkKind =
 	| 'verify'
 	| 'cargo'
 	| 'craft'
-	| 'debrief'
 	| 'logbook'
 	| 'prep'
 	| 'chain'
@@ -65,7 +63,6 @@ const A_DAY: Record<PerkKind, number> = {
 	tower: 3,
 	inspect: 3,
 	patrol: 1,
-	quote: 3,
 	scout: 3,
 	sort: 3,
 	audit: 3,
@@ -77,7 +74,6 @@ const A_DAY: Record<PerkKind, number> = {
 	verify: 3,
 	cargo: 1,
 	craft: 3,
-	debrief: 3,
 	logbook: 2,
 	prep: 3,
 	chain: 3,
@@ -107,7 +103,6 @@ export const XREV_COINS = 25;
 export const TOWER_COINS = 30;
 export const INSPECT_COINS = 45;
 export const PATROL_COINS = 35;
-export const QUOTE_COINS = 35;
 export const SCOUT_COINS = 25;
 export const SORT_COINS = 35;
 export const AUDIT_COINS = 35;
@@ -119,7 +114,6 @@ export const SOURCE_COINS = 30;
 export const VERIFY_COINS = 35;
 export const CARGO_COINS = 35;
 export const CRAFT_COINS = 30;
-export const DEBRIEF_COINS = 45;
 export const LOGBOOK_COINS = 30;
 export const PREP_COINS = 30;
 export const CHAIN_COINS = 25;

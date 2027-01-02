@@ -54,6 +54,12 @@ describe('AcceptanceReport', () => {
 		expect(text('[data-result="fail"]')).toContain('失败 没做到 只有图片导出');
 		expect(text('[data-result="unverified"]')).toContain('未验证 上线后自动核验');
 		expect(text('[data-acceptance-refills]')).toContain('已补做 1 次：导出成 PDF');
+		// what is still open goes into the lead's box, without what is checked later by itself
+		expect(text('[data-acceptance-open]')).toContain('还有 1 项没过');
+		(target.querySelector('[data-acceptance-open]') as HTMLElement).dispatchEvent(new Event('click'));
+		const { leadNote, takeNote } = await import('$lib/utils/prefill');
+		expect(takeNote(leadNote, 'another')).toBe('');
+		expect(takeNote(leadNote, 't1')).toBe('请接着补齐验收里还没过的几项：\n1. 导出成 PDF');
 	});
 
 	it.each([

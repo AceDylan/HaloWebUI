@@ -1,5 +1,5 @@
 // Mount tests for 玩法融入正事第五批:
-// AutoTower, ShipInspectBar, CronFleetBar, QuoteCatchBar, VideoClapper, DigestScout, and Taste.
+// AutoTower, ShipInspectBar, CronFleetBar, VideoClapper, DigestScout, and Taste.
 import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { ComponentType, SvelteComponent } from 'svelte';
 import { installDominoDom } from '$lib/test-support/domino-dom';
@@ -51,7 +51,6 @@ let saveMod: typeof import('./save');
 let AutoTower: ComponentType;
 let ShipInspectBar: ComponentType;
 let CronFleetBar: ComponentType;
-let QuoteCatchBar: ComponentType;
 let VideoClapper: ComponentType;
 let DigestScout: ComponentType;
 let Taste: ComponentType;
@@ -63,7 +62,6 @@ beforeAll(async () => {
 	AutoTower = (await import('./AutoTower.svelte')).default;
 	ShipInspectBar = (await import('./ShipInspectBar.svelte')).default;
 	CronFleetBar = (await import('./CronFleetBar.svelte')).default;
-	QuoteCatchBar = (await import('./QuoteCatchBar.svelte')).default;
 	VideoClapper = (await import('./VideoClapper.svelte')).default;
 	DigestScout = (await import('./DigestScout.svelte')).default;
 	Taste = (await import('./Taste.svelte')).default;
@@ -223,38 +221,6 @@ describe('CronFleetBar mount', () => {
 	});
 });
 
-describe('QuoteCatchBar mount', () => {
-	it('verifies pinned quotes against conclusion, awards coins, and populates unadopted follow-up', async () => {
-		const onFollowup = vi.fn();
-		const target = document.createElement('div');
-		document.body.appendChild(target);
-		app = new QuoteCatchBar({
-			target,
-			props: {
-				askId: 'ask-b5',
-				owner: 'batch5-u',
-				concluded: true,
-				conclusionText: '推荐先采用 SQLite WAL 快照和只读备份方案，降低维护成本。',
-				onFollowup,
-				quotes: [
-					{ turnId: 't1', seatId: 's1', seatLabel: 'Claude', round: 1, snippet: '用 SQLite WAL 快照和只读备份方案最稳妥', at: 1 },
-					{ turnId: 't2', seatId: 's2', seatLabel: 'GPT', round: 1, snippet: '建议引入 Kubernetes 联邦集群与跨区多活架构', at: 2 }
-				]
-			}
-		});
-		await sleep();
-
-		expect(target.querySelector('[data-halo-quote-result]')?.textContent).toContain('1 条在结论里');
-		(target.querySelector('[data-halo-quote-claim]') as HTMLButtonElement).click();
-		await sleep();
-		expect(target.querySelector('[data-halo-quote-done]')).toBeTruthy();
-
-		(target.querySelector('[data-halo-quote-followup]') as HTMLButtonElement).click();
-		expect(onFollowup).toHaveBeenCalledTimes(1);
-		expect(onFollowup.mock.calls[0][0]).toContain('Kubernetes');
-	});
-});
-
 describe('VideoClapper mount', () => {
 	it('writes down what to look at while it is made; 找茬 takes over, or the card when nothing was found in it', async () => {
 		const target = document.createElement('div');
@@ -326,16 +292,13 @@ describe('DigestScout mount', () => {
 });
 
 describe('Taste includes batch 5 dashboards & play entries', () => {
-	it('renders tower profile, ops records, and all 6 new plays in 我的眼光', async () => {
+	it('renders tower profile, ops records, and the plays in 我的眼光', async () => {
 		saveMod.save.set({
 			n: {
 				'tower.guess': 4,
 				'tower.hit': 3,
 				'tower.fit': 4,
 				'tower.m.answer': 3,
-				'perk.quote': 2,
-				'quote.picks': 5,
-				'quote.hits': 4,
 				'perk.inspect': 1,
 				'inspect.files': 6,
 				'inspect.flagged': 2
@@ -353,11 +316,10 @@ describe('Taste includes batch 5 dashboards & play entries', () => {
 		await sleep();
 
 		expect(target.querySelector('[data-halo-taste-tower]')?.textContent).toContain('75%');
-		expect(target.querySelector('[data-halo-taste-played]')?.textContent).toContain('金句捕手');
+		expect(target.querySelector('[data-halo-taste-played]')?.textContent).toContain('验船安检');
 		expect(target.querySelector('[data-halo-play="auto-tower"]')).toBeTruthy();
 		expect(target.querySelector('[data-halo-play="ship-inspect"]')).toBeTruthy();
 		expect(target.querySelector('[data-halo-play="cron-fleet"]')).toBeTruthy();
-		expect(target.querySelector('[data-halo-play="quote-catch"]')).toBeTruthy();
 		expect(target.querySelector('[data-halo-play="digest-scout"]')).toBeTruthy();
 	});
 });

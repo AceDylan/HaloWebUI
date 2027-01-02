@@ -140,14 +140,6 @@
 		caughtMap = { ...caughtMap, [ask.id]: next };
 	};
 
-	const removeQuote = (askId: string, turnId: string) => {
-		const cur = caughtMap[askId] ?? [];
-		const target = cur.find((q) => q.turnId === turnId);
-		if (!target) return;
-		const next = toggleCaughtQuote(askId, target);
-		caughtMap = { ...caughtMap, [askId]: next };
-	};
-
 	const fillFollowup = (prompt: string) => {
 		input = prompt;
 		void tick().then(() => inputEl?.focus());
@@ -1033,18 +1025,6 @@
 						{#if concluded}
 							<ConclusionCard {...conclusionProps} />
 							<ReviewScores {ask} />
-							{#if $playOn && $user?.id && (caughtMap[ask.id]?.length ?? 0) > 0}
-								{#await import('$lib/components/orbit/QuoteCatchBar.svelte') then { default: QuoteCatchBar }}
-									<QuoteCatchBar
-										askId={ask.id}
-										quotes={caughtMap[ask.id] ?? []}
-										concluded={true}
-										conclusionText={ask.conclusion?.content ?? ''}
-										owner={$user.id}
-										onFollowup={fillFollowup}
-									/>
-								{:catch}<!-- optional play layer -->{/await}
-							{/if}
 							{#if $playOn && $user?.id && hasSides(ask) && sides[ask.id]}
 								{#await import('$lib/components/orbit/DebateSide.svelte') then { default: DebateSide }}
 									<DebateSide {ask} {chatId} owner={$user.id} note={sides[ask.id]} onNote={(note) => noteSide(ask.id, note)} />
@@ -1055,9 +1035,9 @@
 									<BlindVote {ask} owner={$user.id} note={picks[ask.id]} />
 								{:catch}<!-- an old page after an update -->{/await}
 							{/if}
-							{#if ask.conclusion?.status === 'done' && (ask.interjections ?? []).some((note) => note.card)}
+							{#if ask.conclusion?.status === 'done' && ((ask.interjections ?? []).some((note) => note.card) || ($playOn && caughtMap[ask.id]?.length))}
 								{#await import('./CardReview.svelte') then { default: CardReview }}
-									<CardReview {ask} owner={$user?.id ?? ''} />
+									<CardReview {ask} owner={$user?.id ?? ''} quotes={$playOn ? (caughtMap[ask.id] ?? []) : []} onFollowup={fillFollowup} />
 								{:catch}<!-- an old page after an update -->{/await}
 							{/if}
 							{#if adaptText(ask.adapt)}
@@ -1087,17 +1067,6 @@
 						{:else}
 						{#if (!isLast && !hidden.has(ask.id)) || concluded}
 							<button type="button" class="dc-chip w-fit" on:click={(e) => toggleAsk(ask.id, e)}>收起发言</button>
-						{/if}
-						{#if !concluded && ask.conclusion?.status !== 'done' && $playOn && $user?.id && (caughtMap[ask.id]?.length ?? 0) > 0}
-							{#await import('$lib/components/orbit/QuoteCatchBar.svelte') then { default: QuoteCatchBar }}
-								<QuoteCatchBar
-									askId={ask.id}
-									quotes={caughtMap[ask.id] ?? []}
-									concluded={false}
-									owner={$user.id}
-									onRemove={(turnId) => removeQuote(ask.id, turnId)}
-								/>
-							{:catch}<!-- optional play layer -->{/await}
 						{/if}
 						{#each rounds as { round, turns } (round)}
 							{@const doneCount = turns.filter((t) => t.status === 'done').length}
@@ -1196,21 +1165,9 @@
 
 							<ReviewScores {ask} />
 							<ConclusionCard {...conclusionProps} />
-							{#if ask.conclusion?.status === 'done' && $playOn && $user?.id && (caughtMap[ask.id]?.length ?? 0) > 0}
-								{#await import('$lib/components/orbit/QuoteCatchBar.svelte') then { default: QuoteCatchBar }}
-									<QuoteCatchBar
-										askId={ask.id}
-										quotes={caughtMap[ask.id] ?? []}
-										concluded={true}
-										conclusionText={ask.conclusion?.content ?? ''}
-										owner={$user.id}
-										onFollowup={fillFollowup}
-									/>
-								{:catch}<!-- optional play layer -->{/await}
-							{/if}
-							{#if ask.conclusion?.status === 'done' && (ask.interjections ?? []).some((note) => note.card)}
+							{#if ask.conclusion?.status === 'done' && ((ask.interjections ?? []).some((note) => note.card) || ($playOn && caughtMap[ask.id]?.length))}
 								{#await import('./CardReview.svelte') then { default: CardReview }}
-									<CardReview {ask} owner={$user?.id ?? ''} />
+									<CardReview {ask} owner={$user?.id ?? ''} quotes={$playOn ? (caughtMap[ask.id] ?? []) : []} onFollowup={fillFollowup} />
 								{:catch}<!-- an old page after an update -->{/await}
 							{/if}
 						{/if}

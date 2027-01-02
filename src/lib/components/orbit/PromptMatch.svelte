@@ -19,6 +19,8 @@
 	export let owner = '';
 	/** Callback to send a liked image's prompt back to the workbench. */
 	export let onUse: ((image: GalleryImage) => void) | null = null;
+	/** A picture one could not even recognise may go to 待清 (图库寻宝 only). */
+	export let onOut: ((image: GalleryImage) => void) | null = null;
 	/** Compact mode when embedded inside the darkroom waiting area. */
 	export let compact = false;
 	/** When used during image rendering, flip to false once the fresh image arrives. */
@@ -37,6 +39,8 @@
 	let matched: Record<number, boolean> = {};
 	let mistakes = 0;
 	let wrongFlash = '';
+	let missed = new Set<number>();
+	let out = new Set<string>();
 	let finished = false;
 	let won = false;
 	let paid = 0;
@@ -74,6 +78,7 @@
 		matched = {};
 		mistakes = 0;
 		wrongFlash = '';
+		missed = new Set();
 		finished = false;
 		won = false;
 		paid = 0;
@@ -106,6 +111,7 @@
 			}
 		} else {
 			mistakes += 1;
+			missed.add(pickedImg);
 			wrongFlash = '没对上，换一张再试试';
 			setMuted($save.pref.mute === true);
 			play('no');
@@ -119,6 +125,7 @@
 			finish(true);
 		} else {
 			mistakes += 1;
+			missed.add(round.targetIdx);
 			wrongFlash = `不是「${opt}」，再看一眼画面细节`;
 			setMuted($save.pref.mute === true);
 			play('no');
@@ -131,6 +138,7 @@
 			finish(true);
 		} else {
 			mistakes += 1;
+			missed.add(round.targetIdx);
 			wrongFlash = '这张不是局部原图，再比对一下色彩与构图';
 			setMuted($save.pref.mute === true);
 			play('no');
@@ -285,6 +293,24 @@
 							>
 								复用 {'ABC'[i]} 提示词
 							</button>
+						{/each}
+					{/if}
+					{#if onOut}
+						{#each round.cards as card, i (card.id)}
+							{#if missed.has(i) && !card.image.favorite}
+								<button
+									type="button"
+									class="pm-use"
+									data-halo-pm-out={i}
+									disabled={out.has(card.image.id)}
+									on:click={() => {
+										onOut?.(card.image);
+										out = out.add(card.image.id);
+									}}
+								>
+									{out.has(card.image.id) ? `${'ABC'[i]} 已放进待清` : `${'ABC'[i]} 认不出来，放进待清`}
+								</button>
+							{/if}
 						{/each}
 					{/if}
 					<button type="button" class="pm-again" data-halo-pm-again on:click={() => start(mode)}>再来一局</button>

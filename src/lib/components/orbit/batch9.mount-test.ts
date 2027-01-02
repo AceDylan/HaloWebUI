@@ -1,5 +1,5 @@
 /* eslint-disable @typescript-eslint/no-explicit-any -- the test DOM is untyped */
-// Mount tests for 玩法办真事: MemorySort, KnowledgeDrill.
+// Mount tests for 玩法办真事: MemorySort, KnowledgeDrill, Reveal and Darkroom.
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { installDominoDom } from '$lib/test-support/domino-dom';
 
@@ -11,7 +11,9 @@ const hermes = vi.hoisted(() => ({
 }));
 const memories = vi.hoisted(() => ({ deleteMemoryById: vi.fn(), setMemoryPinned: vi.fn(), updateMemoryById: vi.fn() }));
 const retrieval = vi.hoisted(() => ({ queryCollection: vi.fn() }));
+const studio = vi.hoisted(() => ({ setGalleryFavorite: vi.fn(), deleteImageStudioItem: vi.fn(), getImageStudioItemPage: vi.fn() }));
 vi.mock('$lib/apis/hermes', () => hermes);
+vi.mock('$lib/apis/image-studio', () => studio);
 vi.mock('$lib/apis/memories', () => memories);
 vi.mock('$lib/apis/retrieval', () => retrieval);
 vi.mock('svelte-sonner', () => ({ toast: { success: vi.fn(), error: vi.fn(), info: vi.fn(), warning: vi.fn() } }));
@@ -35,7 +37,7 @@ const counts = async () => {
 beforeEach(() => {
 	localStorage.clear();
 	localStorage.token = 'tok';
-	for (const mock of [...Object.values(memories), ...Object.values(retrieval)]) mock.mockReset();
+	for (const mock of [...Object.values(memories), ...Object.values(retrieval), ...Object.values(studio)]) mock.mockReset();
 });
 afterEach(() => {
 	app?.$destroy();
@@ -139,5 +141,51 @@ describe('知识库探矿', () => {
 		expect(document.body.textContent).toContain('还缺的资料');
 		expect(document.body.textContent).toContain('能不能寄锂电池');
 		expect(document.body.textContent).not.toMatch(/星币|空矿|矿图/);
+	});
+});
+
+describe('暗房留底', () => {
+	const picture = (id: string) => ({ id, url: `/f/${id}`, prompt: '一只橘猫趴在窗台上', model: 'm', size: '', createdAt: 1 });
+	it('stars the one that is kept, and deletes the other only from 待清 and only when told twice', async () => {
+		const { default: Reveal } = await import('./Reveal.svelte');
+		const { default: Darkroom } = await import('./Darkroom.svelte');
+		const { outIds, putOut } = await import('./darkroom');
+		app = new Reveal({ target: document.body, props: { image: picture('a'), rival: picture('b'), title: '第 3 关通过', won: null, canReturn: false, use: vi.fn(), next: '', onNext: vi.fn(), onClose: vi.fn() } });
+		await sleep();
+		studio.setGalleryFavorite.mockRejectedValueOnce(new Error('offline'));
+		const two = () => Array.from(document.querySelectorAll('[data-halo-reveal-two] button')) as any[];
+		two()[1].click();
+		await sleep();
+		expect(outIds()).toEqual([]);
+		studio.setGalleryFavorite.mockResolvedValue(true);
+		two()[1].click();
+		await sleep();
+		expect(studio.setGalleryFavorite).toHaveBeenLastCalledWith('tok', 'b', true);
+		expect(outIds()).toEqual(['a']);
+		expect(q('[data-halo-reveal-two]')).toBeFalsy();
+		expect(document.body.textContent).toContain('已收藏');
+		expect(studio.deleteImageStudioItem).not.toHaveBeenCalled();
+		app.$destroy();
+		document.body.innerHTML = '';
+
+		putOut('c');
+		studio.deleteImageStudioItem.mockResolvedValue(true);
+		app = new Darkroom({ target: document.body, props: { known: [picture('a'), picture('c')] } });
+		const gone = vi.fn();
+		app.$on('gone', (e: CustomEvent) => gone(e.detail));
+		await sleep();
+		expect(document.querySelectorAll('.grid button')).toHaveLength(2);
+		(document.querySelectorAll('.grid button')[1] as any).click();
+		await sleep();
+		const left = outIds().filter((id: string) => !q(`.grid button.is-back img[src*="/f/${id}"]`));
+		expect(left).toHaveLength(1);
+		q('[data-halo-darkroom-clear]').click();
+		await sleep();
+		expect(studio.deleteImageStudioItem).not.toHaveBeenCalled();
+		q('[data-halo-darkroom-clear]').click();
+		await sleep();
+		expect(studio.deleteImageStudioItem.mock.calls).toEqual([['tok', left[0]]]);
+		expect(gone).toHaveBeenCalledWith(left);
+		expect(outIds()).toEqual([]);
 	});
 });

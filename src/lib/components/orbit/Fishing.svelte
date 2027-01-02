@@ -4,7 +4,7 @@
 	import { artUrl, fitCanvas } from './art';
 	import { crewBook } from './crew-live';
 	import FishTank from './FishTank.svelte';
-	import { fishingTideOf } from './fishing-tide';
+	import { fishingTideOf, tideRadarOf } from './fishing-tide';
 	import { loadToday, todayCounts } from './today';
 	import {
 		baits,
@@ -87,6 +87,15 @@
 		today: $todayCounts,
 		crewBook: $crewBook
 	});
+	$: tideRadar = tideRadarOf(tide, zone, $save, open);
+	$: tideSub = (() => {
+		if (!tide) return '';
+		const top = tideRadar.here[0];
+		if (tideRadar.hasExclusiveHere && top) {
+			return `稀客：${top.species.name}${top.caught ? '（已入图鉴）' : '（未解锁！）'}`;
+		}
+		return tide.reason;
+	})();
 	$: bait = baitNow($save.pref.bait as Bait);
 	$: gear = { rod: num($save, 'rod'), reel: num($save, 'reel') };
 	$: found = caughtOf($save).length;
@@ -317,10 +326,24 @@
 				class="chip is-tide"
 				data-halo-fishing-tide={tide.weather}
 				title={`${tide.reason}：${tide.bonus}`}
-				on:click={() => say(`${tide.name}（${tide.reason}）：${tide.bonus}`)}
+				on:click={() => {
+					const names = tideRadar.here.map((t) => `${t.species.name}${t.caught ? '' : '（未解锁）'}`).join('、');
+					say(`${tide.name}（${tide.reason}）：${tide.bonus}${names ? `。本海域重点：${names}` : ''}`);
+				}}
 			>
-				<b>{tide.name}</b><small>{tide.reason}</small>
+				<b>{tide.name}</b><small>{tideSub}</small>
 			</button>
+			{#if tideRadar.moveTo}
+				<button
+					type="button"
+					class="chip is-tide-jump"
+					data-halo-fishing-tide-jump={tideRadar.moveTo.species.zone}
+					on:click={() => tideRadar.moveTo && goZone(tideRadar.moveTo.species.zone)}
+				>
+					<b>追「{tideRadar.moveTo.species.name}」</b>
+					<small>去{tideRadar.moveTo.zoneName}{tideRadar.moveTo.caught ? '' : ' · 未解锁'} ›</small>
+				</button>
+			{/if}
 		{/if}
 		{#if combo > 1}<span class="chip is-combo">连钓 {combo}</span>{/if}
 	</div>
@@ -555,6 +578,9 @@
 	}
 	.chip.is-tide {
 		background: #e6ddff;
+	}
+	.chip.is-tide-jump {
+		background: #fff2b2;
 	}
 	.chip.is-combo {
 		background: var(--gold);

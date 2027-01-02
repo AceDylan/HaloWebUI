@@ -177,6 +177,38 @@ export const secrets: Secret[] = [
 	{ id: 'fire', name: '夏夜捉迷藏', need: ['light-6', 'place-8'], hint: '小小的光，开满花的地。', text: '草丛里藏着一双偷看的眼睛' }
 ];
 
+export interface NearSecret {
+	secret: Secret;
+	missingKind: Kind;
+	missingOwned: boolean;
+}
+
+/** Find an undiscovered hidden combination that is exactly 1 card away from what is already in the pot. */
+export function nearSecretOf(
+	potIds: readonly string[],
+	ownedIds: ReadonlySet<string>,
+	foundOwn: readonly string[]
+): NearSecret | null {
+	if (!potIds.length) return null;
+	const inPot = new Set(potIds);
+	let fallback: NearSecret | null = null;
+	for (const s of secrets) {
+		if (foundOwn.includes(`secret.${s.id}`)) continue;
+		const missing = s.need.filter((id) => !inPot.has(id));
+		if (missing.length !== 1) continue;
+		const missCard = cardOf(missing[0]);
+		if (!missCard) continue;
+		const candidate: NearSecret = {
+			secret: s,
+			missingKind: missCard.kind,
+			missingOwned: ownedIds.has(missCard.id)
+		};
+		if (candidate.missingOwned) return candidate;
+		if (!fallback) fallback = candidate;
+	}
+	return fallback;
+}
+
 export interface Brew {
 	ids: string[];
 	name: string;

@@ -29,6 +29,7 @@
 		FREE_PULLS,
 		kinds,
 		meets,
+		nearSecretOf,
 		ownedOf,
 		PACK_CARDS,
 		PACK_COINS,
@@ -92,6 +93,7 @@
 	$: themeDone = today($save, 'theme') > 0;
 	$: resonance = galleryResonanceOf(gallery, $todayCounts);
 	$: resonanceDone = today($save, 'alc.res') > 0;
+	$: nearSecret = nearSecretOf(ids, have, $save.own);
 	$: pickerAlbums = (Object.keys(ALBUM_LABELS) as AlbumId[])
 		.map((id) => ({ id, name: ALBUM_LABELS[id], count: gallery.filter((i) => i.album === id).length }))
 		.filter((row) => row.count > 0)
@@ -132,6 +134,20 @@
 	function mix() {
 		pot = Object.fromEntries(kinds.map((k) => [k.id, shuffle(owned.filter((c) => c.kind === k.id), Math.random)[0]?.id]));
 		play('tap');
+	}
+	/** Keep hero & place skeleton while shuffling style/light/color/magic for fast creative remixes. */
+	function remixAtmosphere() {
+		const next: Partial<Record<Kind, string>> = { ...pot };
+		for (const k of ['who', 'place'] as const) {
+			if (!next[k]) next[k] = shuffle(owned.filter((c) => c.kind === k), Math.random)[0]?.id;
+		}
+		for (const k of ['style', 'light', 'color', 'magic'] as const) {
+			const pool = owned.filter((c) => c.kind === k);
+			const fresh = pool.length > 1 ? pool.filter((c) => c.id !== next[k]) : pool;
+			next[k] = shuffle(fresh, Math.random)[0]?.id;
+		}
+		pot = next;
+		play('snap');
 	}
 	function boil() {
 		if (!ready || boiling) return;
@@ -295,12 +311,21 @@
 				<img class="cauldron" src={artUrl('icon-cauldron')} alt="" />
 				<div class="acts">
 					<button type="button" class="g-btn is-small" on:click={mix}>随便配一锅</button>
+					{#if pot.who || pot.place}
+						<button type="button" class="g-btn is-small is-mint" data-halo-alchemy-remix on:click={remixAtmosphere}>保主角换氛围</button>
+					{/if}
 					{#if gallery.length}
 						<button type="button" class="g-btn is-small is-sky" data-halo-alchemy-from-gallery on:click={() => { showPicker = !showPicker; play('tap'); }}>从我的画拆卡</button>
 					{/if}
 					<button type="button" class="g-btn is-coral" disabled={!ready || boiling} on:click={boil}>{boiling ? '咕嘟咕嘟…' : ready ? '炼成' : `再放 ${Math.max(1, 3 - ids.length)} 张`}</button>
 					{#if ids.length}<button type="button" class="g-btn is-small" on:click={() => { pot = {}; extractedFrom = null; }}>倒掉</button>{/if}
 				</div>
+				{#if nearSecret}
+					<p class="near-clue" role="status" data-halo-alchemy-near={nearSecret.secret.id}>
+						<b>锅里差一张就触发隐藏组合！</b>
+						试试调一张「{kinds.find((k) => k.id === nearSecret.missingKind)?.name}」卡（线索：{nearSecret.secret.hint}）· {nearSecret.missingOwned ? '卡册里已有这张卡' : '抽卡或用灵感粉换可得'}
+					</p>
+				{/if}
 				{#if showPicker && gallery.length}
 					<div class="g-card picker" data-halo-alchemy-picker>
 						<div class="cap">
@@ -638,6 +663,18 @@
 		align-items: center;
 		justify-content: center;
 		gap: 8px;
+	}
+	.near-clue {
+		width: 100%;
+		margin: 4px 0 0;
+		padding: 6px 11px;
+		border: 2.5px dashed var(--ink);
+		border-radius: 13px;
+		background: #fff5cc;
+		color: var(--ink);
+		font-size: 12px;
+		line-height: 1.45;
+		text-align: left;
 	}
 	.kinds {
 		display: grid;

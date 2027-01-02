@@ -105,7 +105,7 @@
 		(selectedLeg !== null ? stops.find((s) => s.leg === selectedLeg) : null) ??
 		stops[stops.length - 1] ??
 		null;
-	$: expNodes = expeditionNodesOf(runId, steps);
+	$: expNodes = expeditionNodesOf(runId, steps, lastActivity ?? '');
 	$: expPending = expNodes.filter((n) => !isNodeResolved($save, n.id)).length;
 	$: packedTakeout = ($takeoutRevision, runId ? getPackedTakeout(runId) : null);
 	$: takeoutDone = runId ? isTakeoutSettled($save, runId) : false;
@@ -305,7 +305,7 @@
 		{/if}
 
 		{#if showExpedition && expNodes.length}
-			<FlightExpedition {runId} {agent} step={steps} open={showExpedition} />
+			<FlightExpedition {runId} {agent} step={steps} lastActivity={lastActivity ?? ''} open={showExpedition} />
 		{/if}
 
 		{#if quiet > 0 && (onAsk || onNudge || (onHandoff && handoffRunners.length))}

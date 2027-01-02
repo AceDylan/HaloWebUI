@@ -512,3 +512,79 @@ describe('Wave 4: Diner specialty showcase, Crew live boost summary & Tower link
 		expect(q('h2')?.textContent).toBe('星际塔防');
 	});
 });
+
+describe('Wave 5 gameplay upgrades: remix & near-secret in Alchemy, work night in Diner, tide chase in Fishing, work encounter in FlightExpedition', () => {
+	it('shows remix button and near-secret clue in Alchemy, work night in Diner, and tide jump in Fishing', async () => {
+		const stores = await import('$lib/stores');
+		stores.hermesBackgroundRuns.set([
+			{ run_id: 'r-w5-1', agent: 'officlaude', chat_id: 'c-1', started_at: now - 60, updated_at: now - 5, step: 12 } as any
+		]);
+
+		// 1) Alchemy remix & near-secret clue (who-2 is a starter card → triggers near secret cosmos!)
+		await openPanel('alchemy');
+		const who2Btn = await waitFor(
+			() =>
+				Array.from(document.querySelectorAll('.hand button.card')).find((b) =>
+					b.textContent?.includes('小宇航员')
+				) as HTMLButtonElement | undefined
+		);
+		who2Btn.click();
+		await sleep(20);
+		expect(Boolean(q('[data-halo-alchemy-remix]'))).toBe(true);
+		expect(Boolean(q('[data-halo-alchemy-near="cosmos"]'))).toBe(true);
+		q('[data-halo-alchemy-remix]').click();
+		await sleep(20);
+		expect(q('.slots button.slot')?.textContent).toContain('小宇航员');
+
+		app.$destroy();
+		app = null;
+		document.body.innerHTML = '';
+
+		// 2) Diner work-triggered bonus night inside 开门营业 dialog
+		await openPanel('diner');
+		const openBtn = await waitFor(
+			() =>
+				Array.from(document.querySelectorAll('button')).find((b) =>
+					b.textContent?.trim() === '开门营业'
+				) as HTMLButtonElement | undefined
+		);
+		openBtn.click();
+		const workNightBtn = await waitFor(() => q('[data-halo-diner-work-night="work-ship"]'));
+		expect(workNightBtn.textContent).toContain('交单庆功夜');
+
+		app.$destroy();
+		app = null;
+		document.body.innerHTML = '';
+
+		// 3) Fishing meteor tide chase jump to unlocked zone 2 (16 species caught)
+		const { species } = await import('./fishing-data');
+		const caught16 = Object.fromEntries(species.slice(0, 16).map((sp) => [`fish.${sp.id}`, 1]));
+		api.getOrbitState.mockResolvedValue({ ...empty(), n: { 'coin.in': 500, ...caught16 } });
+		await openPanel('fishing');
+		const jumpBtn = await waitFor(() => q('[data-halo-fishing-tide-jump="2"]') as HTMLButtonElement | null);
+		expect(jumpBtn.textContent).toContain('长翅膀的罗盘');
+		jumpBtn.click();
+		await sleep(30);
+		expect(q('[data-halo-fishing-tide="meteor"]')?.textContent).toContain('长翅膀的罗盘');
+
+		app.$destroy();
+		app = null;
+		document.body.innerHTML = '';
+
+		// 4) FlightExpedition real work encounter shaped by lastActivity
+		const { default: FlightExpedition } = await import('./FlightExpedition.svelte');
+		app = new FlightExpedition({
+			target: document.body,
+			props: {
+				runId: 'run-w5-exp',
+				agent: 'officlaude',
+				step: 14,
+				lastActivity: '正在跑 vitest 挂载测试',
+				open: true
+			}
+		});
+		await sleep(25);
+		expect(q('[data-halo-exp-work]')?.textContent).toContain('测试验证中');
+		expect(document.body.textContent).toContain('靶场校炮');
+	});
+});

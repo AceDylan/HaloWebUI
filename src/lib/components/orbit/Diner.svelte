@@ -1,6 +1,7 @@
 <script lang="ts">
 	// 星海餐厅: the counter by day, one evening at a time; robots keep it open in between.
-	import { onDestroy } from 'svelte';
+	import { onDestroy, onMount } from 'svelte';
+	import { hermesBackgroundRuns } from '$lib/stores';
 	import { artUrl } from './art';
 	import {
 		CREW_GUEST,
@@ -34,6 +35,7 @@
 		stoves,
 		upgradeCost,
 		upgrades,
+		workNightOf,
 		worthOf,
 		type Night,
 		type Upgrade
@@ -47,6 +49,7 @@
 	import { add, addToday, atLeast, buy, change, earn, num, own, prefer, save, write } from './save';
 	import { buzz, play } from './sfx';
 	import { collectedSpecialties, TAKEOUT_SPECIALTIES } from './takeout-data';
+	import { loadToday, todayCounts } from './today';
 	import { clockText, holdClose, taskNews, type Place } from './ui';
 	import TakeoutBar from './TakeoutBar.svelte';
 
@@ -88,7 +91,17 @@
 	$: most = rushOpen($save);
 	$: rush = Math.min(most, Number($save.pref['diner.rush'] ?? most));
 	$: tonight = nightsOf(day, num($save, 'dn.days'));
+	$: bonusNight = workNightOf({
+		tasksToday: fleet.today.reduce((a, b) => a + b, 0) + ($todayCounts.task ?? 0),
+		runningTasks: $hermesBackgroundRuns.length,
+		drawsToday: ($todayCounts.draw ?? 0) + ($todayCounts.redraw ?? 0),
+		talksToday: ($todayCounts.ask ?? 0) + ($todayCounts.discuss ?? 0)
+	});
 	const setRush = (n: number) => (change((s) => prefer(s, 'diner.rush', n)), play('tap'));
+
+	onMount(() => {
+		void loadToday(30_000);
+	});
 
 	function openUp(night: Night = nights[0]) {
 		const n = (id: string) => num($save, `dn.${id}`);
@@ -429,6 +442,12 @@
 					<button type="button" class="g-round" aria-label="高一级" disabled={rush >= most} on:click={() => setRush(rush + 1)}>+</button>
 				</div>
 				<div class="nights">
+					{#if bonusNight}
+						<button type="button" class="is-work" data-halo-diner-work-night={bonusNight.id} on:click={() => bonusNight && openUp(bonusNight)}>
+							<img src={artUrl(bonusNight.art)} alt="" />
+							<span><b>{bonusNight.name}</b><small>{bonusNight.about}</small></span>
+						</button>
+					{/if}
 					{#each tonight as one (one.id)}
 						<button type="button" on:click={() => openUp(one)}><img src={artUrl(one.art)} alt="" /><span><b>{one.name}</b><small>{one.about}</small></span></button>
 					{/each}
@@ -522,6 +541,9 @@
 		color: var(--ink);
 		text-align: left;
 		cursor: pointer;
+	}
+	.nights button.is-work {
+		background: linear-gradient(125deg, #fff3c7, #ffe1ec);
 	}
 	.nights img {
 		width: 50px;

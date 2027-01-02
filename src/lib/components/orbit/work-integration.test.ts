@@ -11,12 +11,14 @@ import {
 	resolveOrbitApproval,
 	setOrbitApprovalMinimized
 } from './approval-bridge';
-import { brew, cards, STARTERS } from './alchemy-data';
+import { brew, cards, nearSecretOf, STARTERS } from './alchemy-data';
 import { extractCardsFromArtwork, galleryResonanceOf, hitsResonance } from './alchemy-gallery';
 import { rosterOf } from './crew-live';
 import { setOut } from './deck-engine';
+import { workNightOf } from './diner-data';
+import { expeditionNodesOf, workEncounterOf } from './expedition';
 import { speciesOf, weightOf } from './fishing-data';
-import { fishingTideOf } from './fishing-tide';
+import { fishingTideOf, tideRadarOf } from './fishing-tide';
 import { crewLiveSummaryOf, deckLiveOf, squadLiveOf, towerLiveOf, voyageLiveOf } from './live-boosts';
 import { newGame, startFight } from './squad-engine';
 import { buildTakeoutOrder, packTakeoutOrder, settleTakeoutsForCrates, takeoutRevision } from './takeout-data';
@@ -316,5 +318,47 @@ describe('live-boosts: real crew-live duty flows into Squad, Deck, and Tower wit
 		expect(crewLiveSummaryOf(list, 'codex')).toContain('远征射速 +8%');
 		expect(crewLiveSummaryOf(list, 'codex')).toContain('塔防初始能量 +25');
 		expect(crewLiveSummaryOf(list, 'gpt')).toContain('星牌同行带 +25 金币');
+	});
+});
+
+describe('Wave 5 gameplay upgrades: work encounters, themed diner nights, near-secret clues, and tide fish radar', () => {
+	it('shapes the newest expedition station from real runner activity while preserving base fallback', () => {
+		expect(workEncounterOf('正在跑 vitest 单测')?.title).toBe('靶场校炮');
+		expect(workEncounterOf('git push origin feat/x')?.title).toBe('发版跃迁门');
+		expect(workEncounterOf('排查报错日志')?.title).toBe('故障抢修舱');
+		expect(workEncounterOf('梳理代码架构')?.title).toBe('深空星图库');
+
+		const nodes = expeditionNodesOf('run-w5', 30, '正在跑 vitest 单测');
+		expect(nodes.length).toBeGreaterThanOrEqual(2);
+		expect(nodes.at(-1)?.title).toBe('靶场校炮');
+		expect(nodes.at(-1)?.workFlavor).toBe('测试验证中');
+		expect(nodes[0].workFlavor).toBeUndefined();
+	});
+
+	it('unlocks themed Diner work nights, detects near Alchemy secrets, and builds Fishing tide radar', () => {
+		expect(workNightOf({})).toBeNull();
+		expect(workNightOf({ tasksToday: 1 })?.id).toBe('work-ship');
+		expect(workNightOf({ drawsToday: 2 })?.id).toBe('work-art');
+		expect(workNightOf({ talksToday: 1 })?.id).toBe('work-talk');
+
+		const ownedSet = new Set([...STARTERS, 'place-7']);
+		const near = nearSecretOf(['who-2'], ownedSet, []);
+		expect(near?.secret.id).toBe('cosmos');
+		expect(near?.missingKind).toBe('place');
+		expect(near?.missingOwned).toBe(true);
+		expect(nearSecretOf(['who-2'], ownedSet, ['secret.cosmos'])).toBeNull();
+
+		const tide = fishingTideOf({ runningTasks: 1 });
+		const s = emptySave();
+		const openZones = [true, true, true, false, false, false, false, false];
+		const radar0 = tideRadarOf(tide, 0, s, openZones);
+		expect(radar0.hasExclusiveHere).toBe(false);
+		expect(radar0.moveTo?.species.id).toBe('compass');
+		expect(radar0.moveTo?.species.zone).toBe(2);
+
+		const radar2 = tideRadarOf(tide, 2, s, openZones);
+		expect(radar2.hasExclusiveHere).toBe(true);
+		expect(radar2.here[0].species.id).toBe('compass');
+		expect(radar2.moveTo).toBeNull();
 	});
 });

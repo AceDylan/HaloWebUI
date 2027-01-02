@@ -1,13 +1,71 @@
 /** 星海潮汐: live work in HaloWebUI sends an additive tide to 星海垂钓 without replacing the base
  * 6-hour clock weather. Pure rules (no DOM), driven by stores already loaded in 星港. */
-import type { OrbitCrew, TodayCounts } from '$lib/apis/hermes';
-import type { Weather } from './fishing-data';
+import type { OrbitCrew, OrbitSave, TodayCounts } from '$lib/apis/hermes';
+import { species, zones, type Species, type Weather } from './fishing-data';
+import { num } from './save';
 
 export interface FishingTide {
 	weather: Exclude<Weather, 'clear'>;
 	name: string;
 	reason: string;
 	bonus: string;
+}
+
+export interface TideTarget {
+	species: Species;
+	caught: boolean;
+	zoneName: string;
+}
+
+export interface TideRadar {
+	/** Species boosted right now in the player's current zone (tide-exclusive first, else rare+). */
+	here: TideTarget[];
+	/** True when at least one tide-exclusive species swims in the current zone. */
+	hasExclusiveHere: boolean;
+	/** An unlocked other zone holding a tide-exclusive species (prefers uncaught) for 1-tap chase. */
+	moveTo: TideTarget | null;
+}
+
+/** Surface actionable fish targets for an active real-work fishing tide. */
+export function tideRadarOf(
+	tide: FishingTide | null,
+	currentZone: number,
+	save: OrbitSave,
+	openZones: readonly boolean[]
+): TideRadar {
+	if (!tide) return { here: [], hasExclusiveHere: false, moveTo: null };
+	const toTarget = (s: Species): TideTarget => ({
+		species: s,
+		caught: num(save, `fish.${s.id}`) > 0,
+		zoneName: zones[s.zone]?.name ?? ''
+	});
+	const sortTargets = (a: TideTarget, b: TideTarget) =>
+		Number(a.caught) - Number(b.caught) || b.species.rarity - a.species.rarity;
+
+	const exclusiveHere = species
+		.filter((s) => s.zone === currentZone && s.weather === tide.weather)
+		.map(toTarget)
+		.sort(sortTargets);
+	const rareHere = species
+		.filter((s) => s.zone === currentZone && s.rarity >= 1)
+		.map(toTarget)
+		.sort(sortTargets)
+		.slice(0, 2);
+
+	let moveTo: TideTarget | null = null;
+	if (!exclusiveHere.length) {
+		const other = species
+			.filter((s) => s.zone !== currentZone && s.weather === tide.weather && Boolean(openZones[s.zone]))
+			.map(toTarget)
+			.sort(sortTargets);
+		moveTo = other[0] ?? null;
+	}
+
+	return {
+		here: exclusiveHere.length ? exclusiveHere : rareHere,
+		hasExclusiveHere: exclusiveHere.length > 0,
+		moveTo
+	};
 }
 
 export interface FishingTideInput {

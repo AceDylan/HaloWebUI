@@ -33,6 +33,8 @@ export interface ExpeditionNode {
 	title: string;
 	icon: string;
 	prompt: string;
+	/** Optional badge when the encounter was shaped by the runner's live HaloWebUI activity. */
+	workFlavor?: string;
 	choices: [ExpeditionChoice, ExpeditionChoice];
 }
 
@@ -104,6 +106,76 @@ const ENCOUNTER_TEMPLATES: Record<
 
 const ENCOUNTER_ORDER: EncounterKind[] = ['derelict', 'merchant', 'asteroid', 'signal', 'chef'];
 
+interface WorkEncounter {
+	kind: EncounterKind;
+	flavor: string;
+	title: string;
+	icon: string;
+	prompt: string;
+	bold: Omit<ExpeditionChoice, 'branch'>;
+	safe: Omit<ExpeditionChoice, 'branch'>;
+}
+
+const WORK_ENCOUNTERS: Array<{ re: RegExp; encounter: WorkEncounter }> = [
+	{
+		re: /vitest|pytest|单测|测试|lint|检查|tsc|ruff|验收|spec/i,
+		encounter: {
+			kind: 'derelict',
+			flavor: '测试验证中',
+			title: '靶场校炮',
+			icon: 'icon-bolt',
+			prompt: '任务正在跑真实测试，飞船顺手借过靶场标靶校准主炮。',
+			bold: { label: '满功率实弹校炮', hint: '看机库的火力，成则拿星牌碎片+星币', stat: 'dps' },
+			safe: { label: '记录弹道换津贴', hint: '稳拿合金与星币' }
+		}
+	},
+	{
+		re: /git|push|deploy|ci|build|上线|部署|合并|分支|提交|pr\b/i,
+		encounter: {
+			kind: 'signal',
+			flavor: '推送/部署中',
+			title: '发版跃迁门',
+			icon: 'icon-rocket',
+			prompt: '任务正在推送或部署，前方亮起一道跃迁发版闸口。',
+			bold: { label: '借跃迁尾流捞星糖', hint: '看机库的引擎，有机会截获星糖', stat: 'dodge' },
+			safe: { label: '护航过门领津贴', hint: '稳拿探险星币与合金' }
+		}
+	},
+	{
+		re: /fix|bug|修复|排查|error|报错|故障|日志|回滚|debug/i,
+		encounter: {
+			kind: 'asteroid',
+			flavor: '排障修复中',
+			title: '故障抢修舱',
+			icon: 'icon-shield',
+			prompt: '真实排障定位到一处能量泄漏，陨石碎屑正从舱口涌出。',
+			bold: { label: '撑盾硬接抢修矿脉', hint: '看机库的舰体，高回报矿石', stat: 'shield' },
+			safe: { label: '隔离舱室稳妥排障', hint: '零风险稳拿巡航星币' }
+		}
+	},
+	{
+		re: /搜索|search|read|梳理|分析|调研|文档|查阅|grep|inspect/i,
+		encounter: {
+			kind: 'merchant',
+			flavor: '检索调研中',
+			title: '深空星图库',
+			icon: 'icon-book',
+			prompt: '顺着任务正在查阅的资料轨迹，扫描到一座漂浮星图库。',
+			bold: { label: '破译珍稀星图残页', hint: '看机库总等级，有机会拿一叠碎片', stat: 'rating' },
+			safe: { label: '拓印星标换蓝虾饵', hint: '稳拿蓝虾饵与星币' }
+		}
+	}
+];
+
+export function workEncounterOf(lastActivity: string): WorkEncounter | null {
+	const text = String(lastActivity ?? '').trim();
+	if (!text) return null;
+	for (const row of WORK_ENCOUNTERS) {
+		if (row.re.test(text)) return row.encounter;
+	}
+	return null;
+}
+
 const SESSION_KEY = 'halo.orbit.expedition.v1';
 
 interface StoredRunOutcomes {
@@ -165,17 +237,26 @@ export function playerShipReport(save: OrbitSave): ShipReport {
 	return { dps: part('atk', 'aim'), shield: part('hull', 'core'), dodge: part('engine'), rating: part(...modules.map((m) => m.id)) };
 }
 
-/** Build all unlocked expedition nodes for a live run based on its real step count. */
-export function expeditionNodesOf(runId: string, step: number | null | undefined): ExpeditionNode[] {
+/** Build all unlocked expedition nodes for a live run based on its real step count.
+ * When `lastActivity` matches real HaloWebUI/dev work (tests, deploy, bugfix, research),
+ * the newest unlocked station turns into a matching work-themed encounter. */
+export function expeditionNodesOf(
+	runId: string,
+	step: number | null | undefined,
+	lastActivity = ''
+): ExpeditionNode[] {
 	if (!runId) return [];
 	const steps = Math.max(0, Math.floor(Number(step) || 0));
 	if (steps < FIRST_ENCOUNTER_STEP) return [];
 	const count = Math.min(MAX_NODES, 1 + Math.floor(steps / LEG_STEPS));
+	const liveWork = workEncounterOf(lastActivity);
 	const nodes: ExpeditionNode[] = [];
 	for (let leg = 0; leg < count; leg++) {
 		const rand = seeded(hash(`exp.${runId}.${leg}`));
-		const kind = ENCOUNTER_ORDER[(hash(`${runId}:${leg}`) + leg) % ENCOUNTER_ORDER.length];
-		const tpl = ENCOUNTER_TEMPLATES[kind];
+		const baseKind = ENCOUNTER_ORDER[(hash(`${runId}:${leg}`) + leg) % ENCOUNTER_ORDER.length];
+		const useWork = liveWork && leg === count - 1;
+		const kind = useWork ? liveWork.kind : baseKind;
+		const tpl = useWork ? liveWork : ENCOUNTER_TEMPLATES[baseKind];
 		const planetIdx = planetAt(runId, leg);
 		// Slight variation so two stops never feel identical.
 		void rand();
@@ -188,6 +269,7 @@ export function expeditionNodesOf(runId: string, step: number | null | undefined
 			title: tpl.title,
 			icon: tpl.icon,
 			prompt: tpl.prompt,
+			...(useWork ? { workFlavor: liveWork.flavor } : {}),
 			choices: [
 				{ branch: 'bold', ...tpl.bold },
 				{ branch: 'safe', ...tpl.safe }

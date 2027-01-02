@@ -21,13 +21,14 @@
 	export let runId: string;
 	export let agent: string;
 	export let step: number | null = null;
+	export let lastActivity = '';
 	export let open = false;
 
 	let selectedLeg: number | null = null;
 	let localOutcomes: Record<string, ExpeditionOutcome> = {};
 
 	$: who = pilotOf(agent);
-	$: nodes = expeditionNodesOf(runId, step);
+	$: nodes = expeditionNodesOf(runId, step, lastActivity);
 	$: shipStats = playerShipReport($save);
 	$: if (runId) localOutcomes = loadExpeditionOutcomes(runId);
 
@@ -38,7 +39,7 @@
 			const hit = nodes.find((n) => n.leg === selectedLeg);
 			if (hit) return hit;
 		}
-		return unresolved[0] ?? nodes[nodes.length - 1];
+		return unresolved.find((n) => n.workFlavor) ?? unresolved[0] ?? nodes[nodes.length - 1];
 	})();
 	$: activeOutcome = activeNode ? localOutcomes[activeNode.id] ?? null : null;
 	$: activeResolved = activeNode ? isNodeResolved($save, activeNode.id) : false;
@@ -97,7 +98,10 @@
 				<div class="exp-card-head">
 					<img src={artUrl(activeNode.icon)} alt="" />
 					<div>
-						<b>第 {activeNode.leg + 1} 站 · {activeNode.planet} · {activeNode.title}</b>
+						<b>
+							第 {activeNode.leg + 1} 站 · {activeNode.planet} · {activeNode.title}
+							{#if activeNode.workFlavor}<span class="exp-work" data-halo-exp-work>{activeNode.workFlavor}</span>{/if}
+						</b>
 						<p>{activeNode.prompt}</p>
 					</div>
 				</div>
@@ -252,9 +256,21 @@
 		object-fit: contain;
 	}
 	.exp-card-head b {
-		display: block;
+		display: flex;
+		flex-wrap: wrap;
+		align-items: center;
+		gap: 5px;
 		font-size: 12px;
 		color: #ffe394;
+	}
+	.exp-work {
+		padding: 0 6px;
+		border-radius: 999px;
+		background: rgba(255, 200, 61, 0.25);
+		border: 1px solid rgba(255, 200, 61, 0.55);
+		color: #fff3c4;
+		font-size: 10.5px;
+		font-weight: 700;
 	}
 	.exp-card-head p {
 		margin: 2px 0 0;

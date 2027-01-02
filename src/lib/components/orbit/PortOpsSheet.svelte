@@ -38,6 +38,7 @@
 	} from '$lib/apis/prompts';
 	import { queryCollection } from '$lib/apis/retrieval';
 	import { approveTeam, cancelTeam, listTeams } from '$lib/apis/teams';
+	import { getVaultNote, searchVaultNotes, type VaultNote, type VaultNoteHit } from '$lib/apis/vault';
 	import { config, models, user } from '$lib/stores';
 	import { copyToClipboard } from '$lib/utils';
 	import { formatError } from '$lib/utils/format-error';
@@ -112,14 +113,19 @@
 	let memError = '';
 	let savedMem: { id: string; content: string; pinned: boolean; undone?: boolean } | null = null;
 
-	// ---- tab 4: lookup (Notes / Memories / Knowledge / Chats / Bookmarks / Prompts) ----
-	type LookupSource = 'notes' | 'memories' | 'knowledge' | 'chats' | 'bookmarks' | 'prompts';
+	// ---- tab 4: lookup (Notes / Memories / Knowledge / Chats / Bookmarks / Prompts / Obsidian Vault) ----
+	type LookupSource = 'notes' | 'memories' | 'knowledge' | 'chats' | 'bookmarks' | 'prompts' | 'vault';
 	let lookupSource: LookupSource = 'notes';
 	let lookupQuery = '';
 	let lookupBusy = false;
 	let lookupError = '';
 	let lookupNotice = '';
 	let noteHits: NoteRecord[] = [];
+	let vaultHits: VaultNoteHit[] = [];
+	let vaultLoaded = false;
+	let vaultEnabled = true;
+	let vaultPreview: VaultNote | null = null;
+	let vaultBusyPath = '';
 	let allMemories: MemoryItemLike[] = [];
 	let memoriesLoaded = false;
 	let kbList: KnowledgeBaseBrief[] = [];
@@ -535,6 +541,8 @@
 			} finally {
 				if (alive) lookupBusy = false;
 			}
+		} else if (source === 'vault' && !vaultLoaded) {
+			await runLookup();
 		}
 	}
 
@@ -544,6 +552,7 @@
 		armedBmDelete = '';
 		armedPromptDelete = '';
 		archivedChatUndo = null;
+		vaultPreview = null;
 		lookupError = '';
 		lookupNotice = '';
 		play('tap');
@@ -619,6 +628,24 @@
 			}
 			return;
 		}
+		if (lookupSource === 'vault') {
+			if (!admin || typeof searchVaultNotes !== 'function') return;
+			lookupBusy = true;
+			vaultPreview = null;
+			try {
+				const res = await searchVaultNotes(localStorage.token, q, 8);
+				if (alive) {
+					vaultEnabled = res?.enabled !== false;
+					vaultHits = Array.isArray(res?.notes) ? res.notes : [];
+					vaultLoaded = true;
+				}
+			} catch (error) {
+				if (alive) lookupError = formatError(error, '没读到 Obsidian 笔记');
+			} finally {
+				if (alive) lookupBusy = false;
+			}
+			return;
+		}
 		lookupBusy = true;
 		try {
 			if (q) {
@@ -633,6 +660,55 @@
 		} finally {
 			if (alive) lookupBusy = false;
 		}
+	}
+
+	async function openVaultHit(hit: VaultNoteHit) {
+		if (vaultPreview?.path === hit.path) {
+			vaultPreview = null;
+			return;
+		}
+		if (vaultBusyPath || typeof getVaultNote !== 'function') return;
+		vaultBusyPath = hit.path;
+		lookupError = '';
+		try {
+			const note = await getVaultNote(localStorage.token, hit.path);
+			if (alive) vaultPreview = note;
+			play('tap');
+		} catch (error) {
+			if (alive) lookupError = formatError(error, '没读到 Obsidian 笔记正文');
+			play('no');
+		} finally {
+			if (alive) vaultBusyPath = '';
+		}
+	}
+
+	async function vaultContentFor(hit: VaultNoteHit): Promise<string> {
+		if (vaultPreview?.path === hit.path && vaultPreview.content.trim()) return vaultPreview.content.trim();
+		if (typeof getVaultNote === 'function') {
+			vaultBusyPath = hit.path;
+			try {
+				const note = await getVaultNote(localStorage.token, hit.path);
+				if (alive) vaultPreview = note;
+				if (note?.content?.trim()) return note.content.trim();
+			} catch {
+				// Fall back to snippet if full read fails
+			} finally {
+				if (alive) vaultBusyPath = '';
+			}
+		}
+		return (hit.snippet || hit.title || hit.path).trim();
+	}
+
+	async function feedVaultHit(hit: VaultNoteHit) {
+		if (vaultBusyPath) return;
+		const text = await vaultContentFor(hit);
+		feedToDispatch(text, hit.title || hit.path);
+	}
+
+	async function copyVaultHit(hit: VaultNoteHit) {
+		if (vaultBusyPath) return;
+		const text = await vaultContentFor(hit);
+		await copySnippet(text);
 	}
 
 	async function togglePinChat(chat: ChatBrief) {
@@ -1306,6 +1382,9 @@
 					<button type="button" aria-pressed={lookupSource === 'chats'} data-halo-ops-src="chats" on:click={() => pickLookupSource('chats')}>历史对话</button>
 					<button type="button" aria-pressed={lookupSource === 'bookmarks'} data-halo-ops-src="bookmarks" on:click={() => pickLookupSource('bookmarks')}>消息收藏</button>
 					<button type="button" aria-pressed={lookupSource === 'prompts'} data-halo-ops-src="prompts" on:click={() => pickLookupSource('prompts')}>提示词库</button>
+					{#if admin}
+						<button type="button" aria-pressed={lookupSource === 'vault'} data-halo-ops-src="vault" on:click={() => pickLookupSource('vault')}>Obsidian</button>
+					{/if}
 				</div>
 
 				{#if lookupSource === 'knowledge'}
@@ -1333,7 +1412,9 @@
 										? '搜收藏的消息内容（留空看全部）…'
 										: lookupSource === 'prompts'
 											? '按名称、命令或正文筛提示词…'
-											: '输入问题直接检索知识库段落（不耗对话额度）…'}
+											: lookupSource === 'vault'
+												? '搜 Obsidian 知识库笔记（留空看最近修改）…'
+												: '输入问题直接检索知识库段落（不耗对话额度）…'}
 						aria-label="搜索关键词"
 						data-halo-ops-lookup-input
 						bind:value={lookupQuery}
@@ -1364,7 +1445,7 @@
 				{/if}
 
 				<div class="list-box" data-halo-ops-lookup-list>
-					{#if lookupBusy && !noteHits.length && !memHits.length && !kbHits.length && !chatHits.length && !bookmarkHits.length && !promptHits.length}
+					{#if lookupBusy && !noteHits.length && !memHits.length && !kbHits.length && !chatHits.length && !bookmarkHits.length && !promptHits.length && !vaultHits.length}
 						<small class="muted">正在翻找资料…</small>
 					{:else if lookupSource === 'notes'}
 						{#if noteHits.length}
@@ -1538,6 +1619,51 @@
 							{/each}
 						{:else}
 							<small class="muted">{lookupQuery.trim() ? '没找到匹配的提示词。' : '还没有保存提示词，可在「发指令」写好后直接点「存为提示词」。'}</small>
+						{/if}
+					{:else if lookupSource === 'vault'}
+						{#if !vaultEnabled}
+							<small class="muted">当前环境未开启 Obsidian 知识库挂载。</small>
+						{:else if vaultHits.length}
+							{#each vaultHits as hit (hit.path)}
+								<article class="hit-card" data-halo-ops-vault-hit={hit.path}>
+									<b>{hit.title || hit.path}{#if hit.folder} <small>· {hit.folder}</small>{/if}</b>
+									{#if hit.snippet}<p>{hit.snippet.slice(0, 150)}{hit.snippet.length > 150 ? '…' : ''}</p>{/if}
+									{#if vaultPreview?.path === hit.path}
+										<pre class="digest-preview" data-halo-ops-vault-preview>{vaultPreview.content.trim().slice(0, 600)}{vaultPreview.content.trim().length > 600 ? '…' : ''}</pre>
+									{/if}
+									<div class="hit-acts">
+										<button
+											type="button"
+											class="mini-btn is-mint"
+											disabled={vaultBusyPath === hit.path}
+											data-halo-ops-vault-read={hit.path}
+											on:click={() => void openVaultHit(hit)}
+										>
+											{vaultBusyPath === hit.path ? '读取中…' : vaultPreview?.path === hit.path ? '收起正文' : '展开正文'}
+										</button>
+										<button
+											type="button"
+											class="mini-btn"
+											disabled={vaultBusyPath === hit.path}
+											data-halo-ops-vault-feed={hit.path}
+											on:click={() => void feedVaultHit(hit)}
+										>
+											带去发指令
+										</button>
+										<button
+											type="button"
+											class="mini-btn"
+											disabled={vaultBusyPath === hit.path}
+											data-halo-ops-vault-copy={hit.path}
+											on:click={() => void copyVaultHit(hit)}
+										>
+											复制
+										</button>
+									</div>
+								</article>
+							{/each}
+						{:else}
+							<small class="muted">{lookupQuery.trim() ? 'Obsidian 里没搜到相关笔记。' : '输入关键词搜 Obsidian，或留空点「查找」看最近笔记。'}</small>
 						{/if}
 					{:else}
 						{#if kbHits.length}

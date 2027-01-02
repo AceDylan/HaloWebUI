@@ -260,4 +260,34 @@ describe('星牌秘境', () => {
 		f.energy = 0;
 		expect(deck.fightAssistOf(run).warnEndTurn).toBe(false);
 	});
+
+	it('takeAllPrizes collects gold, relic, and snack (respecting bag cap) and deckMixOf counts card kinds & upgrades', () => {
+		const run = fresh({ seed: 13 });
+		const startGold = run.gold;
+		run.snacks = [];
+		run.room = { kind: 'prize', from: 'fight', gold: 45, relic: 'coin', snack: 'ramen', offers: [] };
+
+		const taken = deck.takeAllPrizes(run);
+		expect(taken).toBe(3);
+		expect(run.gold).toBe(startGold + 45);
+		expect(run.relics).toContain('coin');
+		expect(run.snacks).toContain('ramen');
+		expect(run.room).toMatchObject({ gold: 0, relic: '', snack: '' });
+		expect(deck.takeAllPrizes(run)).toBe(0);
+
+		// When snack bag is full, snack stays unclaimed while gold is taken
+		run.snacks = Array.from({ length: deck.snackRoom(run) }, () => 'ramen');
+		run.room = { kind: 'prize', from: 'fight', gold: 20, relic: '', snack: 'ramen', offers: [] };
+		expect(deck.takeAllPrizes(run)).toBe(1);
+		expect(run.room.snack).toBe('ramen');
+
+		const powerCard = cards.find((c) => c.kind === 'power')!;
+		const mix = deck.deckMixOf([
+			{ id: 'c-slash', up: true },
+			{ id: 'c-guard', up: false },
+			{ id: powerCard.id, up: true },
+			{ id: 'z-bug', up: false }
+		]);
+		expect(mix).toEqual({ total: 4, attack: 1, skill: 1, power: 1, curse: 1, upgraded: 2 });
+	});
 });

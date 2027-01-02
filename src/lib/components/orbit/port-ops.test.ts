@@ -9,6 +9,7 @@ import { boardOf, hintTileOf, tileAligned, undoTurn } from './pipes';
 import {
 	buildArenaContinuePrompt,
 	buildArenaNote,
+	buildDayLogVaultEntry,
 	buildDigestNote,
 	buildingRealAction,
 	buildJobOutputNote,
@@ -38,6 +39,7 @@ import {
 	normalizeJobExecutions,
 	normalizeKnowledgeList,
 	OPS_TARGETS,
+	pcStatusBrief,
 	PILOT_RUNNER_CMD,
 	pilotRecentVoyages,
 	portPlaceForModule,
@@ -542,5 +544,26 @@ describe('port-ops pure helpers', () => {
 			1
 		);
 		expect(errs).toEqual([{ at: '2027-01-02T20:00:00Z', logger: 'gateway.tg', message: 'timeout', count: 3 }]);
+	});
+
+	it('Batch 9: formats home PC status briefs and deterministic Obsidian DayLog journal entries', () => {
+		expect(pcStatusBrief({ state: 'ready', checkedAt: 100 })).toMatchObject({
+			state: 'ready',
+			online: true,
+			label: '在线就绪'
+		});
+		expect(pcStatusBrief({ state: 'off', checkedAt: 100 })).toMatchObject({
+			state: 'off',
+			online: false,
+			label: '离线 / 休眠'
+		});
+		expect(pcStatusBrief({ state: 'on-no-ssh', checkedAt: 100 }).label).toBe('开机未通 SSH');
+		expect(pcStatusBrief(null).state).toBe('unknown');
+
+		expect(buildDayLogVaultEntry('标题', '   ', '2027-01-02-d', ['a'])).toBeNull();
+		const entryA = buildDayLogVaultEntry('2027-01-02 今天的航线', '- 完成了第 9 批', '2027-01-02-d', ['b', 'a']);
+		const entryB = buildDayLogVaultEntry('2027-01-02 今天的航线', '- 完成了第 9 批', '2027-01-02-d', ['a', 'b']);
+		expect(entryA).toEqual(entryB);
+		expect(entryA?.key).toBe('orbit-daylog:2027-01-02-d:a,b');
 	});
 });

@@ -3,13 +3,15 @@
 	// one's own if one likes, go on to the journal page as a draft; nothing is saved from here.
 	import { createEventDispatcher, onMount } from 'svelte';
 	import { createNewNote } from '$lib/apis/notes';
+	import { addJournalEntry, journalSavedText } from '$lib/apis/vault';
+	import { user } from '$lib/stores';
 	import { doneText, doneThings, leaveForJournal, startOfDay, startOfWeek, type DoneThing } from '$lib/utils/day-done';
 	import { formatError } from '$lib/utils/format-error';
 	import { artUrl } from './art';
 	import { planets } from './cargo-data';
 	import { dayLogStreakOf, selectDayLogIds, summarizeDayLog, type DayLogPickMode } from './daylog-summary';
 	import { DAYLOG_COINS, takePerk } from './perk';
-	import { defaultNoteTitle } from './port-ops';
+	import { buildDayLogVaultEntry, defaultNoteTitle } from './port-ops';
 	import { dayKey, hash } from './rand';
 	import { addToday, change, save } from './save';
 	import { buzz, play } from './sfx';
@@ -24,7 +26,10 @@
 	let trouble = '';
 	let savingNote = false;
 	let savedNote: { id: string; title: string } | null = null;
+	let savingVault = false;
+	let savedVaultMsg = '';
 	let run = 0;
+	$: admin = $user?.role === 'admin';
 
 	async function load(whole: boolean) {
 		const mine = ++run;
@@ -100,6 +105,34 @@
 			savingNote = false;
 		}
 	}
+	async function saveVaultJournal() {
+		if (!admin || !chosen.length || savingVault || typeof addJournalEntry !== 'function') return;
+		const title = defaultNoteTitle(week ? 'weeklog' : 'daylog');
+		const payload = buildDayLogVaultEntry(
+			title,
+			doneText(chosen, notes, week),
+			`${dayKey()}-${week ? 'w' : 'd'}`,
+			chosen.map((c) => c.id)
+		);
+		if (!payload) return;
+		savingVault = true;
+		trouble = '';
+		try {
+			const res = await addJournalEntry(localStorage.token, payload);
+			change((s) => {
+				takePerk(s, 'daylog', dayKey(), DAYLOG_COINS);
+				addToday(s, 'daylog');
+			});
+			savedVaultMsg = typeof journalSavedText === 'function' ? journalSavedText(res) : `已记到 ${res.path}`;
+			play('win');
+			buzz(28);
+		} catch (error) {
+			trouble = formatError(error, '没写进 Obsidian 日记，已保留当前选择');
+			play('no');
+		} finally {
+			savingVault = false;
+		}
+	}
 	function keyed(e: KeyboardEvent) {
 		if (e.key !== 'Escape') return;
 		e.preventDefault();
@@ -163,11 +196,27 @@
 			</button>
 		</div>
 	{/if}
+	{#if savedVaultMsg}
+		<div class="saved-box" role="status" data-halo-daylog-vault-saved>
+			<span>✓ {savedVaultMsg}</span>
+		</div>
+	{/if}
 	<div class="g-acts">
-		<button type="button" class="g-btn is-mint" disabled={!chosen.length || savingNote} on:click={() => void saveDirectNote()} data-halo-daylog-save-note>
+		{#if admin}
+			<button
+				type="button"
+				class="g-btn is-sky"
+				disabled={!chosen.length || savingVault || savingNote}
+				on:click={() => void saveVaultJournal()}
+				data-halo-daylog-vault-journal
+			>
+				{savingVault ? '正在写入…' : `写进 Obsidian 日记${chosen.length ? `（${chosen.length}）` : ''}`}
+			</button>
+		{/if}
+		<button type="button" class="g-btn is-mint" disabled={!chosen.length || savingNote || savingVault} on:click={() => void saveDirectNote()} data-halo-daylog-save-note>
 			{savingNote ? '正在存…' : `直接存成笔记${chosen.length ? `（${chosen.length}）` : ''}`}
 		</button>
-		<button type="button" class="g-btn is-gold" disabled={!chosen.length || savingNote} on:click={send} data-halo-daylog-send>写进日志{chosen.length ? `（${chosen.length}）` : ''}</button>
+		<button type="button" class="g-btn is-gold" disabled={!chosen.length || savingNote || savingVault} on:click={send} data-halo-daylog-send>写进日志{chosen.length ? `（${chosen.length}）` : ''}</button>
 	</div>
 </div></div>
 

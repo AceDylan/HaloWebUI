@@ -1,9 +1,10 @@
 <script lang="ts">
 	import { onDestroy, onMount } from 'svelte';
+	import { setGalleryFavorite } from '$lib/apis/image-studio';
 	import type { GalleryImage } from '$lib/utils/image-studio-storage';
 	import { canvasOf, fitCanvas, INK } from './art';
 	import { cutPieces, cuts, outline, table, type Piece } from './jigsaw';
-	import { FAV_JIGSAW_BONUS, JIGSAW_HINTS_PER_ROUND, pickHintPiece, sortLoosePieces } from './jigsaw-assist';
+	import { FAV_JIGSAW_BONUS, isEdgePiece, JIGSAW_HINTS_PER_ROUND, pickHintPiece, sortLoosePieces } from './jigsaw-assist';
 	import { shuffle } from './rand';
 	import { masterBonus } from './mastery';
 	import { add, addToday, atMost, change, earn, save } from './save';
@@ -22,6 +23,9 @@
 	let pieces: Piece[] = [];
 	let faces: HTMLCanvasElement[] = [];
 	let ghost = true;
+	let edgeOnly = false;
+	let viewingArt = false;
+	let favBusy = false;
 	let seconds = 0;
 	let left = 0;
 	let hintsLeft = JIGSAW_HINTS_PER_ROUND;
@@ -123,7 +127,16 @@
 			ctx.drawImage(faces[p.id], p.x - w / 2, p.y - h / 2, w, h);
 		};
 		for (const p of pieces) if (p.set) one(p);
-		for (const p of pieces) if (!p.set && p !== held?.p) one(p);
+		for (const p of pieces) {
+			if (p.set || p === held?.p) continue;
+			if (edgeOnly && !isEdgePiece(p)) {
+				ctx.globalAlpha = 0.16;
+				one(p);
+				ctx.globalAlpha = 1;
+			} else {
+				one(p);
+			}
+		}
 		if (held) {
 			ctx.save();
 			ctx.shadowColor = 'rgba(20,6,40,.6)';
@@ -158,7 +171,7 @@
 		let best: Piece | null = null;
 		let near = Infinity;
 		for (const p of pieces) {
-			if (p.set || Math.abs(p.x - x) > reachX || Math.abs(p.y - y) > reachY) continue;
+			if (p.set || (edgeOnly && !isEdgePiece(p)) || Math.abs(p.x - x) > reachX || Math.abs(p.y - y) > reachY) continue;
 			const d = Math.hypot(p.x - x, p.y - y);
 			if (d <= near) {
 				near = d;
@@ -191,6 +204,7 @@
 		p.y = hy;
 		p.set = true;
 		left = pieces.filter((x) => !x.set).length;
+		if (edgeOnly && !pieces.some((x) => !x.set && isEdgePiece(x))) edgeOnly = false;
 		const now = performance.now();
 		streak = now - lastSnapAt < 5000 ? streak + 1 : 1;
 		lastSnapAt = now;
@@ -220,11 +234,67 @@
 		target.set = true;
 		hintsLeft--;
 		left = pieces.filter((x) => !x.set).length;
+		if (edgeOnly && !pieces.some((x) => !x.set && isEdgePiece(x))) edgeOnly = false;
 		flash = { p: target, at: performance.now() };
 		dirty = true;
 		play('gem');
 		buzz(20);
 		if (!left) win();
+	}
+
+	function toggleEdgeOnly() {
+		if (finished) return;
+		if (!edgeOnly && pieces.length > 0 && !pieces.some((p) => !p.set && isEdgePiece(p))) {
+			play('no');
+			return;
+		}
+		edgeOnly = !edgeOnly;
+		dirty = true;
+		play('tap');
+	}
+
+	async function toggleImageFavorite() {
+		if (favBusy || !image?.id || typeof setGalleryFavorite !== 'function') return;
+		favBusy = true;
+		const next = !image.favorite;
+		try {
+			await setGalleryFavorite(localStorage.token, image.id, next);
+			image = { ...image, favorite: next };
+			play('gem');
+			buzz(18);
+		} catch {
+			play('no');
+		} finally {
+			favBusy = false;
+		}
+	}
+
+	function onKey(e: KeyboardEvent) {
+		if ($resting || finished) return;
+		if ((e.target as HTMLElement | null)?.closest?.('input, textarea, select')) return;
+		if (e.key === 'Escape') {
+			if (viewingArt) {
+				e.preventDefault();
+				viewingArt = false;
+			} else if (asking) {
+				e.preventDefault();
+				asking = false;
+			}
+			return;
+		}
+		if (asking || viewingArt || e.metaKey || e.ctrlKey || e.altKey || e.repeat) return;
+		const k = e.key.toLowerCase();
+		if (k === 'g') {
+			ghost = !ghost;
+			dirty = true;
+			play('tap');
+		} else if (k === 's') {
+			organizeLoose();
+		} else if (k === 'h') {
+			useHint();
+		} else if (k === 'e') {
+			toggleEdgeOnly();
+		}
 	}
 
 	function win() {
@@ -279,19 +349,38 @@
 	onDestroy(() => holdClose.set(null));
 </script>
 
+<svelte:window on:keydown={onKey} />
+
 <div class="table">
 	<div class="bar">
 		<span class="g-tag">{clockText(seconds)}</span>
 		<span class="g-tag">还差 {left} 片</span>
 		{#if image.favorite}<span class="g-tag is-fav" data-halo-jigsaw-fav>★ 收藏原画 +25%</span>{/if}
 		{#if streak >= 3}<span class="g-tag is-hot" data-halo-jigsaw-streak>手感火热 ×{streak}</span>{/if}
+		<button type="button" class="g-btn is-small" class:is-gold={edgeOnly} aria-pressed={edgeOnly} data-halo-jigsaw-edge-only disabled={finished} on:click={toggleEdgeOnly}>{edgeOnly ? '只看边角:开' : '只看边角'}</button>
 		<button type="button" class="g-btn is-small" data-halo-jigsaw-sort disabled={finished || left <= 1} on:click={organizeLoose}>整理边角</button>
 		<button type="button" class="g-btn is-small is-sky" data-halo-jigsaw-hint disabled={finished || hintsLeft <= 0 || left <= 0} on:click={useHint}>提示一片 ({hintsLeft})</button>
 		<button type="button" class="g-btn is-small" aria-pressed={ghost} on:click={() => { ghost = !ghost; dirty = true; }}>{ghost ? '收起底图' : '看底图'}</button>
+		<button type="button" class="g-btn is-small" data-halo-jigsaw-art on:click={() => { viewingArt = true; play('tap'); }}>原画</button>
 		<button type="button" class="g-btn is-small" on:click={() => (asking = true)}>不拼了</button>
 	</div>
 	<canvas bind:this={canvas} on:pointerdown={down} on:pointermove={move} on:pointerup={up} on:pointercancel={up}></canvas>
-	{#if failed}
+	{#if viewingArt}
+		<div class="g-veil">
+			<div class="g-sheet art-sheet" role="dialog" aria-label="拼图原画" data-halo-jigsaw-art-sheet>
+				<h3>原画参考</h3>
+				<img class="art-img" src={image.url} alt={image.prompt || '原画'} />
+				{#if image.prompt}<p class="art-prompt">{image.prompt}</p>{/if}
+				<p><small>快捷键：G 切换底图 · E 只看边角 · S 整理 · H 提示一片</small></p>
+				<div class="g-acts">
+					<button type="button" class="g-btn is-small" class:is-gold={image.favorite} disabled={favBusy} data-halo-jigsaw-art-fav on:click={() => void toggleImageFavorite()}>
+						{favBusy ? '保存中…' : image.favorite ? '★ 已收藏 (+25%)' : '☆ 收藏原画 (+25%)'}
+					</button>
+					<button type="button" class="g-btn is-small" on:click={() => (viewingArt = false)}>继续拼</button>
+				</div>
+			</div>
+		</div>
+	{:else if failed}
 		<div class="g-veil"><div class="g-sheet"><h3>这张图没打开</h3><p>原图可能已经不在了，换一张吧。</p><div class="g-acts"><button type="button" class="g-btn is-gold" on:click={onLeave}>换一张</button></div></div></div>
 	{:else if asking}
 		<div class="g-veil">
@@ -342,5 +431,24 @@
 		min-height: 0;
 		touch-action: none;
 		cursor: grab;
+	}
+	.art-sheet {
+		max-width: min(440px, 92vw);
+	}
+	.art-img {
+		display: block;
+		width: 100%;
+		max-height: 46dvh;
+		object-fit: contain;
+		border: 3px solid var(--ink);
+		border-radius: 14px;
+		background: #fffdf8;
+	}
+	.art-prompt {
+		max-height: 84px;
+		overflow: auto;
+		font-size: 13px;
+		text-align: left;
+		overflow-wrap: anywhere;
 	}
 </style>

@@ -17,6 +17,7 @@ import type { LinkDigestJob } from '$lib/apis/links';
 import type { ImageDefaultModelCandidate } from '$lib/apis/image-default-model';
 import type { PromptRecord } from '$lib/apis/prompts';
 import type { Team, TeamPage } from '$lib/apis/teams';
+import type { PcStatus } from '$lib/apis/video-studio';
 import { getModelRequestId } from '$lib/utils/chat-model-request';
 import { handOff, HANDOFF_PATH, takeHandoff, type HandoffTarget } from '$lib/utils/handoff';
 import { buildSchedule, defaultScheduleForm, type ScheduleFrequency } from '$lib/utils/schedule-text';
@@ -870,4 +871,55 @@ export function normalizeHermesErrors(
 		message: String(e.message || e.detail || '未知报错').trim().slice(0, 140),
 		count: Math.max(1, Number(e.count ?? 1) || 1)
 	}));
+}
+
+// ---- Batch 9: Home PC status brief & Obsidian journal entry builder ----
+
+export interface PcStatusBrief {
+	state: string;
+	online: boolean;
+	label: string;
+	hint: string;
+}
+
+/** Format HaloWebUI home PC status for Crew's infrastructure control room. */
+export function pcStatusBrief(status: PcStatus | null | undefined): PcStatusBrief {
+	const state = String(status?.state ?? 'unknown');
+	switch (state) {
+		case 'ready':
+			return { state, online: true, label: '在线就绪', hint: '可分流生视频与重任务' };
+		case 'off':
+			return { state, online: false, label: '离线 / 休眠', hint: '当前无法分流到家里电脑' };
+		case 'on-no-ssh':
+			return { state, online: false, label: '开机未通 SSH', hint: '主机在线但 SSH 隧道未就绪' };
+		case 'on-untrusted':
+			return { state, online: false, label: '主机指纹未信任', hint: '需在服务器核对 SSH 指纹' };
+		case 'on-wsl-hung':
+			return { state, online: false, label: 'WSL 响应超时', hint: '家里电脑 WSL 卡住了，需重启' };
+		default:
+			return { state: 'unknown', online: false, label: '状态未知', hint: '稍后点刷新重新探测' };
+	}
+}
+
+/** Build a deterministic, idempotent Obsidian journal entry payload from DayLog selections. */
+export function buildDayLogVaultEntry(
+	title: string,
+	content: string,
+	dayTag: string,
+	ids: readonly string[]
+): { title: string; content: string; key: string } | null {
+	const cleanContent = content.trim();
+	if (!cleanContent) return null;
+	const cleanTitle = title.trim().slice(0, 80) || '星港航线记录';
+	const sig = [...ids]
+		.map((s) => s.trim())
+		.filter(Boolean)
+		.sort()
+		.join(',')
+		.slice(0, 64);
+	return {
+		title: cleanTitle,
+		content: cleanContent,
+		key: `orbit-daylog:${dayTag}:${sig || 'manual'}`
+	};
 }

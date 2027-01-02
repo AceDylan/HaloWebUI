@@ -899,6 +899,42 @@ export function takePrize(run: Run, what: 'gold' | 'relic' | 'snack') {
 		room.relic = '';
 	} else if (gainSnack(run, room.snack)) room.snack = '';
 }
+/** Collect all currently claimable non-card battle rewards (gold, relic, and snack if bag has room) in one tap. */
+export function takeAllPrizes(run: Run): number {
+	const room = run.room;
+	if (room?.kind !== 'prize') return 0;
+	let taken = 0;
+	if (room.gold > 0) {
+		takePrize(run, 'gold');
+		taken++;
+	}
+	if (room.relic) {
+		takePrize(run, 'relic');
+		taken++;
+	}
+	if (room.snack && run.snacks.length < snackRoom(run)) {
+		takePrize(run, 'snack');
+		taken++;
+	}
+	return taken;
+}
+/** Summarize deck composition by card kind and upgrade count so players can plan shop removals / campfire upgrades. */
+export function deckMixOf(deck: readonly Pick<Held, 'id' | 'up'>[]) {
+	let attack = 0;
+	let skill = 0;
+	let power = 0;
+	let curse = 0;
+	let upgraded = 0;
+	for (const one of deck) {
+		const kind = cardOf(one.id).kind;
+		if (kind === 'attack') attack++;
+		else if (kind === 'skill') skill++;
+		else if (kind === 'power') power++;
+		else curse++;
+		if (one.up) upgraded++;
+	}
+	return { total: deck.length, attack, skill, power, curse, upgraded };
+}
 export function takeOffer(run: Run, i: number) {
 	const room = run.room;
 	if (room?.kind !== 'prize' || !room.offers[i]) return;

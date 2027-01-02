@@ -3,6 +3,7 @@
 	// from what HaloWebUI keeps (crew-live.ts); a model the gateway has no channel for sleeps by itself.
 	import { onDestroy, onMount } from 'svelte';
 	import { toast } from 'svelte-sonner';
+	import { getDecisionModel, setDecisionModel, type DecisionModelState } from '$lib/apis/decision-model';
 	import {
 		getHermesExtensions,
 		getHermesGateway,
@@ -17,6 +18,7 @@
 		type ModelCall,
 		type RunnerQuota
 	} from '$lib/apis/hermes';
+	import { getPcStatus, type PcStatus } from '$lib/apis/video-studio';
 	import { config, models, settings, user } from '$lib/stores';
 	import { formatError } from '$lib/utils/format-error';
 	import { hermesModelSelection } from '$lib/utils/hermes';
@@ -31,6 +33,7 @@
 		matchHeroModel,
 		normalizeGatewayPlatforms,
 		normalizeHermesErrors,
+		pcStatusBrief,
 		probeModelAliasFor
 	} from './port-ops';
 	import { byDuty, crewBook, crewLost, type CrewNow, dutyNames, dutyWaiting, faultNames, lineOf, liveOf, loadCrew, onDuty, rooms, roomOf, roster, takeDuty, versionOf, wellOf } from './crew-live';
@@ -80,6 +83,11 @@
 	let gwData: HermesGateway | null = null;
 	let gwExt: HermesExtensions | null = null;
 	let gwErrors: Array<{ at: string; logger: string; message: string; count: number }> = [];
+	let pcStatus: PcStatus | null = null;
+	let decisionState: DecisionModelState | null = null;
+	let decisionPick = '';
+	let decisionPrev: { model: string | null; label: string } | null = null;
+	let decisionBusy = false;
 	let gwLoaded = false;
 	let gwLoading = false;
 	let gwError = '';
@@ -112,19 +120,28 @@
 		gwLoading = true;
 		gwError = '';
 		try {
-			const [gw, ext, errs] = await Promise.all([
+			const [gw, ext, errs, pc, dec] = await Promise.all([
 				typeof getHermesGateway === 'function' ? getHermesGateway(localStorage.token) : Promise.resolve(null),
 				typeof getHermesExtensions === 'function'
 					? getHermesExtensions(localStorage.token).catch(() => null)
 					: Promise.resolve(null),
 				typeof getHermesRecentErrors === 'function'
 					? getHermesRecentErrors(localStorage.token).catch(() => [])
-					: Promise.resolve([])
+					: Promise.resolve([]),
+				typeof getPcStatus === 'function'
+					? getPcStatus(localStorage.token).catch(() => null)
+					: Promise.resolve(null),
+				typeof getDecisionModel === 'function'
+					? getDecisionModel(localStorage.token).catch(() => null)
+					: Promise.resolve(null)
 			]);
 			if (!alive) return;
 			gwData = gw;
 			gwExt = ext;
 			gwErrors = normalizeHermesErrors(errs, 5);
+			pcStatus = pc;
+			decisionState = dec;
+			decisionPick = dec?.model ?? '';
 			gwLoaded = true;
 		} catch (error) {
 			if (alive) gwError = formatError(error, '没连上 Hermes 网关状态');
@@ -132,6 +149,29 @@
 			if (alive) gwLoading = false;
 		}
 	}
+	async function applyDecisionModel(nextModel: string | null, recordUndo = true) {
+		if (!admin || decisionBusy || typeof setDecisionModel !== 'function') return;
+		const before = decisionState?.model ?? null;
+		const beforeLabel = decisionState?.name || '沿用默认逻辑';
+		decisionBusy = true;
+		gwError = '';
+		try {
+			const updated = await setDecisionModel(localStorage.token, nextModel);
+			if (!alive) return;
+			decisionState = updated;
+			decisionPick = updated.model ?? '';
+			decisionPrev = recordUndo && before !== updated.model ? { model: before, label: beforeLabel } : null;
+			gwNotice = `辅助决策模型已切为「${updated.name || '沿用默认逻辑'}」`;
+			play('win');
+			buzz(18);
+		} catch (error) {
+			if (alive) gwError = formatError(error, '没能切换辅助决策模型');
+			play('no');
+		} finally {
+			if (alive) decisionBusy = false;
+		}
+	}
+	$: pcBrief = pcStatusBrief(pcStatus);
 	async function togglePlatform(id: string, label: string, currentEnabled: boolean) {
 		if (!admin || gwBusyKey || typeof switchHermesGatewayPlatform !== 'function') return;
 		if (armedPlatformId !== id) {
@@ -546,6 +586,55 @@
 				{#if gwLoading && !gwLoaded}
 					<p class="none">正在连线 Hermes 网关…</p>
 				{:else}
+					<div class="gw-section" data-halo-crew-infra>
+						<b>算力节点与智能决策大脑</b>
+						<div class="gw-list">
+							<div class="gw-row" data-halo-crew-pc={pcBrief.state}>
+								<span class="gw-dot" class:is-on={pcBrief.online}></span>
+								<div class="gw-meta">
+									<b>家里电脑（PC）：{pcBrief.label}</b>
+									<small>{pcBrief.hint}</small>
+								</div>
+								<button type="button" class="g-btn is-small" on:click={() => leaveFor('/workspace/videos')}>视频台 ›</button>
+							</div>
+							{#if decisionState}
+								<div class="gw-row gw-dec-row" data-halo-crew-decision>
+									<div class="gw-meta">
+										<b>辅助决策模型（分流 / 精答 / 讨论 / 协作）</b>
+										<small>当前：{decisionState.name || '沿用默认逻辑'}{decisionState.available === false ? '（原模型不可用，已回退）' : ''}</small>
+									</div>
+									<div class="gw-dec-ctrl">
+										<select aria-label="选择辅助决策模型" data-halo-crew-decision-select bind:value={decisionPick}>
+											<option value="">沿用默认逻辑</option>
+											{#each decisionState.candidates as cand (cand.id)}
+												<option value={cand.id}>{cand.name}</option>
+											{/each}
+										</select>
+										<button
+											type="button"
+											class="g-btn is-small is-gold"
+											disabled={decisionBusy || (decisionPick || null) === (decisionState.model ?? null)}
+											data-halo-crew-decision-apply
+											on:click={() => void applyDecisionModel(decisionPick || null, true)}
+										>
+											{decisionBusy ? '切换中…' : '应用'}
+										</button>
+										{#if decisionPrev}
+											<button
+												type="button"
+												class="g-btn is-small"
+												disabled={decisionBusy}
+												data-halo-crew-decision-undo
+												on:click={() => decisionPrev && void applyDecisionModel(decisionPrev.model, false)}
+											>
+												撤回
+											</button>
+										{/if}
+									</div>
+								</div>
+							{/if}
+						</div>
+					</div>
 					{#if gwPlatforms.length}
 						<div class="gw-section">
 							<b>机器人与消息通道</b>
@@ -1277,5 +1366,24 @@
 	.gw-err-row small {
 		display: block;
 		overflow-wrap: anywhere;
+	}
+	.gw-dec-row {
+		flex-wrap: wrap;
+	}
+	.gw-dec-ctrl {
+		display: flex;
+		flex-wrap: wrap;
+		align-items: center;
+		gap: 6px;
+	}
+	.gw-dec-ctrl select {
+		min-height: 34px;
+		max-width: 190px;
+		padding: 0 8px;
+		border: 2px solid var(--ink);
+		border-radius: 10px;
+		background: #fffdf8;
+		color: var(--ink);
+		font-weight: 800;
 	}
 </style>

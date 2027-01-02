@@ -8,7 +8,7 @@
 	import Errand from './Errand.svelte';
 	import ErrandButton from './ErrandButton.svelte';
 	import { cardOf, fxOf, goneOf, relicOf, snackOf } from './deck-data';
-	import { answer, buyCard, buyDrop, buyRelic, buySnack, choices, eat, enter, goDeeper, has, helped, LANES, leaveRoom, lookAgain, mayHelp, rest, restHeal, ROWS, snackRoom, styleNow, takeGift, takeOffer, takePrize, waysOn, type NodeKind, type Run } from './deck-engine';
+	import { answer, buyCard, buyDrop, buyRelic, buySnack, choices, deckMixOf, eat, enter, goDeeper, has, helped, LANES, leaveRoom, lookAgain, mayHelp, rest, restHeal, ROWS, snackRoom, styleNow, takeAllPrizes, takeGift, takeOffer, takePrize, waysOn, type NodeKind, type Run } from './deck-engine';
 	import { choose, storyOf } from './deck-events';
 	import { buzz, play } from './sfx';
 
@@ -67,6 +67,11 @@
 	const askText = { drop: '删掉哪一张？', up: '升级哪一张？', copy: '要哪一张的分身？', morph: '把哪一张重铸成高一阶的新牌？' };
 	$: activeBoon = boonOf(run.boon);
 	$: sorted = [...run.deck].sort((a, b) => cardOf(a.id).by - cardOf(b.id).by || a.id.localeCompare(b.id));
+	$: deckMix = deckMixOf(run.deck);
+	$: claimablePrizes =
+		room?.kind === 'prize'
+			? (room.gold > 0 ? 1 : 0) + (room.relic ? 1 : 0) + (room.snack && run.snacks.length < snackRoom(run) ? 1 : 0)
+			: 0;
 	const powers = (id: string, up: boolean) => fxOf(cardOf(id), up).length > 0 || goneOf(cardOf(id), up);
 </script>
 
@@ -119,6 +124,9 @@
 		<div class="g-veil"><div class="g-sheet wide" role="dialog" aria-label="打赢了">
 			<h3>{room.from === 'boss' ? '首领倒下了！' : '打赢了！'}</h3>
 			<div class="row">
+				{#if claimablePrizes >= 2}
+					<button type="button" class="g-btn is-gold" data-halo-deck-take-all on:click={() => did(() => takeAllPrizes(run), 'chest')}>一键全拿 ({claimablePrizes})</button>
+				{/if}
 				{#if room.gold}<button type="button" class="g-btn is-gold" on:click={() => did(() => takePrize(run, 'gold'), 'coin')}><img src={artUrl('icon-coin')} alt="" />{room.gold} 金币</button>{/if}
 				{#if room.relic}{@const id = room.relic}<button type="button" class="g-btn is-mint" title={relicOf(id).about} on:click={() => did(() => takePrize(run, 'relic'), 'chest')}><img src={artUrl(`rl-${id}`)} alt="" />{relicOf(id).name}</button>{/if}
 				{#if room.snack}{@const id = room.snack}<button type="button" class="g-btn is-sky" disabled={run.snacks.length >= snackRoom(run)} title={snackOf(id).about} on:click={() => did(() => takePrize(run, 'snack'), 'coin')}><img src={artUrl(`dish-${id}`)} alt="" />{run.snacks.length >= snackRoom(run) ? '包满了' : snackOf(id).name}</button>{/if}
@@ -189,6 +197,9 @@
 	{#if showDeck}
 		<div class="g-veil"><div class="g-sheet wide" role="dialog" aria-label="我的牌">
 			<h3>我的牌组 · {run.deck.length} 张</h3>
+			<p class="mix-strip" data-halo-deck-mix>
+				攻击 {deckMix.attack} · 技能 {deckMix.skill} · 能力 {deckMix.power}{#if deckMix.curse} · 诅咒 {deckMix.curse}{/if} · 已升级 {deckMix.upgraded}/{deckMix.total}
+			</p>
 			<div class="lay">{#each sorted as one (one.u)}<DeckCard id={one.id} up={one.up} dim={!powers(one.id, one.up) && cardOf(one.id).kind !== 'curse'} />{/each}</div>
 			<div class="g-acts"><button type="button" class="g-btn is-small" on:click={() => (showDeck = false)}>关上</button></div>
 		</div></div>
@@ -478,5 +489,15 @@
 	}
 	.keeper img {
 		width: 78px;
+	}
+	.mix-strip {
+		margin: 4px 0 8px;
+		padding: 4px 10px;
+		border: 2px solid var(--ink);
+		border-radius: 999px;
+		background: #fff5d6;
+		font-size: 12.5px;
+		font-weight: 850;
+		display: inline-block;
 	}
 </style>

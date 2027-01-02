@@ -54,6 +54,19 @@ const linksApi = vi.hoisted(() => ({
 	getLinkDigest: vi.fn(),
 	cancelLinkDigest: vi.fn()
 }));
+const vaultApi = vi.hoisted(() => ({
+	searchVaultNotes: vi.fn(),
+	getVaultNote: vi.fn(),
+	addJournalEntry: vi.fn(),
+	journalSavedText: vi.fn((r: { path: string }) => `已记到 ${r.path}`)
+}));
+const decisionApi = vi.hoisted(() => ({
+	getDecisionModel: vi.fn(),
+	setDecisionModel: vi.fn()
+}));
+const videoStudioApi = vi.hoisted(() => ({
+	getPcStatus: vi.fn()
+}));
 const knowledgeApi = vi.hoisted(() => ({
 	getKnowledgeBaseList: vi.fn(async () => [])
 }));
@@ -157,6 +170,9 @@ const toastMod = vi.hoisted(() => ({
 vi.mock('$lib/apis/hermes', () => hermesApi);
 vi.mock('$lib/apis/notes', () => notesApi);
 vi.mock('$lib/apis/links', () => linksApi);
+vi.mock('$lib/apis/vault', () => vaultApi);
+vi.mock('$lib/apis/decision-model', () => decisionApi);
+vi.mock('$lib/apis/video-studio', () => videoStudioApi);
 vi.mock('$lib/apis/knowledge', () => knowledgeApi);
 vi.mock('$lib/apis/retrieval', () => retrievalApi);
 vi.mock('$lib/apis/auto', () => autoApi);
@@ -332,6 +348,53 @@ beforeEach(async () => {
 		text: ''
 	});
 	linksApi.cancelLinkDigest.mockReset().mockResolvedValue({ ok: true });
+	vaultApi.searchVaultNotes.mockReset().mockResolvedValue({
+		enabled: true,
+		notes: [
+			{
+				path: '知识库/部署规范.md',
+				title: '部署规范',
+				folder: '知识库',
+				snippet: '切换前检查 /health/busy 归零',
+				updated_at: now
+			}
+		]
+	});
+	vaultApi.getVaultNote.mockReset().mockResolvedValue({
+		path: '知识库/部署规范.md',
+		title: '部署规范',
+		content: '# 部署规范\n\n切换前务必确认 /health/busy 归零并保留 DB 快照。',
+		truncated: false,
+		size: 80,
+		host_path: null
+	});
+	vaultApi.addJournalEntry.mockReset().mockResolvedValue({
+		ok: true,
+		action: 'appended',
+		path: '日志/2027-01-02.md'
+	});
+	vaultApi.journalSavedText.mockReset().mockImplementation((r: { path: string }) => `已记到 ${r.path}`);
+	decisionApi.getDecisionModel.mockReset().mockResolvedValue({
+		model: 'gpt-5',
+		name: 'GPT-5',
+		kind: 'text',
+		available: true,
+		candidates: [
+			{ id: 'gpt-5', name: 'GPT-5', connection: 'c1', kind: 'text' },
+			{ id: 'claude-sonnet', name: 'Claude Sonnet', connection: 'c2', kind: 'text' }
+		]
+	});
+	decisionApi.setDecisionModel.mockReset().mockImplementation(async (_t: string, model: string | null) => ({
+		model,
+		name: model === 'claude-sonnet' ? 'Claude Sonnet' : model === 'gpt-5' ? 'GPT-5' : null,
+		kind: model ? 'text' : null,
+		available: true,
+		candidates: [
+			{ id: 'gpt-5', name: 'GPT-5', connection: 'c1', kind: 'text' },
+			{ id: 'claude-sonnet', name: 'Claude Sonnet', connection: 'c2', kind: 'text' }
+		]
+	}));
+	videoStudioApi.getPcStatus.mockReset().mockResolvedValue({ state: 'ready', checkedAt: now });
 	knowledgeApi.getKnowledgeBaseList.mockReset().mockResolvedValue([]);
 	retrievalApi.queryCollection.mockReset().mockResolvedValue({ documents: [[]], metadatas: [[]] });
 	memApi.addNewMemory.mockReset().mockResolvedValue({ id: 'm-202', content: '优先写单测' });
@@ -2473,5 +2536,141 @@ describe('星港真功能操控与反向直达 mount tests', () => {
 		expect(initialRun.gems.every((g) => g.pull > 0)).toBe(true);
 		expect(q<HTMLButtonElement>('[data-halo-voyage-magnet]').disabled).toBe(true);
 		expect(q('[data-halo-voyage-magnet]')?.textContent).toContain('30s');
+	});
+
+	it('PortOpsSheet searches Obsidian vault notes, expands full content inline, and feeds it into dispatch', async () => {
+		const { default: PortOpsSheet } = await import('./PortOpsSheet.svelte');
+		app = new PortOpsSheet({ target: document.body, props: { onClose: vi.fn(), onOpen: vi.fn() } });
+		await waitFor(() => q('[data-halo-ops-tab="lookup"]'));
+
+		q<HTMLButtonElement>('[data-halo-ops-tab="lookup"]').click();
+		await waitFor(() => q('[data-halo-ops-src="vault"]'));
+		q<HTMLButtonElement>('[data-halo-ops-src="vault"]').click();
+		await waitFor(() => q('[data-halo-ops-vault-hit="知识库/部署规范.md"]'));
+		expect(vaultApi.searchVaultNotes).toHaveBeenCalledWith('tok', '', 8);
+
+		// Expand full Obsidian note inline
+		q<HTMLButtonElement>('[data-halo-ops-vault-read="知识库/部署规范.md"]').click();
+		await waitFor(() => q('[data-halo-ops-vault-preview]')?.textContent?.includes('保留 DB 快照'));
+		expect(vaultApi.getVaultNote).toHaveBeenCalledWith('tok', '知识库/部署规范.md');
+
+		// Feed note content straight back to dispatch box
+		q<HTMLButtonElement>('[data-halo-ops-vault-feed="知识库/部署规范.md"]').click();
+		await waitFor(() => q('[data-halo-ops-pane="dispatch"]'));
+		expect(q<HTMLTextAreaElement>('[data-halo-ops-input]').value).toContain('保留 DB 快照');
+	});
+
+	it('DayLog appends selected accomplishments directly to Obsidian journal and preserves selection on error', async () => {
+		dayDoneApi.doneThings.mockResolvedValue([
+			{ id: 'd-obs-1', title: '完成 Obsidian 联动', at: now - 300, minutes: 20, by: 'Claude', href: '/c/2' }
+		]);
+		const { default: DayLog } = await import('./DayLog.svelte');
+		app = new DayLog({ target: document.body, props: { owner: 'u-ops' } });
+		await waitFor(() => q('[data-halo-daylog-pick="all"]'));
+		q<HTMLButtonElement>('[data-halo-daylog-pick="all"]').click();
+		await sleep();
+
+		// First attempt fails -> error shown, button stays enabled with selection intact
+		vaultApi.addJournalEntry.mockRejectedValueOnce(new Error('磁盘只读'));
+		q<HTMLButtonElement>('[data-halo-daylog-vault-journal]').click();
+		await waitFor(() => q('.bad')?.textContent?.includes('磁盘只读'));
+		expect(q<HTMLButtonElement>('[data-halo-daylog-vault-journal]').disabled).toBe(false);
+
+		// Retry succeeds with deterministic idempotent key
+		q<HTMLButtonElement>('[data-halo-daylog-vault-journal]').click();
+		await waitFor(() => q('[data-halo-daylog-vault-saved]')?.textContent?.includes('日志/2027-01-02.md'));
+		expect(vaultApi.addJournalEntry).toHaveBeenCalledTimes(2);
+		expect(vaultApi.addJournalEntry.mock.calls[1][1].key).toContain('orbit-daylog:');
+	});
+
+	it('Crew gateway control room shows home PC status and switches decision model with one-tap undo', async () => {
+		const { default: Crew } = await import('./Crew.svelte');
+		app = new Crew({
+			target: document.body,
+			props: { fleet: { tasks: [1, 0, 0], total: 1, today: [0, 0, 0], rank: 0, alloy: 0 }, go: vi.fn(), leaveFor: vi.fn() }
+		});
+		await waitFor(() => Array.from(document.querySelectorAll('button')).find((b) => b.textContent?.trim() === '网关'));
+		(Array.from(document.querySelectorAll('button')).find((b) => b.textContent?.trim() === '网关') as HTMLButtonElement).click();
+		await waitFor(() => q('[data-halo-crew-pc="ready"]'));
+		expect(q('[data-halo-crew-pc="ready"]')?.textContent).toContain('在线就绪');
+
+		// Switch auxiliary decision model from gpt-5 to claude-sonnet
+		const sel = q<HTMLSelectElement>('[data-halo-crew-decision-select]');
+		const targetOpt = Array.from(sel.options).find((o) => o.value === 'claude-sonnet')!;
+		Array.from(sel.options).forEach((o) => (o.selected = o === targetOpt));
+		sel.value = 'claude-sonnet';
+		sel.dispatchEvent(new Event('change'));
+		await sleep();
+		q<HTMLButtonElement>('[data-halo-crew-decision-apply]').click();
+		await waitFor(() => q('[data-halo-crew-decision-undo]'));
+		expect(decisionApi.setDecisionModel).toHaveBeenCalledWith('tok', 'claude-sonnet');
+
+		// Undo restores previous model
+		q<HTMLButtonElement>('[data-halo-crew-decision-undo]').click();
+		await waitFor(() => q('[data-halo-crew-gw-note]')?.textContent?.includes('GPT-5'));
+		expect(decisionApi.setDecisionModel).toHaveBeenLastCalledWith('tok', 'gpt-5');
+	});
+
+	it('Jigsaw toggles edge-only filter and lets players inspect & favorite artwork mid-puzzle', async () => {
+		const { default: Jigsaw } = await import('./Jigsaw.svelte');
+		app = new Jigsaw({
+			target: document.body,
+			props: {
+				image: {
+					id: 'img-jig-1',
+					url: '/api/v1/files/img-jig-1/content',
+					prompt: '云海上的蒸汽火车',
+					model: 'gpt-image',
+					size: '1024x1024',
+					createdAt: Date.now(),
+					favorite: false
+				},
+				count: 12,
+				onDone: vi.fn(),
+				onLeave: vi.fn()
+			}
+		});
+		await waitFor(() => q('[data-halo-jigsaw-edge-only]'));
+
+		const edgeBtn = q<HTMLButtonElement>('[data-halo-jigsaw-edge-only]');
+		expect(edgeBtn.getAttribute('aria-pressed')).toBe('false');
+		edgeBtn.click();
+		await sleep();
+		expect(q<HTMLButtonElement>('[data-halo-jigsaw-edge-only]').getAttribute('aria-pressed')).toBe('true');
+
+		q<HTMLButtonElement>('[data-halo-jigsaw-art]').click();
+		await waitFor(() => q('[data-halo-jigsaw-art-sheet]'));
+		expect(q('[data-halo-jigsaw-art-sheet]')?.textContent).toContain('云海上的蒸汽火车');
+
+		q<HTMLButtonElement>('[data-halo-jigsaw-art-fav]').click();
+		await waitFor(() => q('[data-halo-jigsaw-fav]'));
+		expect(studioApi.setGalleryFavorite).toHaveBeenCalledWith('tok', 'img-jig-1', true);
+		expect(q('[data-halo-jigsaw-fav]')?.textContent).toContain('+25%');
+	});
+
+	it('DeckClimb claims all battle prizes in one tap and displays deck composition summary', async () => {
+		const deckEngine = await import('./deck-engine');
+		const run = deckEngine.setOut(baseSave() as any, { mode: 'climb', hero: 0, mate: 'halo', heat: 0, seed: 21 });
+		run.snacks = [];
+		run.room = { kind: 'prize', from: 'fight', gold: 35, relic: 'coin', snack: 'ramen', offers: [] };
+
+		const { default: DeckClimb } = await import('./DeckClimb.svelte');
+		app = new DeckClimb({ target: document.body, props: { run, keep: vi.fn(), fast: true } });
+		await waitFor(() => q('[data-halo-deck-take-all]'));
+		expect(q('[data-halo-deck-take-all]')?.textContent).toContain('一键全拿 (3)');
+
+		q<HTMLButtonElement>('[data-halo-deck-take-all]').click();
+		await waitFor(() => !q('[data-halo-deck-take-all]'));
+		expect(run.relics).toContain('coin');
+		expect(run.snacks).toContain('ramen');
+
+		// Open deck modal and verify composition summary
+		const deckBtn = Array.from(document.querySelectorAll('button')).find((b) =>
+			b.textContent?.includes('我的牌')
+		) as HTMLButtonElement;
+		deckBtn.click();
+		await waitFor(() => q('[data-halo-deck-mix]'));
+		expect(q('[data-halo-deck-mix]')?.textContent).toContain('攻击');
+		expect(q('[data-halo-deck-mix]')?.textContent).toContain('已升级');
 	});
 });

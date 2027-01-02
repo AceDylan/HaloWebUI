@@ -823,6 +823,44 @@ export const acceptHubOpen = (
 	return data.path;
 };
 
+// ---------------------------------------------------------------------------
+// 星港 in a window on the Hub's home page.
+//
+// The card 数字城市 there opens the port without leaving the page: the Hub lays this frame over its home
+// and says `{type:'open', path:'/port/city', window:true}`. We say `{type:'port', open:true, wide}` once
+// the port is on screen (again when it asks for another size) and `{type:'port', open:false, away}` when
+// it closes; `away`: one goes on to a page of ours, which the Hub then shows in its chat tab. A click
+// beside the window comes here as `{type:'port-leave'}`: closing is up to the game.
+
+export const HUB_PORT_MESSAGE_TYPE = 'port';
+export const HUB_PORT_LEAVE_MESSAGE_TYPE = 'port-leave';
+
+export const postPortToHub = (
+	state: { open: true; wide: boolean } | { open: false; away: boolean },
+	hubOrigin: unknown,
+	win: FrameWindow = window as unknown as FrameWindow
+): boolean => postToHub({ type: HUB_PORT_MESSAGE_TYPE, ...state }, hubOrigin, win);
+
+/** Whether the page acceptHubOpen let through is meant for that window. */
+export const wantsHubWindow = (event: HubMessageEvent): boolean =>
+	(event.data as { window?: unknown } | null)?.window === true;
+
+export const acceptHubPortLeave = (
+	event: HubMessageEvent,
+	hubOrigin: unknown,
+	win: { parent: unknown } = window,
+	store: SessionStore | null = sessionStore()
+): boolean => {
+	const data = event.data as { source?: unknown; type?: unknown } | null;
+	return (
+		!!data &&
+		typeof data === 'object' &&
+		data.source === HUB_THEME_MESSAGE_SOURCE &&
+		data.type === HUB_PORT_LEAVE_MESSAGE_TYPE &&
+		trustedHubMessage(event, hubOrigin, win, store)
+	);
+};
+
 /** Answers the Hub's "what is at this spot?" (see hub-design). True when `event` was that question. */
 export const answerHubDesign = (
 	event: HubMessageEvent,

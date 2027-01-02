@@ -38,6 +38,7 @@
 - 图放 `static/static/port/`：`deco-<id>` / `bld-<id>-0|1` / `city-<id>-1|2|3`；坐在上面的用 `at`（占图宽高的比例）定位，会转会荡的拆成 `part-*`。
 - 新增伙伴要配齐 `pose-<hero>-sit|crouch|hands|sleep` 四张，同一伙伴统一比例（站姿 300px 高）。
 - 数字城市只在这里做，Hub 首页只放预览卡片和入口，不再两边各写一套。
+- Hub 首页「进城 / 开荒」是把聊天框盖在首页上当窗口（`hub-embed.ts` 的 `port` / `port-leave` 消息，`ui.ts` 的 `hubWindow`）；从星港去别的页面要走 `portGo` 或 `Panel.svelte` 的 `closeFor`，Hub 才知道该切到聊天页。Hub 的「收星币」走 `POST /api/v1/hermes/orbit-collect`（`utils/orbit_state.py` 的 `collect`）：改了收入上限（`SAFE_HOURS`）或礼包单价（`GIFT_COINS`）要两边一起改。
 
 ## 知识库目录同步与版本回退
 

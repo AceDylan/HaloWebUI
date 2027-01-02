@@ -71,7 +71,7 @@
 		orbitPanelOpen,
 		resolveOrbitApproval
 	} from '$lib/components/orbit/approval-bridge';
-	import { launchPath } from '$lib/components/orbit/launch';
+	import { launchPath, leavePort } from '$lib/components/orbit/launch';
 	import { getNotificationPreview } from '$lib/utils/notification-preview';
 	import { createTabVisibility } from '$lib/utils/tab-visibility';
 	import { listenForNotificationClicks, notify } from '$lib/utils/notify';
@@ -80,6 +80,7 @@
 		acceptHubEnter,
 		acceptHubBeacon,
 		acceptHubOpen,
+		acceptHubPortLeave,
 		answerHubBeacon,
 		answerHubDesign,
 		followHubTheme,
@@ -90,7 +91,8 @@
 		postPlaceToHub,
 		rememberHubOrigin,
 		requestHubReauth,
-		TASK_WINDOW_PATH
+		TASK_WINDOW_PATH,
+		wantsHubWindow
 	} from '$lib/utils/hub-embed';
 	import { followHubTaskWindow } from '$lib/utils/task-window';
 	import { isDarkMode } from '$lib/utils/dark-mode';
@@ -835,7 +837,8 @@
 			// It holds 置顶小窗 for us, and a task picked there opens here.
 			followHubTaskWindow(event);
 			const wanted = acceptHubOpen(event, $config?.hub_origin);
-			if (wanted && !(wanted.startsWith('/port') && $user && launchPath(wanted))) void goto(wanted);
+			if (wanted && !(wanted.startsWith('/port') && $user && launchPath(wanted, wantsHubWindow(event)))) void goto(wanted);
+			if (acceptHubPortLeave(event, $config?.hub_origin)) leavePort();
 			// It reloads after its own deploy, and this frame with it: only when we are idle too.
 			answerHubReload(event, $config?.hub_origin, {
 				idle: () => appUpdate()?.idle() ?? true,

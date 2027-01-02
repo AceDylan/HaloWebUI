@@ -128,3 +128,65 @@ def test_a_layout_is_kept_whole_or_not_at_all():
         "fine": {"v": "a", "at": 1},
         "ahead": {"v": "b", "at": NOW * 1000 + orbit_state.CLOCK_AHEAD_MS},
     }
+
+
+CITY = {"tower": [12, 4, 1, 3, 2], "lab": [3, 0, 1, 0, 0]}
+
+
+def _port(since, rate="858", **counts):
+    doc = {"till": {"v": rate, "at": NOW * 1000}} if rate is not None else {}
+    orbit_state.update_user_state("alice", {"n": {"coin.in": 500, "coin.out": 100, "base.at": since, **counts}, "doc": doc})
+
+
+def test_the_till_and_the_gifts_are_taken_once():
+    _port(NOW - 5 * 3600, **{"gift.tower": 10, "gift.lab": 3, "base.n": 4})
+    got = orbit_state.collect("alice", CITY, 480)
+    assert (got["coins"], got["gifts"]) == (5 * 858 + 2 * 30, 2)
+    kept = orbit_state.get_user_state("alice")
+    assert got["state"] == kept
+    assert kept["n"] == {"coin.in": 500 + 4350, "coin.out": 100, "base.at": NOW, "base.n": 5, "gift.tower": 12, "gift.lab": 3}
+    # the day is the one on the clock of the one who asks: 1_798_728_000 is 14:40 UTC, 22:40 in Shanghai
+    assert kept["day"] == {"2026-12-31": {"base": 1}}
+    assert orbit_state.collect("alice", CITY, 480) == {"coins": 0, "gifts": 0, "state": kept}
+
+
+def test_the_day_follows_the_clock_of_the_one_who_asks():
+    _port(NOW - 3600)
+    assert orbit_state.collect("alice", None, 14 * 60)["state"]["day"] == {"2027-01-01": {"base": 1}}
+
+
+@pytest.mark.parametrize(
+    "since, rate, coins",
+    [
+        (NOW - 12 * 3600, "858", 12 * 858),
+        (NOW - 90 * 3600, "858", 12 * 858),  # it holds no more than twelve hours
+        (NOW - 1, "858", 0),
+        (NOW + 500, "858", 0),  # emptied on a device whose clock runs ahead
+        (NOW - 3600, None, 0),  # the page has not written the rate down yet
+        (NOW - 3600, "7e3", 0),
+        (0, "858", 0),
+    ],
+)
+def test_what_lies_in_the_till(since, rate, coins):
+    _port(since, rate)
+    before = orbit_state.get_user_state("alice")
+    got = orbit_state.collect("alice", None)
+    assert (got["coins"], got["gifts"]) == (coins, 0)
+    if not coins:
+        assert got["state"] == before == orbit_state.get_user_state("alice")
+
+
+def test_gifts_alone_leave_the_till_running():
+    _port(NOW - 2, "0")
+    got = orbit_state.collect("alice", CITY)
+    assert (got["coins"], got["gifts"]) == (15 * 30, 15)
+    assert got["state"]["n"]["base.at"] == NOW - 2
+    assert got["state"]["day"] == {}
+
+
+def test_a_device_that_still_has_the_old_save_cannot_take_it_back():
+    _port(NOW - 3600)
+    old = orbit_state.get_user_state("alice")
+    got = orbit_state.collect("alice", None)
+    assert orbit_state.update_user_state("alice", old) == got["state"]
+    assert orbit_state.collect("", CITY) == {"coins": 0, "gifts": 0, "state": orbit_state.empty_state()}

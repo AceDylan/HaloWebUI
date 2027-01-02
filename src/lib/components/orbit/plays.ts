@@ -101,6 +101,16 @@ export const plays: PlayOf[] = [
 		told: (s) => (num(s, 'blind.c') ? `挑过 ${num(s, 'blind.c')} 次` : '')
 	},
 	{
+		id: 'quiz',
+		kind: 'quiz',
+		name: '真题擂台',
+		icon: 'squad-1',
+		when: '小队演武的训练场里，拿你真问过的题考两个模型，蒙着名字挑；攒够几场就知道哪类题该用谁。',
+		page: 'chat',
+		href: '',
+		told: (s) => (times(s, 'quiz') ? `打过 ${times(s, 'quiz')} 场` : '')
+	},
+	{
 		id: 'blind-answer',
 		kind: 'blind',
 		name: '蒙眼挑答案',

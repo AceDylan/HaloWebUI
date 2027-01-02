@@ -1,5 +1,5 @@
 /* eslint-disable @typescript-eslint/no-explicit-any -- the test DOM is untyped */
-// Mount tests for 玩法办真事: MemorySort, KnowledgeDrill, Reveal and Darkroom.
+// Mount tests for 玩法办真事: MemorySort, KnowledgeDrill, Reveal, Darkroom and Arena.
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { installDominoDom } from '$lib/test-support/domino-dom';
 
@@ -12,6 +12,12 @@ const hermes = vi.hoisted(() => ({
 const memories = vi.hoisted(() => ({ deleteMemoryById: vi.fn(), setMemoryPinned: vi.fn(), updateMemoryById: vi.fn() }));
 const retrieval = vi.hoisted(() => ({ queryCollection: vi.fn() }));
 const studio = vi.hoisted(() => ({ setGalleryFavorite: vi.fn(), deleteImageStudioItem: vi.fn(), getImageStudioItemPage: vi.fn() }));
+const llm = vi.hoisted(() => ({ generateOpenAIChatCompletion: vi.fn() }));
+const past = vi.hoisted(() => ({ getAsked: vi.fn(), getSaid: vi.fn(), markPromptUsed: vi.fn() }));
+const patch = vi.hoisted(() => ({ saveUserSettingsPatch: vi.fn() }));
+vi.mock('$lib/apis/openai', async (original) => ({ ...((await original()) as object), ...llm }));
+vi.mock('$lib/apis/prompts/use', () => past);
+vi.mock('$lib/utils/user-settings', async (original) => ({ ...((await original()) as object), ...patch }));
 vi.mock('$lib/apis/hermes', () => hermes);
 vi.mock('$lib/apis/image-studio', () => studio);
 vi.mock('$lib/apis/memories', () => memories);
@@ -37,7 +43,7 @@ const counts = async () => {
 beforeEach(() => {
 	localStorage.clear();
 	localStorage.token = 'tok';
-	for (const mock of [...Object.values(memories), ...Object.values(retrieval), ...Object.values(studio)]) mock.mockReset();
+	for (const mock of [...Object.values(memories), ...Object.values(retrieval), ...Object.values(studio), ...Object.values(llm), ...Object.values(past), ...Object.values(patch)]) mock.mockReset();
 });
 afterEach(() => {
 	app?.$destroy();
@@ -187,5 +193,52 @@ describe('暗房留底', () => {
 		expect(studio.deleteImageStudioItem.mock.calls).toEqual([['tok', left[0]]]);
 		expect(gone).toHaveBeenCalledWith(left);
 		expect(outIds()).toEqual([]);
+	});
+});
+
+describe('真题擂台', () => {
+	it('asks two models only when told to, covers their names until one is picked, and can make it the default', async () => {
+		const stores = await import('$lib/stores');
+		const { closeSave, emptySave, openSave } = await import('./save');
+		const { countPick, shortOf } = await import('./blind');
+		const { default: Arena } = await import('./Arena.svelte');
+		stores.user.set({ id: 'm9', role: 'user', name: 'T' } as any);
+		stores.config.set({ features: {} } as any);
+		stores.settings.set({ models: ['m-one'] } as any);
+		stores.models.set([{ id: 'm-one', name: '老伙计' }, { id: 'm-two', name: '新来的' }] as any);
+		// three of four such questions went to the other one already
+		const s = emptySave();
+		for (let i = 0; i < 3; i++) countPick(s, 'q.ask', ['m-one', 'm-two'], 'm-two');
+		s.n['quiz.ask'] = 3;
+		s.doc['taste.names'] = { v: JSON.stringify({ [shortOf('m-one')]: '老伙计', [shortOf('m-two')]: '新来的' }), at: 1 };
+		hermes.getOrbitState.mockResolvedValue(s as any);
+		await openSave('m9');
+		past.getAsked.mockResolvedValue([{ text: '冬至为什么要吃饺子', at: now - DAY }]);
+		llm.generateOpenAIChatCompletion.mockImplementation(async (_t: string, body: any) => ({ choices: [{ message: { content: `${body.model} 的说法` } }] }));
+		app = new Arena({ target: document.body, props: {} });
+		await sleep();
+		expect(q('[data-halo-arena-question]').textContent).toContain('冬至为什么要吃饺子');
+		expect(llm.generateOpenAIChatCompletion).not.toHaveBeenCalled();
+		q('[data-halo-arena-fight]').click();
+		await sleep();
+		expect(llm.generateOpenAIChatCompletion.mock.calls.map(([, body]: any[]) => [body.model, body.stream, body.messages[0].content])).toEqual([['m-one', false, '冬至为什么要吃饺子'], ['m-two', false, '冬至为什么要吃饺子']]);
+		expect(q('[data-halo-arena]').textContent).not.toContain('新来的');
+		// left halfway, it is still there
+		app.$destroy();
+		document.body.innerHTML = '';
+		app = new Arena({ target: document.body, props: {} });
+		await sleep();
+		expect(llm.generateOpenAIChatCompletion).toHaveBeenCalledTimes(2);
+		const side = [0, 1].find((i) => q(`[data-halo-arena-side="${i}"]`).textContent.includes('m-two'));
+		q(`[data-halo-arena-side="${side}"]`).closest('section').querySelector('button').click();
+		await sleep();
+		expect(q('[data-halo-chat-blind-result]').textContent).toContain('你挑的是 新来的 写的');
+		expect(q('[data-halo-arena-verdict]').textContent).toContain('问事情的题，你多半挑 新来的');
+		patch.saveUserSettingsPatch.mockResolvedValue({});
+		button('设成默认').click();
+		await sleep();
+		expect(patch.saveUserSettingsPatch).toHaveBeenCalledWith('tok', { models: ['m-two'] });
+		expect((await counts())['perk.quiz']).toBe(1);
+		closeSave('m9');
 	});
 });

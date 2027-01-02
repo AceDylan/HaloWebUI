@@ -118,6 +118,14 @@ def get_repeated_questions(user=Depends(get_verified_user)):
     return {"items": said(user.id, known)}
 
 
+@router.get("/asked")
+def get_past_questions(seed: int = Query(0, ge=0), user=Depends(get_verified_user)):
+    """真题擂台: a handful of the person's own first questions, to ask two models again."""
+    from open_webui.utils.prompt_said import asked
+
+    return {"items": asked(user.id, seed)}
+
+
 ############################
 # CreateNewPrompt
 ############################

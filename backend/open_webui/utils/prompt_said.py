@@ -105,3 +105,59 @@ def said(user_id: str, known: Iterable[str] = (), now: Optional[int] = None) -> 
             .all()
         )
     return repeated([(content, int(at or 0)) for content, at in rows], known)
+
+
+# 真题擂台: questions one really asked, that two models can be given again
+ASKED_DAYS = 180
+ASKED_MOST = 400
+
+
+def asked(user_id: str, seed: int = 0, count: int = 8, now: Optional[int] = None) -> list[dict]:
+    """[{text, at}]: first questions of one's own chats that stand on their own: no files with them,
+    answered by a model that writes (an agent's orders are no quiz), another handful per `seed`."""
+    import random
+
+    from open_webui.internal.db import get_db
+    from open_webui.models.chats import ChatMessage
+    from open_webui.utils.hermes_agent import is_hermes_agent_model
+
+    since = int(now or time.time()) - ASKED_DAYS * 86400
+    with get_db() as db:
+        firsts = (
+            db.query(ChatMessage.id, ChatMessage.content, ChatMessage.created_at, ChatMessage.meta)
+            .filter(
+                ChatMessage.user_id == user_id,
+                ChatMessage.role == "user",
+                ChatMessage.parent_id.is_(None),
+                ChatMessage.created_at >= since,
+                ChatMessage.content.isnot(None),
+            )
+            .order_by(ChatMessage.created_at.desc())
+            .limit(ASKED_MOST)
+            .all()
+        )
+        models: dict[str, set[str]] = {}
+        for parent, model in (
+            db.query(ChatMessage.parent_id, ChatMessage.model)
+            .filter(
+                ChatMessage.user_id == user_id,
+                ChatMessage.role == "assistant",
+                ChatMessage.parent_id.in_([row.id for row in firsts]),
+            )
+            .all()
+        ):
+            models.setdefault(parent, set()).add(model or "")
+
+    found: dict[str, dict] = {}
+    for row in firsts:
+        text = str(row.content or "").strip()
+        answered = models.get(row.id)
+        if not answered or any(is_hermes_agent_model(model) for model in answered):
+            continue
+        if not 8 <= len(text) <= LONGEST or text.startswith("/") or not _typed(text):
+            continue
+        if isinstance(row.meta, dict) and row.meta.get("files"):
+            continue
+        found.setdefault(same_words(text), {"text": text, "at": int(row.created_at or 0)})
+    pool = list(found.values())
+    return random.Random(seed).sample(pool, min(count, len(pool)))

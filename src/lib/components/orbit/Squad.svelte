@@ -12,6 +12,15 @@
 	import { holdClose, resting, taskNews } from './ui';
 	import { foeName } from './tower-data';
 	import { bosses } from './voyage-data';
+	import Arena from './Arena.svelte';
+	import { KIND_NAME, verdictOf, type Kind } from './arena';
+
+	let quiz = false;
+	const kinds = Object.keys(KIND_NAME) as Kind[];
+	$: verdicts = kinds.flatMap((kind) => {
+		const found = verdictOf($save, kind);
+		return found ? [`${KIND_NAME[kind]}多半挑 ${found.name}`] : [];
+	});
 
 	let canvas: HTMLCanvasElement;
 	let g: Game | null = null;
@@ -532,6 +541,11 @@
 				</div>
 				<small>最多赢过 {best} 轮 · 打赢首领 {num($save, 'sq.boss')} 次{arena ? ` · 训练场让奖金 +${arena * 5}%` : ''}。这里的阵容和协作台真实的人员安排没有关系。</small>
 			</section>
+			<section class="g-card" data-halo-arena-door>
+				<div class="cap"><h3>真题擂台</h3><small>拿你真问过的题考两个模型，蒙着名字挑，慢慢看出默认该用谁</small></div>
+				{#if verdicts.length}<p>{verdicts.join('；')}</p>{/if}
+				<div class="g-acts"><button type="button" class="g-btn is-sky" on:click={() => { play('tap'); quiz = true; }}>去出题</button></div>
+			</section>
 			<section class="g-card">
 				<div class="cap"><h3>队员名册</h3><small>三星收集 {album.filter((n) => n >= 3).length} / {members.length} · 一起赢得越多，默契越高，生命和伤害越高</small></div>
 				<div class="roster">
@@ -549,6 +563,7 @@
 			</section>
 		</div>
 	</div>
+	{#if quiz}<Arena on:close={() => (quiz = false)} />{/if}
 {/if}
 
 <style>

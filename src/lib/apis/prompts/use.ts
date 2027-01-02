@@ -22,3 +22,13 @@ export const markPromptUsed = (token: string, id: string | null | undefined) => 
 		headers: { Accept: 'application/json', authorization: `Bearer ${token}` }
 	}).catch(() => undefined);
 };
+
+/** 真题擂台: a handful of one's own first questions; another handful for another `seed`. */
+export const getAsked = async (token: string, seed: number): Promise<{ text: string; at: number }[]> => {
+	const found = await parseJsonResponse<{ items: { text: string; at: number }[] }>(
+		await fetch(`${WEBUI_API_BASE_URL}/prompts/asked?seed=${Math.max(0, Math.floor(seed))}`, {
+			headers: { Accept: 'application/json', authorization: `Bearer ${token}` }
+		})
+	);
+	return found?.items ?? [];
+};

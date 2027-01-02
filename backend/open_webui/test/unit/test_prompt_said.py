@@ -49,10 +49,12 @@ def test_an_opening_before_different_things_counts():
     assert found == {"翻译成英文并润色": (4, True), "总结这次会议：同一段": (3, False)}
 
 
-def _say(user_id, text, at, role="user"):
+def _say(user_id, text, at, role="user", **more):
+    key = uuid.uuid4().hex
     with get_db() as db:
-        db.add(ChatMessage(id=uuid.uuid4().hex, chat_id="c", user_id=user_id, role=role, content=text, created_at=at, updated_at=at))
+        db.add(ChatMessage(id=key, chat_id="c", user_id=user_id, role=role, content=text, created_at=at, updated_at=at, **more))
         db.commit()
+    return key
 
 
 def test_endpoint_counts_only_ones_own_questions_of_this_month():
@@ -77,3 +79,24 @@ def test_a_use_is_counted_and_is_no_edit():
     assert kept.meta["note"] == 1 and kept.meta["used"]["n"] == 2
     assert kept.updated_at == made["updated_at"]
     assert client(uuid.uuid4().hex).post(f"/id/{made['id']}/used").status_code == 404
+
+
+def test_the_quiz_asks_only_what_stands_on_its_own():
+    me, now = uuid.uuid4().hex, int(time.time())
+
+    def ask(text, model="gpt-x", at=now, **more):
+        question = _say(me, text, at, **more)
+        if model:
+            _say(me, "回答", at, role="assistant", parent_id=question, model=model)
+        return question
+
+    first = ask("解释一下乐观锁和悲观锁的区别")
+    ask("解释一下乐观锁和悲观锁的区别。", at=now - 5)
+    ask("那第二种怎么实现呢", parent_id=first)
+    ask("看看这张图里写了什么字", meta={"files": [{"id": "f"}]})
+    ask("把线上的服务重启一下", model="hermes-agent")
+    ask("这一句没有得到任何回答", model=None)
+    ask("/codex 修一下登录的问题")
+    ask("太短了")
+    items = client(me).get("/asked", params={"seed": 3}).json()["items"]
+    assert items == [{"text": "解释一下乐观锁和悲观锁的区别", "at": now}]

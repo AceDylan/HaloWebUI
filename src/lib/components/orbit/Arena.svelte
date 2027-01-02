@@ -11,7 +11,7 @@
 	import { formatError } from '$lib/utils/format-error';
 	import { resolveModelSelectionId } from '$lib/utils/model-identity';
 	import { saveUserSettingsPatch } from '$lib/utils/user-settings';
-	import { KIND_NAME, kindOf, settleBout, spoken, verdictOf, type Bout } from './arena';
+	import { arenaBoardOf, KIND_NAME, kindOf, settleBout, smartPairFor, spoken, verdictOf, type Bout } from './arena';
 	import { blindOrder, shortOf, tasteOf } from './blind';
 	import ChatBlindBar from './ChatBlindBar.svelte';
 	import { leftToday } from './perk';
@@ -29,6 +29,7 @@
 	let hand = 0;
 	let one = '';
 	let two = '';
+	let pairHint = '';
 	let fighting = false;
 	let bout: Bout | null = keptRound<Bout>('quiz');
 	let judged: number | 'tie' | null = null;
@@ -42,6 +43,19 @@
 	$: verdict = bout && judged !== null ? verdictOf($save, bout.kind) : null;
 	$: best = verdict ? (seats.find((seat) => shortOf(seat.id) === verdict?.key) ?? null) : null;
 	$: usual = resolveModelSelectionId($models, ($settings?.models ?? [])[0] ?? '');
+	$: board = arenaBoardOf($save);
+	$: hasBoard = board.some((row) => row.bouts > 0);
+
+	function smartMatch() {
+		if (!question || seats.length < 2) return;
+		const pair = smartPairFor($save, kindOf(question.text), seats);
+		if (!pair) return;
+		[one, two] = pair;
+		const n1 = seats.find((s) => s.id === one)?.name ?? one;
+		const n2 = seats.find((s) => s.id === two)?.name ?? two;
+		pairHint = `已智能配对：${n1} × ${n2}`;
+		play('gem');
+	}
 
 	/** One's usual model against the one seen least so far. */
 	function pickSeats() {
@@ -72,6 +86,7 @@
 	});
 	function another() {
 		play('tap');
+		pairHint = '';
 		if (asked && at < asked.length - 1) return void at++;
 		hand++;
 		void load();
@@ -200,8 +215,23 @@
 					{fighting ? '两位正在作答…' : left ? '开打' : '今天打够了，明天再来'}
 				</button>
 				<button type="button" class="g-btn" disabled={fighting} on:click={another}>换一道</button>
+				<button type="button" class="g-btn is-small is-sky" data-halo-arena-smart disabled={fighting || seats.length < 2} on:click={smartMatch}>智能配对</button>
 			</div>
+			{#if pairHint}<small class="pair-hint" data-halo-arena-hint>{pairHint}</small>{/if}
 			<small>一场要真问两次模型，花两次回答的额度。今天还能打 {left} 场。</small>
+			{#if hasBoard}
+				<div class="board" data-halo-arena-board>
+					<b>我的各题型战绩榜</b>
+					<div class="board-rows">
+						{#each board as row (row.kind)}
+							<div class="board-row">
+								<span>{row.label}</span>
+								<small>{row.top ? `${row.top.name}（${row.top.rate}% · ${row.top.won}/${row.top.shown}）` : row.bouts ? `已打 ${row.bouts} 场` : '还没打过'}</small>
+							</div>
+						{/each}
+					</div>
+				</div>
+			{/if}
 		{/if}
 	{/if}
 </div></div>
@@ -272,5 +302,34 @@
 		border-radius: 12px;
 		background: var(--paper);
 		color: var(--ink);
+	}
+	.pair-hint {
+		display: block;
+		margin: 4px 0 2px;
+		color: #0e6087;
+		font-weight: 700;
+	}
+	.board {
+		margin-top: 12px;
+		padding: 9px 11px;
+		border: 2.5px solid var(--ink);
+		border-radius: 14px;
+		background: #fff6dc;
+		text-align: left;
+	}
+	.board b {
+		display: block;
+		margin-bottom: 5px;
+		font-size: 13.5px;
+	}
+	.board-rows {
+		display: grid;
+		gap: 4px;
+	}
+	.board-row {
+		display: flex;
+		justify-content: space-between;
+		gap: 8px;
+		font-size: 12.5px;
 	}
 </style>

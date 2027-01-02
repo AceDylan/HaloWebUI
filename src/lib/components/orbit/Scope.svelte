@@ -5,11 +5,14 @@
 	import { artUrl } from './art';
 	import { constellations, constellationSign, levelOf, looksOf, STARS_NEED } from './base-data';
 	import { dayKey, hash, seeded } from './rand';
-	import { add, addToday, change, earn, num, save, today } from './save';
-	import { play } from './sfx';
+	import { add, addToday, change, earn, num, prefer, save, today } from './save';
+	import { claimStarGroup, groupOfConstellation, starGroupsOf, type StarGroup } from './scope-bonus';
+	import { buzz, play } from './sfx';
 	import { loadToday, todayCounts } from './today';
+	import type { Place } from './ui';
 
 	export let onClose: () => void;
+	export let onGo: ((place: Place) => void) | null = null;
 
 	const day = dayKey();
 	let got: { id: string; coins: number; whole: boolean } | null = null;
@@ -29,6 +32,28 @@
 	$: activeId = inspect ?? got?.id ?? null;
 	$: activeStar = activeId ? constellations.find((one) => one.id === activeId) ?? null : null;
 	$: activeCount = activeStar ? num($save, `sky.${activeStar.id}`) : 0;
+	$: activeGroup = activeStar ? groupOfConstellation(activeStar.id) : null;
+	$: guardId = typeof $save.pref['sky.guard'] === 'string' ? $save.pref['sky.guard'] : '';
+	$: groups = starGroupsOf($save);
+
+	function setGuard(id: string) {
+		change((s) => prefer(s, 'sky.guard', id));
+		play('gem');
+	}
+	function claimGroup(group: StarGroup) {
+		let ok = false;
+		change((s) => {
+			ok = claimStarGroup(s, group);
+		});
+		if (!ok) return play('no');
+		play('win');
+		buzz(35);
+	}
+	function jumpTo(place: Place) {
+		play('tap');
+		onClose();
+		onGo?.(place);
+	}
 
 	/** Rather one begun than a new one, never one that is whole while others are not. */
 	function look() {
@@ -87,12 +112,51 @@
 					{#if showReward || complete}
 						<span class="sign" data-halo-scope-sign>星象签：{constellationSign(activeStar.id)}</span>
 					{/if}
+					{#if complete && activeGroup}
+						<span class="star-acts">
+							<button
+								type="button"
+								class="g-btn is-small"
+								class:is-mint={guardId === activeStar.id}
+								data-halo-scope-guard={activeStar.id}
+								on:click={() => activeStar && setGuard(activeStar.id)}
+							>
+								{guardId === activeStar.id ? '★ 今日守护星' : '设为守护星'}
+							</button>
+							{#if onGo}
+								<button
+									type="button"
+									class="g-btn is-small is-sky"
+									data-halo-scope-jump={activeGroup.place}
+									on:click={() => activeGroup && jumpTo(activeGroup.place)}
+								>
+									顺星运去{activeGroup.placeLabel} ›
+								</button>
+							{/if}
+						</span>
+					{/if}
 				</p>
 			{:else}
 				<p>对准天上，看看今晚是谁先亮。{#if whole}<small>点下方已认出的星座可以随时回看星语和星象签。</small>{/if}</p>
 			{/if}
 		</div>
 		<div class="g-acts"><button type="button" class="g-btn is-gold" data-halo-scope-look disabled={used >= looks} on:click={look}>{used >= looks ? '今晚看完了，明天再来' : `看一眼（还有 ${looks - used} 次）`}</button></div>
+		<div class="groups" data-halo-scope-groups>
+			{#each groups as g (g.group.id)}
+				<div class="grp" class:is-full={g.complete} data-halo-scope-group={g.group.id}>
+					<span><b>{g.group.name}</b> <small>{g.done}/{g.total}</small></span>
+					{#if g.complete && !g.claimed}
+						<button type="button" class="g-btn is-small is-gold" data-halo-scope-group-claim={g.group.id} on:click={() => claimGroup(g.group)}>
+							领 +{g.group.coins}
+						</button>
+					{:else if g.claimed}
+						<span class="g-tag">已领</span>
+					{:else if onGo}
+						<button type="button" class="grp-go" on:click={() => jumpTo(g.group.place)}>{g.group.placeLabel} ›</button>
+					{/if}
+				</div>
+			{/each}
+		</div>
 		<div class="book">
 			{#each constellations as c (c.id)}
 				{@const n = num($save, `sky.${c.id}`)}
@@ -163,6 +227,45 @@
 		color: #ffe8a3;
 		font-size: 12px;
 		font-weight: 700;
+	}
+	.star-acts {
+		display: flex;
+		flex-wrap: wrap;
+		justify-content: center;
+		gap: 6px;
+		margin-top: 8px;
+	}
+	.groups {
+		display: grid;
+		grid-template-columns: repeat(auto-fit, minmax(min(155px, 100%), 1fr));
+		gap: 6px;
+		margin-top: 10px;
+	}
+	.grp {
+		display: flex;
+		align-items: center;
+		justify-content: space-between;
+		gap: 6px;
+		padding: 5px 8px;
+		border: 2px solid var(--ink);
+		border-radius: 12px;
+		background: var(--paper);
+		font-size: 12px;
+	}
+	.grp.is-full {
+		background: #fff3c7;
+	}
+	.grp b {
+		font-weight: 900;
+	}
+	.grp-go {
+		padding: 2px 6px;
+		border: 0;
+		background: none;
+		color: var(--soft);
+		font-size: 11.5px;
+		font-weight: 800;
+		cursor: pointer;
 	}
 	polyline {
 		fill: none;

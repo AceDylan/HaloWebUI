@@ -6,7 +6,15 @@
 	import { user } from '$lib/stores';
 	import { artUrl } from './art';
 	import { byDuty, crewBook, crewLost, type CrewNow, dutyNames, dutyWaiting, faultNames, lineOf, liveOf, loadCrew, onDuty, rooms, roomOf, roster, takeDuty, versionOf, wellOf } from './crew-live';
-	import { heroArt, heroDeeds, heroFor, heroOf } from './heroes';
+	import {
+		cheerCrewMvp,
+		compareCrewPair,
+		CREW_CHEER_COINS,
+		CREW_CHEER_XP,
+		crewCheeredToday,
+		crewMvpsOf
+	} from './crew-arena';
+	import { heroArt, heroDeeds, heroFor, heroOf, type HeroId } from './heroes';
 	import { crewLiveSummaryOf } from './live-boosts';
 	import { nextLevelAt, pilotLevel, type Fleet } from './orbit';
 	import { loadTotals, totals } from './records';
@@ -50,6 +58,31 @@
 	$: up = list.filter(onDuty);
 	$: standby = list.filter((one) => one.duty === 'standby');
 	$: asleep = list.filter((one) => one.duty === 'rest');
+	$: mvps = crewMvpsOf(up);
+	$: cheered = crewCheeredToday($save);
+	let comparing = false;
+	let cmpA: HeroId | '' = '';
+	let cmpB: HeroId | '' = '';
+	$: if (up.length >= 2) {
+		if (!cmpA || !up.some((c) => c.hero.id === cmpA)) cmpA = up[0].hero.id;
+		if (!cmpB || cmpB === cmpA || !up.some((c) => c.hero.id === cmpB)) {
+			cmpB = up.find((c) => c.hero.id !== cmpA)?.hero.id ?? '';
+		}
+	}
+	$: pairA = up.find((c) => c.hero.id === cmpA) ?? null;
+	$: pairB = up.find((c) => c.hero.id === cmpB) ?? null;
+	$: cmpRows = pairA && pairB ? compareCrewPair(pairA, pairB) : [];
+
+	function cheer(heroId: HeroId) {
+		let ok = false;
+		change((s) => {
+			ok = cheerCrewMvp(s, heroId);
+		});
+		if (!ok) return play('no');
+		told = `已给本周 MVP「${heroOf(heroId).name}」颁花：星门经验 +${CREW_CHEER_XP}，星币 +${CREW_CHEER_COINS}`;
+		play('win');
+		buzz(30);
+	}
 	$: sum = Object.values(calls?.today ?? {}).reduce((a, c) => ({ n: a.n + c.n, cost: a.cost + c.cost, bad: a.bad + c.bad }), { n: 0, cost: 0, bad: 0 });
 	$: why = !admin ? '网关的记录只有管理员看得到，这里按你自己的回答数显示。' : $crewLost ? '没连上 HaloWebUI 的记录，稍后会自动再试。' : book && !calls ? `网关记录暂时读不到：${book.offline ?? '没有回应'}。下面只有 HaloWebUI 自己的记录。` : '';
 
@@ -127,6 +160,56 @@
 				</div>
 			</section>
 			{#if told}<p class="g-note say" aria-live="polite">{told} <button type="button" class="link" on:click={() => go('gate')}>去看看</button></p>{/if}
+			{#if mvps.length}
+				<section class="g-card mvp-card" aria-label="本周模型 MVP 榜单" data-halo-crew-mvp>
+					<div class="head">
+						<h3>本周模型 MVP</h3>
+						<small>{cheered ? '今日已给 MVP 颁花' : `点「颁花」给它 +${CREW_CHEER_XP} 星门经验并领 +${CREW_CHEER_COINS} 星币`}</small>
+						{#if up.length >= 2}
+							<button type="button" class="g-btn is-small" aria-pressed={comparing} data-halo-crew-compare-btn on:click={() => { comparing = !comparing; play('tap'); }}>
+								{comparing ? '收起对比' : '双人对比'}
+							</button>
+						{/if}
+					</div>
+					<div class="mvp-grid">
+						{#each mvps as m (m.kind)}
+							<div class="mvp-item" style:--mvp={m.color} data-halo-crew-mvp-item={m.kind}>
+								<img src={artUrl(`hface-${m.heroId}`)} alt="" />
+								<div>
+									<span class="g-tag">{m.title}</span>
+									<b>{m.name}</b>
+									<small>{m.stat}</small>
+								</div>
+								{#if !cheered}
+									<button type="button" class="g-btn is-small is-gold" data-halo-crew-cheer={m.heroId} on:click={() => cheer(m.heroId)}>颁花</button>
+								{/if}
+							</div>
+						{/each}
+					</div>
+				</section>
+			{/if}
+			{#if comparing && pairA && pairB}
+				<section class="g-card cmp-card" aria-label="在岗伙伴双人对比" data-halo-crew-compare>
+					<div class="cmp-pick">
+						<select aria-label="第一位伙伴" bind:value={cmpA}>
+							{#each up as c (c.hero.id)}<option value={c.hero.id}>{c.hero.name}</option>{/each}
+						</select>
+						<b>VS</b>
+						<select aria-label="第二位伙伴" bind:value={cmpB}>
+							{#each up as c (c.hero.id)}<option value={c.hero.id}>{c.hero.name}</option>{/each}
+						</select>
+					</div>
+					<div class="cmp-rows">
+						{#each cmpRows as row (row.label)}
+							<div class="cmp-row">
+								<b class:is-win={row.winner === 'a'}>{row.aText}</b>
+								<small>{row.label}</small>
+								<b class:is-win={row.winner === 'b'}>{row.bText}</b>
+							</div>
+						{/each}
+					</div>
+				</section>
+			{/if}
 			<div class="cards">
 				{#each up as c (c.hero.id)}
 					{@const well = wellOf(c.calls.week)}
@@ -627,5 +710,79 @@
 		.stand img:nth-child(n + 3) {
 			display: none;
 		}
+	}
+	.mvp-card {
+		background: linear-gradient(120deg, #fff7df, #eef4ff);
+	}
+	.mvp-grid {
+		display: grid;
+		grid-template-columns: repeat(auto-fit, minmax(min(210px, 100%), 1fr));
+		gap: 8px;
+		margin-top: 8px;
+	}
+	.mvp-item {
+		display: flex;
+		align-items: center;
+		gap: 8px;
+		padding: 6px 8px;
+		border: 2.5px solid var(--ink);
+		border-radius: 14px;
+		background: color-mix(in srgb, var(--mvp, #ffc83d) 18%, var(--paper));
+	}
+	.mvp-item img {
+		width: 40px;
+		height: 40px;
+		flex: none;
+		border: 2px solid var(--ink);
+		border-radius: 12px;
+		object-fit: cover;
+	}
+	.mvp-item > div {
+		flex: 1;
+		min-width: 0;
+	}
+	.mvp-item b,
+	.mvp-item small {
+		display: block;
+		line-height: 1.3;
+	}
+	.cmp-card {
+		display: grid;
+		gap: 8px;
+		background: #f5f0ff;
+	}
+	.cmp-pick {
+		display: grid;
+		grid-template-columns: minmax(0, 1fr) auto minmax(0, 1fr);
+		align-items: center;
+		gap: 8px;
+	}
+	.cmp-pick select {
+		min-height: 36px;
+		padding: 0 8px;
+		border: 2.5px solid var(--ink);
+		border-radius: 12px;
+		background: var(--paper);
+		color: var(--ink);
+		font-weight: 800;
+	}
+	.cmp-rows {
+		display: grid;
+		gap: 5px;
+	}
+	.cmp-row {
+		display: grid;
+		grid-template-columns: minmax(0, 1fr) 92px minmax(0, 1fr);
+		align-items: center;
+		gap: 6px;
+		padding: 4px 8px;
+		border-radius: 10px;
+		background: var(--paper);
+		text-align: center;
+		font-size: 13px;
+	}
+	.cmp-row b.is-win {
+		color: #0d7a4d;
+		font-weight: 900;
 	}
 </style>

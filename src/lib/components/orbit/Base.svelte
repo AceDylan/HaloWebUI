@@ -723,7 +723,7 @@
 		{/if}
 	</div>
 </div>
-{#if room === 'dorm'}<Dorm onClose={() => (room = '')} />{:else if room === 'scope'}<Scope onClose={() => (room = '')} />{/if}
+{#if room === 'dorm'}<Dorm onClose={() => (room = '')} />{:else if room === 'scope'}<Scope onClose={() => (room = '')} onGo={go} />{/if}
 
 <style>
 	.base {

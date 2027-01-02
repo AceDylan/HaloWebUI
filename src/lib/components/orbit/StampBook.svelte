@@ -5,16 +5,33 @@
 	import { book } from './records';
 	import { change, save } from './save';
 	import { buzz, play } from './sfx';
-	import { EDGES, PAGE_COINS, pageFull, pageOf, SIZE_NOTES, SIZES, special, specials, STAMP_KINDS, stampsWaiting, takeStamps } from './stamps';
+	import { EDGES, PAGE_COINS, pageFull, pageOf, SIZE_NOTES, SIZES, special, specials, STAMP_KINDS, stampsWaiting, takeStamps, type Stamp } from './stamps';
+	import { claimStampSet, stampSetsOf, type StampSet } from './stamp-sets';
 	import StampView from './StampView.svelte';
 	import { wornOf } from './wear';
 
+	let picked: Stamp | null = null;
 	$: pay = stampsWaiting($save, $book);
 	$: pieces = [...$book.values()].reduce((sum, n) => sum + n, 0);
+	$: sets = stampSetsOf($save, $book);
 	function claim() {
 		change((s) => void takeStamps(s, $book));
 		play('chest');
 		buzz(40);
+	}
+	function claimSet(set: StampSet) {
+		let ok = false;
+		change((s) => {
+			ok = claimStampSet(s, set, $book);
+		});
+		if (!ok) return play('no');
+		play('win');
+		buzz(35);
+	}
+	function inspect(stamp: Stamp) {
+		if (!($book.get(stamp.id) ?? 0)) return;
+		picked = stamp;
+		play('tap');
 	}
 </script>
 
@@ -30,6 +47,29 @@
 		</button>
 	</section>
 
+	<section class="g-card sets" aria-label="跨伙伴专题邮集" data-halo-stamp-sets>
+		<h3>专题邮集</h3>
+		<div class="set-grid">
+			{#each sets as row (row.set.id)}
+				<div class="set-row" class:is-full={row.complete} data-halo-stamp-set={row.set.id}>
+					<div>
+						<b>{row.set.name}</b> <span class="g-tag">{row.done}/{row.set.need}</span>
+						<small>{row.set.note}</small>
+					</div>
+					{#if row.complete && !row.claimed}
+						<button type="button" class="g-btn is-small is-gold" data-halo-stamp-set-claim={row.set.id} on:click={() => claimSet(row.set)}>
+							领 +{row.set.coins}
+						</button>
+					{:else if row.claimed}
+						<span class="g-tag">已领赏</span>
+					{:else}
+						<span class="g-tag">+{row.set.coins}</span>
+					{/if}
+				</div>
+			{/each}
+		</div>
+	</section>
+
 	{#each crew as c, who}
 		{@const page = pageOf(who)}
 		<section class="g-card page" style:--tint={c.tint} aria-label={`${c.name} 的一页`}>
@@ -40,7 +80,11 @@
 				<small>{pageFull($book, who) ? '集满了' : `集满得 ${PAGE_COINS} 星币和两颗星糖`}</small>
 			</div>
 			<div class="sheet">
-				{#each page as stamp (stamp.id)}<StampView {stamp} copies={$book.get(stamp.id) ?? 0} width="100%" />{/each}
+				{#each page as stamp (stamp.id)}
+					<button type="button" class="st-btn" disabled={!($book.get(stamp.id) ?? 0)} on:click={() => inspect(stamp)}>
+						<StampView {stamp} copies={$book.get(stamp.id) ?? 0} width="100%" />
+					</button>
+				{/each}
 			</div>
 		</section>
 	{/each}
@@ -60,9 +104,22 @@
 		</div>
 	</section>
 	<p>
-		邮票看三样：谁做的，报告几点来的，做了多久（{SIZES.map((size, i) => `${size} ${SIZE_NOTES[i]}`).join('，')}）。同一款攒到 {EDGES[1]} 枚变银边，{EDGES[2]} 枚变金边。
+		邮票看三样：谁做的，报告几点来的，做了多久（{SIZES.map((size, i) => `${size} ${SIZE_NOTES[i]}`).join('，')}）。同一款攒到 {EDGES[1]} 枚变银边，{EDGES[2]} 枚变金边。点已集到的邮票可看详情。
 	</p>
 </div>
+
+{#if picked}
+	{@const copies = $book.get(picked.id) ?? 0}
+	<!-- svelte-ignore a11y-click-events-have-key-events a11y-no-static-element-interactions -->
+	<div class="g-veil" on:click={(e) => e.target === e.currentTarget && (picked = null)}>
+		<div class="g-sheet st-detail" role="dialog" aria-label={picked.name} data-halo-stamp-detail>
+			<div class="st-big"><StampView stamp={picked} {copies} width="144px" /></div>
+			<h3>{picked.name}</h3>
+			<p>已收藏 <b>{copies}</b> 枚 · {#if copies >= EDGES[2]}金边珍藏{:else if copies >= EDGES[1]}银边（再 {EDGES[2] - copies} 枚升金边）{:else}普通纸边（再 {EDGES[1] - copies} 枚升银边）{/if}</p>
+			<div class="g-acts"><button type="button" class="g-btn is-gold" on:click={() => (picked = null)}>好</button></div>
+		</div>
+	</div>
+{/if}
 
 <style>
 	.wrap {
@@ -143,5 +200,52 @@
 		.top button {
 			width: 100%;
 		}
+	}
+	.sets {
+		display: grid;
+		gap: 8px;
+		background: #fff7df;
+	}
+	.set-grid {
+		display: grid;
+		grid-template-columns: repeat(auto-fit, minmax(min(220px, 100%), 1fr));
+		gap: 8px;
+	}
+	.set-row {
+		display: flex;
+		align-items: center;
+		gap: 8px;
+		padding: 6px 9px;
+		border: 2px solid var(--ink);
+		border-radius: 13px;
+		background: var(--paper);
+	}
+	.set-row.is-full {
+		background: #d9fbe9;
+	}
+	.set-row > div {
+		flex: 1;
+		min-width: 0;
+	}
+	.set-row b {
+		font-weight: 900;
+	}
+	.set-row small {
+		display: block;
+		line-height: 1.3;
+	}
+	.st-btn {
+		padding: 0;
+		border: 0;
+		background: none;
+		cursor: pointer;
+	}
+	.st-btn:disabled {
+		cursor: default;
+	}
+	.st-big {
+		display: grid;
+		justify-items: center;
+		margin-bottom: 8px;
 	}
 </style>

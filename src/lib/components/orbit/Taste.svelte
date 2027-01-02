@@ -26,6 +26,7 @@
 	import { reviewStatsOf } from './review-score';
 	import { num, save } from './save';
 	import { collectedSpecialties, TAKEOUT_SPECIALTIES } from './takeout-data';
+	import { commanderPersonaOf, dailyPlayPicksOf } from './taste-profile';
 
 	/** out of the port, to the page of a play */
 	export let leave: () => void;
@@ -66,6 +67,9 @@
 	$: away = plays.filter((play) => $offPlays.has(play.id));
 	$: played = open.filter((play) => play.told($save) && !$offPlays.has(play.id));
 	$: unmet = open.filter((play) => !play.told($save) && !$offPlays.has(play.id));
+	$: activeOpen = open.filter((play) => !$offPlays.has(play.id));
+	$: persona = commanderPersonaOf($save);
+	$: todayPicks = dailyPlayPicksOf($save, activeOpen, 3);
 	$: reviewBoard = reviewStatsOf($save);
 	$: intelProfile = intelProfileOf($save);
 	$: favIntelMeta = intelProfile.favoriteTag ? INTEL_TAGS.find((t) => t.key === intelProfile.favoriteTag) : null;
@@ -99,6 +103,34 @@
 
 <div class="g-roll">
 	<div class="wrap">
+		<section class="g-card persona" aria-label="指挥官风格画像" data-halo-taste-persona>
+			<div class="persona-head">
+				<h3>我的指挥官画像 · {persona.title}</h3>
+				<span class="g-tag">累计 {persona.total} 次真活玩法</span>
+			</div>
+			<p>{persona.summary}</p>
+			<div class="dims">
+				{#each persona.dims as d (d.id)}
+					<div class="dim">
+						<span><b>{d.label}</b><small>{d.count} 次</small></span>
+						<span class="g-bar"><i style:width={`${d.pct}%`} style:background={d.color}></i></span>
+					</div>
+				{/each}
+			</div>
+			{#if todayPicks.length}
+				<div class="today-picks" data-halo-taste-today>
+					<b>今天干活时顺手能玩（今日仍有星币）</b>
+					<div class="tp-row">
+						{#each todayPicks as play (play.id)}
+							<button type="button" class="tp-btn" data-halo-taste-pick={play.id} on:click={() => go(play)}>
+								<img src={artUrl(play.icon)} alt="" />
+								<span><b>{play.name}</b><small>{play.told($save) || '还没试过 · 点此直达'}</small></span>
+							</button>
+						{/each}
+					</div>
+				</div>
+			{/if}
+		</section>
 		<div class="two">
 			{#each boards as board (board.of)}
 				{@const rows = tasteList($save, board.of).slice(0, BOARD)}
@@ -357,6 +389,77 @@
 		display: grid;
 		gap: 14px;
 		padding: 14px;
+	}
+	.persona {
+		display: grid;
+		gap: 10px;
+		background: linear-gradient(120deg, #fff5dc, #eef4ff);
+	}
+	.persona-head {
+		display: flex;
+		flex-wrap: wrap;
+		align-items: center;
+		justify-content: space-between;
+		gap: 6px;
+	}
+	.persona-head h3 {
+		margin: 0;
+	}
+	.persona p {
+		margin: 0;
+	}
+	.dims {
+		display: grid;
+		grid-template-columns: repeat(auto-fit, minmax(min(150px, 100%), 1fr));
+		gap: 8px;
+	}
+	.dim > span:first-child {
+		display: flex;
+		justify-content: space-between;
+		font-size: 12.5px;
+		margin-bottom: 3px;
+	}
+	.today-picks {
+		display: grid;
+		gap: 6px;
+		padding-top: 8px;
+		border-top: 2px dashed rgba(42, 20, 64, 0.16);
+	}
+	.today-picks > b {
+		font-size: 13px;
+	}
+	.tp-row {
+		display: grid;
+		grid-template-columns: repeat(auto-fit, minmax(min(195px, 100%), 1fr));
+		gap: 7px;
+	}
+	.tp-btn {
+		display: flex;
+		align-items: center;
+		gap: 7px;
+		padding: 6px 8px;
+		border: 2.5px solid var(--ink);
+		border-radius: 13px;
+		background: var(--paper);
+		color: var(--ink);
+		text-align: left;
+		cursor: pointer;
+	}
+	.tp-btn img {
+		width: 28px;
+		height: 28px;
+		flex: none;
+		object-fit: contain;
+	}
+	.tp-btn span {
+		min-width: 0;
+	}
+	.tp-btn b,
+	.tp-btn small {
+		display: block;
+		overflow: hidden;
+		text-overflow: ellipsis;
+		white-space: nowrap;
 	}
 	.two {
 		display: grid;

@@ -61,7 +61,7 @@ function namesIn(s: OrbitSave): Record<string, string> {
 }
 export const shortOf = short;
 export const nameOfModel = (s: OrbitSave, model: string) => namesIn(s)[short(model)] ?? '';
-function keepNames(s: OrbitSave, names: ReadonlyMap<string, string>) {
+export function rememberNames(s: OrbitSave, names: ReadonlyMap<string, string>) {
 	const kept = namesIn(s);
 	const more = Object.fromEntries([...names].filter(([, name]) => name).map(([model, name]) => [short(model), name.slice(0, 48)]));
 	if (Object.entries(more).every(([id, name]) => kept[id] === name)) return;
@@ -82,7 +82,7 @@ export function keepPick(s: OrbitSave, of: TasteOf, row: string, shown: string[]
 	if (picked(s, row)) return false;
 	mark(s, 'pick', row);
 	add(s, `blind.${of}`);
-	if (names) keepNames(s, names);
+	if (names) rememberNames(s, names);
 	countPick(s, of, shown, won);
 	return true;
 }

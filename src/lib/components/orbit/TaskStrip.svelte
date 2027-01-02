@@ -122,9 +122,19 @@
 		}
 	}
 
+	let askTick = 0;
 	const clock = setInterval(() => {
 		now = Date.now() / 1000;
 		live = collectWatchItems(runners, work, activeRuns, now);
+		askTick += 1;
+		if (
+			askTick % 4 === 0 &&
+			live.length > 0 &&
+			typeof document !== 'undefined' &&
+			document.visibilityState === 'visible'
+		) {
+			void scanAsks(false);
+		}
 	}, 15_000);
 
 	const offRunners = hermesBackgroundRuns.subscribe((rows) => {

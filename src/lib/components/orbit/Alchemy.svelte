@@ -210,7 +210,14 @@
 
 	function toStudio(b: Brew) {
 		if (canReturn) {
-			use({ id: '', url: '', prompt: b.prompt, model: '', size: '', createdAt: Date.now() });
+			use({
+				id: '',
+				url: '',
+				prompt: b.prompt,
+				model: '',
+				size: extractedFrom?.image.size ?? '',
+				createdAt: Date.now()
+			});
 			return;
 		}
 		// the workbench takes what is handed to it when it opens: lying under this window it would not look

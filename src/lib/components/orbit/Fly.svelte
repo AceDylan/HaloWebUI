@@ -753,8 +753,12 @@
 		color: var(--soft);
 		font-size: 12.5px;
 	}
+	@media (prefers-reduced-motion: reduce), (max-width: 767px), (hover: none) and (pointer: coarse) {
+		.ult.is-ready {
+			animation: none;
+		}
+	}
 	@media (prefers-reduced-motion: reduce) {
-		.ult.is-ready,
 		.shout,
 		.card,
 		.stars i.is-on {

@@ -33,6 +33,7 @@
 	let route: TakeoutRoute = 'safe';
 	let note = '';
 	let settledView: TakeoutSettlement | null = null;
+	let selectedOrderId = '';
 	let tick = 0;
 
 	$: liveRuns = $hermesBackgroundRuns.filter((r) => pilotOf(r.agent) >= 0);
@@ -52,15 +53,36 @@
 		return list;
 	})();
 
-	$: active = orders[0] ?? null;
+	$: orderStates = (void tick, void $takeoutRevision, orders.map((o) => {
+		const done = isTakeoutSettled($save, o.id);
+		const p = getPackedTakeout(o.id);
+		return {
+			id: o.id,
+			pilotName: o.pilotName,
+			state: done ? ('done' as const) : p && !p.settled ? ('packed' as const) : ('open' as const)
+		};
+	}));
+	$: active =
+		orders.find((o) => o.id === selectedOrderId) ??
+		orders.find((o, i) => orderStates[i]?.state === 'open') ??
+		orders[0] ??
+		null;
 	$: packed = active ? (void tick, void $takeoutRevision, getPackedTakeout(active.id)) : null;
 	$: alreadyDone = active ? isTakeoutSettled($save, active.id) : false;
 	$: freshFish = active ? larderFishFor($save, active) : null;
 	$: specialties = collectedSpecialties($save);
 	$: hasCargo = num($save, 'cargo.sent') > 0;
 
+	function selectOrder(id: string) {
+		selectedOrderId = id;
+		note = '';
+		settledView = null;
+		play('tap');
+	}
+
 	function pack(mode: TakeoutPrepMode) {
 		if (!active) return;
+		selectedOrderId = active.id;
 		note = '';
 		const res = packTakeoutOrder($save, active, route, mode, change);
 		if (!res.ok) {
@@ -94,6 +116,23 @@
 
 {#if active}
 	<section class="g-card tk" aria-label="星际外卖" data-halo-takeout>
+		{#if orders.length > 1}
+			<div class="tk-tabs" role="tablist" aria-label="在途飞船外卖单" data-halo-takeout-tabs>
+				{#each orderStates as st (st.id)}
+					<button
+						type="button"
+						role="tab"
+						aria-selected={active.id === st.id}
+						class:is-on={active.id === st.id}
+						data-halo-takeout-pick={st.id}
+						on:click={() => selectOrder(st.id)}
+					>
+						<span>{st.pilotName}</span>
+						<em>{st.state === 'done' ? '已送达' : st.state === 'packed' ? '已装船' : '待配餐'}</em>
+					</button>
+				{/each}
+			</div>
+		{/if}
 		<div class="tk-head">
 			<img class="tk-face" src={artUrl(`face-${active.who}`)} alt="" />
 			<div class="tk-title">
@@ -202,6 +241,33 @@
 		flex-direction: column;
 		gap: 8px;
 		margin-bottom: 10px;
+	}
+	.tk-tabs {
+		display: flex;
+		flex-wrap: wrap;
+		gap: 6px;
+	}
+	.tk-tabs button {
+		display: inline-flex;
+		align-items: center;
+		gap: 5px;
+		min-height: 30px;
+		padding: 2px 9px;
+		border: 2px solid var(--ink);
+		border-radius: 999px;
+		background: var(--paper);
+		color: var(--ink);
+		font-size: 11.5px;
+		font-weight: 800;
+		cursor: pointer;
+	}
+	.tk-tabs button.is-on {
+		background: var(--gold);
+	}
+	.tk-tabs em {
+		font-style: normal;
+		font-size: 10.5px;
+		opacity: 0.78;
 	}
 	.tk-head {
 		display: flex;

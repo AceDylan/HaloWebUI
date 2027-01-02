@@ -11,6 +11,7 @@
 	import Battle from './Battle.svelte';
 	import { bettable, betEnd, pick, pickedStage, REMINDER } from './bet';
 	import { foldFight } from './fight-fold';
+	import { launch } from './launch';
 	import { crew } from './orbit';
 	import { BET_COINS, marked, takePerk } from './perk';
 	import { partyOf, raidOf, raidPaid, raidPays, raidView, releaseStage, spoilsOf, takeSpoils, type RaidStage } from './raid';
@@ -204,6 +205,9 @@
 		>
 			<svelte:fragment slot="clock">{#if startedAt}<span class="b-time">{clockOf(now - startedAt)}</span>{/if}</svelte:fragment>
 			<svelte:fragment slot="side">
+				{#if live || (phase !== 'completed' && phase !== 'cancelled' && phase !== 'failed')}
+					<button type="button" class="b-chip" title="边等边去星港玩一会儿，成员提问可原地回答" data-halo-raid-port on:click={() => void launch('port')}>星港 ›</button>
+				{/if}
 				<button type="button" class="b-chip" aria-expanded={showRoad} data-halo-raid-road on:click={() => (showRoad = !showRoad)}>{showRoad ? '收起路线' : `路线 ${won}/${stages.length}`}</button>
 				<button type="button" class="b-chip" aria-label="收成窄条" title="收成窄条" data-halo-battle-fold on:click={() => foldFight(true)}>收起</button>
 			</svelte:fragment>
@@ -228,7 +232,10 @@
 				{#if paid}<small class="got">战利品已收</small>
 				{:else}<button type="button" on:click={claim}><img src={artUrl('icon-chest')} alt="" />结算 {spoilsOf(raid)}{raid.stars === 3 ? ' 和星糖' : ''}</button>{/if}
 			{/if}
-			{#if live && !big}<button type="button" class="bet" data-halo-battle-unfold on:click={() => foldFight(false)}>展开战斗</button>{/if}
+			{#if live && !big}
+				<button type="button" class="bet" title="边等边去星港玩一会儿，成员提问可原地回答" data-halo-raid-port on:click={() => void launch('port')}>星港 ›</button>
+				<button type="button" class="bet" data-halo-battle-unfold on:click={() => foldFight(false)}>展开战斗</button>
+			{/if}
 			{#if canBet}
 				<button type="button" class="bet" aria-pressed={choosing} on:click={() => (choosing ? leave() : (choosing = true))} data-halo-bet
 					><img src={artUrl('icon-hand')} alt="" />{choosing ? '不押了' : bet ? '改押' : '押一关'}</button
@@ -585,10 +592,12 @@
 			transform: translateX(3px) rotate(4deg);
 		}
 	}
-	@media (prefers-reduced-motion: reduce) {
+	@media (prefers-reduced-motion: reduce), (max-width: 767px), (hover: none) and (pointer: coarse) {
 		.is-fight .foe > img:first-child {
 			animation: none;
 		}
+	}
+	@media (prefers-reduced-motion: reduce) {
 		.hp i {
 			transition: none;
 		}

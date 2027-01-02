@@ -400,3 +400,75 @@ describe('live crew & gateway status inside Squad, Deck, and Tower', () => {
 		expect(twAlert.textContent).toContain('限流门神');
 	});
 });
+
+describe('Wave 3: direct studio seedImage alchemy, multi-runner takeout tabs, Gate crew jump, and RaidStrip port entry', () => {
+	it('opens Alchemy pre-seeded from a gallery image and switches between concurrent runner takeout orders in Diner', async () => {
+		const onUse = vi.fn();
+		await openPanel('alchemy', {
+			onUse,
+			seedImage: {
+				id: 'seed-99',
+				url: '/seed.png',
+				prompt: '白狐少女站在雨夜霓虹街，水墨画风',
+				model: 'gpt-image',
+				size: '1024x1536',
+				createdAt: Date.now(),
+				album: 'sword'
+			}
+		});
+		const extracted = await waitFor(() => q('[data-halo-alchemy-extracted]'));
+		expect(extracted.textContent).toContain('仙侠剑客');
+
+		app.$destroy();
+		app = null;
+		document.body.innerHTML = '';
+
+		const stores = await import('$lib/stores');
+		stores.hermesBackgroundRuns.set([
+			{ run_id: 'r-tk-1', agent: 'officlaude', chat_id: 'c-1', started_at: now - 60, updated_at: now - 5 } as any,
+			{ run_id: 'r-tk-2', agent: 'codex', chat_id: 'c-2', started_at: now - 40, updated_at: now - 5 } as any
+		]);
+		await openPanel('diner');
+		const tabs = await waitFor(() => q('[data-halo-takeout-tabs]'));
+		const pickBtns = tabs.querySelectorAll('[data-halo-takeout-pick]') as NodeListOf<HTMLButtonElement>;
+		expect(pickBtns.length).toBe(2);
+
+		// Pack the first flight, then switch to the second flight and verify it is ready to pack.
+		q('[data-halo-takeout-pack="kitchen"]').click();
+		await sleep(25);
+		expect(pickBtns[0].textContent).toContain('已装船');
+		pickBtns[1].click();
+		await sleep(25);
+		expect(Boolean(q('[data-halo-takeout-pack="kitchen"]'))).toBe(true);
+	});
+
+	it('links Gate real fault bosses straight to 调度塔 and exposes 星港 entry on live RaidStrip', async () => {
+		await openPanel('gate');
+		const faultTab = await waitFor(() => q('[data-halo-gate-tab="fault"]') as HTMLButtonElement | null);
+		faultTab.click();
+		const crewJump = await waitFor(() => q('[data-halo-gate-crew="limit"]'));
+		crewJump.click();
+		await waitFor(() => q('h2')?.textContent === '调度塔');
+		expect(q('h2')?.textContent).toBe('调度塔');
+
+		app.$destroy();
+		app = null;
+		document.body.innerHTML = '';
+
+		const { default: RaidStrip } = await import('./RaidStrip.svelte');
+		app = new RaidStrip({
+			target: document.body,
+			props: {
+				teamId: 'team-live-1',
+				owner: 'u-int',
+				tasks: [{ id: 't1', title: '编写接口', member: 'Claude', runner: 'officlaude', attempts: 0, parents: [] } as any],
+				states: new Map([['t1', { status: 'running', sub_status: 'running' }]]),
+				phase: 'running',
+				big: true,
+				live: true
+			}
+		});
+		await sleep(30);
+		expect(Boolean(q('[data-halo-raid-port]'))).toBe(true);
+	});
+});

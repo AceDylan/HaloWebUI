@@ -55,13 +55,14 @@
 	export let place: Place = 'port';
 	export let images: GalleryImage[] = [];
 	export let onUse: ((image: GalleryImage) => void) | undefined = undefined;
+	export let seedImage: GalleryImage | null = null;
 
 	const dispatch = createEventDispatcher();
 	const owner = $user?.id ?? '';
 
 	let box: HTMLDialogElement;
 	let ready = false;
-	let alchemySeed: GalleryImage | null = null;
+	let alchemySeed: GalleryImage | null = seedImage;
 	let activeAsk: PortAskItem | null = null;
 	let answeredAskKeys = new Set<string>();
 	const admin = $user?.role === 'admin';

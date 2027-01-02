@@ -281,8 +281,11 @@
 								{@const who = crewOf(heroFor(fault.model), $roster)}
 								<div class="fault" class:is-done={fault.done}>
 									<img src={artUrl(`boss-fault-${fault.kind}`)} alt="" loading="lazy" />
-									<div><b>{faultNames[fault.kind].name}</b><small>{who?.hero.name}（{fault.model}）{faultNames[fault.kind].what}，{fault.n} 次，{ago(fault.at)}</small><small class="do">{faultNames[fault.kind].do}</small></div>
-									{#if fault.done}<span class="got">讨伐过了</span>{:else}<button type="button" class="g-btn is-small is-coral" on:click={() => plot(faultTrip(fault.kind, fault.model, fault.at))} data-halo-gate-fault={fault.kind}>讨伐</button>{/if}
+									<div class="fault-info"><b>{faultNames[fault.kind].name}</b><small>{who?.hero.name}（{fault.model}）{faultNames[fault.kind].what}，{fault.n} 次，{ago(fault.at)}</small><small class="do">{faultNames[fault.kind].do}</small></div>
+									<div class="fault-acts">
+										{#if fault.done}<span class="got">讨伐过了</span>{:else}<button type="button" class="g-btn is-small is-coral" on:click={() => plot(faultTrip(fault.kind, fault.model, fault.at))} data-halo-gate-fault={fault.kind}>讨伐</button>{/if}
+										<button type="button" class="g-btn is-small" data-halo-gate-crew={fault.kind} on:click={() => go('crew')}>看调度塔 ›</button>
+									</div>
 								</div>
 							{/each}
 						</div>
@@ -332,6 +335,7 @@
 				{#if !result.won}<button type="button" class="g-btn is-gold" on:click={setOff}>再来一次</button>
 				{:else if trip.at === 'mine' && !result.sweep}<button type="button" class="g-btn is-gold" on:click={setOff}>再打一次</button>{/if}
 				{#if result.sweep && trip.at === 'mine' && mined(trip.kind) < MINE_FULL}<button type="button" class="g-btn is-gold" on:click={() => trip?.at === 'mine' && sweep(trip.kind)}>再扫一次（剩 {MINE_FULL - mined(trip.kind)}）</button>{/if}
+				{#if trip.at === 'fault' && trip.model}<button type="button" class="g-btn is-sky" data-halo-gate-result-crew on:click={() => { done(); go('crew'); }}>去调度塔排查</button>{/if}
 				<button type="button" class="g-btn" on:click={done}>好</button>
 			</div>
 		</div></div>
@@ -592,9 +596,18 @@
 	.fault,
 	.tower {
 		display: flex;
+		flex-wrap: wrap;
 		align-items: center;
-		gap: 11px;
+		gap: 8px 11px;
 		padding: 8px 0;
+	}
+	.fault-acts {
+		display: flex;
+		flex: none;
+		flex-wrap: wrap;
+		align-items: center;
+		gap: 6px;
+		margin-left: auto;
 	}
 	.fault + .fault,
 	.fault.is-drill {
@@ -610,9 +623,9 @@
 		height: 62px;
 		object-fit: contain;
 	}
-	.fault > div,
+	.fault > div:not(.fault-acts),
 	.tower > div {
-		flex: 1;
+		flex: 1 1 160px;
 		min-width: 0;
 	}
 	.fault b,

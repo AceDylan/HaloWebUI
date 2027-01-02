@@ -217,8 +217,12 @@
 			transform: scale(0.5);
 		}
 	}
+	@media (prefers-reduced-motion: reduce), (max-width: 767px), (hover: none) and (pointer: coarse) {
+		.open.is-busy img {
+			animation: none;
+		}
+	}
 	@media (prefers-reduced-motion: reduce) {
-		.open.is-busy img,
 		.post.is-new,
 		.box.is-new {
 			animation: none;

@@ -348,11 +348,11 @@ async function bookmarks(now: number): Promise<Errand[]> {
 		}));
 }
 
-/** A note nobody touched for long. */
-async function notes(now: number): Promise<Errand[]> {
-	const rows = (await getNotes(token())) as { id: string; title?: string; updated_at?: number }[];
+/** A note left alone for long. One's own only: the list has those of others one may read as well. */
+async function notes(who: string, now: number): Promise<Errand[]> {
+	const rows = (await getNotes(token())) as { id: string; user_id?: string; title?: string; updated_at?: number }[];
 	return rows
-		.filter((one) => one.updated_at && now - ms(one.updated_at) > 60 * DAY && now - stillAt(one.id) > 90 * DAY)
+		.filter((one) => one.user_id === who && one.updated_at && now - ms(one.updated_at) > 60 * DAY && now - stillAt(one.id) > 90 * DAY)
 		.sort((a, b) => (a.updated_at ?? 0) - (b.updated_at ?? 0))
 		.slice(0, 1)
 		.map((one) => ({
@@ -464,7 +464,7 @@ export function loadErrands(who: string, admin: boolean, maxAgeMs = 3 * MINUTES)
 	askedAt = Date.now();
 	const now = Date.now();
 	const none = Promise.resolve<Errand[]>([]);
-	const sources = [admin ? asks() : none, admin ? crons() : none, outcomes(), compares(), memories(now), sorts(), drafts(now), notes(now), bookmarks(now), archives(now), films(now)];
+	const sources = [admin ? asks() : none, admin ? crons() : none, outcomes(), compares(), memories(now), sorts(), drafts(now), notes(who, now), bookmarks(now), archives(now), films(now)];
 	const mine: Promise<void> = Promise.allSettled(sources)
 		.then((found) => {
 			if (who !== owner) return;

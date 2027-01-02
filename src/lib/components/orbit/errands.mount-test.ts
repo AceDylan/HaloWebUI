@@ -171,7 +171,11 @@ describe('真事卡', () => {
 		expect(chats.archiveChatById).toHaveBeenCalledTimes(3);
 	});
 	it('asks about a note left alone for long, and deletes it only after asking again', async () => {
-		notes.getNotes.mockResolvedValue([{ id: 'n1', title: '搬家清单', updated_at: now() - 90 * DAY }, { id: 'n2', title: '昨天写的', updated_at: now() - DAY }]);
+		notes.getNotes.mockResolvedValue([
+			{ id: 'n0', user_id: 'somebody', title: '家人的笔记', updated_at: now() - 200 * DAY },
+			{ id: 'n1', user_id: 'err-u', title: '搬家清单', updated_at: now() - 90 * DAY },
+			{ id: 'n2', user_id: 'err-u', title: '昨天写的', updated_at: now() - DAY }
+		]);
 		const card = await deal();
 		expect(card.textContent).toContain('搬家清单');
 		q('[data-halo-errand-option=drop]').click();

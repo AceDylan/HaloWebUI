@@ -325,7 +325,7 @@
 					<p class="gain"><img src={artUrl('icon-coin')} alt="星币" />+{result.coins}<small>营业额 {result.e.coins}，扣掉食材和房租</small></p>
 					{#if $unseen.length && $portGo}
 						<div class="unseen" data-halo-diner-unseen>
-							<small>今天端上来还没动的</small>
+							<small>今天做好、你还没看的</small>
 							{#each $unseen.slice(0, 3) as one (one.id)}<button type="button" class="g-btn is-small" on:click={() => serve(one)}>{one.title}</button>{/each}
 						</div>
 					{/if}

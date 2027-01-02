@@ -36,7 +36,7 @@ vi.mock('$lib/apis/image-studio', async (original) => ({
 }));
 
 const callApi = vi.hoisted(() => ({
-	getCallNotes: vi.fn<any[], Promise<unknown>>(async () => ({
+	getCallNotes: vi.fn<unknown[], Promise<unknown>>(async () => ({
 		agreed: [{ text: '周五之前发', line: 2 }],
 		todo: [{ text: '把发票发给老王', line: 1 }, { text: '定会议室', line: null }],
 		open: [{ text: '会议室用三楼还是五楼', line: 3 }]
@@ -44,16 +44,16 @@ const callApi = vi.hoisted(() => ({
 }));
 vi.mock('$lib/apis/call-notes', () => callApi);
 const notesApi = vi.hoisted(() => ({
-	createNewNote: vi.fn<any[], Promise<unknown>>(async (_t, form) => ({ id: 'note-1', title: 't', content: form.content, meta: { version: 1 } })),
-	updateNoteById: vi.fn<any[], Promise<unknown>>(async (_t, id, form) => ({ id, title: 't', content: form.content, meta: { version: 2 } }))
+	createNewNote: vi.fn<unknown[], Promise<unknown>>(async (_t, form) => ({ id: 'note-1', title: 't', content: (form as { content: string }).content, meta: { version: 1 } })),
+	updateNoteById: vi.fn<unknown[], Promise<unknown>>(async (_t, id, form) => ({ id, title: 't', content: (form as { content: string }).content, meta: { version: 2 } }))
 }));
 vi.mock('$lib/apis/notes', async (original) => ({ ...((await original()) as object), ...notesApi }));
 
-const useApi = vi.hoisted(() => ({ getSaid: vi.fn<any[], Promise<unknown[]>>(async () => []), markPromptUsed: vi.fn() }));
+const useApi = vi.hoisted(() => ({ getSaid: vi.fn<unknown[], Promise<unknown[]>>(async () => []), markPromptUsed: vi.fn() }));
 vi.mock('$lib/apis/prompts/use', () => useApi);
 const promptsApi = vi.hoisted(() => ({
-	createNewPrompt: vi.fn<any[], Promise<unknown>>(async () => ({ id: 'new' })),
-	deletePromptById: vi.fn<any[], Promise<unknown>>(async () => true)
+	createNewPrompt: vi.fn<unknown[], Promise<unknown>>(async () => ({ id: 'new' })),
+	deletePromptById: vi.fn<unknown[], Promise<unknown>>(async () => true)
 }));
 vi.mock('$lib/apis/prompts', async (original) => ({ ...((await original()) as object), ...promptsApi }));
 

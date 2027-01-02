@@ -203,6 +203,7 @@
 				</div>
 			</div>
 		{/if}
+		<PlayOff id="auto-tower" />
 	</div>
 {/if}
 

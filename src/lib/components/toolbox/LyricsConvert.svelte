@@ -103,7 +103,6 @@
 				{/if}
 			</div>
 			{#if song}
-				<!-- svelte-ignore a11y-media-has-caption -->
 				<audio
 					class="w-full"
 					controls

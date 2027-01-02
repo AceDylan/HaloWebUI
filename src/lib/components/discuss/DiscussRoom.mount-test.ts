@@ -924,7 +924,7 @@ describe('DiscussRoom', () => {
 			conclusion: { status: 'done', model: 'm-b', name: 'claude-chat', content: '## 结论\n用 Postgres [1]。参见《选型》。' }
 		});
 		api.getDiscussion.mockResolvedValue({ ...discussion(ask), title: '数据库选型' });
-		stores.config.set({ hermes_agent_model_ids: ['hermes-agent'], features: { enable_agent_teams: true } } as any);
+		stores.config.set({ hermes_agent_model_ids: ['hermes-agent'], features: { enable_agent_teams: true } } as never);
 		const target = await mount();
 		await until(() => !!target.querySelector('[data-discuss-next]'));
 		expect(target.querySelector('[data-discuss-to-team]')).toBeTruthy();

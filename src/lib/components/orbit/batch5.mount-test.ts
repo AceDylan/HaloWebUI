@@ -26,7 +26,7 @@ vi.mock('$lib/utils/clipboard', async (original) => ({
 const hermesApi = vi.hoisted(() => ({
 	getOrbitState: vi.fn(async () => ({ n: { 'coin.in': 300 }, lo: {}, own: [], day: {}, pref: {}, doc: {}, at: 0 })),
 	saveOrbitState: vi.fn(async (_t: string, s: unknown) => s),
-	hermesJobAction: vi.fn(async (_t: string, _id: string, _action: string) => ({})),
+	hermesJobAction: vi.fn<unknown[], Promise<object>>(async () => ({})),
 	getRunnerVoyages: vi.fn(async () => ({ voyages: [], later: {} }))
 }));
 vi.mock('$lib/apis/hermes', async (original) => ({

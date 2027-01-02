@@ -244,11 +244,11 @@ describe('灵感炼金', () => {
 		expect(draw(rand, true).rare).toBeGreaterThan(0);
 	});
 	it('keeps with a recipe how its picture turned out, and finds that picture by the words', () => {
-		const book = [['who-1', 'place-3'], ['who-2', 'style-1']];
+		const book = [['who-1', 'place-3', 'style-2'], ['who-2', 'style-1', 'light-3']];
 		const said = new Map([[rowKey(book[1]), '-' as const]]);
 		const kept = saveWith({}, { doc: { recipes: { v: bookText(book, said), at: 1 } } });
 		expect(bookOf(kept)).toEqual(book);
-		expect([...verdictsOf(kept)]).toEqual([['who-2,style-1', '-']]);
+		expect([...verdictsOf(kept)]).toEqual([['who-2,style-1,light-3', '-']]);
 		const b = brew(book[0]);
 		const one = (id: string, prompt: string, createdAt: number) => ({ id, prompt, createdAt });
 		expect(pictureOf(b, [one('a', b.prompt, 1), one('b', `横版，${b.prompt} 色调再暖一点`, 2), one('c', brew(book[1]).prompt, 3)])?.id).toBe('b');

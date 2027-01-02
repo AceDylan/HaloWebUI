@@ -801,3 +801,101 @@ describe('Wave 7 gameplay upgrades: AutoTower profile & switch handoff, AlbumShe
 		expect(afterSecond).toBe(530);
 	});
 });
+
+describe('Wave 8 gameplay upgrades: ReportCrate play shortcut, ShipInspectBar chat handoff, ReviewVerdictBar & Taste delivery archive, Deck/Voyage live chips', () => {
+	it('shows a context-aware gameplay shortcut on opened ReportCrate', async () => {
+		const { default: ReportCrate } = await import('./ReportCrate.svelte');
+		app = new ReportCrate({
+			target: document.body,
+			props: { runId: 'run-w8-rc', agent: 'officlaude', at: Math.floor(now), owner: 'u-int' }
+		});
+		const openBtn = await waitFor(() => q('[aria-label="打开补给箱"]') as HTMLButtonElement | null);
+		openBtn.click();
+		const playBtn = await waitFor(() => q('[data-halo-report-crate-play]') as HTMLButtonElement | null);
+		expect(playBtn.textContent).toContain('›');
+	});
+
+	it('hands off ShipInspectBar flagged rework checklist directly to chat composer without auto-sending', async () => {
+		const { default: ShipInspectBar } = await import('./ShipInspectBar.svelte');
+		app = new ShipInspectBar({
+			target: document.body,
+			props: {
+				teamId: 'team-w8',
+				projectName: 'HaloWebUI',
+				branch: 'feat/w8',
+				owner: 'u-int',
+				files: [{ path: 'backend/open_webui/routers/auths.py', added: 20, removed: 4 }]
+			}
+		});
+		await sleep(30);
+		q('[data-halo-inspect-toggle]').click();
+		await sleep(20);
+		q('[data-halo-inspect-flag="backend/open_webui/routers/auths.py"]').click();
+		await sleep(20);
+
+		const handoffBtn = q('[data-halo-inspect-handoff]') as HTMLButtonElement;
+		expect(handoffBtn).toBeTruthy();
+		handoffBtn.click();
+		await sleep(20);
+
+		expect(nav.goto).toHaveBeenCalledWith('/');
+		const { takeHandoff } = await import('$lib/utils/handoff');
+		const handoff = takeHandoff(sessionStorage, 'chat', { ownerId: 'u-int' });
+		expect(handoff?.text).toContain('auths.py');
+		expect(handoff?.send).toBe(false);
+	});
+
+	it('links ReviewVerdictBar to Taste scoreboard and renders Taste delivery archive card', async () => {
+		const { default: ReviewVerdictBar } = await import('./ReviewVerdictBar.svelte');
+		app = new ReviewVerdictBar({
+			target: document.body,
+			props: { runId: 'rv-w8', info: { reviewerWho: 1, authorWho: 0 }, owner: 'u-int' }
+		});
+		await sleep(25);
+		q('[data-halo-review-pick="hit"]').click();
+		await sleep(20);
+		expect(Boolean(q('[data-halo-review-taste]'))).toBe(true);
+
+		app.$destroy();
+		app = null;
+		document.body.innerHTML = '';
+
+		api.getOrbitState.mockResolvedValue({
+			...empty(),
+			own: ['tk.sp.0', 'tk.sp.1'],
+			n: { 'tk.done': 3, 'inspect.files': 9, 'inspect.flagged': 2, 'bingo.cards': 8, 'bingo.caught': 1, 'pmatch.rounds': 5, 'pmatch.wins': 4, 'forge.mixes': 6 }
+		});
+		await openPanel('taste');
+		const card = await waitFor(() => q('[data-halo-taste-delivery]'));
+		expect(card.textContent).toContain('星海便当');
+		expect(card.textContent).toContain('特产 2/12');
+		expect(card.textContent).toContain('验船安检');
+		expect(card.textContent).toContain('验收宾果');
+		expect(card.textContent).toContain('画室互动');
+	});
+
+	it('shows live starting gold chips on Deck mates tab and live boost chips on Voyage pilot portraits', async () => {
+		const stores = await import('$lib/stores');
+		stores.hermesBackgroundRuns.set([
+			{ run_id: 'r-w8-v', agent: 'officlaude', chat_id: 'c1', started_at: now - 30 } as any
+		]);
+		await openPanel('deck');
+		const matesTab = await waitFor(
+			() =>
+				Array.from(document.querySelectorAll('.g-tabs button')).find((b) =>
+					b.textContent?.trim() === '伙伴'
+				) as HTMLButtonElement | undefined
+		);
+		matesTab.click();
+		const mateChip = await waitFor(() => q('[data-halo-deck-mate-live="gpt"]'));
+		expect(mateChip.textContent).toContain('+25 开局金币');
+
+		app.$destroy();
+		app = null;
+		document.body.innerHTML = '';
+
+		await openPanel('voyage');
+		const pilotChip = await waitFor(() => q('[data-halo-voyage-pilot-live="0"]'));
+		expect(pilotChip.textContent).toContain('+8%');
+	});
+});

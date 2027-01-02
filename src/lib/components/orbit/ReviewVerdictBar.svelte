@@ -4,6 +4,7 @@
 	import { onMount } from 'svelte';
 	import './play-bar.css';
 	import { artUrl } from './art';
+	import { launch } from './launch';
 	import { crew } from './orbit';
 	import {
 		recordReviewVerdict,
@@ -68,6 +69,9 @@
 					<small>累计复核 {stat.reviewed} 次 · 抓硬伤 {stat.hit} · 补充到位 {stat.plus} · 挑刺 {stat.nit}</small>
 				{/if}
 			</div>
+			<button type="button" class="plb-btn" data-halo-review-taste on:click={() => void launch('taste')}>
+				看战绩榜 ›
+			</button>
 		{:else}
 			<div class="plb-row ask">
 				<span>

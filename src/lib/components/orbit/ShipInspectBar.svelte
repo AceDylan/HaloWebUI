@@ -3,9 +3,11 @@
 	// 放行 / 标疑 on changed files while reviewing diffs, generates a structured rework prompt
 	// for flagged files (copy or handoff — never auto-sends), and rewards thorough pre-ship review.
 	import { onMount } from 'svelte';
+	import { goto } from '$app/navigation';
 	import './play-bar.css';
 	import { toast } from 'svelte-sonner';
 	import { copyToClipboard } from '$lib/utils';
+	import { handOff, HANDOFF_PATH } from '$lib/utils/handoff';
 	import { artUrl } from './art';
 	import { change, closeSave, openSave, save } from './save';
 	import { buzz, play, setMuted } from './sfx';
@@ -102,6 +104,23 @@
 		if (!reworkText) return;
 		if (await copyToClipboard(reworkText)) toast.success('已复制标疑返工清单');
 		else toast.error('复制失败，请手动选中');
+	}
+
+	function sendReworkToChat() {
+		if (!reworkText) return;
+		let ok = false;
+		try {
+			ok = handOff(sessionStorage, { to: 'chat', text: reworkText, ownerId: owner || undefined });
+		} catch {
+			ok = false;
+		}
+		if (ok) {
+			setMuted($save.pref.mute === true);
+			play('tap');
+			void goto(HANDOFF_PATH.chat);
+		} else {
+			toast.error('交接失败，请改用「复制返工清单」');
+		}
 	}
 </script>
 
@@ -206,6 +225,9 @@
 					</button>
 				{/if}
 				{#if reworkText}
+					<button type="button" class="plb-btn is-main" data-halo-inspect-handoff on:click={sendReworkToChat}>
+						带去对话追问 ›
+					</button>
 					<button type="button" class="plb-btn" data-halo-inspect-copy on:click={copyRework}>
 						复制 {summary.flagged} 项返工清单
 					</button>

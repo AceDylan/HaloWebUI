@@ -30,6 +30,15 @@
 	$: loot = lootOf(crate);
 	$: pet = wornOf($save, 'pet');
 	$: stamp = stampOfRun($voyages, $stamps, runId);
+	$: nextPlay = takeoutSettled
+		? { place: 'diner' as const, label: '看便当特产 ›' }
+		: loot.shrimp
+			? { place: 'fishing' as const, label: '用虾饵钓鱼 ›' }
+			: loot.shards
+				? { place: 'deck' as const, label: '玩星牌秘境 ›' }
+				: loot.candy
+					? { place: 'base' as const, label: '去宿舍送糖 ›' }
+					: { place: 'port' as const, label: '进星港 ›' };
 
 	onMount(() => {
 		recallVoyages(owner);
@@ -71,7 +80,10 @@
 				</span>
 				<small>{crate.planets ? `路过 ${crate.planets} 颗星球，沿途捡到 ${planetCoins(crate)}` : `${crew[crate.who].name} 的${nameOfCrate(crate)}，收好了`}{#if stamp}<br />邮票「{stamp.name}」贴进集邮册了{/if}{#if takeoutSettled}<br />便当送达：带回「{takeoutSettled.specialty.name}」+{takeoutSettled.coins} 星币、好感 +{takeoutSettled.heart}{/if}</small>
 			</div>
-			<button type="button" class="go" on:click={() => launch('wardrobe')}>有 {coinsOf($save).toLocaleString('en-US')} 星币</button>
+			<div class="crate-acts">
+				<button type="button" class="go is-play" data-halo-report-crate-play={nextPlay.place} on:click={() => launch(nextPlay.place)}>{nextPlay.label}</button>
+				<button type="button" class="go" on:click={() => launch('wardrobe')}>有 {coinsOf($save).toLocaleString('en-US')} 星币</button>
+			</div>
 		{:else}
 			<PilotFace who={crate.who} frame={wornOf($save, 'frame', crate.who)} size={44} />
 			<div class="what">
@@ -91,8 +103,9 @@
 	.crate {
 		position: relative;
 		display: flex;
+		flex-wrap: wrap;
 		align-items: center;
-		gap: 10px;
+		gap: 8px 10px;
 		width: fit-content;
 		max-width: 100%;
 		margin: 10px 0 4px;
@@ -160,6 +173,17 @@
 		font-size: 12px;
 		font-weight: 600;
 		font-variant-numeric: tabular-nums;
+	}
+	.go.is-play {
+		background: #ffe7a6;
+		box-shadow: inset 0 0 0 1.5px #2a1440;
+		color: #2a1440;
+	}
+	.crate-acts {
+		display: inline-flex;
+		flex-wrap: wrap;
+		align-items: center;
+		gap: 6px;
 	}
 	.box {
 		width: 46px;

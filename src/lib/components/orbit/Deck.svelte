@@ -249,9 +249,10 @@
 					{#each line as { m, duty } (m.id)}
 						{@const level = mateLevel($save, m)}
 						{@const h = heroOf(m.id)}
+						{@const mateLive = deckLiveOf($roster, who, m.id)}
 						<div class="g-card relic" class:is-pick={level && withMate.id === m.id} style:--tint={h.tint}>
 							<img src={artUrl(`hero-${m.id}-0`)} alt="" class:is-shade={!level} />
-							<div><b>{h.name} <span class="g-tag">{level ? `${level} 级` : h.role}</span> <span class="g-tag" class:is-up={duty === 'busy' || duty === 'duty'}>{dutyNames[duty]}</span></b><small>{m.about(Math.max(1, level))}{level && level < MATE_MAX ? ` → ${m.about(level + 1)}` : ''}</small>
+							<div><b>{h.name} <span class="g-tag">{level ? `${level} 级` : h.role}</span> <span class="g-tag" class:is-up={duty === 'busy' || duty === 'duty'}>{dutyNames[duty]}</span>{#if mateLive.mateGold > 0} <span class="g-tag is-live" data-halo-deck-mate-live={m.id}>+{mateLive.mateGold} 开局金币</span>{/if}</b><small>{m.about(Math.max(1, level))}{level && level < MATE_MAX ? ` → ${m.about(level + 1)}` : ''}</small>
 								<span class="acts">
 									{#if level}<button type="button" class="g-btn is-small" disabled={withMate.id === m.id} on:click={() => (change((s) => prefer(s, 'dk.mate', m.id)), play('tap'))}>{withMate.id === m.id ? '同行中' : '带上'}</button>{/if}
 									{#if level < MATE_MAX}<button type="button" class="g-btn is-small is-gold" disabled={shards < mateCost(m, level) || (!level && duty === 'rest')} on:click={() => levelUp(m)}><img src={artUrl('icon-star')} alt="碎片" />{mateCost(m, level)} {level ? '升级' : '请来'}</button>{/if}
@@ -511,6 +512,9 @@
 	}
 	.relic.is-pick {
 		background: #fff3c4;
+	}
+	.is-live {
+		background: #ffe48a;
 	}
 	.acts {
 		display: flex;

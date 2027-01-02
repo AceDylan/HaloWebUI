@@ -147,7 +147,9 @@
 			<div class="grid">
 				<section class="pilots" aria-label="选驾驶员">
 					{#each crew as c, i}
+						{@const pl = voyageLiveOf($roster, i)}
 						<button type="button" class:is-on={pilot === i} aria-pressed={pilot === i} style:--tint={c.tint} on:click={() => choosePilot(i)}>
+							{#if pl.rateBonus > 0}<span class="pilot-live" data-halo-voyage-pilot-live={i}>在岗 +{Math.round(pl.rateBonus * 100)}%</span>{/if}
 							<img class="girl" src={artUrl(`pilot-${i}`)} alt="" />
 							<img class="boat" src={artUrl(`ship-${i}`)} alt="" />
 							<b>{c.name}</b><span class="g-tag">Lv.{levels[i]}</span>
@@ -336,6 +338,20 @@
 		position: relative;
 		font-size: 15px;
 		font-weight: 900;
+	}
+	.pilot-live {
+		position: absolute;
+		top: 6px;
+		left: 6px;
+		z-index: 1;
+		padding: 1px 6px;
+		border: 2px solid var(--ink);
+		border-radius: 999px;
+		background: #ffe48a;
+		color: var(--ink);
+		font-size: 10.5px;
+		font-weight: 900;
+		line-height: 1.3;
 	}
 	.pilots .g-tag {
 		position: relative;

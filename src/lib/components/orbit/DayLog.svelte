@@ -2,11 +2,14 @@
 	// 今天的航线: what was really done today as planets on a chart. The lit ones, each with a word of
 	// one's own if one likes, go on to the journal page as a draft; nothing is saved from here.
 	import { createEventDispatcher, onMount } from 'svelte';
+	import { createNewNote } from '$lib/apis/notes';
 	import { doneText, doneThings, leaveForJournal, startOfDay, startOfWeek, type DoneThing } from '$lib/utils/day-done';
+	import { formatError } from '$lib/utils/format-error';
 	import { artUrl } from './art';
 	import { planets } from './cargo-data';
 	import { dayLogStreakOf, selectDayLogIds, summarizeDayLog, type DayLogPickMode } from './daylog-summary';
 	import { DAYLOG_COINS, takePerk } from './perk';
+	import { defaultNoteTitle } from './port-ops';
 	import { dayKey, hash } from './rand';
 	import { addToday, change, save } from './save';
 	import { buzz, play } from './sfx';
@@ -19,6 +22,8 @@
 	let lit = new Set<string>();
 	let notes: Record<string, string> = {};
 	let trouble = '';
+	let savingNote = false;
+	let savedNote: { id: string; title: string } | null = null;
 	let run = 0;
 
 	async function load(whole: boolean) {
@@ -68,6 +73,33 @@
 		dispatch('close');
 		$portGo?.('/workspace/notes');
 	}
+	async function saveDirectNote() {
+		if (!chosen.length || savingNote) return;
+		savingNote = true;
+		trouble = '';
+		const title = defaultNoteTitle(week ? 'weeklog' : 'daylog');
+		try {
+			const created = await createNewNote(localStorage.token, {
+				title,
+				content: doneText(chosen, notes, week),
+				meta: { journal: false },
+				access_control: {}
+			});
+			if (!created?.id) throw new Error('未收到笔记保存回执');
+			change((s) => {
+				takePerk(s, 'daylog', dayKey(), DAYLOG_COINS);
+				addToday(s, 'daylog');
+			});
+			savedNote = { id: created.id, title: created.title || title };
+			play('win');
+			buzz(28);
+		} catch (error) {
+			trouble = formatError(error, '没存成笔记，请再点一次');
+			play('no');
+		} finally {
+			savingNote = false;
+		}
+	}
 	function keyed(e: KeyboardEvent) {
 		if (e.key !== 'Escape') return;
 		e.preventDefault();
@@ -115,7 +147,28 @@
 		</ul>
 	{:else if things}<p>{week ? '这周' : '今天'}还没有做完的事，晚点再来。</p>
 	{:else if !trouble}<p><small>正在看今天都去了哪…</small></p>{/if}
-	<div class="g-acts"><button type="button" class="g-btn is-gold" disabled={!chosen.length} on:click={send} data-halo-daylog-send>写进日志{chosen.length ? `（${chosen.length}）` : ''}</button></div>
+	{#if savedNote}
+		<div class="saved-box" role="status" data-halo-daylog-saved={savedNote.id}>
+			<span>✓ 已直接存进工作区笔记「{savedNote.title}」</span>
+			<button
+				type="button"
+				class="g-btn is-small"
+				on:click={() => {
+					const id = savedNote?.id;
+					dispatch('close');
+					if (id) $portGo?.(`/workspace/notes?item=${encodeURIComponent(id)}`);
+				}}
+			>
+				去看看
+			</button>
+		</div>
+	{/if}
+	<div class="g-acts">
+		<button type="button" class="g-btn is-mint" disabled={!chosen.length || savingNote} on:click={() => void saveDirectNote()} data-halo-daylog-save-note>
+			{savingNote ? '正在存…' : `直接存成笔记${chosen.length ? `（${chosen.length}）` : ''}`}
+		</button>
+		<button type="button" class="g-btn is-gold" disabled={!chosen.length || savingNote} on:click={send} data-halo-daylog-send>写进日志{chosen.length ? `（${chosen.length}）` : ''}</button>
+	</div>
 </div></div>
 
 <style>
@@ -218,5 +271,20 @@
 	.bad {
 		color: #b3261e;
 		font-weight: 700;
+	}
+	.saved-box {
+		display: flex;
+		flex-wrap: wrap;
+		align-items: center;
+		justify-content: space-between;
+		gap: 8px;
+		margin-top: 10px;
+		padding: 7px 10px;
+		border: 2px solid var(--ink);
+		border-radius: 12px;
+		background: #d9f6e6;
+		font-size: 12.5px;
+		font-weight: 750;
+		text-align: left;
 	}
 </style>

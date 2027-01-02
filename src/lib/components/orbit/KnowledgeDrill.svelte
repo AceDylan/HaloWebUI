@@ -8,6 +8,7 @@
 	import { formatError } from '$lib/utils/format-error';
 	import { artUrl } from './art';
 	import { foldOf } from './fold';
+	import { launch } from './launch';
 	import { drill, dropDrill, ENOUGH, mineGradeOf, mineMap, noteDrill, QUESTION_MOST, suggestDrillQuestions, type Vein } from './knowledge-drill';
 	import { DRILL_COINS, takePerk } from './perk';
 	import { change, closeSave, openSave, save } from './save';
@@ -90,6 +91,7 @@
 			<div class="plb-line"><b>{words.name}</b>{#if map.asked}<span class="plb-tag">问过 {map.asked} 次</span>{/if}{#if map.empty.length}<span class="plb-tag is-warn">{map.empty.length} 个答不上</span>{/if}</div>
 			<small role="status">{said || '写一句你真会问的，看它能找出什么。不叫聊天模型，只查资料。'}</small>
 		</div>
+		{#if game}<button type="button" class="plb-btn" data-halo-drill-open-port title="去星港看「我的眼光」和玩法记录" on:click={() => void launch('taste')}>星港 ›</button>{/if}
 		<button type="button" class="plb-btn" aria-expanded={$open} on:click={open.toggle} data-halo-drill-open>{$open ? '收起' : '试一试'}</button>
 	</div>
 	{#if $open}

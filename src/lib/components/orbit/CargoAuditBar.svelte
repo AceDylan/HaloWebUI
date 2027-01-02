@@ -7,6 +7,7 @@
 	import FoldButton from './FoldButton.svelte';
 	import { foldOf } from './fold';
 	import { artUrl } from './art';
+	import { launch } from './launch';
 	import { offPlays } from './off';
 	import PlayOff from './PlayOff.svelte';
 	import {
@@ -91,6 +92,7 @@
 					已载 {report.loadedCount} / {report.totalCount} 份 · {formatCargoBytes(report.knownBytes)} · AI 生成 {report.generatedCount} · 上传 {report.uploadedCount} · ★ {report.favoriteCount}{#if filtered}（当前为筛选视图）{/if}
 				</small>
 			</div>
+			<button type="button" class="plb-btn" data-halo-ca-open-port title="去星港大厅和指挥台" on:click={() => void launch('port')}>星港 ›</button>
 			<FoldButton open={$open} label="盘点" toggle={open.toggle} />
 			<PlayOff id="cargo-audit" />
 		</header>

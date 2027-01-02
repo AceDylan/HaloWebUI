@@ -9,6 +9,7 @@
 	import { copyToClipboard } from '$lib/utils';
 	import { formatError } from '$lib/utils/format-error';
 	import { artUrl } from './art';
+	import { launch } from './launch';
 	import { offPlays } from './off';
 	import PlayOff from './PlayOff.svelte';
 	import {
@@ -142,6 +143,7 @@
 				</div>
 				{#if said}<small role="status" data-halo-cron-said>{said}{#if undo}<button type="button" class="plb-btn is-link" on:click={takeBack}>撤销</button>{/if}</small>{/if}
 			</div>
+			<button type="button" class="plb-btn" data-halo-cron-open-cargo title="在星港里看星球航线图，也能发船、停航和收货" on:click={() => void launch('cargo')}>星际物流 ›</button>
 			<PlayOff id="cron-fleet" />
 		</div>
 

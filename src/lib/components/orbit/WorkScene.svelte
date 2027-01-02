@@ -4,8 +4,10 @@
 	// calls `hit` instead.
 	import Battle from './Battle.svelte';
 	import { fightFolded } from './fight-fold';
+	import { launch } from './launch';
 	import { playersOf, type Player } from './mode-fight';
 	import { playOn } from './on';
+	import { portPlaceForModule } from './port-ops';
 	import { colorOf, type Hit, rallyBlows, rallyView, told } from './reply-fight';
 	import { save } from './save';
 	import type { Module } from './styles';
@@ -42,6 +44,7 @@
 	}
 	$: view = rallyView(seed, colors, left);
 	$: [fighter] = playersOf([who]);
+	$: portLink = portPlaceForModule(module);
 </script>
 
 {#if $playOn && !$folded}
@@ -55,6 +58,19 @@
 		{mood}
 		label={`${label}：${view.title}`}
 	>
-		<button slot="side" type="button" class="b-chip" aria-label="收起战斗画面" title="收起战斗画面" data-halo-battle-fold on:click={onFold}>收起</button>
+		<svelte:fragment slot="side">
+			{#if mood === 'fight' || mood === 'pause'}
+				<button
+					type="button"
+					class="b-chip"
+					title={`边等边去${portLink.label.replace(' ›', '')}玩一会儿，好了会提醒你`}
+					data-halo-workscene-port={portLink.place}
+					on:click={() => void launch(portLink.place)}
+				>
+					{portLink.label}
+				</button>
+			{/if}
+			<button type="button" class="b-chip" aria-label="收起战斗画面" title="收起战斗画面" data-halo-battle-fold on:click={onFold}>收起</button>
+		</svelte:fragment>
 	</Battle>
 {/if}

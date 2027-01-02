@@ -31,6 +31,7 @@ export interface WatchItem {
 	/** Minutes without progress once past the 7-minute stale threshold; 0 otherwise. */
 	quietMinutes?: number;
 	runId?: string;
+	agent?: string;
 	chatId?: string;
 	requestId?: string;
 }
@@ -150,6 +151,7 @@ export function collectWatchItems(
 			activity,
 			quietMinutes: quiet,
 			runId: run.run_id,
+			agent: run.agent,
 			chatId: run.chat_id
 		});
 	}

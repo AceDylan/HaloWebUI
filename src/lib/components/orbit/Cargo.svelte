@@ -2,11 +2,14 @@
 	// 星际物流. It asks the server which scheduled tasks there are and how often each has run. Of one
 	// that did not go through the ship lies halfway, and its black box is where one helps it on.
 	import { onMount } from 'svelte';
-	import { listHermesJobs, type HermesJob } from '$lib/apis/hermes';
+	import { getHermesJobOutputs, hermesJobAction, listHermesJobs, type HermesJob } from '$lib/apis/hermes';
 	import { user } from '$lib/stores';
+	import { formatError } from '$lib/utils/format-error';
+	import { deliverText } from '$lib/utils/schedule-text';
 	import { artUrl } from './art';
 	import { levelOf } from './base-data';
 	import BlackBox from './BlackBox.svelte';
+	import { cargoControlState } from './port-ops';
 	import { rescueText, settleRescues } from './rescue';
 	import {
 		CELL_MOST,
@@ -64,6 +67,14 @@
 	let picked = '';
 	let note = '';
 	let noteTimer: ReturnType<typeof setTimeout>;
+	let jobBusy = false;
+	let confirmRunId = '';
+	let jobError = '';
+	let undoJob: { id: string; name: string; action: 'pause' | 'resume' } | null = null;
+	let outputForId = '';
+	let outputLoading = false;
+	let outputText = '';
+	let outputAt = 0;
 
 	$: routes = jobs.length ? routesOf(jobs, now) : state === 'wait' ? [] : houseRoutes(now);
 	$: mark(routes);
@@ -133,7 +144,96 @@
 		void load();
 	}
 	/** the task itself, as it was read just now: what lies in the copy on this device is not enough to act on */
-	$: lost = state === 'live' && one?.real && one.late ? (jobs.find((job) => routesOf([job], now)[0]?.id === one?.id) ?? null) : null;
+	let lastLiveJobId = '';
+	$: liveJob = state === 'live' && one?.real ? (jobs.find((job) => routesOf([job], now)[0]?.id === one?.id) ?? null) : null;
+	$: lost = liveJob && one?.late ? liveJob : null;
+	$: jobControl = liveJob && !lost ? cargoControlState(liveJob) : null;
+	$: if ((liveJob?.id ?? '') !== lastLiveJobId) {
+		lastLiveJobId = liveJob?.id ?? '';
+		outputForId = '';
+		outputText = '';
+		outputAt = 0;
+		confirmRunId = '';
+		jobError = '';
+	}
+
+	async function actJob(job: HermesJob, action: 'run' | 'pause' | 'resume') {
+		if (jobBusy) return;
+		if (action === 'run' && confirmRunId !== job.id) {
+			confirmRunId = job.id;
+			jobError = '';
+			play('tap');
+			return;
+		}
+		jobBusy = true;
+		confirmRunId = '';
+		jobError = '';
+		try {
+			await hermesJobAction(localStorage.token, job.id, action);
+			if (action === 'run') {
+				undoJob = null;
+				tell(`已发出一船「${job.name}」，结果${deliverText(job.deliver)}`, 4200);
+			} else if (action === 'pause') {
+				undoJob = { id: job.id, name: job.name, action: 'resume' };
+				tell(`「${job.name}」已停航`, 4200);
+			} else {
+				undoJob = { id: job.id, name: job.name, action: 'pause' };
+				tell(`「${job.name}」已恢复通航`, 4200);
+			}
+			play('win');
+			buzz(24);
+			await load();
+		} catch (error) {
+			jobError = formatError(error, '没操作成，请再试一次');
+			play('no');
+		} finally {
+			jobBusy = false;
+		}
+	}
+
+	async function undoJobAct() {
+		if (!undoJob || jobBusy) return;
+		const prev = undoJob;
+		jobBusy = true;
+		jobError = '';
+		try {
+			await hermesJobAction(localStorage.token, prev.id, prev.action);
+			undoJob = null;
+			tell(`已撤回对「${prev.name}」的操作`, 3000);
+			play('snap');
+			await load();
+		} catch (error) {
+			jobError = formatError(error, '没能撤销');
+			play('no');
+		} finally {
+			jobBusy = false;
+		}
+	}
+
+	async function toggleOutput(job: HermesJob) {
+		if (outputForId === job.id) {
+			outputForId = '';
+			outputText = '';
+			outputAt = 0;
+			return;
+		}
+		outputForId = job.id;
+		outputLoading = true;
+		outputText = '';
+		outputAt = 0;
+		jobError = '';
+		try {
+			const rows = await getHermesJobOutputs(localStorage.token, job.id, 1);
+			if (outputForId !== job.id) return;
+			const first = rows[0];
+			outputText = (first?.content ?? '').trim().slice(0, 600) || '最近一次运行没有留下文本产出。';
+			outputAt = first?.timestamp ? (first.timestamp > 1e11 ? first.timestamp : first.timestamp * 1000) : 0;
+		} catch (error) {
+			if (outputForId === job.id) jobError = formatError(error, '没读到上次产出');
+		} finally {
+			if (outputForId === job.id) outputLoading = false;
+		}
+	}
 
 	function collect(list: Route[]) {
 		const got = list.filter((r) => waiting[r.id] > 0);
@@ -280,6 +380,78 @@
 							<button type="button" class="g-btn is-small" disabled={!next || coins < (next?.coins ?? 0) || alloy < (next?.alloy ?? 0)} on:click={() => one && refit(one)}>{next ? `换${next.name}（${next.coins} 星币 ${next.alloy} 合金）` : '已是鲸鱼号'}</button>
 						</div>
 						<div class="feed"><span>能源</span><button type="button" class="g-round" aria-label="少给一格" on:click={() => one && feed(one, -1)}>−</button>{#each [0, 1, 2].slice(0, POWER_EACH) as i}<img src={artUrl('icon-battery')} alt="" class:is-empty={i >= (power[one.id] ?? 0)} />{/each}<button type="button" class="g-round" aria-label="多给一格" on:click={() => one && feed(one, 1)}>+</button><small>每格 +20%，还剩 {energy - used} 格</small></div>
+						{#if liveJob && jobControl}
+							<div class="job-ops" data-halo-cargo-job-ops={liveJob.id}>
+								<div class="job-ops-row">
+									{#if jobControl === 'ready'}
+										<button
+											type="button"
+											class="g-btn is-small is-gold"
+											disabled={jobBusy}
+											data-halo-cargo-run={liveJob.id}
+											on:click={() => liveJob && void actJob(liveJob, 'run')}
+										>
+											{confirmRunId === liveJob.id ? '确定立即发船' : '立即发一船'}
+										</button>
+										<button
+											type="button"
+											class="g-btn is-small"
+											disabled={jobBusy}
+											data-halo-cargo-pause={liveJob.id}
+											on:click={() => liveJob && void actJob(liveJob, 'pause')}
+										>
+											先停航
+										</button>
+									{:else if jobControl === 'paused'}
+										<button
+											type="button"
+											class="g-btn is-small is-mint"
+											disabled={jobBusy}
+											data-halo-cargo-resume={liveJob.id}
+											on:click={() => liveJob && void actJob(liveJob, 'resume')}
+										>
+											恢复通航
+										</button>
+									{:else if jobControl === 'running'}
+										<span class="g-tag">正在跑这班任务…</span>
+									{/if}
+									<button
+										type="button"
+										class="g-btn is-small is-sky"
+										disabled={outputLoading}
+										data-halo-cargo-output={liveJob.id}
+										on:click={() => liveJob && void toggleOutput(liveJob)}
+									>
+										{outputForId === liveJob.id ? '收起产出' : '看上次产出'}
+									</button>
+									{#if leaveFor}
+										<button type="button" class="fix-link" on:click={() => leaveFor?.('/workspace/schedules')}>定时任务页 ›</button>
+									{/if}
+								</div>
+								{#if confirmRunId === liveJob.id}
+									<p class="job-sure" role="status">
+										马上再跑一次「{liveJob.name}」，结果{deliverText(liveJob.deliver)}。
+										<button type="button" class="fix-link" on:click={() => (confirmRunId = '')}>先不跑</button>
+									</p>
+								{/if}
+								{#if undoJob && undoJob.id === liveJob.id}
+									<p class="job-undo" role="status">
+										操作已生效。<button type="button" class="fix-link" disabled={jobBusy} data-halo-cargo-undo on:click={() => void undoJobAct()}>撤销</button>
+									</p>
+								{/if}
+								{#if jobError}<p class="job-err" role="alert">{jobError}</p>{/if}
+								{#if outputForId === liveJob.id}
+									<div class="job-out" data-halo-cargo-output-box={liveJob.id}>
+										{#if outputLoading}
+											<small>正在翻最近一次运行产出…</small>
+										{:else}
+											{#if outputAt}<small>最近产出 · {clock(outputAt)}</small>{/if}
+											<pre>{outputText}</pre>
+										{/if}
+									</div>
+								{/if}
+							</div>
+						{/if}
 					</section>
 				{:else}
 					<section class="g-card"><p>正在问定时任务都跑了几次…</p></section>
@@ -668,6 +840,50 @@
 		flex-wrap: wrap;
 		gap: 6px;
 		justify-content: flex-end;
+	}
+	.job-ops {
+		margin-top: 10px;
+		padding-top: 10px;
+		border-top: 2px dashed rgba(42, 20, 64, 0.16);
+		display: grid;
+		gap: 6px;
+	}
+	.job-ops-row {
+		display: flex;
+		flex-wrap: wrap;
+		align-items: center;
+		gap: 6px;
+	}
+	.job-sure,
+	.job-undo {
+		margin: 0;
+		padding: 6px 9px;
+		border-radius: 10px;
+		background: #fff2c2;
+		font-size: 12px;
+		font-weight: 700;
+	}
+	.job-err {
+		margin: 0;
+		color: #b3261e;
+		font-size: 12px;
+		font-weight: 700;
+	}
+	.job-out {
+		padding: 7px 9px;
+		border: 2px solid var(--ink);
+		border-radius: 12px;
+		background: #f8f5ff;
+		user-select: text;
+	}
+	.job-out pre {
+		margin: 4px 0 0;
+		max-height: 150px;
+		overflow: auto;
+		font: inherit;
+		font-size: 12px;
+		white-space: pre-wrap;
+		overflow-wrap: anywhere;
 	}
 	@media (min-width: 640px) {
 		.is-map {

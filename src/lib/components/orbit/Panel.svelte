@@ -21,6 +21,7 @@
 	import { loadVoyages, recallVoyages, voyages, voyagesOffline } from './voyages';
 	import PortApprovalSheet from './PortApprovalSheet.svelte';
 	import PortAskSheet from './PortAskSheet.svelte';
+	import PortOpsSheet from './PortOpsSheet.svelte';
 	import type { PortAskItem } from './port-asks';
 	import TaskStrip from './TaskStrip.svelte';
 	import Port from './Port.svelte';
@@ -67,6 +68,7 @@
 	let parked = false;
 	let alchemySeed: GalleryImage | null = seedImage;
 	let activeAsk: PortAskItem | null = null;
+	let showOps = false;
 	let answeredAskKeys = new Set<string>();
 	const admin = $user?.role === 'admin';
 	// what was known last time, so that levels and alloy do not start from nothing
@@ -96,7 +98,7 @@
 		lastApprovalId = '';
 	}
 
-	$: covered.set(!!activeAsk || (!!$orbitApproval && !$orbitApproval.minimized));
+	$: covered.set(!!activeAsk || showOps || (!!$orbitApproval && !$orbitApproval.minimized));
 
 	onMount(() => {
 		box.showModal();
@@ -128,7 +130,13 @@
 	function openAsk(item: PortAskItem) {
 		$holdClose?.();
 		play('tap');
+		showOps = false;
 		activeAsk = item;
+	}
+	function openOps() {
+		$holdClose?.();
+		play('tap');
+		showOps = true;
 	}
 	/** A question counts as it does on a 真事卡, once; for a command nothing is given, whatever one says to it. */
 	function markAskAnswered(key: string) {
@@ -141,6 +149,10 @@
 		if ($orbitApproval && !$orbitApproval.minimized) return;
 		if (activeAsk) {
 			activeAsk = null;
+			return;
+		}
+		if (showOps) {
+			showOps = false;
 			return;
 		}
 		if ($holdClose) $holdClose();
@@ -162,6 +174,7 @@
 	 * Until then a command to approve is asked about on the page again, and not behind it. */
 	async function openChat(target: string) {
 		activeAsk = null;
+		showOps = false;
 		if ($holdClose) {
 			$holdClose();
 			// a game that had nothing to keep just left
@@ -219,6 +232,11 @@
 			activeAsk = null;
 			return;
 		}
+		if (showOps) {
+			e.preventDefault();
+			showOps = false;
+			return;
+		}
 		const sheet = sheets.at(-1);
 		if (sheet) {
 			e.preventDefault();
@@ -243,6 +261,18 @@
 			{#if admin}
 				<span class="g-money is-alloy" title="合金：AI 每做完一件真任务得 3 块"><img src={artUrl('icon-alloy')} alt="合金" />{alloy.toLocaleString('en-US')}</span>
 			{/if}
+			<button
+				type="button"
+				class="g-round is-ops"
+				aria-label="星港指挥台：直接操作 HaloWebUI"
+				title="星港指挥台：发指令 / 记笔记 / 记记忆"
+				data-halo-port-ops-btn
+				on:click={openOps}
+			>
+				<svg viewBox="0 0 20 20" aria-hidden="true">
+					<path d="M4 5.5h12M4 10h8M4 14.5h6M14.5 11v6M11.5 14h6" />
+				</svg>
+			</button>
 			<button
 				type="button"
 				class="g-round"
@@ -276,7 +306,7 @@
 			{#if !ready}
 				<div class="g-wait"><img src={artUrl('icon-chest')} alt="" /><span>正在靠岸…</span></div>
 			{:else if place === 'port'}
-				<Port voyages={admin ? $voyages : []} {fleet} tasks={admin} {go} {leaveTo} />
+				<Port voyages={admin ? $voyages : []} {fleet} tasks={admin} {go} {leaveTo} onOpenOps={openOps} />
 			{:else if place === 'voyage'}
 				<Voyage {fleet} {alloy} />
 			{:else if place === 'fishing'}
@@ -328,6 +358,11 @@
 					onAnswered={markAskAnswered}
 					onClose={() => (activeAsk = null)}
 					onOpenChat={openChat}
+				/>
+			{:else if showOps}
+				<PortOpsSheet
+					onClose={() => (showOps = false)}
+					onOpen={openChat}
 				/>
 			{/if}
 		</main>
@@ -495,6 +530,9 @@
 		stroke-width: 2.6;
 		stroke-linecap: round;
 		stroke-linejoin: round;
+	}
+	header .is-ops {
+		background: #dff2ff;
 	}
 	dialog :global(.g-x) {
 		width: 32px;

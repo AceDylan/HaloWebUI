@@ -3,8 +3,11 @@
 	// send the partners to use what stands there (acts.ts).
 	import { onDestroy, onMount, tick } from 'svelte';
 	import type { RunnerVoyage } from '$lib/apis/hermes';
+	import { config, models, user } from '$lib/stores';
+	import { hermesModelSelection } from '$lib/utils/hermes';
 	import { acts } from './acts';
 	import { artUrl } from './art';
+	import { buildingRealAction, dispatchFromPort, HERO_RUNNER_CMD, heroRealPage, LOT_PORT_PLACE, lotDispatchPrompt, matchHeroModel } from './port-ops';
 	import { combosOf } from './base-combos';
 	import {
 		arranged,
@@ -58,7 +61,7 @@
 	import { type NextStep, nextSteps } from './next-steps';
 	import { add, addToday, atLeast, change, coinsOf, earn, num, save, write } from './save';
 	import { buzz, play } from './sfx';
-	import { type Place, type YardCorner, yardCorner, yardLot } from './ui';
+	import { type Place, portGo, type YardCorner, yardCorner, yardLot } from './ui';
 	import { gainsOf } from './waits';
 	import { didKey, fillWishes, FIRST_COINS, nameOfKind, nextWish, wishDone, wishesShort } from './wishes';
 	import { wishGifts, yardCount, yardWaits } from './yard-waits';
@@ -141,13 +144,36 @@
 	/** only while the dock is free to show them: each is tried on a copy */
 	$: steps = idle ? nextSteps({ save: $save, items, fleet, city: $cityRows, alloy }) : [];
 	$: idle = !tab && !holding && !person && !chosen && !lot;
-	const LOT_PLACE: Partial<Record<LotId, { place: Place; label: string }>> = {
-		tower: { place: 'crew', label: '去调度塔' },
-		power: { place: 'gate', label: '去星门讨伐' },
-		lab: { place: 'cargo', label: '去星际物流' },
-		studio: { place: 'treasure', label: '去图库寻宝' },
-		library: { place: 'taste', label: '去我的眼光' }
-	};
+	$: admin = $user?.role === 'admin';
+	$: personHero = person ? heroAt(who) : null;
+	$: personRunnerCmd = personHero && admin ? (HERO_RUNNER_CMD[personHero.id] ?? '') : '';
+	$: personModel = personHero ? matchHeroModel(personHero.id, $models as never) : null;
+	$: personPage = personHero ? heroRealPage(personHero.id) : null;
+	$: homeReal = home ? buildingRealAction(home.id) : null;
+
+	function dispatchProject(target: LotNow) {
+		const hm = hermesModelSelection($models as never, $config?.hermes_agent_model_ids);
+		void dispatchFromPort(
+			{ to: 'chat', text: lotDispatchPrompt(target.lot), models: hm ? [hm] : [], ownerId: $user?.id },
+			{ go: $portGo }
+		);
+	}
+	function dispatchPersonWork() {
+		if (!personHero) return;
+		if (personRunnerCmd) {
+			const hm = hermesModelSelection($models as never, $config?.hermes_agent_model_ids);
+			void dispatchFromPort(
+				{ to: 'chat', text: personRunnerCmd, models: hm ? [hm] : [], ownerId: $user?.id },
+				{ go: $portGo }
+			);
+			return;
+		}
+		if (personModel) {
+			void dispatchFromPort({ to: 'chat', models: [personModel.id], ownerId: $user?.id }, { go: $portGo });
+			return;
+		}
+		if (personPage) $portGo?.(personPage.href);
+	}
 
 	onMount(() => {
 		recallCity();
@@ -660,6 +686,11 @@
 				<div class="acts">
 					<button type="button" class="g-btn is-small is-sky" on:click={() => view.chat(who)}>说句话</button>
 					<button type="button" class="g-btn is-small is-mint" aria-pressed={sending} on:click={() => (sending = !sending)}>让 ta 去…</button>
+					{#if personRunnerCmd}
+						<button type="button" class="g-btn is-small is-coral" data-halo-base-person-dispatch={personHero?.id} on:click={dispatchPersonWork}>给 ta 派活</button>
+					{:else if personModel || personPage}
+						<button type="button" class="g-btn is-small is-gold" data-halo-base-person-chat={personHero?.id} on:click={dispatchPersonWork}>{personPage ? personPage.label : '找 ta 开聊'}</button>
+					{/if}
 					<button type="button" class="g-btn is-small" aria-pressed={following} on:click={() => (following = !following)}>{following ? '不跟了' : '跟着看'}</button>
 				</div>
 			</div>
@@ -687,7 +718,8 @@
 				</div>
 				<div class="acts">
 					{#if here.fresh}<button type="button" class="g-btn is-small is-gold" on:click={() => here && unwrap([here])}>拆礼包 +{here.fresh * GIFT_COINS}</button>{/if}
-					{#if LOT_PLACE[here.lot.id]}<button type="button" class="g-btn is-small is-mint" data-halo-city-lot-go={here.lot.id} on:click={() => { const t = here && LOT_PLACE[here.lot.id]; if (t) go(t.place); }}>{LOT_PLACE[here.lot.id]?.label}</button>{/if}
+					{#if admin}<button type="button" class="g-btn is-small is-coral" data-halo-city-lot-dispatch={here.lot.id} on:click={() => here && dispatchProject(here)}>给此项目派活</button>{/if}
+					{#if LOT_PORT_PLACE[here.lot.id]}<button type="button" class="g-btn is-small is-mint" data-halo-city-lot-go={here.lot.id} on:click={() => { const t = here && LOT_PORT_PLACE[here.lot.id]; if (t) go(t.place); }}>{LOT_PORT_PLACE[here.lot.id]?.label}</button>{/if}
 					<button type="button" class="g-btn is-small is-sky" on:click={() => spot && send(spot)}>叫人来{act?.name}</button>
 				</div>
 			</div>
@@ -707,6 +739,9 @@
 						<button type="button" class="g-btn is-small is-sky" disabled={!forge.alloy} on:click={smelt}>{forge.alloy ? `取 ${forge.alloy} 合金` : '等真任务交货'}</button>
 					{:else}
 						<button type="button" class="g-btn is-small is-sky" on:click={() => home && enter(home)}>进去</button>
+					{/if}
+					{#if homeReal}
+						<button type="button" class="g-btn is-small" data-halo-base-building-real={home.id} on:click={() => homeReal && $portGo?.(homeReal.href)}>{homeReal.label}</button>
 					{/if}
 					{#if price}
 						<button type="button" class="g-btn is-small is-mint" on:click={() => home && raise(home)}>

@@ -66,6 +66,8 @@
 	export let tasks = true;
 	/** out of the port, to where a real mission is done */
 	export let leaveTo: (mission: Mission) => void;
+	/** open the in-port HaloWebUI workbench sheet (dispatch / quick note / quick memory) */
+	export let onOpenOps: (() => void) | null = null;
 
 	let pier: HTMLElement;
 	let line = '';
@@ -341,6 +343,7 @@
 	<div class="till">
 		{#if crates.length}<button type="button" class="g-btn is-small" aria-label={`码头上有 ${crates.length} 个补给箱，去看看`} on:click={() => pier.scrollIntoView({ block: 'center', behavior: calm() ? 'auto' : 'smooth' })}><img src={artUrl('icon-crate')} alt="" />{crates.length}</button>{/if}
 		<button type="button" class="g-btn is-small is-gold" disabled={waiting < 1} on:click={collect}><img src={artUrl('icon-coin')} alt="星币" />{waiting < 1 ? '攒着呢' : `收 ${waiting}`}</button>
+		{#if onOpenOps}<button type="button" class="g-btn is-small is-sky" data-halo-port-hall-ops on:click={onOpenOps}><img src={artUrl('icon-blueprint')} alt="" />指挥台</button>{/if}
 		<button type="button" class="g-btn is-small is-mint" on:click={() => go('base')}><img src={artUrl('icon-hammer')} alt="" />建设星港</button>
 	</div>
 	<span class="rank"><img src={artUrl('icon-cup')} alt="" />{ranks[fleet.rank][1]}</span>

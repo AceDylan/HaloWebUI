@@ -5,6 +5,7 @@
 	// and handle live command approvals right inside 星港 without abandoning the current round.
 	import { onDestroy, onMount } from 'svelte';
 	import { hermesActiveRuns, hermesBackgroundRuns, user, workActivity } from '$lib/stores';
+	import { createRunStopper } from '$lib/utils/runner-stop';
 	import { orbitApproval, setOrbitApprovalMinimized } from './approval-bridge';
 	import { artUrl } from './art';
 	import { askDealtWith, askKeyOf, askOnCard, dealAsks, errandsFor, stock } from './errands';
@@ -48,6 +49,12 @@
 	let initialized = false;
 	let expanded = false;
 	let now = Date.now() / 1000;
+	let armedStopId: string | null = null;
+	let stoppingRunId: string | null = null;
+	const stopper = createRunStopper((state) => {
+		armedStopId = state.armed;
+		stoppingRunId = state.stopping;
+	});
 
 	async function scanAsks(force = false) {
 		if (!onOpenAsk || $user?.role !== 'admin' || $resting) return;
@@ -165,6 +172,7 @@
 	onDestroy(() => {
 		alive = false;
 		clearInterval(clock);
+		stopper.dispose();
 		offRunners();
 		offWork();
 		offActive();
@@ -216,6 +224,11 @@
 	const openInPlace = () => {
 		play('tap');
 		setOrbitApprovalMinimized(false);
+	};
+	const pressStop = (row: WatchItem) => {
+		if (!row.runId) return;
+		play(armedStopId === row.runId ? 'snap' : 'tap');
+		void stopper.press({ run_id: row.runId, agent: row.agent || row.label });
 	};
 
 	$: head = live.find((item) => item.state === 'waiting' || (item.quietMinutes ?? 0) > 0) ?? live[0] ?? null;
@@ -270,18 +283,33 @@
 {#if !quiet && live.length}
 	<div class="now" data-halo-port-live>
 		{#each live.slice(0, 4) as row (row.key)}
-			<button
-				type="button"
-				class:is-wait={row.state === 'waiting' || (row.quietMinutes ?? 0) > 0}
-				title={row.activity || runningCaption(row, now)}
-				on:click={() =>
-					row.kind === 'approval' && canApproveInPlace(row.requestId)
-						? openInPlace()
-						: row.href && onOpen(row.href)}
-			>
-				<img src={artUrl(row.icon)} alt="" />
-				<span>{runningCaption(row, now)}</span>
-			</button>
+			<span class="now-chip">
+				<button
+					type="button"
+					class:is-wait={row.state === 'waiting' || (row.quietMinutes ?? 0) > 0}
+					title={row.activity || runningCaption(row, now)}
+					on:click={() =>
+						row.kind === 'approval' && canApproveInPlace(row.requestId)
+							? openInPlace()
+							: row.href && onOpen(row.href)}
+				>
+					<img src={artUrl(row.icon)} alt="" />
+					<span>{runningCaption(row, now)}</span>
+				</button>
+				{#if row.kind === 'runner' && row.runId && $user?.role === 'admin'}
+					<button
+						type="button"
+						class="now-stop"
+						class:is-armed={armedStopId === row.runId}
+						disabled={stoppingRunId === row.runId}
+						data-halo-port-live-stop={row.runId}
+						title={armedStopId === row.runId ? `再点一次停止 ${row.label}` : `原地停止 ${row.label}`}
+						on:click={() => pressStop(row)}
+					>
+						{stoppingRunId === row.runId ? '停止中…' : armedStopId === row.runId ? '确认停' : '停'}
+					</button>
+				{/if}
+			</span>
 		{/each}
 	</div>
 {:else if quiet && head}
@@ -330,6 +358,18 @@
 										配便当
 									</button>
 								{/if}
+								{#if row.kind === 'runner' && row.runId && $user?.role === 'admin'}
+									<button
+										type="button"
+										class="g-btn is-small"
+										class:is-coral={armedStopId === row.runId}
+										disabled={stoppingRunId === row.runId}
+										data-halo-port-mini-stop={row.runId}
+										on:click={() => pressStop(row)}
+									>
+										{stoppingRunId === row.runId ? '停止中…' : armedStopId === row.runId ? '确认停止' : '停止'}
+									</button>
+								{/if}
 								{#if row.href}
 									<button type="button" class="g-btn is-small" on:click={() => onOpen(row.href)}>去看看</button>
 								{/if}
@@ -369,6 +409,12 @@
 		flex-wrap: wrap;
 		padding: 8px 14px 0;
 	}
+	.now-chip {
+		display: inline-flex;
+		align-items: center;
+		gap: 4px;
+		max-width: 100%;
+	}
 	.now button {
 		display: inline-flex;
 		align-items: center;
@@ -381,6 +427,16 @@
 		color: var(--ink);
 		font-size: 12.5px;
 		font-weight: 700;
+		cursor: pointer;
+	}
+	.now button.now-stop {
+		padding: 2px 9px;
+		background: #ffe6df;
+		font-size: 11.5px;
+		font-weight: 850;
+	}
+	.now button.now-stop.is-armed {
+		background: var(--coral);
 	}
 	.now button.is-wait {
 		background: #fff0cc;

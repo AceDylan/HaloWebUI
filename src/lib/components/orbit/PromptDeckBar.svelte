@@ -13,6 +13,7 @@
 	import { formatError } from '$lib/utils/format-error';
 	import { handOff, HANDOFF_PATH } from '$lib/utils/handoff';
 	import { artUrl } from './art';
+	import { launch } from './launch';
 	import { noteStill, stillAt } from './memory-sort';
 	import { offPlays } from './off';
 	import PlayOff from './PlayOff.svelte';
@@ -209,6 +210,7 @@
 			<button type="button" class="plb-btn" data-halo-pd-draw on:click={drawOne}>
 				{drawn ? '再抽一卡' : '手气抽一卡'}
 			</button>
+			<button type="button" class="plb-btn" data-halo-pd-open-deck title="去星港的星牌秘境玩牌" on:click={() => void launch('deck')}>星牌秘境 ›</button>
 			<PlayOff id="prompt-deck" />
 		</header>
 

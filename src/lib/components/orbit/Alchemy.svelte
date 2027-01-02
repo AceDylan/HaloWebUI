@@ -1,15 +1,17 @@
 <script lang="ts">
 	// 灵感炼金: cards in, a picture recipe out. Nothing here asks a model; that is up to the workbench.
 	import { onMount } from 'svelte';
-	import { goto } from '$app/navigation';
 	import { toast } from 'svelte-sonner';
 	import type { AlbumId } from '$lib/apis/image-studio';
+	import { createNewPrompt } from '$lib/apis/prompts';
 	import { user } from '$lib/stores';
 	import { copyToClipboard } from '$lib/utils';
-	import { handOff, HANDOFF_PATH } from '$lib/utils/handoff';
+	import { formatError } from '$lib/utils/format-error';
 	import { fallbackToOriginal, imageThumbUrl, type GalleryImage } from '$lib/utils/image-studio-storage';
 	import { ALBUM_LABELS } from './album-data';
 	import { artUrl } from './art';
+	import { dispatchFromPort } from './port-ops';
+	import { portGo } from './ui';
 	import {
 		extractCardsFromArtwork,
 		galleryResonanceOf,
@@ -99,6 +101,8 @@
 	let pickerPage = 0;
 	let extractedFrom: { image: GalleryImage; matched: number; albumName: string } | null = null;
 	let seededKey = '';
+	let savingPrompt = false;
+	let savedPrompts = new Set<string>();
 
 	const theme = themeOf();
 	if (!num($save, 'card.first')) {
@@ -276,7 +280,7 @@
 		play('match');
 	}
 
-	function toStudio(prompt: string) {
+	async function toStudio(prompt: string) {
 		if (canReturn) {
 			use({
 				id: '',
@@ -288,16 +292,35 @@
 			});
 			return;
 		}
-		// the workbench takes what is handed to it when it opens: lying under this window it would not look
-		if (location.pathname.startsWith('/workspace/images')) return void copy(prompt);
-		let ok = false;
+		const state = await dispatchFromPort(
+			{ to: 'studio', text: prompt, ownerId: $user?.id },
+			{
+				go: $portGo,
+				onCopied: () => toast.success('提示词已复制并切回生图工作台，粘贴即可生成')
+			}
+		);
+		if (state === 'failed') toast.error('带去失败，请点「复制提示词」手动粘贴');
+	}
+	async function saveAsPrompt(b: Brew, prompt: string) {
+		if (savingPrompt || savedPrompts.has(prompt)) return;
+		savingPrompt = true;
 		try {
-			ok = handOff(sessionStorage, { to: 'studio', text: prompt, ownerId: $user?.id });
-		} catch {
-			// Storage can be switched off.
+			const name = `炼金·${b.name}`.slice(0, 40);
+			const made = await createNewPrompt(localStorage.token, {
+				name,
+				content: prompt,
+				access_control: {}
+			});
+			if (!made?.id) throw new Error('没存上，请稍后再试');
+			savedPrompts = new Set([...savedPrompts, prompt]);
+			play('gem');
+			toast.success(`已存为提示词「${name}」，聊天打 / 可直接调用`);
+		} catch (error) {
+			play('no');
+			toast.error(formatError(error, '没存成提示词，请稍后再试'));
+		} finally {
+			savingPrompt = false;
 		}
-		if (ok) void goto(HANDOFF_PATH.studio);
-		else void copy(prompt);
 	}
 	async function copy(prompt: string) {
 		if (await copyToClipboard(prompt)) toast.success('提示词已复制');
@@ -558,7 +581,16 @@
 			</div>
 			<p class="prompt">{result.prompt}</p>
 			<div class="g-acts">
-				<button type="button" class="g-btn is-coral" on:click={() => result && toStudio(result.prompt)}>带去生图工作台</button>
+				<button type="button" class="g-btn is-coral" data-halo-alchemy-studio on:click={() => result && void toStudio(result.prompt)}>带去生图工作台</button>
+				<button
+					type="button"
+					class="g-btn is-mint"
+					data-halo-alchemy-save-prompt
+					disabled={savingPrompt || savedPrompts.has(result.prompt)}
+					on:click={() => result && void saveAsPrompt(result.brew, result.prompt)}
+				>
+					{savedPrompts.has(result.prompt) ? '已存为提示词' : savingPrompt ? '正在存…' : '存为提示词'}
+				</button>
 				<button type="button" class="g-btn" on:click={() => result && copy(result.prompt)}>复制提示词</button>
 				<button type="button" class="g-btn" aria-pressed={saved} on:click={() => keep(b)}>{saved ? '已收进配方本' : '收进配方本'}</button>
 				<button type="button" class="g-btn" on:click={() => (result = null)}>接着炼</button>

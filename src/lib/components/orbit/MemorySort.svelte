@@ -6,6 +6,7 @@
 	import './play-bar.css';
 	import { deleteMemoryById, setMemoryPinned, updateMemoryById } from '$lib/apis/memories';
 	import { artUrl } from './art';
+	import { launch } from './launch';
 	import {
 		agedMemories,
 		agoText,
@@ -144,6 +145,7 @@
 				<small role="status">{said || (hand.length ? '它记着的这几条，现在还对吗？' : `有 ${aged.length} 条很久没动过了，一次看 ${Math.min(HAND, aged.length)} 条`)}</small>
 			</div>
 			{#if !hand.length && aged.length}<button type="button" class="plb-btn is-gold" on:click={deal} data-halo-ms-deal>{said ? '再来一手' : '发一手'}</button>{/if}
+			<button type="button" class="plb-btn" data-halo-ms-open-port title="去星港大厅和指挥台" on:click={() => void launch('port')}>星港 ›</button>
 			<PlayOff id="memory-sort" />
 		</div>
 		{#each hand as one (one.id)}

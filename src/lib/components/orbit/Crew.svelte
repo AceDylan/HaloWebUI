@@ -2,9 +2,15 @@
 	// 调度塔: which partners really work. Everything here is read from the model gateway's own log and
 	// from what HaloWebUI keeps (crew-live.ts); a model the gateway has no channel for sleeps by itself.
 	import { onDestroy, onMount } from 'svelte';
+	import { toast } from 'svelte-sonner';
 	import type { ModelCall } from '$lib/apis/hermes';
-	import { user } from '$lib/stores';
+	import { config, models, settings, user } from '$lib/stores';
+	import { formatError } from '$lib/utils/format-error';
+	import { hermesModelSelection } from '$lib/utils/hermes';
+	import { resolveModelSelectionId } from '$lib/utils/model-identity';
+	import { saveUserSettingsPatch } from '$lib/utils/user-settings';
 	import { artUrl } from './art';
+	import { dispatchFromPort, HERO_RUNNER_CMD, heroRealPage, matchHeroModel } from './port-ops';
 	import { byDuty, crewBook, crewLost, type CrewNow, dutyNames, dutyWaiting, faultNames, lineOf, liveOf, loadCrew, onDuty, rooms, roomOf, roster, takeDuty, versionOf, wellOf } from './crew-live';
 	import {
 		cheerCrewMvp,
@@ -103,7 +109,20 @@
 	let picked = '';
 	let line = '';
 	let quiet: ReturnType<typeof setTimeout>;
+	let savingDefault = false;
+	let defaultNote = '';
+	let undoDefaultModels: string[] | null = null;
+	let lastPicked = '';
 	$: one = $roster.find((c) => c.hero.id === picked) ?? null;
+	$: if (picked !== lastPicked) {
+		lastPicked = picked;
+		defaultNote = '';
+		undoDefaultModels = null;
+	}
+	$: oneRunnerCmd = one && admin ? (HERO_RUNNER_CMD[one.hero.id] ?? '') : '';
+	$: oneModel = one ? matchHeroModel(one.hero.id, $models as never, [one.last?.model ?? '', ...one.names]) : null;
+	$: onePage = one ? heroRealPage(one.hero.id) : null;
+	$: currentDefault = resolveModelSelectionId($models as never, ($settings?.models ?? [])[0] ?? '');
 	$: deeds = heroDeeds($totals.models, fleet.tasks);
 	// who judges and who looks things up gives no answers: theirs is the work that was fetched
 	$: did = one ? (deeds.get(one.hero.id) ?? num($save, `gt.duty.${one.hero.id}`)) : 0;
@@ -113,6 +132,55 @@
 		picked = c.hero.id;
 		line = '';
 		play('tap');
+	}
+	function dispatchHero(cmd: string) {
+		const hm = hermesModelSelection($models as never, $config?.hermes_agent_model_ids);
+		picked = '';
+		void dispatchFromPort(
+			{ to: 'chat', text: cmd, models: hm ? [hm] : [], ownerId: $user?.id },
+			{ go: leaveFor }
+		);
+	}
+	function chatWithModel(modelId: string) {
+		picked = '';
+		void dispatchFromPort({ to: 'chat', models: [modelId], ownerId: $user?.id }, { go: leaveFor });
+	}
+	async function adoptDefaultModel(target: { id: string; name: string }) {
+		if (savingDefault) return;
+		savingDefault = true;
+		const before = $settings;
+		const prevModels = Array.isArray(before?.models) ? [...before.models] : [];
+		try {
+			await saveUserSettingsPatch(localStorage.token, { models: [target.id] });
+			settings.set({ ...before, models: [target.id] });
+			undoDefaultModels = prevModels;
+			defaultNote = `新对话默认模型已换成 ${target.name}`;
+			play('gem');
+			toast.success(defaultNote);
+		} catch (error) {
+			play('no');
+			toast.error(formatError(error, '没换成默认模型，请稍后再试'));
+		} finally {
+			savingDefault = false;
+		}
+	}
+	async function undoDefaultModel() {
+		if (savingDefault || undoDefaultModels === null) return;
+		savingDefault = true;
+		const before = $settings;
+		const prev = undoDefaultModels;
+		try {
+			await saveUserSettingsPatch(localStorage.token, { models: prev });
+			settings.set({ ...before, models: prev });
+			undoDefaultModels = null;
+			defaultNote = '已恢复原来的默认模型';
+			play('snap');
+		} catch (error) {
+			play('no');
+			toast.error(formatError(error, '没恢复成，请去设置里修改'));
+		} finally {
+			savingDefault = false;
+		}
 	}
 	function talk() {
 		if (!one) return;
@@ -299,7 +367,34 @@
 			<div><dt>带进星门讨伐</dt><dd>攻击 +{live.atk}%，速度 +{live.spd}，暴击率 +{live.crit}%</dd></div>
 			{#if liveOthers}<div><dt>今日带动玩法</dt><dd data-halo-crew-boosts>{liveOthers}</dd></div>{/if}
 		</dl>
-		<div class="g-acts"><button type="button" class="g-btn is-small" on:click={() => go('gate')}>去星门讨伐</button><button type="button" class="g-btn is-small is-gold" on:click={() => (picked = '')}>好</button></div>
+		{#if defaultNote}
+			<p class="default-note" role="status" data-halo-crew-default-note>
+				{defaultNote}
+				{#if undoDefaultModels !== null}
+					<button type="button" class="link" disabled={savingDefault} data-halo-crew-default-undo on:click={() => void undoDefaultModel()}>撤回</button>
+				{/if}
+			</p>
+		{/if}
+		<div class="g-acts">
+			{#if oneRunnerCmd}
+				<button type="button" class="g-btn is-small is-coral" data-halo-crew-dispatch={one.hero.id} on:click={() => dispatchHero(oneRunnerCmd)}>给它派件活</button>
+			{/if}
+			{#if oneModel}
+				<button type="button" class="g-btn is-small is-sky" data-halo-crew-chat={one.hero.id} on:click={() => oneModel && chatWithModel(oneModel.id)}>用它开新对话</button>
+				{#if oneModel.id !== currentDefault}
+					<button type="button" class="g-btn is-small is-mint" disabled={savingDefault} data-halo-crew-default={one.hero.id} on:click={() => oneModel && void adoptDefaultModel(oneModel)}>
+						{savingDefault ? '切换中…' : '设为默认对话'}
+					</button>
+				{:else}
+					<span class="g-tag" data-halo-crew-is-default>当前默认模型</span>
+				{/if}
+			{/if}
+			{#if onePage}
+				<button type="button" class="g-btn is-small is-sky" data-halo-crew-page={one.hero.id} on:click={() => { const href = onePage?.href; picked = ''; if (href) leaveFor(href); }}>{onePage.label}</button>
+			{/if}
+			<button type="button" class="g-btn is-small" on:click={() => go('gate')}>去星门讨伐</button>
+			<button type="button" class="g-btn is-small is-gold" on:click={() => (picked = '')}>好</button>
+		</div>
 	</div></div>
 {/if}
 
@@ -676,6 +771,15 @@
 	}
 	.who-sheet h3 {
 		margin-top: 9px;
+	}
+	.default-note {
+		margin: 8px 0 0;
+		padding: 6px 10px;
+		border-radius: 11px;
+		background: #d9f6e6;
+		font-size: 12.5px;
+		font-weight: 750;
+		text-align: center;
 	}
 	.of {
 		font-size: 12.5px;

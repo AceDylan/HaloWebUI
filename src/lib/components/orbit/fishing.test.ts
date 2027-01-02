@@ -4,7 +4,7 @@ import { describe, expect, it, vi } from 'vitest';
 vi.mock('$lib/apis/hermes', () => ({}));
 
 import { cmOf, gradeOf, hatch, knownOf, openZones, ordersOf, payOf, species, starPay, TACKLE_MAX, tackleCost, tackleIds, tankCoins, tankRate, weatherOf, weightOf, zones, type Scene } from './fishing-data';
-import { hook, openPond, press, pull, release, tick, type Pond } from './fishing-engine';
+import { hook, jiggle, openPond, press, pull, release, tick, type Pond } from './fishing-engine';
 import { seeded } from './rand';
 import { emptySave } from './save';
 
@@ -118,5 +118,34 @@ describe('星海垂钓', () => {
 		expect(time('holeshark', 0)).toBeGreaterThan(time('leafsardine', 0));
 		expect(time('leafsardine', 5)).toBeLessThan(time('leafsardine', 0));
 		expect(time('timeleviathan', 20)).toBeLessThan(time('timeleviathan', 5));
+	});
+	it('supports active lure jiggle during wait (with cooldown and nibble guard) and fever hook bonus', () => {
+		const rand = seeded(11);
+		const p = openPond(scene, { rod: 0, reel: 0 }, rand);
+		expect(jiggle(p, rand)).toBe('idle');
+		press(p);
+		for (let i = 0; i < 25; i++) tick(p, 1 / 60, true, rand);
+		release(p);
+		while (p.phase === 'fly') tick(p, 1 / 60, false, rand);
+		expect(p.phase).toBe('wait');
+
+		// First jiggle succeeds, sets cooldown, and attracts/pulls a target closer
+		expect(jiggle(p, rand)).toBe('lured');
+		expect(p.jiggleCd).toBeGreaterThan(0);
+		expect(jiggle(p, rand)).toBe('cooling');
+
+		// Once a fish starts nibbling, jiggle protects against scaring it away
+		p.jiggleCd = 0;
+		p.nibbles = 1;
+		expect(jiggle(p, rand)).toBe('nibbling');
+
+		// Fever hook gives higher starting line and higher underwater chest rate
+		const sardine = { species: species[0], size: 0.5, cm: 10, shiny: false };
+		const normal = hook(sardine, { rod: 0, reel: 0 }, false, seeded(1), false);
+		const fever = hook(sardine, { rod: 0, reel: 0 }, false, seeded(1), true);
+		expect(fever.line).toBeGreaterThan(normal.line);
+		const chestsNormal = Array.from({ length: 400 }, (_, i) => hook(sardine, { rod: 0, reel: 0 }, false, seeded(100 + i), false).chest).filter(Boolean).length;
+		const chestsFever = Array.from({ length: 400 }, (_, i) => hook(sardine, { rod: 0, reel: 0 }, false, seeded(100 + i), true).chest).filter(Boolean).length;
+		expect(chestsFever).toBeGreaterThan(chestsNormal);
 	});
 });

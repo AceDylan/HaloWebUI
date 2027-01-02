@@ -236,4 +236,28 @@ describe('星牌秘境', () => {
 		expect(refundOf(old)).toBeNull();
 		expect(refundOf(s())).toBeNull();
 	});
+	it('computes fightAssistOf for unspent-energy end-turn guard and full-block safety indicator', () => {
+		const run = fresh({ seed: 9 });
+		deck.enter(run, deck.waysOn(run)[0]);
+		const f = run.fight!;
+		f.energy = 2;
+		f.hand = [{ u: 1, id: 'c-slash', up: false }];
+		f.block = 0;
+		const incoming = deck.threatAll(run);
+		const warn = deck.fightAssistOf(run);
+		expect(warn.warnEndTurn).toBe(true);
+		expect(warn.playableCount).toBe(1);
+		expect(warn.netDamage).toBe(incoming);
+		expect(warn.safe).toBe(false);
+
+		// Full guard marks safe when enemies are attacking
+		f.block = Math.max(incoming, 1);
+		const guarded = deck.fightAssistOf(run);
+		expect(guarded.netDamage).toBe(0);
+		expect(guarded.safe).toBe(incoming > 0);
+
+		// Zero energy -> no end-turn warning even with cards in hand
+		f.energy = 0;
+		expect(deck.fightAssistOf(run).warnEndTurn).toBe(false);
+	});
 });

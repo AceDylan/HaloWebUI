@@ -211,6 +211,39 @@ describe('小队演武', () => {
 		squad.reroll(again);
 		expect(again.shop).toEqual(g.shop);
 	});
+	it('highlights 2★/3★ merges and bond activations in shop, and computes post-fight MVP stats', () => {
+		const g = squad.newGame(7);
+		g.gold = 99;
+		// Place one dev (who=1, job=dev, pal=0) on board -> buying another distinct dev (who=10, job=dev) activates 2-dev bond!
+		g.units = [{ id: 1, who: 1, star: 1, x: 0, y: 0 }];
+		expect(squad.shopHintOf(g, 1)).toMatchObject({ starUp: 0, pair: true, badge: '成对' });
+		expect(squad.shopHintOf(g, 10)).toMatchObject({ starUp: 0, bondLabel: '亮开发', badge: '亮开发' });
+
+		// Two 1★ -> buying 3rd triggers 2★
+		g.units.push({ id: 2, who: 1, star: 1, x: 0, y: -1 });
+		expect(squad.shopHintOf(g, 1)).toMatchObject({ starUp: 2, badge: '升2★' });
+
+		// Two 2★ + two 1★ -> buying 3rd triggers 3★
+		g.units.push({ id: 3, who: 1, star: 2, x: 1, y: -1 }, { id: 4, who: 1, star: 2, x: 2, y: -1 });
+		expect(squad.shopHintOf(g, 1)).toMatchObject({ starUp: 3, badge: '升3★!' });
+
+		// Fight report tracks dealt / taken / healed and flags top ally as MVP
+		const f = squad.startFight(
+			[
+				{ id: 11, who: 1, star: 2, x: 1, y: 0 },
+				{ id: 12, who: 4, star: 2, x: 2, y: 1 }
+			],
+			squad.enemiesOf(1, 7),
+			77
+		);
+		for (let i = 0; i < 30 * 40 && !f.over; i++) squad.stepFight(f, 1 / 30);
+		const report = squad.fightReportOf(f);
+		expect(report).toHaveLength(2);
+		expect(report[0].mvp).toBe(true);
+		expect(report[0].dealt).toBeGreaterThan(0);
+		expect(report.some((r) => r.taken > 0)).toBe(true);
+		expect(report.reduce((sum, r) => sum + r.sharePct, 0)).toBeGreaterThanOrEqual(99);
+	});
 });
 
 describe('灵感炼金', () => {

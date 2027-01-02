@@ -71,8 +71,10 @@ export interface WorkActivityLike {
 
 export interface ActiveHermesRunLike {
 	chat_id: string;
+	message_id?: string;
 	run_id: string;
 	started_at: number;
+	steers?: number;
 	title: string | null;
 	awaiting_approval?: boolean;
 	approval?: {
@@ -81,6 +83,35 @@ export interface ActiveHermesRunLike {
 		description?: string;
 		since?: number;
 	} | null;
+}
+
+export interface SteerableRunBrief {
+	chat_id: string;
+	message_id: string;
+	run_id: string;
+	title: string;
+	steers: number;
+}
+
+/** Active Hermes replies that can receive an in-place steer message from inside 星港. */
+export function steerableRunsOf(
+	activeRuns: readonly ActiveHermesRunLike[] | null | undefined
+): SteerableRunBrief[] {
+	const out: SteerableRunBrief[] = [];
+	const seen = new Set<string>();
+	for (const run of activeRuns ?? []) {
+		if (!run?.chat_id || !run?.message_id || !run?.run_id || run.awaiting_approval) continue;
+		if (seen.has(run.run_id)) continue;
+		seen.add(run.run_id);
+		out.push({
+			chat_id: run.chat_id,
+			message_id: run.message_id,
+			run_id: run.run_id,
+			title: (run.title || '进行中的对话').trim().slice(0, 28),
+			steers: Number(run.steers ?? 0) || 0
+		});
+	}
+	return out;
 }
 
 const WORK_META: Record<

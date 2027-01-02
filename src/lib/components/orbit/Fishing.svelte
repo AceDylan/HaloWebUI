@@ -41,7 +41,7 @@
 		type TackleId
 	} from './fishing-data';
 	import { aimCamera, cameraFor, drawFishing, loadFishing, type Camera, type FishingArt } from './fishing-draw';
-	import { back, openPond, press, release, tick, type Phase, type Pond } from './fishing-engine';
+	import { back, FEVER_COMBO, jiggle, openPond, press, release, tick, type Phase, type Pond } from './fishing-engine';
 	import { masterBonus } from './mastery';
 	import { crew } from './orbit';
 	import { dayKey } from './rand';
@@ -72,6 +72,7 @@
 	let phase: Phase = 'idle';
 	let held = false;
 	let combo = 0;
+	let jiggleCooling = false;
 	let big: Catch | null = null;
 	let small: Catch | null = null;
 	let smallLeft = 0;
@@ -135,6 +136,7 @@
 		pond.scene.lure = num($save, 'lure');
 		pond.scene.charm = num($save, 'charm');
 		pond.gear = gear;
+		pond.fever = combo >= FEVER_COMBO;
 	}
 
 	function baitNow(wanted: Bait): Bait {
@@ -222,11 +224,30 @@
 		release(pond);
 	}
 	function onKey(e: KeyboardEvent) {
-		if (e.code !== 'Space' || sheet || bottle === 'open' || $covered || e.target instanceof HTMLButtonElement) return;
+		if (sheet || bottle === 'open' || $covered || e.target instanceof HTMLButtonElement) return;
+		if ((e.code === 'KeyJ' || e.code === 'ArrowUp') && phase === 'wait') {
+			e.preventDefault();
+			if (!e.repeat) jiggleRod();
+			return;
+		}
+		if (e.code !== 'Space') return;
 		e.preventDefault();
 		if (e.repeat) return;
 		if (big) big = null;
 		else push();
+	}
+	function jiggleRod() {
+		if (!pond) return;
+		const res = jiggle(pond);
+		if (res === 'lured') {
+			jiggleCooling = true;
+			buzz(14);
+			say('轻抖浮漂，吸引附近的鱼游过来了');
+		} else if (res === 'nibbling') {
+			say('鱼正在试探啄钩，稳住等沉漂');
+		} else if (res === 'cooling') {
+			play('no');
+		}
 	}
 
 	function hear() {
@@ -265,6 +286,8 @@
 			if (!sheet && !big && bottle !== 'open' && !$covered) tick(pond, dt, held);
 			hear();
 			if (pond.phase !== phase) phase = pond.phase;
+			const cooling = pond.jiggleCd > 0;
+			if (cooling !== jiggleCooling) jiggleCooling = cooling;
 			if (phase === 'fight' && held && t - reelAt > 130) {
 				reelAt = t;
 				play('reel');
@@ -328,7 +351,7 @@
 	const hints: Partial<Record<Phase, string>> = {
 		idle: '按住蓄力，松手抛竿',
 		charge: '蓄得越满，抛得越远',
-		wait: '别急，等浮漂沉下去',
+		wait: '点「抖竿诱鱼」可加快聚鱼，浮漂沉下去立刻提竿',
 		bite: '就是现在，点！',
 		fight: '按住上升，松开下降，让绿框罩住鱼'
 	};
@@ -371,7 +394,11 @@
 				</button>
 			{/if}
 		{/if}
-		{#if combo > 1}<span class="chip is-combo">连钓 {combo}</span>{/if}
+		{#if combo >= FEVER_COMBO}
+			<span class="chip is-combo is-fever" data-halo-fishing-fever title="连钓 3 条起：开局收线进度更高、水下宝箱概率提升">手气正旺 · 连钓 {combo}</span>
+		{:else if combo > 1}
+			<span class="chip is-combo">连钓 {combo}</span>
+		{/if}
 	</div>
 
 	{#if bottle === 'found' && !big && phase !== 'fight' && phase !== 'bite'}
@@ -403,20 +430,33 @@
 				</button>
 			{/each}
 		</div>
-		<button
-			type="button"
-			class="g-btn cast is-{phase}"
-			disabled={!pond}
-			on:pointerdown={(e) => {
-				e.currentTarget.setPointerCapture?.(e.pointerId);
-				push();
-			}}
-			on:pointerup={up}
-			on:pointercancel={up}
-			on:contextmenu|preventDefault
-		>
-			{labels[phase]}
-		</button>
+		<div class="cast-group">
+			<button
+				type="button"
+				class="g-btn cast is-{phase}"
+				disabled={!pond}
+				on:pointerdown={(e) => {
+					e.currentTarget.setPointerCapture?.(e.pointerId);
+					push();
+				}}
+				on:pointerup={up}
+				on:pointercancel={up}
+				on:contextmenu|preventDefault
+			>
+				{labels[phase]}
+			</button>
+			{#if phase === 'wait'}
+				<button
+					type="button"
+					class="g-btn is-small is-sky lure-btn"
+					data-halo-fishing-jiggle
+					disabled={!pond || jiggleCooling}
+					on:click={jiggleRod}
+				>
+					{jiggleCooling ? '晃漂中…' : '抖竿诱鱼'}
+				</button>
+			{/if}
+		</div>
 		<nav aria-label="钓鱼的其他地方">
 			<button type="button" on:click={() => show('order')}>委托{#if ordersReady}<i></i>{/if}</button>
 			<button type="button" on:click={() => show('shop')}>渔具</button>
@@ -588,6 +628,14 @@
 		background: var(--gold);
 		touch-action: none;
 	}
+	.cast-group {
+		display: inline-flex;
+		align-items: center;
+		gap: 8px;
+	}
+	.lure-btn {
+		white-space: nowrap;
+	}
 	.cast.is-bite,
 	.cast.is-fight {
 		background: var(--coral);
@@ -650,6 +698,9 @@
 	.chip.is-combo {
 		background: var(--gold);
 		font-weight: 900;
+	}
+	.chip.is-fever {
+		background: linear-gradient(110deg, #ff9966, #ffd25e);
 	}
 	.toast {
 		position: absolute;
@@ -987,11 +1038,19 @@
 			min-height: 212px;
 			padding: 14px 12px;
 		}
-		.cast {
+		.cast-group {
 			order: -1;
 			width: 100%;
+			display: flex;
+		}
+		.cast {
+			flex: 1;
 			min-height: 74px;
 			font-size: 22px;
+		}
+		.lure-btn {
+			min-height: 74px;
+			padding: 0 14px;
 		}
 		.baits,
 		nav {

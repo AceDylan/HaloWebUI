@@ -3,7 +3,13 @@
  * - 让游戏内每个房间/伙伴/项目大楼都能操作真实 HaloWebUI 功能（绝不擅自自动发送扣费请求）
  * - 让 HaloWebUI 各个真功能页在等待或操作时一键直达最对应的星港房间
  */
-import type { HermesJob, RunnerVoyage, TaskInboxItem } from '$lib/apis/hermes';
+import type {
+	HermesJob,
+	HermesJobExecution,
+	HermesJobOutput,
+	RunnerVoyage,
+	TaskInboxItem
+} from '$lib/apis/hermes';
 import type { ImageDefaultModelCandidate } from '$lib/apis/image-default-model';
 import type { PromptRecord } from '$lib/apis/prompts';
 import type { Team, TeamPage } from '$lib/apis/teams';
@@ -131,7 +137,7 @@ export function cargoControlState(job: HermesJob): CargoControlState {
 }
 
 // ---- 星港真活指挥台 (PortOpsSheet) ----
-export type OpsTargetId = 'chat' | 'answer' | 'discuss' | 'studio' | 'teams' | 'runner';
+export type OpsTargetId = 'chat' | 'auto' | 'answer' | 'discuss' | 'studio' | 'video' | 'teams' | 'runner';
 
 export interface OpsTarget {
 	id: OpsTargetId;
@@ -142,9 +148,11 @@ export interface OpsTarget {
 
 export const OPS_TARGETS: readonly OpsTarget[] = [
 	{ id: 'chat', label: '新对话', hint: '填进首页聊天框' },
+	{ id: 'auto', label: '自动分流', hint: '智能判别最合适的工具' },
 	{ id: 'answer', label: '精答', hint: '单题深度查证' },
 	{ id: 'discuss', label: '讨论台', hint: '多模型圆桌' },
 	{ id: 'studio', label: '生图工作台', hint: '填进提示词框' },
+	{ id: 'video', label: '视频工作台', hint: '填进视频脚本/提示词' },
 	{ id: 'teams', label: '协作台', hint: '填进团队目标' },
 	{ id: 'runner', label: '后台任务', hint: '派给 Claude / Codex / AGY', adminOnly: true }
 ];
@@ -485,10 +493,10 @@ const FEAT_ACTIONS: Record<string, FeatAction> = {
 	debate: { label: '去讨论台 ›', href: '/discuss' },
 	team: { label: '去协作台 ›', href: '/teams' },
 	file: { label: '去知识库传资料 ›', href: '/workspace/knowledge' },
-	film: { label: '去视频工作台 ›', href: '/workspace/video' },
+	film: { label: '去视频工作台 ›', href: '/workspace/videos' },
 	auto: { label: '去自动分流 ›', href: '/auto' },
 	blind: { label: '去我的眼光 ›', place: 'taste' },
-	hunt: { label: '去视频工作台 ›', href: '/workspace/video' },
+	hunt: { label: '去视频工作台 ›', href: '/workspace/videos' },
 	check: { label: '去精答 ›', href: '/answer' },
 	card: { label: '去讨论台 ›', href: '/discuss' },
 	bet: { label: '去协作台 ›', href: '/teams' },
@@ -674,4 +682,76 @@ export function buildArenaContinuePrompt(
 		'',
 		'我想接着追问：'
 	].join('\n');
+}
+
+// ---- Batch 6: Cargo execution timeline, output archiving & resend check ----
+
+export interface CargoExecutionBrief {
+	status: 'ok' | 'failed' | 'running' | 'other';
+	label: string;
+	sourceLabel: string;
+	atMs: number;
+	error: string;
+}
+
+/** Whether a scheduled job output can be resent to an external delivery target (Telegram / QQ / etc.). */
+export function canResendJobOutput(
+	job: Pick<HermesJob, 'deliver'> | null | undefined,
+	output: Pick<HermesJobOutput, 'name'> | null | undefined
+): boolean {
+	if (!job || !output?.name) return false;
+	const deliver = String(job.deliver ?? '').trim().toLowerCase();
+	return Boolean(deliver && deliver !== 'local' && deliver !== 'none');
+}
+
+/** Normalize Hermes cron execution history into compact rows for Cargo.svelte. */
+export function normalizeJobExecutions(
+	rows: readonly HermesJobExecution[] | null | undefined,
+	limit = 4
+): CargoExecutionBrief[] {
+	if (!Array.isArray(rows)) return [];
+	return rows.slice(0, limit).map((row) => {
+		const rawStatus = String(row.status ?? '').toLowerCase();
+		const status: CargoExecutionBrief['status'] =
+			rawStatus === 'completed' || rawStatus === 'ok'
+				? 'ok'
+				: rawStatus === 'failed' || rawStatus === 'error'
+					? 'failed'
+					: rawStatus === 'running' || rawStatus === 'claimed'
+						? 'running'
+						: 'other';
+		const label =
+			status === 'ok' ? '成功' : status === 'failed' ? '失败' : status === 'running' ? '运行中' : row.status || '未知';
+		const rawSource = String(row.source ?? '').toLowerCase();
+		const sourceLabel = rawSource === 'direct' ? '手动' : rawSource === 'builtin' ? '定时' : '';
+		const stamp = row.finished_at || row.started_at || row.claimed_at || row.scheduled_at || '';
+		const parsed = stamp ? Date.parse(stamp) : 0;
+		return {
+			status,
+			label,
+			sourceLabel,
+			atMs: Number.isFinite(parsed) ? parsed : 0,
+			error: String(row.error ?? '').trim().slice(0, 80)
+		};
+	});
+}
+
+/** Build a clean Markdown workspace note from a scheduled job's latest output. */
+export function buildJobOutputNote(
+	job: Pick<HermesJob, 'name' | 'schedule_display'>,
+	content: string,
+	now = new Date()
+): { title: string; content: string } {
+	const d = `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}-${String(now.getDate()).padStart(2, '0')}`;
+	const name = (job.name || '定时任务').trim().slice(0, 32);
+	return {
+		title: `${d} 定时产出：${name}`,
+		content: [
+			`# ${job.name || '定时任务产出'}`,
+			'',
+			`> 来自星际物流归档${job.schedule_display ? ` · 计划 \`${job.schedule_display}\`` : ''}`,
+			'',
+			content.trim()
+		].join('\n')
+	};
 }

@@ -24,6 +24,8 @@ const hermesApi = vi.hoisted(() => ({
 	hermesJobAction: vi.fn(),
 	getHermesJobOutputs: vi.fn(),
 	getHermesJobExecutions: vi.fn(),
+	resendJobOutput: vi.fn(),
+	steerHermesRun: vi.fn(),
 	stopHermesBackgroundRunner: vi.fn(),
 	getTaskInbox: vi.fn(),
 	getOrbitToday: vi.fn(),
@@ -224,8 +226,23 @@ beforeEach(async () => {
 	hermesApi.getRunnerVoyages.mockReset().mockResolvedValue({ live: true, running: [], voyages: [] });
 	hermesApi.listHermesJobs.mockReset().mockResolvedValue([]);
 	hermesApi.hermesJobAction.mockReset().mockResolvedValue({ ok: true });
-	hermesApi.getHermesJobOutputs.mockReset().mockResolvedValue([{ timestamp: now, content: '巡检全部正常' }]);
-	hermesApi.getHermesJobExecutions.mockReset().mockResolvedValue([]);
+	hermesApi.getHermesJobOutputs.mockReset().mockResolvedValue([
+		{ name: '2027-01-02_08-00.md', size: 128, content: '巡检全部正常', truncated: false }
+	]);
+	hermesApi.getHermesJobExecutions.mockReset().mockResolvedValue([
+		{
+			status: 'completed',
+			source: 'builtin',
+			claimed_at: null,
+			started_at: '2027-01-02T08:00:00+08:00',
+			finished_at: '2027-01-02T08:01:00+08:00',
+			scheduled_at: null,
+			delivery: 'delivered',
+			error: null
+		}
+	]);
+	hermesApi.resendJobOutput.mockReset().mockResolvedValue({ sent: true });
+	hermesApi.steerHermesRun.mockReset().mockResolvedValue({ accepted: true, run_id: 'r-steer-1' });
 	hermesApi.stopHermesBackgroundRunner.mockReset().mockResolvedValue({ report_shown: true, resumable: true });
 	hermesApi.getTaskInbox.mockReset().mockResolvedValue({ attention: [], running: [], ended: [] });
 	hermesApi.getOrbitToday.mockReset().mockResolvedValue({});
@@ -1937,5 +1954,184 @@ describe('星港真功能操控与反向直达 mount tests', () => {
 		await waitFor(() => q(`[data-halo-alchemy-fill-secret="${missingId}"]`));
 		q<HTMLButtonElement>(`[data-halo-alchemy-fill-secret="${missingId}"]`).click();
 		await waitFor(() => !q(`[data-halo-alchemy-fill-secret="${missingId}"]`));
+	});
+
+	it('PortOpsSheet dispatches to auto (/auto) and video (/workspace/videos) workbenches', async () => {
+		const onClose = vi.fn();
+		const onOpen = vi.fn();
+		const { default: PortOpsSheet } = await import('./PortOpsSheet.svelte');
+		app = new PortOpsSheet({ target: document.body, props: { onClose, onOpen } });
+		await waitFor(() => q('[data-halo-ops-target="video"]'));
+
+		// Video workbench handoff
+		q<HTMLButtonElement>('[data-halo-ops-target="video"]').click();
+		await sleep();
+		const input = q<HTMLTextAreaElement>('[data-halo-ops-input]');
+		input.value = '霓虹雨夜慢镜头穿梭 5 秒';
+		input.dispatchEvent(new Event('input'));
+		await sleep();
+		q<HTMLButtonElement>('[data-halo-ops-send]').click();
+		await sleep();
+		expect(onOpen).toHaveBeenCalledWith('/workspace/videos');
+		expect(takeHandoff(sessionStorage, 'video', { ownerId: 'u-ops' })?.text).toBe('霓虹雨夜慢镜头穿梭 5 秒');
+
+		// Auto-router handoff
+		onOpen.mockReset();
+		q<HTMLButtonElement>('[data-halo-ops-target="auto"]').click();
+		await sleep();
+		q<HTMLButtonElement>('[data-halo-ops-send]').click();
+		await sleep();
+		expect(onOpen).toHaveBeenCalledWith('/auto');
+		expect(takeHandoff(sessionStorage, 'auto', { ownerId: 'u-ops' })?.text).toBe('霓虹雨夜慢镜头穿梭 5 秒');
+	});
+
+	it('TaskStrip steers an active Hermes run in place (and preserves input if the run already ended)', async () => {
+		const stores = await import('$lib/stores');
+		stores.hermesActiveRuns.set([
+			{
+				chat_id: 'chat-live-1',
+				message_id: 'msg-live-1',
+				run_id: 'r-steer-1',
+				started_at: now - 30,
+				steers: 0,
+				title: '架构评审'
+			} as any
+		]);
+		const { default: TaskStrip } = await import('./TaskStrip.svelte');
+		app = new TaskStrip({
+			target: document.body,
+			props: { onOpen: vi.fn(), quiet: false, currentPlace: 'port' }
+		});
+		await waitFor(() => q('[data-halo-port-steer-toggle]'));
+		q<HTMLButtonElement>('[data-halo-port-steer-toggle]').click();
+		await waitFor(() => q('[data-halo-port-steer-input]'));
+
+		const box = q<HTMLInputElement>('[data-halo-port-steer-input]');
+		box.value = '优先看内存占用和回滚路径';
+		box.dispatchEvent(new Event('input'));
+		await sleep();
+		q<HTMLButtonElement>('[data-halo-port-steer-send]').click();
+		await waitFor(() => q('[data-halo-port-steer-ok]'));
+		expect(hermesApi.steerHermesRun).toHaveBeenCalledWith(
+			'tok',
+			'chat-live-1',
+			'msg-live-1',
+			'r-steer-1',
+			'优先看内存占用和回滚路径'
+		);
+		expect(q('[data-halo-port-steer-ok]')?.textContent).toContain('架构评审');
+
+		// Error path: runEnded preserves typed text and displays actionable guidance
+		hermesApi.steerHermesRun.mockRejectedValueOnce({ runEnded: true });
+		box.value = '补最后一句';
+		box.dispatchEvent(new Event('input'));
+		await sleep();
+		q<HTMLButtonElement>('[data-halo-port-steer-send]').click();
+		await waitFor(() => q('[data-halo-port-steer-err]'));
+		expect(q('[data-halo-port-steer-err]')?.textContent).toContain('跑完了');
+		expect(box.value).toBe('补最后一句');
+		stores.hermesActiveRuns.set([]);
+	});
+
+	it('Cargo shows recent execution history, archives job output as note, and resends output with two-step confirm', async () => {
+		const healthyJob = {
+			id: 'job-morning',
+			name: '早间健康巡检',
+			prompt: 'check',
+			schedule_display: '每天 08:00',
+			repeat: { interval_hours: 24 },
+			deliver: 'telegram:9988',
+			enabled: true,
+			state: 'scheduled',
+			created_at: now - 86400 * 5,
+			last_run_at: now - 3600,
+			next_run_at: now + 3600,
+			last_status: 'ok'
+		};
+		hermesApi.listHermesJobs.mockResolvedValue([healthyJob]);
+		const { default: Cargo } = await import('./Cargo.svelte');
+		app = new Cargo({
+			target: document.body,
+			props: { fleet: { tasks: [1, 1, 1], total: 3, today: [0, 0, 0], rank: 0, alloy: 9 }, leaveFor: vi.fn() }
+		});
+		await waitFor(() => q('[data-halo-cargo-output="job-morning"]'));
+
+		// Open output box -> loads executions + output
+		q<HTMLButtonElement>('[data-halo-cargo-output="job-morning"]').click();
+		await waitFor(() => q('[data-halo-cargo-execs="job-morning"]'));
+		expect(q('[data-halo-cargo-execs="job-morning"]')?.textContent).toContain('成功');
+
+		// Archive output as workspace note
+		q<HTMLButtonElement>('[data-halo-cargo-output-note="job-morning"]').click();
+		await waitFor(() => q('[data-halo-cargo-output-note-saved="n-101"]'));
+		expect(notesApi.createNewNote).toHaveBeenCalledTimes(1);
+		expect(notesApi.createNewNote.mock.calls[0][1].title).toContain('早间健康巡检');
+
+		// Two-step external resend
+		q<HTMLButtonElement>('[data-halo-cargo-output-resend="job-morning"]').click();
+		await sleep();
+		expect(hermesApi.resendJobOutput).not.toHaveBeenCalled();
+		expect(q('[data-halo-cargo-output-resend="job-morning"]')?.textContent).toContain('确认重新推送');
+		q<HTMLButtonElement>('[data-halo-cargo-output-resend="job-morning"]').click();
+		await waitFor(() => q('[data-halo-cargo-resend-ok]'));
+		expect(hermesApi.resendJobOutput).toHaveBeenCalledTimes(1);
+	});
+
+	it('Squad renders shop merge/bond hints and touch-accessible ? detail button', async () => {
+		const { newGame } = await import('./squad-engine');
+		const { keepRound } = await import('./save');
+		const g = newGame(7);
+		g.gold = 20;
+		g.units = [
+			{ id: 1, who: 1, star: 1, x: 0, y: 0 },
+			{ id: 2, who: 1, star: 1, x: 0, y: -1 }
+		];
+		g.shop = [1, 10, 2, 3, 4];
+		keepRound('squad', g);
+
+		const { default: Squad } = await import('./Squad.svelte');
+		app = new Squad({ target: document.body, props: {} });
+		const findResume = () =>
+			Array.from(document.querySelectorAll('button')).find((b) => b.textContent?.includes('接着打第')) as
+				| HTMLButtonElement
+				| undefined;
+		await waitFor(findResume);
+		findResume()!.click();
+		await waitFor(() => q('[data-halo-squad-shop-hint="升2★"]'));
+		expect(q('[data-halo-squad-shop-hint="亮开发"]')).toBeTruthy();
+
+		// Tap touch ? button to inspect member skill without right-click
+		q<HTMLButtonElement>('[data-halo-squad-shop-info="10"]').click();
+		await waitFor(() => document.querySelector('.info b'));
+		expect(document.querySelector('.info')?.textContent).toContain('开发');
+		keepRound('squad', null);
+	});
+
+	it('DeckFight guards end-turn with unspent energy via two-step confirm and displays safe-guard status', async () => {
+		const deckEngine = await import('./deck-engine');
+		const run = deckEngine.setOut(baseSave(), { hero: 0, mate: '', heat: 0, mode: 'climb', day: '2027-01-02', seed: 7 });
+		deckEngine.enter(run, deckEngine.waysOn(run)[0]);
+		run.fight!.energy = 2;
+		run.fight!.hand = [{ u: 7001, id: 'c-slash', up: false }];
+		const incoming = deckEngine.threatAll(run);
+		run.fight!.block = incoming + 2;
+
+		const { default: DeckFight } = await import('./DeckFight.svelte');
+		app = new DeckFight({ target: document.body, props: { run, keep: vi.fn(), fast: true } });
+		await waitFor(() => q('[data-halo-deck-end]'));
+		if (incoming > 0) {
+			expect(q('[data-halo-deck-threat="safe"]')?.textContent).toContain('已全挡');
+		}
+
+		// First click arms confirm instead of ending turn immediately
+		q<HTMLButtonElement>('[data-halo-deck-end]').click();
+		await sleep();
+		expect(run.fight?.phase).toBe('me');
+		expect(q('[data-halo-deck-end]')?.textContent).toContain('确认结束');
+
+		// Second click actually ends turn
+		q<HTMLButtonElement>('[data-halo-deck-end]').click();
+		await sleep();
+		expect(run.fight?.phase).not.toBe('me');
 	});
 });

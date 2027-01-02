@@ -10,8 +10,10 @@ import {
 	buildArenaContinuePrompt,
 	buildArenaNote,
 	buildingRealAction,
+	buildJobOutputNote,
 	buildOpsDispatch,
 	buildWeeklyAwardNote,
+	canResendJobOutput,
 	cargoControlState,
 	defaultNoteTitle,
 	dispatchFromPort,
@@ -29,6 +31,7 @@ import {
 	matchTasteImageModel,
 	normalizeActiveTeams,
 	normalizeChatHits,
+	normalizeJobExecutions,
 	normalizeKnowledgeList,
 	OPS_TARGETS,
 	PILOT_RUNNER_CMD,
@@ -37,6 +40,7 @@ import {
 	probeModelAliasFor,
 	promptSaveSpec
 } from './port-ops';
+import { steerableRunsOf } from './task-watch';
 
 function makeStorage() {
 	const map = new Map<string, string>();
@@ -109,7 +113,16 @@ describe('port-ops pure helpers', () => {
 	});
 
 	it('builds safe prefill-only dispatch payloads for every target including runner commands', () => {
-		expect(OPS_TARGETS.map((t) => t.id)).toEqual(['chat', 'answer', 'discuss', 'studio', 'teams', 'runner']);
+		expect(OPS_TARGETS.map((t) => t.id)).toEqual([
+			'chat',
+			'auto',
+			'answer',
+			'discuss',
+			'studio',
+			'video',
+			'teams',
+			'runner'
+		]);
 
 		const runner = buildOpsDispatch('runner', '检查首页样式', { runner: 'codex', hermesModel: 'hermes-agent' });
 		expect(runner).toEqual({
@@ -374,5 +387,78 @@ describe('port-ops pure helpers', () => {
 		const cont = buildArenaContinuePrompt(bout, 0);
 		expect(cont).toContain('SQLite WAL');
 		expect(cont).toContain('不要用网络文件系统');
+	});
+
+	it('Batch 6: fixes video route, adds auto/video targets, filters steerable Hermes runs, and formats Cargo executions/notes/resend', () => {
+		// Fixed real route (/workspace/videos, not 404 /workspace/video)
+		expect(featActionFor('film')?.href).toBe('/workspace/videos');
+		expect(featActionFor('hunt')?.href).toBe('/workspace/videos');
+
+		// Full workbench coverage in PortOpsSheet
+		const targetIds = OPS_TARGETS.map((t) => t.id);
+		expect(targetIds).toEqual(expect.arrayContaining(['chat', 'auto', 'answer', 'discuss', 'studio', 'video', 'teams', 'runner']));
+		expect(buildOpsDispatch('auto', '帮我分流这道题')).toEqual({
+			to: 'auto',
+			href: '/auto',
+			text: '帮我分流这道题',
+			models: []
+		});
+		expect(buildOpsDispatch('video', '海边日落航拍 5 秒')).toEqual({
+			to: 'video',
+			href: '/workspace/videos',
+			text: '海边日落航拍 5 秒',
+			models: []
+		});
+
+		// Steerable Hermes runs exclude approval-blocked runs & deduplicate
+		const steerable = steerableRunsOf([
+			{ chat_id: 'c1', message_id: 'm1', run_id: 'r1', started_at: 100, title: '重构计划', steers: 0 },
+			{ chat_id: 'c1', message_id: 'm1', run_id: 'r1', started_at: 100, title: '重复', steers: 0 },
+			{ chat_id: 'c2', message_id: 'm2', run_id: 'r2', started_at: 101, title: '等审批', awaiting_approval: true },
+			{ chat_id: 'c3', run_id: 'r3', started_at: 102, title: '缺 message_id' }
+		]);
+		expect(steerable).toEqual([
+			{ chat_id: 'c1', message_id: 'm1', run_id: 'r1', title: '重构计划', steers: 0 }
+		]);
+
+		// Cargo output resend eligibility + execution timeline + note export
+		expect(canResendJobOutput({ deliver: 'telegram:1234' }, { name: 'out.md' })).toBe(true);
+		expect(canResendJobOutput({ deliver: 'origin' }, { name: 'out.md' })).toBe(true);
+		expect(canResendJobOutput({ deliver: 'local' }, { name: 'out.md' })).toBe(false);
+		expect(canResendJobOutput({ deliver: 'telegram:1234' }, { name: '' })).toBe(false);
+
+		const execs = normalizeJobExecutions(
+			[
+				{
+					status: 'completed',
+					source: 'builtin',
+					claimed_at: null,
+					started_at: '2027-01-02T08:00:00+08:00',
+					finished_at: '2027-01-02T08:01:00+08:00',
+					scheduled_at: null,
+					delivery: 'delivered',
+					error: null
+				},
+				{
+					status: 'failed',
+					source: 'direct',
+					claimed_at: null,
+					started_at: '2027-01-01T21:00:00+08:00',
+					finished_at: null,
+					scheduled_at: null,
+					delivery: 'failed',
+					error: 'timeout'
+				}
+			],
+			4
+		);
+		expect(execs).toHaveLength(2);
+		expect(execs[0]).toMatchObject({ status: 'ok', label: '成功', sourceLabel: '定时' });
+		expect(execs[1]).toMatchObject({ status: 'failed', label: '失败', sourceLabel: '手动', error: 'timeout' });
+
+		const note = buildJobOutputNote({ name: '早报巡检', schedule_display: '每天 08:00' }, '一切正常', new Date(2027, 0, 2));
+		expect(note.title).toBe('2027-01-02 定时产出：早报巡检');
+		expect(note.content).toContain('每天 08:00');
+		expect(note.content).toContain('一切正常');
 	});
 });

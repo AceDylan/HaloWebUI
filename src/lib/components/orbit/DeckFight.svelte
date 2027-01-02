@@ -6,7 +6,7 @@
 	import { artUrl } from './art';
 	import DeckCard from './DeckCard.svelte';
 	import { aimed, cardOf, relicOf, snackOf, statuses, turrets, type St, type StatusId } from './deck-data';
-	import { blowOf, canPlay, closeTurn, eat, foeStep, guardOf, ME, playCard, priceNow, snackRoom, styleNow, threatAll, threatOf, type Beat, type Fight, type FoeIn, type Held, type Run } from './deck-engine';
+	import { blowOf, canPlay, closeTurn, eat, fightAssistOf, foeStep, guardOf, ME, playCard, priceNow, snackRoom, styleNow, threatOf, type Beat, type Fight, type FoeIn, type Held, type Run } from './deck-engine';
 	import { heroes } from './heroes';
 	import { buzz, play } from './sfx';
 	import { calm } from './ui';
@@ -22,11 +22,13 @@
 	$: live = run && f.foes.filter((foe) => foe.hp > 0);
 	$: mine = f.phase === 'me' && !run.over && !!run.fight;
 	$: world = styleNow(run);
-	$: coming = run.fight ? threatAll(run) : 0;
+	$: assist = run.fight ? fightAssistOf(run) : { playableCount: 0, incoming: 0, block: 0, netDamage: 0, safe: false, warnEndTurn: false };
 	$: hero = heroes[run.hero];
 
 	let chosen: number | null = null;
 	let food: number | null = null;
+	let confirmEnd = false;
+	$: if (!mine || !assist.warnEndTurn) confirmEnd = false;
 	let drag: { u: number; x: number; y: number; dx: number; dy: number; on: boolean } | null = null;
 	let dragged = false;
 	let over: number | null = null;
@@ -98,6 +100,7 @@
 		run = run;
 		f = f;
 		chosen = food = null;
+		confirmEnd = false;
 		keep();
 		if (!run.fight || run.over) {
 			pose = run.over ? 0 : 2;
@@ -119,6 +122,7 @@
 		if (dragged) return void (dragged = false);
 		if (!mine) return;
 		food = null;
+		confirmEnd = false;
 		if (chosen !== one.u) {
 			chosen = one.u;
 			play('tap');
@@ -198,11 +202,40 @@
 	}
 	function end() {
 		if (!mine || busy) return;
+		if (assist.warnEndTurn && !confirmEnd) {
+			confirmEnd = true;
+			play('tap', 1.15);
+			return;
+		}
+		confirmEnd = false;
 		const log: Beat[] = [];
 		closeTurn(run, log);
 		play('tap', 0.7);
 		after(log);
 		void theirs();
+	}
+	function onKey(e: KeyboardEvent) {
+		const tag = (e.target as HTMLElement | null)?.tagName;
+		if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT') return;
+		if (e.key === 'Escape' && (look || piles)) {
+			e.preventDefault();
+			e.stopPropagation();
+			look = null;
+			piles = null;
+			return;
+		}
+		if (look || piles || !mine || busy) return;
+		if (e.key >= '1' && e.key <= '9') {
+			const idx = Number(e.key) - 1;
+			const one = cards[idx];
+			if (one) {
+				e.preventDefault();
+				tap(one);
+			}
+		} else if ((e.key === 'e' || e.key === 'E') && !e.metaKey && !e.ctrlKey && !e.altKey) {
+			e.preventDefault();
+			end();
+		}
 	}
 	onMount(() => {
 		// left in the middle of their turn: they go on
@@ -247,6 +280,8 @@
 	$: start = (width - (step * (cards.length - 1) + w)) / 2;
 </script>
 
+<svelte:window on:keydown={onKey} />
+
 <div class="fight" style:--wall={`url(${artUrl(world.id === 'space' ? 'space-2' : `bg-${world.id}`)})`}>
 	<div class="tops">
 		<div class="relics" aria-label="宝物">
@@ -284,8 +319,22 @@
 		<span class="energy" title="能量：出牌要花，每回合补满">{f.energy}</span>
 		<span class="hp is-me"><i style:width={`${(run.hp / run.max) * 100}%`}></i><em>{run.hp}/{run.max}</em>{#if f.block}<b><img src={artUrl('icon-shield')} alt="格挡" />{f.block}</b>{/if}</span>
 		{#if f.pages}<span class="pages" title="书页"><img src={artUrl('icon-paper')} alt="书页" />{f.pages}</span>{/if}
-		{#if mine && coming > f.block}<span class="warn">要掉 {coming - f.block}</span>{/if}
-		<button type="button" class="g-btn is-small is-gold" disabled={!mine || busy} on:click={end}>{mine ? '结束回合' : '敌人行动'}</button>
+		{#if mine && assist.netDamage > 0}
+			<span class="warn" data-halo-deck-threat="danger">来袭 {assist.incoming} · 穿盾 {assist.netDamage}</span>
+		{:else if mine && assist.safe}
+			<span class="safe" data-halo-deck-threat="safe">来袭 {assist.incoming} · 已全挡 ✓</span>
+		{/if}
+		<button
+			type="button"
+			class="g-btn is-small"
+			class:is-gold={!confirmEnd}
+			class:is-coral={confirmEnd}
+			data-halo-deck-end
+			disabled={!mine || busy}
+			on:click={end}
+		>
+			{!mine ? '敌人行动' : confirmEnd ? `确认结束（剩 ${f.energy} 费）` : '结束回合'}
+		</button>
 	</div>
 
 	<div class="hand" bind:this={hand} bind:clientWidth={width} style:--w={`${w}px`}>
@@ -704,6 +753,16 @@
 		flex: none;
 		color: #c02f1d;
 		font-size: 12.5px;
+		font-weight: 850;
+	}
+	.safe {
+		flex: none;
+		padding: 1px 8px;
+		border: 2px solid var(--ink);
+		border-radius: 999px;
+		background: #c8f5dc;
+		color: #135e36;
+		font-size: 12px;
 		font-weight: 850;
 	}
 	.bar .g-btn {

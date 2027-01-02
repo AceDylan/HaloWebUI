@@ -965,9 +965,13 @@
 					rows="3"
 					placeholder={target === 'studio'
 						? '写下想画的画面提示词…'
-						: target === 'runner'
-							? '写下要交办的后台任务要求…'
-							: `写下要发给「${currentTarget.label}」的内容，或粘贴链接直接拆要点…`}
+						: target === 'video'
+							? '写下想生成的视频画面或分镜脚本…'
+							: target === 'auto'
+								? '写下你想办的事，交给自动分流判断最合适的工具…'
+								: target === 'runner'
+									? '写下要交办的后台任务要求…'
+									: `写下要发给「${currentTarget.label}」的内容，或粘贴链接直接拆要点…`}
 					aria-label="要发送的指令内容"
 					data-halo-ops-input
 					bind:value={promptText}

@@ -1079,3 +1079,32 @@ export function bank(s: OrbitSave, run: Run): Result {
 }
 export const heatOpen = (s: OrbitSave, who: number) => Math.min(HEAT_MAX, num(s, `dk.heat.${who}`));
 export const isCurse = (id: string) => id in curseNote;
+
+export interface FightAssist {
+	playableCount: number;
+	incoming: number;
+	block: number;
+	netDamage: number;
+	safe: boolean;
+	warnEndTurn: boolean;
+}
+
+/** Live combat helper: total incoming damage vs guard and whether ending the turn would leave playable energy unused. */
+export function fightAssistOf(run: Run): FightAssist {
+	const f = run.fight;
+	if (!f || f.phase !== 'me' || run.over) {
+		return { playableCount: 0, incoming: 0, block: 0, netDamage: 0, safe: false, warnEndTurn: false };
+	}
+	const playableCount = f.hand.filter((h) => canPlay(run, h)).length;
+	const incoming = threatAll(run);
+	const block = f.block;
+	const netDamage = Math.max(0, incoming - block);
+	return {
+		playableCount,
+		incoming,
+		block,
+		netDamage,
+		safe: incoming > 0 && netDamage === 0,
+		warnEndTurn: f.energy > 0 && playableCount > 0
+	};
+}

@@ -343,6 +343,8 @@ export interface Fighter {
 	lunge: number;
 	dead: boolean;
 	dealt: number;
+	taken: number;
+	healed: number;
 	critBonus: number;
 	spellBonus: number;
 	regenRate: number;
@@ -415,6 +417,8 @@ export function startFight(
 			lunge: 0,
 			dead: false,
 			dealt: 0,
+			taken: 0,
+			healed: 0,
 			critBonus: hasT('review') * 0.2,
 			spellBonus: 1 + hasT('answer') * 0.3,
 			regenRate: hasT('retry') * 0.025,
@@ -454,6 +458,8 @@ export function startFight(
 			lunge: 0,
 			dead: false,
 			dealt: 0,
+			taken: 0,
+			healed: 0,
 			critBonus: 0,
 			spellBonus: 1,
 			regenRate: 0,
@@ -503,10 +509,15 @@ function strike(f: Fight, from: Fighter | null, to: Fighter, hurt: number, spell
 	const soaked = Math.min(to.shield, real);
 	to.shield -= soaked;
 	to.hp -= real - soaked;
+	to.taken += real;
 	to.flash = 0.09;
 	to.mana += 6;
 	if (from) from.dealt += real;
-	if (from?.side === 0 && f.team.leech && !from.dead) from.hp = Math.min(from.max, from.hp + real * f.team.leech);
+	if (from?.side === 0 && f.team.leech && !from.dead) {
+		const beforeHp = from.hp;
+		from.hp = Math.min(from.max, from.hp + real * f.team.leech);
+		from.healed += Math.max(0, from.hp - beforeHp);
+	}
 	if (crit) spark(f, { kind: 'word', x: to.x, y: to.y - 0.5, text: String(Math.round(real)), color: '#ffd25e', life: 0.6, max: 0.6 });
 	for (const one of [to, from]) if (one && one.hp <= 0 && !one.dead) {
 		one.dead = true;
@@ -548,10 +559,13 @@ function cast(f: Fight, u: Fighter) {
 		case 3:
 			u.spikes = 4;
 			u.shield += 120 * power;
+			u.healed += 120 * power;
 			break;
 		case 4: {
 			const hurt = pals_.sort((a, b) => a.hp / a.max - b.hp / b.max)[0];
+			const beforeHp = hurt.hp;
 			hurt.hp = Math.min(hurt.max, hurt.hp + 230 * power);
+			u.healed += Math.max(0, hurt.hp - beforeHp);
 			spark(f, { kind: 'heal', x: hurt.x, y: hurt.y, color: '#7be08a', life: 0.7, max: 0.7 });
 			break;
 		}
@@ -560,7 +574,10 @@ function cast(f: Fight, u: Fighter) {
 			for (const o of foes) if (far(o, crowd) < 1.4) o.stun = o.boss ? 0.8 : 1.6;
 			break;
 		case 6:
-			for (const o of pals_) if (far(o, u) < 1.7) o.shield += 190 * power;
+			for (const o of pals_) if (far(o, u) < 1.7) {
+				o.shield += 190 * power;
+				u.healed += 190 * power;
+			}
 			spark(f, { kind: 'ring', x: u.x, y: u.y, color: '#9fc4ff', r: 1.7, life: 0.5, max: 0.5 });
 			break;
 		case 7: {
@@ -605,7 +622,9 @@ function cast(f: Fight, u: Fighter) {
 		}
 		case 15:
 			for (const o of pals_) {
+				const beforeHp = o.hp;
 				o.hp = Math.min(o.max, o.hp + 100 * power);
+				u.healed += Math.max(0, o.hp - beforeHp);
 				spark(f, { kind: 'heal', x: o.x, y: o.y, color: '#7be08a', life: 0.6, max: 0.6 });
 			}
 			break;
@@ -619,6 +638,7 @@ function cast(f: Fight, u: Fighter) {
 		case 17:
 			u.haste = 5;
 			u.shield += 110 * power;
+			u.healed += 110 * power;
 			break;
 		case 18:
 			for (const o of pals_) {
@@ -699,3 +719,69 @@ export function stepFight(f: Fight, dt: number) {
 }
 
 export const payOf = (g: Game) => (g.wins ? Math.round((20 + g.wins * 13 + (g.round >= ROUNDS ? 160 : 0)) * rankOf(g.rank ?? 1).pay) : 0) - g.paid;
+
+export interface ShopHint {
+	starUp: 0 | 2 | 3;
+	pair: boolean;
+	bondLabel: string;
+	badge: string;
+}
+
+/** Highlights shop offers that immediately merge to 2★/3★, activate/upgrade a board bond, or make a pair. */
+export function shopHintOf(g: Game, who: number): ShopHint {
+	if (who < 0 || !members[who]) return { starUp: 0, pair: false, bondLabel: '', badge: '' };
+	const star1 = g.units.filter((u) => u.who === who && u.star === 1).length;
+	const star2 = g.units.filter((u) => u.who === who && u.star === 2).length;
+	const starUp: 0 | 2 | 3 = star1 >= 2 && star2 >= 2 ? 3 : star1 >= 2 ? 2 : 0;
+	const pair = starUp === 0 && star1 === 1;
+	let bondLabel = '';
+	const board = onBoard(g);
+	if (!board.some((u) => u.who === who)) {
+		const before = new Map(bondsOf(board).map((b) => [b.id, b.on]));
+		const after = bondsOf([...board, { id: -1, who, star: 1, x: 0, y: 0 }]);
+		const gained = after.find((b) => b.on > (before.get(b.id) ?? 0));
+		if (gained) {
+			const prev = before.get(gained.id) ?? 0;
+			const shortName = gained.name.endsWith('小队') ? gained.name.slice(0, -2) : gained.name;
+			bondLabel = `${prev > 0 ? '升' : '亮'}${shortName}`;
+		}
+	}
+	const badge =
+		starUp === 3 ? '升3★!' : starUp === 2 ? '升2★' : bondLabel ? bondLabel : pair ? '成对' : '';
+	return { starUp, pair, bondLabel, badge };
+}
+
+export interface FightReportRow {
+	id: number;
+	who: number;
+	name: string;
+	star: number;
+	dealt: number;
+	taken: number;
+	healed: number;
+	sharePct: number;
+	alive: boolean;
+	mvp: boolean;
+}
+
+/** Post-round ally damage/tank/heal breakdown so auto-battler rounds give clear tactical feedback. */
+export function fightReportOf(f: Fight): FightReportRow[] {
+	const allies = f.all.filter((u) => u.side === 0);
+	if (!allies.length) return [];
+	const totalDealt = allies.reduce((sum, u) => sum + Math.max(0, u.dealt), 0);
+	const sorted = [...allies].sort(
+		(a, b) => b.dealt - a.dealt || b.healed - a.healed || b.taken - a.taken || a.id - b.id
+	);
+	return sorted.map((u, idx) => ({
+		id: u.id,
+		who: u.who,
+		name: members[u.who]?.name ?? `队员`,
+		star: u.star,
+		dealt: Math.round(Math.max(0, u.dealt)),
+		taken: Math.round(Math.max(0, u.taken)),
+		healed: Math.round(Math.max(0, u.healed)),
+		sharePct: totalDealt > 0 ? Math.round((Math.max(0, u.dealt) / totalDealt) * 100) : 0,
+		alive: !u.dead,
+		mvp: idx === 0 && (u.dealt > 0 || u.healed > 0)
+	}));
+}

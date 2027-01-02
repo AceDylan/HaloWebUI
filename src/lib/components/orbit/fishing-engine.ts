@@ -30,7 +30,10 @@ const reach: Record<Way, [far: number, every: number, bias: number]> = {
 	wild: [0.8, 0.7, 0]
 };
 
-export function hook(one: Swimmer, gear: { rod: number; reel: number }, storm: boolean, rand = Math.random): Fight {
+export const JIGGLE_CD = 1.2;
+export const FEVER_COMBO = 3;
+
+export function hook(one: Swimmer, gear: { rod: number; reel: number }, storm: boolean, rand = Math.random, fever = false): Fight {
 	const tough = Math.min(1, [0.12, 0.34, 0.56, 0.78][one.species.rarity] + one.species.zone * 0.05 + one.size * 0.1 + (storm ? 0.07 : 0));
 	return {
 		frame: 0.2,
@@ -40,14 +43,14 @@ export function hook(one: Swimmer, gear: { rod: number; reel: number }, storm: b
 		fishSpeed: 0,
 		aim: 0.4,
 		aimIn: 0.8,
-		line: 0.32,
+		line: fever ? 0.38 : 0.32,
 		on: true,
 		perfect: true,
 		t: 0,
 		tough,
 		way: one.species.way,
 		reel: gearOf(gear.reel),
-		chest: rand() < 0.2 ? { at: 0.15 + rand() * 0.7, got: 0, from: 1.6 + rand() * 1.5 } : null,
+		chest: rand() < (fever ? 0.34 : 0.2) ? { at: 0.15 + rand() * 0.7, got: 0, from: 1.6 + rand() * 1.5 } : null,
 		over: ''
 	};
 }
@@ -134,6 +137,10 @@ export interface Pond {
 	out: Outcome | null;
 	sounds: string[];
 	splash: number;
+	/** cooldown in seconds before the player can actively jiggle the lure again */
+	jiggleCd: number;
+	/** active when the player has a >= 3 catch streak */
+	fever: boolean;
 }
 
 export const openPond = (scene: Scene, gear: Pond['gear'], rand = Math.random): Pond => {
@@ -152,7 +159,9 @@ export const openPond = (scene: Scene, gear: Pond['gear'], rand = Math.random): 
 		fight: null,
 		out: null,
 		sounds: [],
-		splash: 0
+		splash: 0,
+		jiggleCd: 0,
+		fever: false
 	};
 	for (let i = 0; i < SHOAL; i++) p.shades.push(spawn(p, rand, true));
 	return p;
@@ -188,7 +197,7 @@ export function press(p: Pond) {
 		p.power = 0;
 	} else if (p.phase === 'bite' && p.target) {
 		p.phase = 'fight';
-		p.fight = hook(p.target.one, p.gear, p.scene.weather === 'storm');
+		p.fight = hook(p.target.one, p.gear, p.scene.weather === 'storm', Math.random, p.fever);
 		p.sounds.push('bite');
 	} else if (p.phase === 'wait') {
 		// too early: it lets go. With nothing at the hook this just brings the line back.
@@ -223,8 +232,40 @@ function scare(p: Pond) {
 	p.target.dir = p.target.x > p.float.x ? 1 : -1;
 }
 
+/** Gently jiggle the bobber while waiting to attract nearby fish faster without scaring nibblers. */
+export function jiggle(p: Pond, rand = Math.random): 'lured' | 'nibbling' | 'cooling' | 'idle' {
+	if (p.phase !== 'wait') return 'idle';
+	if (p.nibbles > 0) return 'nibbling';
+	if (p.jiggleCd > 0) return 'cooling';
+	p.jiggleCd = JIGGLE_CD;
+	p.float.dip = 0.55;
+	p.splash = 0.45;
+	p.sounds.push('tap');
+	if (!p.target) {
+		const free = p.shades
+			.filter((s) => s.state === 'swim' && Math.abs(s.x - p.float.x) < 420)
+			.sort(
+				(a, b) =>
+					Math.hypot(a.x - p.float.x, (a.y - p.surface) * 0.25) -
+					Math.hypot(b.x - p.float.x, (b.y - p.surface) * 0.25)
+			);
+		if (free[0]) {
+			p.target = free[0];
+			p.target.state = 'come';
+			p.nibbles = 0;
+		}
+	}
+	if (p.target) {
+		p.target.x += (p.float.x - p.target.x) * 0.35;
+		p.target.y += (hookY(p) - p.target.y) * 0.35;
+	}
+	p.next = Math.min(p.next, p.clock + 0.18 + rand() * 0.15);
+	return 'lured';
+}
+
 export function tick(p: Pond, dt: number, held: boolean, rand = Math.random) {
 	p.clock += dt;
+	p.jiggleCd = Math.max(0, p.jiggleCd - dt);
 	p.float.dip = Math.max(0, p.float.dip - dt * 3.2);
 	p.splash = Math.max(0, p.splash - dt);
 	for (const s of p.shades) swim(p, s, dt);

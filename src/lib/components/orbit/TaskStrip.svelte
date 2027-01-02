@@ -4,7 +4,9 @@
 	// a game, full chips in the hall), pause clock games when anything finishes or needs attention,
 	// and handle live command approvals right inside 星港 without abandoning the current round.
 	import { onDestroy, onMount } from 'svelte';
+	import { steerHermesRun } from '$lib/apis/hermes';
 	import { hermesActiveRuns, hermesBackgroundRuns, user, workActivity } from '$lib/stores';
+	import { formatError } from '$lib/utils/format-error';
 	import { createRunStopper } from '$lib/utils/runner-stop';
 	import { orbitApproval, setOrbitApprovalMinimized } from './approval-bridge';
 	import { artUrl } from './art';
@@ -18,6 +20,8 @@
 		collectWatchItems,
 		diffWatch,
 		runningCaption,
+		steerableRunsOf,
+		type SteerableRunBrief,
 		type WatchItem,
 		type WatchNotice
 	} from './task-watch';
@@ -55,6 +59,50 @@
 		armedStopId = state.armed;
 		stoppingRunId = state.stopping;
 	});
+
+	let steerOpen = false;
+	let steerRunId = '';
+	let steerText = '';
+	let steerBusy = false;
+	let steerNote = '';
+	let steerError = '';
+	$: steerable = steerableRunsOf(activeRuns);
+	$: activeSteerRun = (steerable.find((r) => r.run_id === steerRunId) ?? steerable[0] ?? null) as SteerableRunBrief | null;
+	$: if (!steerable.length && steerOpen) {
+		steerOpen = false;
+		steerError = '';
+	}
+
+	function toggleSteer(runId = '') {
+		if (!steerable.length) return;
+		if (runId) steerRunId = runId;
+		steerOpen = !steerOpen;
+		steerError = '';
+		steerNote = '';
+		play('tap');
+	}
+
+	async function sendSteer() {
+		const target = activeSteerRun;
+		const text = steerText.trim();
+		if (!target || !text || steerBusy) return;
+		steerBusy = true;
+		steerError = '';
+		steerNote = '';
+		try {
+			await steerHermesRun(localStorage.token, target.chat_id, target.message_id, target.run_id, text);
+			steerText = '';
+			steerNote = `✓ 已补话给「${target.title}」`;
+			play('snap');
+			buzz(18);
+		} catch (error) {
+			const ended = typeof error === 'object' && error !== null && (error as { runEnded?: boolean }).runEnded;
+			steerError = ended ? '这条回复刚跑完了，直接去对话看结果吧' : formatError(error, '没能插上话，已保留输入内容');
+			play('no');
+		} finally {
+			steerBusy = false;
+		}
+	}
 
 	async function scanAsks(force = false) {
 		if (!onOpenAsk || $user?.role !== 'admin' || $resting) return;
@@ -280,7 +328,7 @@
 	</div>
 {/each}
 
-{#if !quiet && live.length}
+{#if !quiet && (live.length || steerable.length)}
 	<div class="now" data-halo-port-live>
 		{#each live.slice(0, 4) as row (row.key)}
 			<span class="now-chip">
@@ -311,8 +359,50 @@
 				{/if}
 			</span>
 		{/each}
+		{#if steerable.length}
+			<button
+				type="button"
+				class="now-steer"
+				aria-pressed={steerOpen}
+				data-halo-port-steer-toggle
+				on:click={() => toggleSteer()}
+			>
+				{steerOpen ? '收起插话' : `给对话插话${steerable.length > 1 ? ` (${steerable.length})` : ''}`}
+			</button>
+		{/if}
 	</div>
-{:else if quiet && head}
+	{#if steerOpen && activeSteerRun}
+		<form class="steer-box" data-halo-port-steer-form on:submit|preventDefault={() => void sendSteer()}>
+			{#if steerable.length > 1}
+				<select
+					aria-label="选择要插话的对话"
+					data-halo-port-steer-select
+					bind:value={steerRunId}
+					on:keydown|stopPropagation
+					on:keyup|stopPropagation
+				>
+					{#each steerable as run (run.run_id)}
+						<option value={run.run_id}>{run.title}</option>
+					{/each}
+				</select>
+			{/if}
+			<input
+				type="text"
+				placeholder={`给「${activeSteerRun.title}」补充一句方向，不离开星港…`}
+				aria-label="插话内容"
+				data-halo-port-steer-input
+				bind:value={steerText}
+				on:keydown|stopPropagation
+				on:keyup|stopPropagation
+			/>
+			<button type="button" class="g-btn is-small is-gold" disabled={steerBusy || !steerText.trim()} data-halo-port-steer-send on:click={() => void sendSteer()}>
+				{steerBusy ? '发送中…' : '补一句'}
+			</button>
+			{#if steerNote}<small class="steer-ok" role="status" data-halo-port-steer-ok>{steerNote}</small>{/if}
+			{#if steerError}<small class="steer-err" role="alert" data-halo-port-steer-err>{steerError}</small>{/if}
+		</form>
+	{/if}
+{:else if quiet && (head || steerable.length)}
 	<div class="mini-wrap" data-halo-port-mini>
 		<button
 			type="button"
@@ -322,10 +412,10 @@
 			data-halo-port-mini-toggle
 			on:click={() => (expanded = !expanded)}
 		>
-			<img src={artUrl(head.icon)} alt="" />
+			<img src={artUrl(head ? head.icon : 'feat-chat')} alt="" />
 			<span class="mini-text">
-				<b>{runningCaption(head, now)}</b>
-				{#if head.activity}<small>{head.activity}</small>{/if}
+				<b>{head ? runningCaption(head, now) : `对话进行中：${steerable[0].title}`}</b>
+				{#if head?.activity}<small>{head.activity}</small>{/if}
 			</span>
 			{#if live.length > 1}<em class="mini-more">+{live.length - 1}</em>{/if}
 			<span class="mini-act">{expanded ? '收起' : '任务'}</span>
@@ -377,6 +467,39 @@
 						</span>
 					</li>
 				{/each}
+				{#if steerable.length && activeSteerRun}
+					<li class="mini-steer-row">
+						<form class="steer-box is-mini" data-halo-port-steer-form on:submit|preventDefault={() => void sendSteer()}>
+							{#if steerable.length > 1}
+								<select
+									aria-label="选择要插话的对话"
+									data-halo-port-steer-select
+									bind:value={steerRunId}
+									on:keydown|stopPropagation
+									on:keyup|stopPropagation
+								>
+									{#each steerable as run (run.run_id)}
+										<option value={run.run_id}>{run.title}</option>
+									{/each}
+								</select>
+							{/if}
+							<input
+								type="text"
+								placeholder={`给「${activeSteerRun.title}」实时插话（不退出当前局）…`}
+								aria-label="插话内容"
+								data-halo-port-steer-input
+								bind:value={steerText}
+								on:keydown|stopPropagation
+								on:keyup|stopPropagation
+							/>
+							<button type="button" class="g-btn is-small is-gold" disabled={steerBusy || !steerText.trim()} data-halo-port-steer-send on:click={() => void sendSteer()}>
+								{steerBusy ? '发送中…' : '补一句'}
+							</button>
+							{#if steerNote}<small class="steer-ok" role="status" data-halo-port-steer-ok>{steerNote}</small>{/if}
+							{#if steerError}<small class="steer-err" role="alert" data-halo-port-steer-err>{steerError}</small>{/if}
+						</form>
+					</li>
+				{/if}
 			</ul>
 		{/if}
 	</div>
@@ -437,6 +560,70 @@
 	}
 	.now button.now-stop.is-armed {
 		background: var(--coral);
+	}
+	.now button.now-steer {
+		padding: 2px 11px;
+		background: #dff2ff;
+		font-size: 12px;
+		font-weight: 850;
+	}
+	.now button.now-steer[aria-pressed='true'] {
+		background: var(--gold);
+	}
+	.steer-box {
+		display: flex;
+		flex-wrap: wrap;
+		align-items: center;
+		gap: 6px;
+		margin: 6px 14px 0;
+		padding: 6px 8px;
+		border: 2.5px solid var(--ink);
+		border-radius: 14px;
+		background: #fff9e8;
+	}
+	.steer-box.is-mini {
+		width: 100%;
+		margin: 0;
+		padding: 5px 7px;
+	}
+	.steer-box select {
+		max-width: 150px;
+		min-height: 32px;
+		padding: 2px 6px;
+		border: 2px solid var(--ink);
+		border-radius: 9px;
+		background: var(--paper);
+		color: var(--ink);
+		font: inherit;
+		font-size: 12px;
+		font-weight: 750;
+	}
+	.steer-box input {
+		flex: 1 1 160px;
+		min-width: 0;
+		min-height: 32px;
+		padding: 4px 9px;
+		border: 2px solid var(--ink);
+		border-radius: 10px;
+		background: var(--paper);
+		color: var(--ink);
+		font: inherit;
+		font-size: 13px;
+	}
+	.steer-ok {
+		flex: 1 1 100%;
+		color: #15803d;
+		font-size: 12px;
+		font-weight: 800;
+	}
+	.steer-err {
+		flex: 1 1 100%;
+		color: #b3261e;
+		font-size: 12px;
+		font-weight: 800;
+	}
+	.mini-steer-row {
+		padding: 4px 0 2px;
 	}
 	.now button.is-wait {
 		background: #fff0cc;

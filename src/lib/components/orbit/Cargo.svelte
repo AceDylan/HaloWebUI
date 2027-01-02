@@ -2,14 +2,30 @@
 	// 星际物流. It asks the server which scheduled tasks there are and how often each has run. Of one
 	// that did not go through the ship lies halfway, and its black box is where one helps it on.
 	import { onMount } from 'svelte';
-	import { getHermesJobOutputs, hermesJobAction, listHermesJobs, type HermesJob } from '$lib/apis/hermes';
+	import {
+		getHermesJobExecutions,
+		getHermesJobOutputs,
+		hermesJobAction,
+		listHermesJobs,
+		resendJobOutput,
+		type HermesJob,
+		type HermesJobOutput
+	} from '$lib/apis/hermes';
+	import { createNewNote } from '$lib/apis/notes';
 	import { user } from '$lib/stores';
+	import { copyToClipboard } from '$lib/utils';
 	import { formatError } from '$lib/utils/format-error';
 	import { deliverText } from '$lib/utils/schedule-text';
 	import { artUrl } from './art';
 	import { levelOf } from './base-data';
 	import BlackBox from './BlackBox.svelte';
-	import { cargoControlState } from './port-ops';
+	import {
+		buildJobOutputNote,
+		canResendJobOutput,
+		cargoControlState,
+		normalizeJobExecutions,
+		type CargoExecutionBrief
+	} from './port-ops';
 	import { rescueText, settleRescues } from './rescue';
 	import {
 		CELL_MOST,
@@ -74,7 +90,14 @@
 	let outputForId = '';
 	let outputLoading = false;
 	let outputText = '';
-	let outputAt = 0;
+	let outputEntry: HermesJobOutput | null = null;
+	let outputExecs: CargoExecutionBrief[] = [];
+	let outputNoteBusy = false;
+	let outputSavedNote: { id: string; title: string } | null = null;
+	let outputCopied = false;
+	let confirmResendId = '';
+	let resendBusy = false;
+	let resendDone = '';
 
 	$: routes = jobs.length ? routesOf(jobs, now) : state === 'wait' ? [] : houseRoutes(now);
 	$: mark(routes);
@@ -152,7 +175,12 @@
 		lastLiveJobId = liveJob?.id ?? '';
 		outputForId = '';
 		outputText = '';
-		outputAt = 0;
+		outputEntry = null;
+		outputExecs = [];
+		outputSavedNote = null;
+		outputCopied = false;
+		confirmResendId = '';
+		resendDone = '';
 		confirmRunId = '';
 		jobError = '';
 	}
@@ -214,24 +242,99 @@
 		if (outputForId === job.id) {
 			outputForId = '';
 			outputText = '';
-			outputAt = 0;
+			outputEntry = null;
+			outputExecs = [];
+			outputSavedNote = null;
+			outputCopied = false;
+			confirmResendId = '';
+			resendDone = '';
 			return;
 		}
 		outputForId = job.id;
 		outputLoading = true;
 		outputText = '';
-		outputAt = 0;
+		outputEntry = null;
+		outputExecs = [];
+		outputSavedNote = null;
+		outputCopied = false;
+		confirmResendId = '';
+		resendDone = '';
 		jobError = '';
 		try {
-			const rows = await getHermesJobOutputs(localStorage.token, job.id, 1);
+			const [rows, execRows] = await Promise.all([
+				getHermesJobOutputs(localStorage.token, job.id, 1),
+				typeof getHermesJobExecutions === 'function'
+					? getHermesJobExecutions(localStorage.token, job.id).catch(() => [])
+					: Promise.resolve([])
+			]);
 			if (outputForId !== job.id) return;
-			const first = rows[0];
-			outputText = (first?.content ?? '').trim().slice(0, 600) || '最近一次运行没有留下文本产出。';
-			outputAt = first?.timestamp ? (first.timestamp > 1e11 ? first.timestamp : first.timestamp * 1000) : 0;
+			const first = rows[0] ?? null;
+			outputEntry = first;
+			outputText = (first?.content ?? '').trim().slice(0, 800) || '最近一次运行没有留下文本产出。';
+			outputExecs = normalizeJobExecutions(execRows, 4);
 		} catch (error) {
 			if (outputForId === job.id) jobError = formatError(error, '没读到上次产出');
 		} finally {
 			if (outputForId === job.id) outputLoading = false;
+		}
+	}
+
+	async function saveOutputAsNote(job: HermesJob) {
+		const raw = (outputEntry?.content ?? outputText).trim();
+		if (!raw || outputNoteBusy) return;
+		outputNoteBusy = true;
+		jobError = '';
+		try {
+			const draft = buildJobOutputNote(job, raw);
+			const created = await createNewNote(localStorage.token, {
+				title: draft.title,
+				content: draft.content,
+				meta: { journal: false },
+				access_control: {}
+			});
+			if (!created?.id) throw new Error('未收到笔记保存回执');
+			outputSavedNote = { id: created.id, title: created.title || draft.title };
+			play('win');
+			buzz(20);
+		} catch (error) {
+			jobError = formatError(error, '没存成笔记，请稍后再试');
+			play('no');
+		} finally {
+			outputNoteBusy = false;
+		}
+	}
+
+	async function copyJobOutput() {
+		const raw = (outputEntry?.content ?? outputText).trim();
+		if (!raw) return;
+		if (await copyToClipboard(raw)) {
+			outputCopied = true;
+			play('tap');
+		}
+	}
+
+	async function resendOutput(job: HermesJob) {
+		if (!outputEntry || resendBusy || !canResendJobOutput(job, outputEntry)) return;
+		if (confirmResendId !== job.id) {
+			confirmResendId = job.id;
+			resendDone = '';
+			jobError = '';
+			play('tap');
+			return;
+		}
+		confirmResendId = '';
+		resendBusy = true;
+		jobError = '';
+		try {
+			const res = await resendJobOutput(localStorage.token, job, outputEntry);
+			resendDone = res?.sent ? `已重新推送（${deliverText(job.deliver)}）` : '这条产出已推送过，未重复发送';
+			play('win');
+			buzz(22);
+		} catch (error) {
+			jobError = formatError(error, '重推失败，请去定时任务页检查投递通道');
+			play('no');
+		} finally {
+			resendBusy = false;
 		}
 	}
 
@@ -443,10 +546,69 @@
 								{#if outputForId === liveJob.id}
 									<div class="job-out" data-halo-cargo-output-box={liveJob.id}>
 										{#if outputLoading}
-											<small>正在翻最近一次运行产出…</small>
+											<small>正在翻最近一次运行产出与记录…</small>
 										{:else}
-											{#if outputAt}<small>最近产出 · {clock(outputAt)}</small>{/if}
+											{#if outputExecs.length}
+												<div class="exec-list" data-halo-cargo-execs={liveJob.id}>
+													<small>近期记录：</small>
+													{#each outputExecs as ex, idx (`${ex.atMs}.${idx}`)}
+														<span class="exec-pill is-{ex.status}" title={ex.error || undefined}>
+															{ex.label}{ex.sourceLabel ? `·${ex.sourceLabel}` : ''}{ex.atMs ? ` ${clock(ex.atMs)}` : ''}
+														</span>
+													{/each}
+												</div>
+											{/if}
 											<pre>{outputText}</pre>
+											<div class="job-out-acts">
+												<button
+													type="button"
+													class="g-btn is-small is-mint"
+													disabled={outputNoteBusy || !outputEntry?.content?.trim()}
+													data-halo-cargo-output-note={liveJob.id}
+													on:click={() => liveJob && void saveOutputAsNote(liveJob)}
+												>
+													{outputNoteBusy ? '保存中…' : '存为笔记'}
+												</button>
+												<button
+													type="button"
+													class="g-btn is-small"
+													data-halo-cargo-output-copy={liveJob.id}
+													on:click={() => void copyJobOutput()}
+												>
+													{outputCopied ? '已复制' : '复制产出'}
+												</button>
+												{#if canResendJobOutput(liveJob, outputEntry)}
+													<button
+														type="button"
+														class="g-btn is-small"
+														class:is-gold={confirmResendId === liveJob.id}
+														disabled={resendBusy}
+														data-halo-cargo-output-resend={liveJob.id}
+														on:click={() => liveJob && void resendOutput(liveJob)}
+													>
+														{resendBusy ? '推送中…' : confirmResendId === liveJob.id ? '确认重新推送' : '重推到外部通道'}
+													</button>
+												{/if}
+											</div>
+											{#if confirmResendId === liveJob.id}
+												<p class="job-sure" role="status">
+													将本次产出重新推送（{deliverText(liveJob.deliver)}）。
+													<button type="button" class="fix-link" on:click={() => (confirmResendId = '')}>先不推</button>
+												</p>
+											{/if}
+											{#if resendDone}
+												<p class="job-undo" role="status" data-halo-cargo-resend-ok>{resendDone}</p>
+											{/if}
+											{#if outputSavedNote}
+												<p class="job-undo" role="status" data-halo-cargo-output-note-saved={outputSavedNote.id}>
+													✓ 已存入笔记「{outputSavedNote.title}」
+													{#if leaveFor}
+														<button type="button" class="fix-link" on:click={() => outputSavedNote && leaveFor?.(`/workspace/notes?item=${encodeURIComponent(outputSavedNote.id)}`)}>
+															去笔记页 ›
+														</button>
+													{/if}
+												</p>
+											{/if}
 										{/if}
 									</div>
 								{/if}
@@ -884,6 +1046,36 @@
 		font-size: 12px;
 		white-space: pre-wrap;
 		overflow-wrap: anywhere;
+	}
+	.exec-list {
+		display: flex;
+		flex-wrap: wrap;
+		align-items: center;
+		gap: 4px;
+		margin-bottom: 5px;
+	}
+	.exec-pill {
+		padding: 1px 6px;
+		border: 1.5px solid var(--ink);
+		border-radius: 999px;
+		background: var(--paper);
+		font-size: 10.5px;
+		font-weight: 800;
+	}
+	.exec-pill.is-ok {
+		background: #ccf6de;
+	}
+	.exec-pill.is-failed {
+		background: #ffd7d0;
+	}
+	.exec-pill.is-running {
+		background: #d2ebff;
+	}
+	.job-out-acts {
+		display: flex;
+		flex-wrap: wrap;
+		gap: 6px;
+		margin-top: 7px;
 	}
 	@media (min-width: 640px) {
 		.is-map {

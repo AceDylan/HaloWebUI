@@ -12,7 +12,7 @@
 	import { add, addToday, atLeast, change, earn, keepRound, keptRound, num, own, prefer, save } from './save';
 	import { buzz, play } from './sfx';
 	import { BENCH, bondBonus, bondLevel, BOND_STEPS, COLS, jobs, LEVEL_MAX, LIVES, members, pals, rankOf, ranks, REROLL, ROUNDS, ROWS, runes, starterToolOf, TOOL_SLOTS, toolOf, XP_COST, xpFor, type RuneId, type SquadToolId } from './squad-data';
-	import { advance, at, bagFull, bondsOf, dismiss, enemiesOf, equip, fill, goOn, hire, newGame, onBoard, payOf, put, reroll, roomOf, startFight, stepFight, study, takeRune, unequip, worth, type Bond, type Fight, type Fighter, type Game, type Unit } from './squad-engine';
+	import { advance, at, bagFull, bondsOf, dismiss, enemiesOf, equip, fightReportOf, fill, goOn, hire, newGame, onBoard, payOf, put, reroll, roomOf, shopHintOf, startFight, stepFight, study, takeRune, unequip, worth, type Bond, type Fight, type FightReportRow, type Fighter, type Game, type Unit } from './squad-engine';
 	import { loadToday, todayCounts } from './today';
 	import { holdClose, resting, taskNews } from './ui';
 	import { foeName } from './tower-data';
@@ -37,7 +37,8 @@
 	let drag: { unit: Unit; x: number; y: number; sx: number; sy: number; moved: boolean } | null = null;
 	let fast = false;
 	let paused = false;
-	let told: { won: boolean; gold: number; drop?: SquadToolId | null } | null = null;
+	let told: { won: boolean; gold: number; drop?: SquadToolId | null; report?: FightReportRow[] } | null = null;
+	let showReport = true;
 	let ended: { won: boolean; coins: number; wins: number } | null = null;
 	/** selected index into g.bag waiting to be equipped onto a tapped unit */
 	let holdingTool = -1;
@@ -195,8 +196,10 @@
 		const boss = g.round % 5 === 0;
 		const team = [...new Set(onBoard(g).map((u) => u.who))];
 		const beat = g.round === ROUNDS && !g.endless ? (g.rank ?? 1) : 0;
+		const report = fightReportOf(fight);
 		const drop = advance(g, victory);
-		told = { won: victory, gold: g.gold - before, drop };
+		told = { won: victory, gold: g.gold - before, drop, report };
+		showReport = true;
 		change((s) => {
 			addToday(s, 'bout');
 			if (g?.over === 'won' && beat) atLeast(s, 'sq.rank', beat);
@@ -568,15 +571,64 @@
 						</div>
 					</div>
 				{/if}
+				{#if told?.report?.length && showReport}
+					<div class="report-card" data-halo-squad-report>
+						<div class="report-head">
+							<b>本轮战报（输出 / 承伤 / 护疗）</b>
+							<button type="button" class="g-x" aria-label="收起战报" on:click={() => (showReport = false)}>×</button>
+						</div>
+						<div class="report-rows">
+							{#each told.report.slice(0, 4) as row (row.id)}
+								<div class="report-row" class:is-mvp={row.mvp} data-halo-squad-report-row={row.who}>
+									<img src={artUrl(`squad-${row.who}`)} alt="" />
+									<div class="report-meta">
+										<span>
+											<b>{row.name}</b>
+											<em class="report-star">{'★'.repeat(row.star)}</em>
+											{#if row.mvp}<i class="mvp-pill" data-halo-squad-mvp>MVP</i>{/if}
+											<small class="report-nums">攻 {row.dealt}{#if row.taken} · 承 {row.taken}{/if}{#if row.healed} · 护 {row.healed}{/if}</small>
+										</span>
+										<div class="report-bar"><i style:width={`${Math.max(4, row.sharePct)}%`}></i></div>
+									</div>
+								</div>
+							{/each}
+						</div>
+					</div>
+				{/if}
 				<div class="shop">
 					{#each g.shop as who, i}
 						{#if who >= 0}
 							{@const m = members[who]}
-							{@const have = g.units.filter((u) => u.who === who && u.star === 1).length}
+							{@const hint = shopHintOf(g, who)}
 							{@const livePct = Math.round((liveSquad.palBonus[m.pal] ?? 0) * 100)}
-							<button type="button" class="hire cost-{m.cost}" class:is-poor={g.gold < m.cost} class:is-near={have === 2} class:is-boost={livePct > 0} aria-label={`请${m.name}，${m.cost} 金币${livePct ? `，在岗攻血 +${livePct}%` : ''}`} on:click={() => buyOne(i)} on:contextmenu|preventDefault={() => (shown = who)}>
-								<img src={artUrl(`squad-${who}`)} alt="" /><b>{m.name}{#if livePct > 0}<span class="live-chip" data-halo-squad-shop-live={m.pal}>+{livePct}%</span>{/if}</b><small>{jobs[m.job].name}·{pals[m.pal].name.slice(0, -2)}</small><em>{m.cost}</em>
-							</button>
+							<div class="hire-wrap">
+								<button
+									type="button"
+									class="hire cost-{m.cost}"
+									class:is-poor={g.gold < m.cost}
+									class:is-near={hint.starUp >= 2}
+									class:is-star3={hint.starUp === 3}
+									class:is-bond={!!hint.bondLabel && hint.starUp === 0}
+									class:is-boost={livePct > 0}
+									aria-label={`请${m.name}，${m.cost} 金币${hint.badge ? `，${hint.badge}` : ''}${livePct ? `，在岗攻血 +${livePct}%` : ''}`}
+									on:click={() => buyOne(i)}
+									on:contextmenu|preventDefault={() => ((shown = who), (picked = null))}
+								>
+									<img src={artUrl(`squad-${who}`)} alt="" />
+									<b>{m.name}{#if livePct > 0}<span class="live-chip" data-halo-squad-shop-live={m.pal}>+{livePct}%</span>{/if}</b>
+									<small>{jobs[m.job].name}·{pals[m.pal].name.slice(0, -2)}{#if hint.badge}<span class="hint-chip" class:is-star={hint.starUp >= 2} class:is-bond={!!hint.bondLabel && hint.starUp === 0} data-halo-squad-shop-hint={hint.badge}>{hint.badge}</span>{/if}</small>
+									<em>{m.cost}</em>
+								</button>
+								<button
+									type="button"
+									class="hire-info"
+									aria-label={`查看${m.name}技能详情`}
+									data-halo-squad-shop-info={who}
+									on:click={() => { shown = shown === who ? null : who; picked = null; bond = null; play('tap'); }}
+								>
+									?
+								</button>
+							</div>
 						{:else}<span class="hire is-gone">已请走</span>{/if}
 					{/each}
 				</div>
@@ -986,9 +1038,16 @@
 		grid-template-columns: repeat(5, minmax(0, 1fr));
 		gap: 7px;
 	}
+	.hire-wrap {
+		position: relative;
+		display: flex;
+		min-width: 0;
+	}
 	.hire {
 		position: relative;
 		display: grid;
+		flex: 1;
+		width: 100%;
 		justify-items: center;
 		align-content: center;
 		min-height: 92px;
@@ -998,11 +1057,131 @@
 		color: var(--ink);
 		cursor: pointer;
 	}
+	.hire-info {
+		position: absolute;
+		right: 2px;
+		bottom: 2px;
+		z-index: 2;
+		width: 22px;
+		height: 22px;
+		padding: 0;
+		border: 2px solid var(--ink);
+		border-radius: 50%;
+		background: var(--paper);
+		color: var(--ink);
+		font-size: 11px;
+		font-weight: 900;
+		line-height: 1;
+		cursor: pointer;
+	}
 	.hire.is-poor {
 		opacity: 0.55;
 	}
 	.hire.is-near {
 		outline: 3px solid var(--coral);
+	}
+	.hire.is-star3 {
+		outline: 3px solid #f59e0b;
+		box-shadow: 0 0 0 2px #ffe48a inset;
+	}
+	.hire.is-bond {
+		outline: 2.5px solid #2fb679;
+	}
+	.hint-chip {
+		display: inline-block;
+		margin-left: 3px;
+		padding: 0 4px;
+		border: 1.5px solid var(--ink);
+		border-radius: 999px;
+		background: #eef2ff;
+		color: var(--ink);
+		font-size: 9.5px;
+		font-weight: 900;
+		line-height: 1.3;
+	}
+	.hint-chip.is-star {
+		background: #ffcf5c;
+	}
+	.hint-chip.is-bond {
+		background: #bef3d7;
+	}
+	.report-card {
+		display: grid;
+		gap: 5px;
+		padding: 6px 8px;
+		border: 2px solid var(--ink);
+		border-radius: 12px;
+		background: #fff9e8;
+	}
+	.report-head {
+		display: flex;
+		align-items: center;
+		justify-content: space-between;
+		gap: 6px;
+		font-size: 11.5px;
+	}
+	.report-rows {
+		display: grid;
+		gap: 4px;
+	}
+	.report-row {
+		display: flex;
+		align-items: center;
+		gap: 6px;
+	}
+	.report-row img {
+		width: 24px;
+		height: 24px;
+		flex: none;
+		object-fit: contain;
+	}
+	.report-meta {
+		flex: 1;
+		min-width: 0;
+		display: grid;
+		gap: 2px;
+	}
+	.report-meta > span {
+		display: flex;
+		flex-wrap: wrap;
+		align-items: center;
+		gap: 4px;
+		font-size: 11px;
+	}
+	.report-star {
+		color: #d98200;
+		font-style: normal;
+		font-size: 10px;
+	}
+	.mvp-pill {
+		padding: 0 5px;
+		border: 1.5px solid var(--ink);
+		border-radius: 999px;
+		background: var(--gold);
+		font-size: 9.5px;
+		font-style: normal;
+		font-weight: 900;
+	}
+	.report-nums {
+		margin-left: auto;
+		color: var(--soft);
+		font-size: 10.5px;
+		font-weight: 700;
+	}
+	.report-bar {
+		height: 6px;
+		border: 1.5px solid var(--ink);
+		border-radius: 999px;
+		background: rgba(42, 20, 64, 0.12);
+		overflow: hidden;
+	}
+	.report-bar i {
+		display: block;
+		height: 100%;
+		background: linear-gradient(90deg, #ff9966, #ffd25e);
+	}
+	.report-row.is-mvp .report-bar i {
+		background: linear-gradient(90deg, #ff6a5c, #ffc83d);
 	}
 	.hire.is-gone {
 		border-style: dashed;
@@ -1166,9 +1345,15 @@
 			justify-items: start;
 			align-items: center;
 			min-height: 58px;
-			padding: 1px 10px 1px 6px;
+			padding: 1px 32px 1px 6px;
 			column-gap: 8px;
 			text-align: left;
+		}
+		.hire-info {
+			top: 50%;
+			right: 5px;
+			bottom: auto;
+			transform: translateY(-50%);
 		}
 		.hire img {
 			grid-row: span 2;

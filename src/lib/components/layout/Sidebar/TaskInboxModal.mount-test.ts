@@ -77,22 +77,6 @@ const mount = async () => {
 };
 
 describe('TaskInboxModal', () => {
-	it('hands out what waits one by one in 星港, only when there is more than one', async () => {
-		const ask = (id: string) => ({ id, bucket: 'attention', source: 'web', kind: 'hermes', title: id, status: 'waiting', status_label: '等你回答', timestamp: 1 });
-		const { user } = await import('$lib/stores');
-		user.set({ id: 'u1', role: 'admin' } as never);
-		const box = (attention: unknown[]) => ({ days: 7, attention, running: [], ended: [], counts: { attention: attention.length, running: 0, ended: 0 } });
-		api.getTaskInbox.mockResolvedValue(box([ask('a'), ask('b')]));
-		await mount();
-		await until(() => !!document.querySelector('[data-halo-inbox-one-by-one]'));
-		app.$destroy();
-		target.remove();
-		api.getTaskInbox.mockResolvedValue(box([ask('a')]));
-		await mount();
-		await until(() => document.body.textContent?.includes('等你回答') === true);
-		expect(document.querySelector('[data-halo-inbox-one-by-one]')).toBeFalsy();
-	});
-
 	it('keeps the current history when loading more fails, and retries the same window', async () => {
 		const row = (id: string) => ({ id, bucket: 'ended', source: 'web', kind: 'team', title: id, status: 'done' });
 		const first = { days: 7, attention: [], running: [], ended: [row('first')], counts: { attention: 0, running: 0, ended: 1 }, has_more_ended: true };
@@ -628,4 +612,23 @@ it('puts the stamp of a finished task on its row, and none with the games’ tou
 	expect(document.body.querySelector('[data-halo-open-stamps]')).toBeFalsy();
 	stores.settings.set({} as never);
 	stores.user.set(undefined);
+});
+
+// last in this file: what the one before it was told of the voyages is kept for a minute
+it('hands out what waits one by one in 星港, only when there is more than one', async () => {
+	const { user } = await import('$lib/stores');
+	user.set({ id: 'u1', role: 'admin' } as never);
+	api.getRunnerVoyages.mockResolvedValue({ live: true, running: [], voyages: [] });
+	const ask = (id: string) => ({ id, bucket: 'attention', source: 'web', kind: 'hermes', title: id, status: 'waiting', status_label: '等你回答', timestamp: 1 });
+	const box = (attention: unknown[]) => ({ days: 7, attention, running: [], ended: [], counts: { attention: attention.length, running: 0, ended: 0 } });
+	api.getTaskInbox.mockResolvedValue(box([ask('问一'), ask('问二')]));
+	await mount();
+	await until(() => !!document.querySelector('[data-halo-inbox-one-by-one]'));
+	app.$destroy();
+	target.remove();
+	api.getTaskInbox.mockResolvedValue(box([ask('只有一件')]));
+	await mount();
+	await until(() => document.body.textContent?.includes('只有一件') === true);
+	expect(document.querySelector('[data-halo-inbox-one-by-one]')).toBeFalsy();
+	user.set(undefined);
 });

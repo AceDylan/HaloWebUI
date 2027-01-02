@@ -1,7 +1,7 @@
 <script lang="ts">
 	// 星际塔防: which map, which pilot, what to research. The round itself is Defend.svelte.
 	import { onMount } from 'svelte';
-	import { hermesJobAction } from '$lib/apis/hermes';
+	import { listHermesJobs } from '$lib/apis/hermes';
 	import { hermesBackgroundRuns, user } from '$lib/stores';
 	import { formatError } from '$lib/utils/format-error';
 	import { artUrl } from './art';
@@ -10,11 +10,12 @@
 	import { TOWER_ALERT_ALLOY, TOWER_ALERT_COINS, towerLiveOf } from './live-boosts';
 	import { masterBonus } from './mastery';
 	import Defend from './Defend.svelte';
-	import { nests } from './errands';
+	import { countSettled, cronErrandKey, nests, settleCron } from './errands';
 	import { fixedNow } from './gate-repair';
 	import { crew, pilotLevel, type Fleet } from './orbit';
 	import { dayKey, hash } from './rand';
 	import { add, addToday, atLeast, buy, change, earn, keepRound, keptRound, num, prefer, save } from './save';
+	import { rescuing } from './rescue';
 	import { play } from './sfx';
 	import { loadToday, todayCounts } from './today';
 	import { maps, power, quickMap, QUICK_WAVES, RESEARCH_MAX, researchCost, researchOf, skills, starKey, tiers, towers, type Mode, type TowerId } from './tower-data';
@@ -52,9 +53,12 @@
 		rerunningNestId = nest.id;
 		nestError = '';
 		try {
-			await hermesJobAction(localStorage.token, nest.id, 'run');
-			nests.update((list) => list.filter((one) => one.id !== nest.id));
-			nestNotice = `已重新发船「${nest.name}」，跑通后虫群加成解除`;
+			const job = (await listHermesJobs(localStorage.token)).find((one) => one.id === nest.id);
+			if (!job) throw new Error('这条定时任务已经不在了');
+			await settleCron(job, 'run');
+			const coins = countSettled('cron', cronErrandKey(job));
+			nestNotice = `「${nest.name}」又发了一船，跑成了虫巢才会散${coins ? `，先给你 ${coins} 星币` : ''}`;
+			nests.update((list) => list);
 			play('win');
 		} catch (error) {
 			nestError = formatError(error, '重跑失败，请去星际物流检查');
@@ -181,12 +185,14 @@
 												type="button"
 												class="g-btn is-small"
 												class:is-coral={armedNestId === one.id}
-												disabled={rerunningNestId === one.id}
+												disabled={rerunningNestId === one.id || rescuing(one.id)}
 												data-halo-tower-rerun={one.id}
 												on:click={() => void rerunNest(one)}
 											>
 												{rerunningNestId === one.id
 													? '重跑中…'
+													: rescuing(one.id)
+														? `等「${one.name.slice(0, 12)}」到港`
 													: armedNestId === one.id
 														? `确认重跑「${one.name.slice(0, 12)}」`
 														: `原地重跑「${one.name.slice(0, 12)}」`}

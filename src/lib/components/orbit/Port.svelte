@@ -45,6 +45,8 @@
 	import { buzz, play } from './sfx';
 	import { featRows } from './feats';
 	import { species } from './fishing-data';
+	import { endings } from './bridge-data';
+	import { endingsSeen } from './bridge-engine';
 	import { captainLevel, captainNext, captainOf, handbookWaiting, standingOf, tracks } from './mastery';
 	import { book, deeds, loadTotals, totals, weeks } from './records';
 	import { maps } from './tower-data';
@@ -207,6 +209,12 @@
 	});
 	/** The way into each game, and how far one has come in it. */
 	$: doors = $save && ([
+		{
+			to: 'bridge',
+			art: 'bend-cat',
+			bg: 'bridge',
+			far: num($save, 'br.n') ? `见过 ${endingsSeen($save)} / ${endings.length} 种结局` : '左右一划，当一班舰长'
+		},
 		{ to: 'voyage', art: 'ship-0', bg: 'space-2', far: count('star.') ? `已通 ${count('star.')} / ${chapters.length} 关` : '割草、升级、打首领' },
 		{
 			to: 'tower',
@@ -343,7 +351,6 @@
 	<div class="till">
 		{#if crates.length}<button type="button" class="g-btn is-small" aria-label={`码头上有 ${crates.length} 个补给箱，去看看`} on:click={() => pier.scrollIntoView({ block: 'center', behavior: calm() ? 'auto' : 'smooth' })}><img src={artUrl('icon-crate')} alt="" />{crates.length}</button>{/if}
 		<button type="button" class="g-btn is-small is-gold" disabled={waiting < 1} on:click={collect}><img src={artUrl('icon-coin')} alt="星币" />{waiting < 1 ? '攒着呢' : `收 ${waiting}`}</button>
-		{#if onOpenOps}<button type="button" class="g-btn is-small is-sky" data-halo-port-hall-ops on:click={onOpenOps}><img src={artUrl('icon-blueprint')} alt="" />指挥台</button>{/if}
 		<button type="button" class="g-btn is-small is-mint" on:click={() => go('base')}><img src={artUrl('icon-hammer')} alt="" />建设星港</button>
 	</div>
 	<span class="rank"><img src={artUrl('icon-cup')} alt="" />{ranks[fleet.rank][1]}</span>
@@ -388,6 +395,12 @@
 		<span><b>舰长手册 · {captainOf(captain).name} {captain} 级</b><small>{captainNext(captain) ? `再升 ${(captainNext(captain)?.at ?? 0) - captain} 级是「${captainNext(captain)?.name}」。` : ''}每种玩法都有一百级，每周五张悬赏</small></span>
 		{#if toFetch}<em class="num" aria-label={`有 ${toFetch} 份待领`}>{toFetch}</em>{/if}
 	</button>
+	{#if onOpenOps}
+		<button type="button" class="g-card dress hand" on:click={onOpenOps} data-halo-port-hall-ops>
+			<img src={artUrl('icon-blueprint')} alt="" />
+			<span><b>指挥台</b><small>发指令、记笔记、查资料、看收件箱，都不用离开星港</small></span>
+		</button>
+	{/if}
 	<nav class="games" aria-label="去哪玩">
 		{#each doors as d (d.to)}
 			<button type="button" style:--bg={`url(${artUrl(d.bg)})`} on:click={() => go(d.to)}>

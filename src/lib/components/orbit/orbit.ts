@@ -276,6 +276,10 @@ const gamePool: Record<Plain['game'], Plain[]> = {
 		{ game: 'cargo', key: 'cargo', need: 8, text: '收 8 船货' },
 		{ game: 'cargo', key: 'pipe', need: 1, text: '接通一次航线' }
 	],
+	bridge: [
+		{ game: 'bridge', key: 'watch', need: 1, text: '上舰桥值一班' },
+		{ game: 'bridge', key: 'deskcard', need: 40, text: '值班答 40 张牌' }
+	],
 	gate: [
 		{ game: 'gate', key: 'gate', need: 3, text: '星门讨伐打赢 3 场' },
 		{ game: 'gate', key: 'gatefault', need: 1, text: '讨伐一只故障首领' }
@@ -296,6 +300,7 @@ const gameIcons: Record<Plain['game'], string> = {
 	squad: 'squad-1',
 	alchemy: 'icon-cauldron',
 	cargo: 'cargo-freighter',
+	bridge: 'bend-cat',
 	gate: 'gear-3'
 };
 

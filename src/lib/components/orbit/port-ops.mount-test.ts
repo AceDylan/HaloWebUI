@@ -112,7 +112,10 @@ const imgDefaultApi = vi.hoisted(() => ({
 const teamsApi = vi.hoisted(() => ({
 	listTeams: vi.fn(async () => ({ teams: [], next: null, total: 0, counts: null })),
 	approveTeam: vi.fn(async () => ({ ok: true })),
-	cancelTeam: vi.fn(async () => ({ ok: true }))
+	cancelTeam: vi.fn(async () => ({ ok: true })),
+	getTeam: vi.fn(async (_t: string, id: string) => ({
+		team: { id, plan: { summary: '先查再改', members: [{ name: '小甲', role: '工程师', executor: 'codex' }], tasks: [{ key: 'a', title: '修星港按钮', description: '', member: '小甲', depends_on: [] }] } }
+	}))
 }));
 const memApi = vi.hoisted(() => ({
 	addNewMemory: vi.fn(),
@@ -1719,6 +1722,8 @@ describe('星港真功能操控与反向直达 mount tests', () => {
 		q<HTMLButtonElement>('[data-halo-ops-team-approve="tm-wait"]').click();
 		await waitFor(() => q('[data-halo-ops-team-approve="tm-wait"]')?.textContent?.includes('确认批准'));
 		expect(teamsApi.approveTeam).not.toHaveBeenCalled();
+		// what one says yes to lies open first
+		expect(q('[data-halo-ops-team-plan="tm-wait"]')?.textContent).toMatch(/先查再改.*修星港按钮.*小甲 · codex/s);
 		q<HTMLButtonElement>('[data-halo-ops-team-approve="tm-wait"]').click();
 		await waitFor(() => teamsApi.listTeams.mock.calls.length >= 2);
 		await sleep();
@@ -1761,7 +1766,7 @@ describe('星港真功能操控与反向直达 mount tests', () => {
 		q<HTMLButtonElement>('[data-halo-stamp-dispatch="2"]').click();
 		await sleep();
 		expect(go).toHaveBeenCalledWith('/?models=hermes-agent');
-		expect(takeHandoff(sessionStorage, 'chat', { ownerId: 'u-ops' })?.text).toBe('/agy');
+		expect(takeHandoff(sessionStorage, 'chat', { ownerId: 'u-ops' })?.text).toBe('/offiagy');
 
 		// 3. Voyage follow-up dispatch from recent real voyage
 		app.$destroy();
@@ -1786,6 +1791,7 @@ describe('星港真功能操控与反向直达 mount tests', () => {
 		app.$destroy();
 		document.body.innerHTML = '';
 		nests.set([{ id: 'job-nest-1', name: '夜班巡检' }]);
+		hermesApi.listHermesJobs.mockResolvedValue([{ id: 'job-nest-1', name: '夜班巡检', enabled: true, state: 'idle', last_status: 'error', last_error: 'timeout', last_run_at: '2027-01-02T01:00:00Z', deliver: '' }]);
 		const { default: Tower } = await import('./Tower.svelte');
 		app = new Tower({
 			target: document.body,
@@ -1798,6 +1804,9 @@ describe('星港真功能操控与反向直达 mount tests', () => {
 		q<HTMLButtonElement>('[data-halo-tower-rerun="job-nest-1"]').click();
 		await waitFor(() => q('[data-halo-tower-nest-ok]'));
 		expect(hermesApi.hermesJobAction).toHaveBeenCalledWith('tok', 'job-nest-1', 'run');
+		// it stays a nest until the run went through, and is not sent off twice
+		expect(q('[data-halo-tower-rerun="job-nest-1"]')?.textContent).toContain('到港');
+		expect(q<HTMLButtonElement>('[data-halo-tower-rerun="job-nest-1"]').disabled).toBe(true);
 
 		nests.set([]);
 		portGo.set(null);
@@ -2415,7 +2424,7 @@ describe('星港真功能操控与反向直达 mount tests', () => {
 		expect(linksApi.cancelLinkDigest).toHaveBeenCalledWith('tok', 'ld-2');
 	});
 
-	it('Crew gateway tab shows platforms/plugins/skills/errors and enforces two-step platform switch', async () => {
+	it('Crew gateway tab shows platforms and errors, leaves plugins and skills to their own page, and enforces two-step platform switch', async () => {
 		const { default: Crew } = await import('./Crew.svelte');
 		app = new Crew({
 			target: document.body,
@@ -2427,8 +2436,7 @@ describe('星港真功能操控与反向直达 mount tests', () => {
 		await waitFor(() => q('[data-halo-crew-platform="telegram"]'));
 
 		expect(q('[data-halo-crew-gw-errors]')?.textContent).toContain('poll timeout');
-		expect(q('[data-halo-crew-plugin="halowebui-teams"]')).toBeTruthy();
-		expect(q('[data-halo-crew-skill="code-review"]')).toBeTruthy();
+		expect(q('[data-halo-crew-extensions]')).toBeTruthy();
 
 		// Platform toggle requires two-step confirmation
 		q<HTMLButtonElement>('[data-halo-crew-platform-toggle="telegram"]').click();
@@ -2439,11 +2447,7 @@ describe('星港真功能操控与反向直达 mount tests', () => {
 		q<HTMLButtonElement>('[data-halo-crew-platform-toggle="telegram"]').click();
 		await waitFor(() => q('[data-halo-crew-gw-note]')?.textContent?.includes('Telegram 已关闭'));
 		expect(hermesApi.switchHermesGatewayPlatform).toHaveBeenCalledWith('tok', 'telegram', false);
-
-		// Plugin toggle works directly and updates status notice
-		q<HTMLButtonElement>('[data-halo-crew-plugin-toggle="halowebui-teams"]').click();
-		await waitFor(() => q('[data-halo-crew-gw-note]')?.textContent?.includes('halowebui-teams'));
-		expect(hermesApi.switchHermesExtension).toHaveBeenCalledWith('tok', 'plugins', 'halowebui-teams', false);
+		expect(hermesApi.switchHermesExtension).not.toHaveBeenCalled();
 	});
 
 	it('Stack highlights a smart hint tile and lets players favorite the last matched gallery image mid-game', async () => {

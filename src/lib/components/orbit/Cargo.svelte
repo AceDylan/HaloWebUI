@@ -620,7 +620,7 @@
 						{#if liveJob && jobControl}
 							<div class="job-ops" data-halo-cargo-job-ops={liveJob.id}>
 								<div class="job-ops-row">
-									{#if jobControl === 'ready'}
+									{#if jobControl === 'ready' || jobControl === 'failed'}
 										<button
 											type="button"
 											class="g-btn is-small is-gold"

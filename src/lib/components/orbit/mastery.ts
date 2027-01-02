@@ -8,7 +8,7 @@ import { hash, seeded, shuffle } from './rand';
 import { add, atLeast, earn, num, own } from './save';
 import type { Place } from './ui';
 
-export type TrackId = 'voyage' | 'tower' | 'squad' | 'deck' | 'fishing' | 'diner' | 'cargo' | 'treasure' | 'alchemy' | 'base' | 'gate';
+export type TrackId = 'voyage' | 'tower' | 'squad' | 'deck' | 'fishing' | 'diner' | 'cargo' | 'treasure' | 'alchemy' | 'base' | 'gate' | 'bridge';
 export interface Track {
 	id: TrackId;
 	name: string;
@@ -37,6 +37,7 @@ export const tracks: Track[] = [
 	{ id: 'treasure', name: '寻宝', place: 'treasure', art: 'icon-chest-open', color: '#d08a52', how: '叠叠乐的星星、拼好的图', xp: (s) => num(s, 'stack.stars') * 12 + sum(s, 'jig.') * 25 },
 	{ id: 'alchemy', name: '炼金', place: 'alchemy', art: 'icon-cauldron', color: '#46d39a', how: '炼过的配方、集到的卡、奇迹配方', xp: (s) => num(s, 'brew') * 12 + sum(s, 'card.', some) * 6 + s.own.filter((id) => id.startsWith('secret.')).length * 40 },
 	{ id: 'base', name: '建设', place: 'base', art: 'bld-dock-1', color: '#c79bff', how: '建筑等级、装饰、认出的星座、收过的租', xp: (s) => sum(s, 'lv.', (n) => 5 * n * n) + sum(s, 'deco.') * 4 + sum(s, 'sky.') * 20 + num(s, 'base.n') * 6 },
+	{ id: 'bridge', name: '值班', place: 'bridge', art: 'bend-cat', color: '#6f8cff', how: '答过的牌、值过的班、见过的结局、顺手办的真事', xp: (s) => num(s, 'br.cards') * 0.8 + num(s, 'br.n') * 8 + sum(s, 'br.e.', some) * 25 + num(s, 'br.real') * 12 },
 	{ id: 'gate', name: '讨伐', place: 'gate', art: 'boss-fault-limit', color: '#ff7ab0', how: '打赢的场次、星星、故障首领、回廊层数、突破', xp: (s) => num(s, 'gt.won') * 5 + sum(s, 'gt.st.') * 8 + num(s, 'gt.faults') * 20 + num(s, 'gt.tower') * 8 + sum(s, 'gt.r.') * 25 }
 ];
 export const trackOf = (id: TrackId) => tracks.find((t) => t.id === id)!;
@@ -136,6 +137,8 @@ const pool: Bounty[] = [
 	{ key: 'order', need: 8, text: '交 8 张钓鱼委托', place: 'fishing', art: 'icon-paper' },
 	{ key: 'serve', need: 250, text: '招待 250 位客人', place: 'diner', art: 'kit-waiter' },
 	{ key: 'shift', need: 8, text: '餐厅开 8 晚', place: 'diner', art: 'kit-grill' },
+	{ key: 'watch', need: 10, text: '舰桥值 10 班', place: 'bridge', art: 'bend-cat' },
+	{ key: 'deskcard', need: 220, text: '值班答 220 张牌', place: 'bridge', art: 'be-mail' },
 	{ key: 'stack', need: 6, text: '叠叠寻宝过 6 关', place: 'treasure', art: 'icon-chest' },
 	{ key: 'alchemy', need: 12, text: '炼 12 张灵感配方', place: 'alchemy', art: 'icon-cauldron' },
 	{ key: 'cargo', need: 60, text: '收 60 船货', place: 'cargo', art: 'cargo-whale' },

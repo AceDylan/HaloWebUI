@@ -93,7 +93,7 @@ export const lotDispatchPrompt = (lot: Pick<Lot, 'project' | 'role'>): string =>
 export const HERO_RUNNER_CMD: Partial<Record<HeroId, string>> = {
 	claude: '/officlaude ',
 	codex: '/codex ',
-	agy: '/agy '
+	agy: '/offiagy '
 };
 
 const HERO_REAL_PAGE: Partial<Record<HeroId, RealActionLink>> = {
@@ -149,24 +149,27 @@ export interface OpsTarget {
 	id: OpsTargetId;
 	label: string;
 	hint: string;
+	/** who takes the order, and what they say */
+	hero: HeroId;
+	line: string;
 	adminOnly?: true;
 }
 
 export const OPS_TARGETS: readonly OpsTarget[] = [
-	{ id: 'chat', label: '新对话', hint: '填进首页聊天框' },
-	{ id: 'auto', label: '自动分流', hint: '智能判别最合适的工具' },
-	{ id: 'answer', label: '精答', hint: '单题深度查证' },
-	{ id: 'discuss', label: '讨论台', hint: '多模型圆桌' },
-	{ id: 'studio', label: '生图工作台', hint: '填进提示词框' },
-	{ id: 'video', label: '视频工作台', hint: '填进视频脚本/提示词' },
-	{ id: 'teams', label: '协作台', hint: '填进团队目标' },
-	{ id: 'runner', label: '后台任务', hint: '派给 Claude / Codex / AGY', adminOnly: true }
+	{ id: 'chat', label: '新对话', hint: '填进首页聊天框', hero: 'hermes', line: '口信给我，我替你送到聊天框。' },
+	{ id: 'auto', label: '自动分流', hint: '智能判别最合适的工具', hero: 'jev', line: '该交给谁，锤子一落就定。' },
+	{ id: 'answer', label: '精答', hint: '单题深度查证', hero: 'gpt', line: '一个问题，查清楚再答。' },
+	{ id: 'discuss', label: '讨论台', hint: '多模型圆桌', hero: 'grok', line: '吵架这种事，叫上我就对了。' },
+	{ id: 'studio', label: '生图', hint: '填进提示词框', hero: 'image', line: '想看什么画面？说得越细越好画。' },
+	{ id: 'video', label: '视频', hint: '填进视频脚本/提示词', hero: 'minimax', line: '第一场第一条，讲什么故事？' },
+	{ id: 'teams', label: '协作台', hint: '填进团队目标', hero: 'halo', line: '说个目标，我去把大家叫齐。' },
+	{ id: 'runner', label: '后台任务', hint: '派给 Claude / Codex / AGY', hero: 'claude', line: '交给我们，做完箱子送到码头。', adminOnly: true }
 ];
 
 export const RUNNER_CHOICES = [
 	{ id: 'officlaude', name: 'Claude', cmd: '/officlaude ' },
 	{ id: 'codex', name: 'Codex', cmd: '/codex ' },
-	{ id: 'agy', name: 'AGY', cmd: '/agy ' }
+	{ id: 'agy', name: 'AGY', cmd: '/offiagy ' }
 ] as const;
 
 export type RunnerChoiceId = (typeof RUNNER_CHOICES)[number]['id'];
@@ -526,7 +529,7 @@ export const featActionFor = (featId: string): FeatAction | null => FEAT_ACTIONS
 export const PILOT_RUNNER_CMD: readonly [string, string, string] = [
 	'/officlaude ',
 	'/codex ',
-	'/agy '
+	'/offiagy '
 ];
 
 /** Latest real runner voyages for one crew pilot that have a human-readable title or project. */
@@ -623,6 +626,40 @@ export function normalizeActiveTeams(
 			approvable: t.status === 'plan_ready',
 			cancellable: ['plan_ready', 'planning', 'starting', 'running'].includes(t.status)
 		}));
+}
+
+export interface TeamPlanBrief {
+	id: string;
+	summary: string;
+	tasks: Array<{ title: string; who: string }>;
+	more: number;
+}
+/** What one approves: what will be done, and by whom. */
+export function teamPlanBrief(team: Pick<Team, 'id' | 'plan'>, most = 8): TeamPlanBrief {
+	const all = team.plan?.tasks ?? [];
+	if (!all.length) throw new Error('这份方案里还没有任务');
+	const members = new Map((team.plan?.members ?? []).map((m) => [m.name, m]));
+	return {
+		id: team.id,
+		summary: (team.plan?.summary ?? '').trim(),
+		tasks: all.slice(0, most).map((t) => ({
+			title: t.title,
+			who: [t.member, members.get(t.member)?.executor].filter(Boolean).join(' · ')
+		})),
+		more: Math.max(0, all.length - most)
+	};
+}
+
+/** The inbox as one list: nothing twice, and no team that already stands in the queue above it. */
+export function inboxRows(
+	page: { attention?: TaskInboxItem[]; running?: TaskInboxItem[]; ended?: TaskInboxItem[] },
+	teams: readonly Pick<ActiveTeamBrief, 'id'>[],
+	ended = 10
+): TaskInboxItem[] {
+	const seen = new Set(teams.map((t) => `team:${t.id}`));
+	return [...(page.attention ?? []), ...(page.running ?? []), ...(page.ended ?? []).slice(0, ended)].filter(
+		(item) => !seen.has(item.id) && !!seen.add(item.id)
+	);
 }
 
 // ---- Batch 5: Arena blind-duel real asset exports (note & chat continuation) ----

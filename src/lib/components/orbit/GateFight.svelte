@@ -262,12 +262,12 @@
 		} else if (e.code === 'KeyA') {
 			e.preventDefault();
 			change((s) => prefer(s, 'gt.auto', !auto));
-		} else if (e.code === 'Tab' && myTurn) {
+		} else if ((e.code === 'ArrowLeft' || e.code === 'ArrowRight') && myTurn) {
 			const alive = foes.filter((u) => u.hp > 0);
 			if (alive.length > 1) {
 				e.preventDefault();
 				const idx = alive.findIndex((u) => u.uid === foeAt);
-				aim(alive[(idx + 1) % alive.length]);
+				aim(alive[(idx + (e.code === 'ArrowRight' ? 1 : -1) + alive.length) % alive.length]);
 			}
 		} else if (/^Digit[1-4]$/.test(e.code)) {
 			const target = mates[Number(e.code.slice(5)) - 1];

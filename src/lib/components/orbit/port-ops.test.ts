@@ -1,3 +1,4 @@
+import { existsSync } from 'node:fs';
 import { describe, expect, it, vi } from 'vitest';
 import type { HermesJob } from '$lib/apis/hermes';
 import { HANDOFF_KEY, takeHandoff } from '$lib/utils/handoff';
@@ -27,6 +28,7 @@ import {
 	HERO_RUNNER_CMD,
 	heroRealPage,
 	inboxItemStoppable,
+	inboxRows,
 	LOT_PORT_PLACE,
 	lotDispatchPrompt,
 	matchHeroModel,
@@ -44,7 +46,8 @@ import {
 	pilotRecentVoyages,
 	portPlaceForModule,
 	probeModelAliasFor,
-	promptSaveSpec
+	promptSaveSpec,
+	teamPlanBrief
 } from './port-ops';
 import { steerableRunsOf } from './task-watch';
 
@@ -97,7 +100,7 @@ describe('port-ops pure helpers', () => {
 		expect(heroRealPage('jev')?.href).toBe('/auto');
 		expect(HERO_RUNNER_CMD.claude).toBe('/officlaude ');
 		expect(HERO_RUNNER_CMD.codex).toBe('/codex ');
-		expect(HERO_RUNNER_CMD.agy).toBe('/agy ');
+		expect(HERO_RUNNER_CMD.agy).toBe('/offiagy ');
 	});
 
 	it('classifies real scheduled jobs into failed / running / ready / paused cleanly', () => {
@@ -304,7 +307,7 @@ describe('port-ops pure helpers', () => {
 	});
 
 	it('builds pilot commands, recent pilot voyages, prompt specs, and active team summaries', () => {
-		expect(PILOT_RUNNER_CMD).toEqual(['/officlaude ', '/codex ', '/agy ']);
+		expect(PILOT_RUNNER_CMD).toEqual(['/officlaude ', '/codex ', '/offiagy ']);
 		const trips = pilotRecentVoyages(
 			[
 				{ id: 'v1', agent: 'officlaude', at: 100, title: '旧任务' },
@@ -565,5 +568,24 @@ describe('port-ops pure helpers', () => {
 		const entryB = buildDayLogVaultEntry('2027-01-02 今天的航线', '- 完成了第 9 批', '2027-01-02-d', ['a', 'b']);
 		expect(entryA).toEqual(entryB);
 		expect(entryA?.key).toBe('orbit-daylog:2027-01-02-d:a,b');
+	});
+});
+
+describe('收件箱与方案', () => {
+	it('lists nothing twice, and no team that stands in the queue already', () => {
+		const row = (id: string) => ({ id }) as never;
+		const rows = inboxRows({ attention: [row('team:t1'), row('a')], running: [row('a'), row('b')], ended: [row('b'), row('c'), row('d')] }, [{ id: 't1' }], 2);
+		expect(rows.map((r) => r.id)).toEqual(['a', 'b', 'c']);
+	});
+	it('says what a plan will do and who does it, and refuses an empty one', () => {
+		const tasks = Array.from({ length: 10 }, (_, i) => ({ key: `k${i}`, title: `第 ${i} 件`, description: '', member: '甲', depends_on: [] }));
+		const plan = { title: '', summary: ' 先查 ', members: [{ name: '甲', role: '', executor: 'codex' }], tasks };
+		const brief = teamPlanBrief({ id: 't', plan: plan as never });
+		expect(brief).toMatchObject({ id: 't', summary: '先查', more: 2 });
+		expect(brief.tasks[0]).toEqual({ title: '第 0 件', who: '甲 · codex' });
+		expect(() => teamPlanBrief({ id: 't', plan: null })).toThrow();
+	});
+	it('has somebody with a face behind every way out', () => {
+		for (const t of OPS_TARGETS) expect(existsSync(`static/static/port/hface-${t.hero}.webp`), t.id).toBe(true);
 	});
 });

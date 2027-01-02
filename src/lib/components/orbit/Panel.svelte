@@ -33,6 +33,7 @@
 	/** fetched when first entered: the hall opens without waiting for them */
 	const rooms: Partial<Record<Place, () => Promise<{ default: ComponentType }>>> = {
 		base: () => import('./Base.svelte'),
+		bridge: () => import('./Bridge.svelte'),
 		tower: () => import('./Tower.svelte'),
 		squad: () => import('./Squad.svelte'),
 		deck: () => import('./Deck.svelte'),
@@ -50,6 +51,10 @@
 		dex: () => import('./Dex.svelte')
 	};
 	/** one room with three tabs: going from one to another does not enter it anew */
+	/** the hall and the rooms that take alloy; on a phone the others leave its sum out, for their own name */
+	const SPEND_ALLOY: Place[] = ['port', 'voyage', 'tower', 'base', 'cargo'];
+	/** a long sum leaves no room for the name of the place */
+	const short = (n: number) => (n < 10_000 ? n.toLocaleString('en-US') : `${Math.floor(n / 1000) / 10}万`);
 	const honor = (to: Place) => to === 'feats' || to === 'stamps' || to === 'awards';
 	let roomOf: Place;
 	$: roomOf = honor(place) ? 'feats' : place;
@@ -271,16 +276,16 @@
 	on:close={gone}
 >
 	<div class="shell">
-		<header class:is-tight={place === 'gate' || place === 'crew'}>
+		<header class:is-tight={!SPEND_ALLOY.includes(place)} class:is-hall={place === 'port'}>
 			{#if place !== 'port'}
 				<button type="button" class="g-round" aria-label="回星港" on:click={() => go('port')}>
 					<svg viewBox="0 0 20 20" aria-hidden="true"><path d="M12.5 4.5 7 10l5.500 5.500" /></svg>
 				</button>
 			{/if}
 			<h2>{placeNames[place]}</h2>
-			<span class="g-money" title="星币：玩游戏、开补给箱得到"><img src={artUrl('icon-coin')} alt="星币" />{coins.toLocaleString('en-US')}</span>
+			<span class="g-money" title={`星币 ${coins.toLocaleString('en-US')}：玩游戏、开补给箱得到`}><img src={artUrl('icon-coin')} alt="星币" />{short(coins)}</span>
 			{#if admin}
-				<span class="g-money is-alloy" title="合金：AI 每做完一件真任务得 3 块"><img src={artUrl('icon-alloy')} alt="合金" />{alloy.toLocaleString('en-US')}</span>
+				<span class="g-money is-alloy" title={`合金 ${alloy.toLocaleString('en-US')}：AI 每做完一件真任务得 3 块`}><img src={artUrl('icon-alloy')} alt="合金" />{short(alloy)}</span>
 			{/if}
 			<button
 				type="button"
@@ -296,7 +301,7 @@
 			</button>
 			<button
 				type="button"
-				class="g-round"
+				class="g-round is-sound"
 				aria-pressed={!muted}
 				aria-label={muted ? '打开声音' : '关掉声音'}
 				on:click={() => change((s) => prefer(s, 'mute', !muted))}
@@ -342,6 +347,8 @@
 						<svelte:component this={room.default} {fleet} voyages={admin ? $voyages : []} {go} />
 					{:else if place === 'diner' || place === 'tower'}
 						<svelte:component this={room.default} {fleet} {go} />
+					{:else if place === 'bridge'}
+						<svelte:component this={room.default} {fleet} {leaveTo} />
 					{:else if place === 'alchemy'}
 						<svelte:component this={room.default} {use} canReturn={!!onUse} {images} seedImage={alchemySeed} />
 					{:else if place === 'mastery' || place === 'gate'}
@@ -793,15 +800,6 @@
 		h2 {
 			font-size: 16px;
 		}
-		dialog :global(.g-money) {
-			height: 30px;
-			padding-right: 7px;
-			font-size: 12px;
-		}
-	}
-	/* the outer screen of a foldable: the name of the place comes first */
-	@media (max-width: 380px) {
-		/* no game of these two spends alloy */
 		.is-tight .is-alloy {
 			display: none;
 		}
@@ -812,6 +810,7 @@
 		}
 		header :global(.g-money) {
 			gap: 2px;
+			height: 30px;
 			padding: 0 5px 0 2px;
 			border-width: 2px;
 			font-size: 11.5px;
@@ -819,6 +818,12 @@
 		header :global(.g-money img) {
 			width: 18px;
 			height: 18px;
+		}
+	}
+	/* the outer screen of a foldable: the name of the place comes first; the sound is switched in the hall */
+	@media (max-width: 380px) {
+		header:not(.is-hall) .is-sound {
+			display: none;
 		}
 		h2 {
 			font-size: 15px;

@@ -5,14 +5,11 @@
 	import { toast } from 'svelte-sonner';
 	import { getDecisionModel, setDecisionModel, type DecisionModelState } from '$lib/apis/decision-model';
 	import {
-		getHermesExtensions,
 		getHermesGateway,
 		getHermesRecentErrors,
 		getOfficialQuotas,
 		probeHermesRoutingModel,
-		switchHermesExtension,
 		switchHermesGatewayPlatform,
-		type HermesExtensions,
 		type HermesGateway,
 		type HermesRoutingProbe,
 		type ModelCall,
@@ -81,7 +78,6 @@
 	let quotasLoading = false;
 	let quotasError = '';
 	let gwData: HermesGateway | null = null;
-	let gwExt: HermesExtensions | null = null;
 	let gwErrors: Array<{ at: string; logger: string; message: string; count: number }> = [];
 	let pcStatus: PcStatus | null = null;
 	let decisionState: DecisionModelState | null = null;
@@ -120,11 +116,8 @@
 		gwLoading = true;
 		gwError = '';
 		try {
-			const [gw, ext, errs, pc, dec] = await Promise.all([
+			const [gw, errs, pc, dec] = await Promise.all([
 				typeof getHermesGateway === 'function' ? getHermesGateway(localStorage.token) : Promise.resolve(null),
-				typeof getHermesExtensions === 'function'
-					? getHermesExtensions(localStorage.token).catch(() => null)
-					: Promise.resolve(null),
 				typeof getHermesRecentErrors === 'function'
 					? getHermesRecentErrors(localStorage.token).catch(() => [])
 					: Promise.resolve([]),
@@ -137,7 +130,6 @@
 			]);
 			if (!alive) return;
 			gwData = gw;
-			gwExt = ext;
 			gwErrors = normalizeHermesErrors(errs, 5);
 			pcStatus = pc;
 			decisionState = dec;
@@ -191,21 +183,6 @@
 			buzz(20);
 		} catch (error) {
 			gwError = formatError(error, `没能切换 ${label}`);
-			play('no');
-		} finally {
-			gwBusyKey = '';
-		}
-	}
-	async function toggleExtension(kind: 'skills' | 'plugins', name: string, currentEnabled: boolean) {
-		if (!admin || gwBusyKey || typeof switchHermesExtension !== 'function') return;
-		gwBusyKey = `${kind}:${name}`;
-		gwError = '';
-		try {
-			gwExt = await switchHermesExtension(localStorage.token, kind, name, !currentEnabled);
-			gwNotice = `${kind === 'skills' ? '技能' : '插件'}「${name}」已${!currentEnabled ? '开启' : '停用'}${kind === 'plugins' && gwExt?.plugins_apply_on_restart ? '（重启网关后生效）' : ''}`;
-			play('snap');
-		} catch (error) {
-			gwError = formatError(error, `没能切换「${name}」`);
 			play('no');
 		} finally {
 			gwBusyKey = '';
@@ -571,9 +548,9 @@
 						<small>
 							{#if gwData?.gateway}
 								网关：{gwData.gateway.state === 'running' ? '运行中' : gwData.gateway.state === 'restarting' ? '重启中' : '未知'} · 活跃会话 {gwData.gateway.active ?? 0}
-								{#if gwData.estop?.engaged} · ⚠ 急停中（{gwData.estop.reason || '已暂停外发'}）{/if}
+								{#if gwData.estop?.engaged} · 急停中（{gwData.estop.reason || '已暂停外发'}）{/if}
 							{:else}
-								原地查看 Telegram / QQ 通道、扩展开关与近期报错
+								原地查看 Telegram / QQ 通道与近期报错
 							{/if}
 						</small>
 					</div>
@@ -606,7 +583,7 @@
 									<div class="gw-dec-ctrl">
 										<select aria-label="选择辅助决策模型" data-halo-crew-decision-select bind:value={decisionPick}>
 											<option value="">沿用默认逻辑</option>
-											{#each decisionState.candidates as cand (cand.id)}
+											{#each decisionState.candidates ?? [] as cand (cand.id)}
 												<option value={cand.id}>{cand.name}</option>
 											{/each}
 										</select>
@@ -671,49 +648,10 @@
 							</div>
 						</div>
 					{/if}
-					{#if gwExt && (gwExt.plugins.length || gwExt.skills.length)}
-						<div class="gw-section">
-							<b>常用插件与技能开关</b>
-							<div class="gw-list">
-								{#each gwExt.plugins.filter((p) => p.switchable).slice(0, 6) as plug (plug.name)}
-									<div class="gw-row" data-halo-crew-plugin={plug.name}>
-										<div class="gw-meta">
-											<b>{plug.name}</b>
-											<small>{plug.description || '插件'}</small>
-										</div>
-										<button
-											type="button"
-											class="g-btn is-small"
-											class:is-mint={plug.enabled}
-											disabled={gwBusyKey === `plugins:${plug.name}`}
-											data-halo-crew-plugin-toggle={plug.name}
-											on:click={() => void toggleExtension('plugins', plug.name, plug.enabled)}
-										>
-											{plug.enabled ? '已开启' : '已停用'}
-										</button>
-									</div>
-								{/each}
-								{#each gwExt.skills.slice(0, 6) as sk (sk.name)}
-									<div class="gw-row" data-halo-crew-skill={sk.name}>
-										<div class="gw-meta">
-											<b>{sk.name}</b>
-											<small>{sk.category ? `${sk.category} · ` : ''}{sk.description || '技能'}</small>
-										</div>
-										<button
-											type="button"
-											class="g-btn is-small"
-											class:is-mint={sk.enabled}
-											disabled={gwBusyKey === `skills:${sk.name}`}
-											data-halo-crew-skill-toggle={sk.name}
-											on:click={() => void toggleExtension('skills', sk.name, sk.enabled)}
-										>
-											{sk.enabled ? '已开启' : '已停用'}
-										</button>
-									</div>
-								{/each}
-							</div>
-						</div>
-					{/if}
+					<div class="gw-row">
+						<div class="gw-meta"><b>插件与技能</b><small>开关在 Hermes 设置里，那边能看清每一项管什么</small></div>
+						<button type="button" class="g-btn is-small" data-halo-crew-extensions on:click={() => leaveFor('/settings/haloclaw')}>去设置 ›</button>
+					</div>
 					<div class="gw-section" data-halo-crew-gw-errors>
 						<b>近期网关报错（脱敏）</b>
 						{#if gwErrors.length}
@@ -777,7 +715,7 @@
 				{#if probeResult.ok}
 					✓ {probeResult.model} 实测连通 · {probeResult.latency_ms} ms{probeResult.reply ? `（${probeResult.reply.slice(0, 32)}）` : ''}
 				{:else}
-					✗ {probeResult.model} 探测失败：{probeResult.error || '没有回应'}
+					{probeResult.model} 探测失败：{probeResult.error || '没有回应'}
 				{/if}
 			</p>
 		{:else if probeError}

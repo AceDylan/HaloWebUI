@@ -261,7 +261,7 @@
 								data-halo-taste-open-arena
 								on:click={() => { arenaOpen = true; play('tap'); }}
 							>
-								真题擂台 ⚔
+								真题擂台 ›
 							</button>
 						{/if}
 					</div>

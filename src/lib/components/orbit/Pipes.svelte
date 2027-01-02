@@ -145,7 +145,7 @@
 <section class="g-card">
 	<div class="mode-row" role="group" aria-label="航线模式" data-halo-pipe-modes>
 		<button type="button" class="g-btn is-small" class:is-gold={mode === 'stage'} aria-pressed={mode === 'stage'} data-halo-pipe-mode="stage" on:click={() => load(level)}>闯关模式</button>
-		<button type="button" class="g-btn is-small" class:is-gold={mode === 'daily'} aria-pressed={mode === 'daily'} data-halo-pipe-mode="daily" on:click={openDaily}>
+		<button type="button" class="g-btn is-small" class:is-gold={mode === 'daily'} aria-pressed={mode === 'daily'} data-halo-pipe-mode="daily" on:click={() => openDaily()}>
 			今日星图挑战{dailyDone ? '（已通）' : ` +${DAILY_PIPE_COINS}`}
 		</button>
 	</div>

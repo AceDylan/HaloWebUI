@@ -37,14 +37,16 @@
 		type PromptRecord
 	} from '$lib/apis/prompts';
 	import { queryCollection } from '$lib/apis/retrieval';
-	import { approveTeam, cancelTeam, listTeams } from '$lib/apis/teams';
+	import { approveTeam, cancelTeam, getTeam, listTeams } from '$lib/apis/teams';
 	import { getVaultNote, searchVaultNotes, type VaultNote, type VaultNoteHit } from '$lib/apis/vault';
 	import { config, models, user } from '$lib/stores';
 	import { copyToClipboard } from '$lib/utils';
 	import { formatError } from '$lib/utils/format-error';
 	import { hermesModelSelection } from '$lib/utils/hermes';
+	import { HANDOFF_TEXT_MAX } from '$lib/utils/handoff';
 	import { taskHref } from '$lib/utils/task-asks';
 	import { artUrl } from './art';
+	import { heroArt, heroOf, type HeroId } from './heroes';
 	import { veinsOf, type Vein } from './knowledge-drill';
 	import {
 		buildDigestNote,
@@ -55,18 +57,21 @@
 		filterMemoryMatches,
 		filterPromptMatches,
 		inboxItemStoppable,
+		inboxRows,
 		normalizeActiveTeams,
 		normalizeChatHits,
 		normalizeKnowledgeList,
 		OPS_TARGETS,
 		promptSaveSpec,
+		teamPlanBrief,
 		RUNNER_CHOICES,
 		type ActiveTeamBrief,
 		type ChatBrief,
 		type KnowledgeBaseBrief,
 		type MemoryItemLike,
 		type OpsTargetId,
-		type RunnerChoiceId
+		type RunnerChoiceId,
+		type TeamPlanBrief
 	} from './port-ops';
 	import { buzz, play } from './sfx';
 
@@ -164,6 +169,7 @@
 	let teamBusyId = '';
 	let armedTeamApproveId = '';
 	let armedTeamCancelId = '';
+	let plan: TeamPlanBrief | null = null;
 	$: unreadChatItems = inboxItems.filter((it) => it.unread && it.chat_id);
 
 	const keepKeys = (event: KeyboardEvent) => {
@@ -175,7 +181,7 @@
 		window.addEventListener('keydown', keepKeys, true);
 		const token = typeof localStorage !== 'undefined' ? localStorage.token : '';
 		if (token) {
-			getPromptList(token, { page: 1 })
+			getPromptList(token, 1, 100)
 				.then((res) => {
 					if (!alive) return;
 					const valid = (res?.items ?? []).filter((p) => p?.content?.trim());
@@ -199,6 +205,16 @@
 	});
 
 	$: currentTarget = targets.find((t) => t.id === target) ?? targets[0];
+	/** who stands at the desk: whoever takes the order, or keeps what one looks for */
+	const RUNNER_HERO: Record<RunnerChoiceId, HeroId> = { officlaude: 'claude', codex: 'codex', agy: 'agy' };
+	const clerks: Record<Exclude<Tab, 'dispatch'>, [HeroId, string]> = {
+		note: ['kimi', '写多长都行，我一个字不漏地收着。'],
+		memory: ['index', '你说一次，我记很久。'],
+		lookup: ['index', '要找什么？我记得放在第几排抽屉。'],
+		inbox: ['hermes', '信都在这儿，红的先看。']
+	};
+	$: clerk = heroOf(tab !== 'dispatch' ? clerks[tab][0] : target === 'runner' ? RUNNER_HERO[runner] : currentTarget.hero);
+	$: line = tab === 'dispatch' ? currentTarget.line : clerks[tab][1];
 
 	function switchTab(next: Tab) {
 		tab = next;
@@ -531,7 +547,7 @@
 		} else if (source === 'prompts' && !allPromptsLoaded) {
 			lookupBusy = true;
 			try {
-				const res = await getPromptList(localStorage.token, { page: 1 });
+				const res = await getPromptList(localStorage.token, 1, 100);
 				if (alive) {
 					allPrompts = (res?.items ?? []).filter((p) => p?.content?.trim());
 					allPromptsLoaded = true;
@@ -761,7 +777,7 @@
 			play('snap');
 			await runLookup();
 		} catch (error) {
-			lookupError = formatError(error, '没能撤回顾档');
+			lookupError = formatError(error, '没能撤回归档');
 			play('no');
 		} finally {
 			chatActionId = '';
@@ -859,8 +875,9 @@
 	}
 
 	function feedToDispatch(text: string, label: string) {
-		promptText = text.trim().slice(0, 1200);
-		dispatchHint = `已带入「${label}」的内容，选好去向即可派发`;
+		const whole = text.trim();
+		promptText = whole.slice(0, HANDOFF_TEXT_MAX);
+		dispatchHint = `已带入「${label}」${whole.length > HANDOFF_TEXT_MAX ? `，太长了，只带前 ${HANDOFF_TEXT_MAX} 字` : ''}，在前面写上要做什么`;
 		dispatchError = '';
 		tab = 'dispatch';
 		play('gem');
@@ -918,12 +935,8 @@
 				admin ? listTeams(localStorage.token, { scope: 'current', limit: 6 }).catch(() => null) : Promise.resolve(null)
 			]);
 			if (!alive) return;
-			inboxItems = [
-				...(res.attention ?? []),
-				...(res.running ?? []),
-				...(res.ended ?? []).slice(0, 10)
-			];
-			if (admin) activeTeams = normalizeActiveTeams(teamPage, 5);
+			activeTeams = admin ? normalizeActiveTeams(teamPage, 5) : [];
+			inboxItems = inboxRows(res, activeTeams);
 			inboxLoaded = true;
 		} catch (error) {
 			if (alive) inboxError = formatError(error, '没读到任务收件箱');
@@ -934,15 +947,26 @@
 
 	async function approveActiveTeam(team: ActiveTeamBrief) {
 		if (teamBusyId) return;
-		if (armedTeamApproveId !== team.id) {
-			armedTeamApproveId = team.id;
-			armedTeamCancelId = '';
-			play('tap');
+		inboxError = '';
+		if (armedTeamApproveId !== team.id || plan?.id !== team.id) {
+			// what one says yes to lies open first
+			teamBusyId = team.id;
+			try {
+				plan = teamPlanBrief((await getTeam(localStorage.token, team.id)).team);
+				armedTeamApproveId = team.id;
+				armedTeamCancelId = '';
+				play('tap');
+			} catch (error) {
+				inboxError = formatError(error, '没读到这份方案，请进协作台看');
+				play('no');
+			} finally {
+				teamBusyId = '';
+			}
 			return;
 		}
 		armedTeamApproveId = '';
+		plan = null;
 		teamBusyId = team.id;
-		inboxError = '';
 		try {
 			await approveTeam(localStorage.token, team.id);
 			inboxNotice = `已批准协作方案「${team.title.slice(0, 22)}」，团队开始干活`;
@@ -1079,11 +1103,11 @@
 		aria-modal="true"
 		aria-label="星港指挥台：直接操作 HaloWebUI"
 	>
-		<div class="ops-head">
-			<img src={artUrl('icon-blueprint')} alt="" />
+		<div class="ops-head" style:--tint={clerk.tint}>
+			{#key clerk.id}<img src={artUrl(heroArt(clerk.id))} alt="" />{/key}
 			<div class="ops-title">
-				<h3>星港指挥台</h3>
-				<small>不退出星港直接操作 HaloWebUI；发指令只预填不自动扣费</small>
+				<h3>指挥台</h3>
+				<p aria-live="polite"><b>{clerk.name}</b>{line}</p>
 			</div>
 			<button type="button" class="g-x" aria-label="关闭" on:click={onClose}>×</button>
 		</div>
@@ -1098,15 +1122,17 @@
 
 		{#if tab === 'dispatch'}
 			<div class="ops-body" data-halo-ops-pane="dispatch">
-				<div class="pills" role="group" aria-label="发往哪个工作台">
+				<div class="crew" role="group" aria-label="交给谁">
 					{#each targets as t (t.id)}
 						<button
 							type="button"
 							aria-pressed={target === t.id}
 							data-halo-ops-target={t.id}
 							title={t.hint}
-							on:click={() => { target = t.id; dispatchError = ''; play('tap'); }}
+							style:--tint={heroOf(t.hero).tint}
+							on:click={() => { target = t.id; dispatchError = ''; play('tap', 1 + targets.indexOf(t) * 0.05); }}
 						>
+							<img src={artUrl(`hface-${t.hero}`)} alt="" />
 							{t.label}
 						</button>
 					{/each}
@@ -1121,7 +1147,7 @@
 								data-halo-ops-runner={r.id}
 								on:click={() => { runner = r.id; play('tap'); }}
 							>
-								{r.name}
+								<img src={artUrl(`hface-${RUNNER_HERO[r.id]}`)} alt="" />{r.name}
 							</button>
 						{/each}
 					</div>
@@ -1181,7 +1207,7 @@
 					<div class="digest-card" role="status" data-halo-ops-digest-started={digestJob.id} data-halo-ops-digest-status={digestJob.status}>
 						<div class="digest-head">
 							<b>
-								{#if digestJob.status === 'done'}✓ 链接要点已拆完：{:else if digestJob.status === 'error'}✗ 拆包失败：{:else if digestJob.status === 'cancelled'}已停止拆包：{:else}⏳ 正在拆链接要点：{/if}{digestJob.title || digestJob.url}
+								{#if digestJob.status === 'done'}✓ 链接要点已拆完：{:else if digestJob.status === 'error'}拆包失败：{:else if digestJob.status === 'cancelled'}已停止拆包：{:else}正在拆链接要点：{/if}{digestJob.title || digestJob.url}
 							</b>
 							{#if digestJob.status === 'running' && digestJob.step}
 								<small>{digestJob.step}</small>
@@ -1207,7 +1233,7 @@
 									type="button"
 									class="mini-btn"
 									data-halo-ops-digest-feed
-									on:click={() => digestJob && feedToDispatch(`基于下面这份链接要点继续深挖：\n${digestJob.text.trim().slice(0, 900)}`, digestJob.title || '链接要点')}
+									on:click={() => digestJob && feedToDispatch(`基于下面这份链接要点继续深挖：\n${digestJob.text.trim()}`, digestJob.title || '链接要点')}
 								>
 									带去继续聊
 								</button>
@@ -1239,7 +1265,7 @@
 							<span>✓ 已存进提示词库「{savedPrompt.name}」</span>
 							{#if savedPrompt.id}
 								<button type="button" class="link-btn" disabled={savingPrompt} data-halo-ops-prompt-undo on:click={() => void undoSavedPrompt()}>
-									撤回删除
+									撤回
 								</button>
 							{/if}
 						{/if}
@@ -1257,7 +1283,7 @@
 						disabled={!promptText.trim()}
 						on:click={() => void sendDispatch()}
 					>
-						带去{currentTarget.label}（预填不自动发）
+						带去{currentTarget.label}
 					</button>
 					<button
 						type="button"
@@ -1268,8 +1294,8 @@
 					>
 						{savingPrompt ? '保存中…' : '存为提示词'}
 					</button>
-					<button type="button" class="g-btn is-small" on:click={onClose}>回星港</button>
 				</div>
+				<small class="muted centre">只是替你填好，到那边看过再发，不会自己开跑</small>
 			</div>
 		{:else if tab === 'note'}
 			<div class="ops-body" data-halo-ops-pane="note">
@@ -1343,7 +1369,7 @@
 							<span>✓ 已写入 AI 记忆{savedMem.pinned ? '并置顶' : ''}：「{savedMem.content.slice(0, 36)}{savedMem.content.length > 36 ? '…' : ''}」</span>
 							{#if savedMem.id}
 								<button type="button" class="link-btn" disabled={memBusy} data-halo-ops-mem-undo on:click={() => void undoMemory()}>
-									撤回删除
+									撤回
 								</button>
 							{/if}
 							<button
@@ -1438,7 +1464,7 @@
 						{lookupNotice}
 						{#if archivedChatUndo}
 							<button type="button" class="link-btn" disabled={!!chatActionId} data-halo-ops-chat-undo on:click={() => void undoArchiveChat()}>
-								撤回顾档
+								撤回归档
 							</button>
 						{/if}
 					</p>
@@ -1476,7 +1502,7 @@
 						{#if memHits.length}
 							{#each memHits as item (item.id)}
 								<article class="hit-card" data-halo-ops-mem-hit={item.id}>
-									<p>{item.pinned ? '📌 ' : ''}{item.content}</p>
+									<p>{item.pinned ? '置顶 · ' : ''}{item.content}</p>
 									<div class="hit-acts">
 										<button
 											type="button"
@@ -1506,7 +1532,7 @@
 						{#if chatHits.length}
 							{#each chatHits as chat (chat.id)}
 								<article class="hit-card" data-halo-ops-chat-hit={chat.id}>
-									<b>{chat.pinned ? '📌 ' : ''}{chat.title}</b>
+									<b>{chat.pinned ? '置顶 · ' : ''}{chat.title}</b>
 									<div class="hit-acts">
 										<button
 											type="button"
@@ -1720,9 +1746,14 @@
 									<b>{team.title}</b>
 								</div>
 								{#if team.project || team.taskCount > 0}
-									<p>
-										{#if team.project}{team.project}{/if}{#if team.project && team.taskCount > 0} · {/if}{#if team.taskCount > 0}任务 {team.doneCount}/{team.taskCount}{/if}
-									</p>
+									<p>{[team.project, team.taskCount > 0 ? `任务 ${team.doneCount}/${team.taskCount}` : ''].filter(Boolean).join(' · ')}</p>
+								{/if}
+								{#if plan?.id === team.id}
+									<div class="plan" data-halo-ops-team-plan={team.id}>
+										{#if plan.summary}<p>{plan.summary}</p>{/if}
+										<ol>{#each plan.tasks as task}<li><b>{task.title}</b>{#if task.who}<small>{task.who}</small>{/if}</li>{/each}</ol>
+										<small>{plan.more ? `还有 ${plan.more} 件，` : ''}批准后他们就动手改真的代码</small>
+									</div>
 								{/if}
 								<div class="hit-acts">
 									{#if team.approvable}
@@ -1733,7 +1764,7 @@
 											data-halo-ops-team-approve={team.id}
 											on:click={() => void approveActiveTeam(team)}
 										>
-											{armedTeamApproveId === team.id ? '确认批准开跑' : '批准开跑'}
+											{armedTeamApproveId === team.id ? '确认批准，开工' : '看方案再批准'}
 										</button>
 									{/if}
 									{#if team.cancellable}
@@ -1756,7 +1787,7 @@
 											onOpen(`/teams/${encodeURIComponent(team.id)}`);
 										}}
 									>
-										{team.approvable ? '看完整方案 ›' : '进协作台 ›'}
+										进协作台 ›
 									</button>
 								</div>
 							</article>
@@ -1860,28 +1891,122 @@
 		user-select: text;
 	}
 	.ops-head {
+		position: relative;
 		display: flex;
-		align-items: flex-start;
+		align-items: flex-end;
 		gap: 10px;
+		min-height: 92px;
+		margin: -18px -16px 0;
+		padding: 12px 46px 0 14px;
+		overflow: hidden;
+		border-bottom: 3px solid var(--ink);
+		border-radius: 21px 21px 0 0;
+		background: linear-gradient(100deg, var(--tint), #fff8e6 75%);
 	}
 	.ops-head img {
-		width: 38px;
-		height: 38px;
 		flex: none;
-		padding: 4px;
-		border: 2.5px solid var(--ink);
-		border-radius: 12px;
-		background: #fff4d6;
-		object-fit: contain;
+		width: 86px;
+		height: 104px;
+		margin-bottom: -22px;
+		object-fit: cover;
+		object-position: center top;
+		animation: come 0.28s cubic-bezier(0.2, 1.5, 0.4, 1);
+	}
+	.ops-head .g-x {
+		position: absolute;
+		top: 6px;
+		right: 8px;
+	}
+	@keyframes come {
+		from {
+			transform: translateY(34px) rotate(-5deg);
+		}
 	}
 	.ops-title {
 		flex: 1;
 		min-width: 0;
+		padding-bottom: 11px;
 	}
 	.ops-title h3 {
-		margin: 0;
-		font-size: 16px;
+		margin: 0 0 5px;
+		font-size: 17px;
 		font-weight: 900;
+	}
+	.ops-title p {
+		position: relative;
+		width: fit-content;
+		max-width: 100%;
+		margin: 0;
+		padding: 5px 11px;
+		border: 2.5px solid var(--ink);
+		border-radius: 13px 13px 13px 3px;
+		background: var(--paper);
+		font-size: 13px;
+		line-height: 1.4;
+	}
+	.ops-title p b {
+		margin-right: 6px;
+		color: #7a4ad0;
+	}
+	.crew {
+		display: grid;
+		grid-template-columns: repeat(4, minmax(0, 1fr));
+		gap: 7px;
+	}
+	.crew button {
+		display: flex;
+		flex-direction: column;
+		align-items: center;
+		gap: 2px;
+		min-width: 0;
+		padding: 6px 2px 5px;
+		border: 2.5px solid var(--ink);
+		border-radius: 14px;
+		background: var(--paper);
+		color: var(--ink);
+		font-size: 12.5px;
+		font-weight: 850;
+		white-space: nowrap;
+		cursor: pointer;
+	}
+	.crew img {
+		width: 40px;
+		height: 40px;
+		border-radius: 50%;
+		background: var(--tint);
+		object-fit: cover;
+	}
+	.crew button[aria-pressed='true'] {
+		background: var(--gold);
+		box-shadow: 0 3px 0 var(--ink);
+		transform: translateY(-2px);
+	}
+	.pills img {
+		width: 22px;
+		height: 22px;
+		margin: 0 4px 0 -6px;
+		border-radius: 50%;
+		vertical-align: -6px;
+	}
+	.centre {
+		text-align: center;
+	}
+	.plan {
+		padding: 7px 10px;
+		border: 2px solid rgba(42, 20, 64, 0.3);
+		border-radius: 11px;
+		background: #fffdf3;
+	}
+	.plan ol {
+		margin: 4px 0;
+		padding-left: 20px;
+		list-style: decimal;
+	}
+	.plan li b {
+		font-size: 13px;
+	}
+	.plan li small {
+		margin-left: 6px;
 	}
 	.ops-tabs {
 		padding: 10px 0 0;
@@ -2154,10 +2279,28 @@
 		color: #b3261e;
 		font-weight: 750;
 	}
+	@media (prefers-reduced-motion: reduce) {
+		.ops-head img {
+			animation: none;
+		}
+	}
 	@media (max-width: 420px) {
+		.ops-tabs {
+			gap: 4px;
+		}
 		.ops-tabs button {
-			padding: 0 3px;
+			padding: 0 2px;
 			font-size: 12.5px;
+			white-space: nowrap;
+		}
+	}
+	@media (max-width: 380px) {
+		.ops-tabs button {
+			border-width: 2px;
+			font-size: 12px;
+		}
+		.crew button {
+			font-size: 11.5px;
 		}
 	}
 </style>

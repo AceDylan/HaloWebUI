@@ -162,7 +162,7 @@
 		});
 		const tok = typeof localStorage !== 'undefined' ? localStorage.token : '';
 		if (tok) {
-			void getPromptList(tok, { page: 1 })
+			void getPromptList(tok, 1, 100)
 				.then((res) => {
 					myPrompts = (res?.items ?? []).filter((p: PromptRecord) => p?.content?.trim()).slice(0, 6);
 				})
@@ -482,7 +482,7 @@
 								data-halo-alchemy-fill-secret={nearSecret.missingId}
 								on:click={fillNearSecret}
 							>
-								一键补上「{cardOf(nearSecret.missingId)?.name}」✨
+								一键补上「{cardOf(nearSecret.missingId)?.name}」
 							</button>
 						{/if}
 					</p>

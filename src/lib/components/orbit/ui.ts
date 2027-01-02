@@ -46,6 +46,7 @@ export type Place =
 	| 'fishing'
 	| 'treasure'
 	| 'base'
+	| 'bridge'
 	| 'tower'
 	| 'diner'
 	| 'deck'
@@ -66,6 +67,7 @@ export type GamePlace = Exclude<Place, 'port' | 'crew' | 'mastery' | 'wardrobe' 
 export const placeNames: Record<Place, string> = {
 	port: '星港',
 	base: '星港建设',
+	bridge: '舰桥值班',
 	voyage: '星际远征',
 	tower: '星际塔防',
 	squad: '小队演武',

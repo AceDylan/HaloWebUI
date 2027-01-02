@@ -37,6 +37,8 @@
 - 在 `src/lib/components/orbit/acts.ts` 登记：动作名、时长、姿势、几个位子、物件自己怎么动、特效、至少三句话。没登记的 `yard.test.ts` 直接不过。
 - 图放 `static/static/port/`：`deco-<id>` / `bld-<id>-0|1` / `city-<id>-1|2|3`；坐在上面的用 `at`（占图宽高的比例）定位，会转会荡的拆成 `part-*`。
 - 新增伙伴要配齐 `pose-<hero>-sit|crouch|hands|sleep` 四张，同一伙伴统一比例（站姿 300px 高）。
+- 「舰桥值班」的牌写在 `bridge-data.ts`：每个答案都要有涨有跌，连环牌标 `chained` 并由前一张的 `+编号@几张后` 带出；插图 `be-*`，结局徽章 `bend-*`。`bridge.test.ts` 会检查图、断头的连环牌和难度（乱按撑 10–26 张，认真看多数能到 30 张交班）。每六张出一张真事，入口在 `Bridge.svelte` 的 `liveOf`。
+- 指挥台（`PortOpsSheet.svelte`）只放能当场办完、能撤回或要再确认一次的真操作；插件和技能开关这类一按就影响整机的，只给去设置页的入口。
 - 数字城市只在这里做，Hub 首页只放预览卡片和入口，不再两边各写一套。
 - Hub 首页「进城 / 开荒」是把聊天框盖在首页上当窗口（`hub-embed.ts` 的 `port` / `port-leave` 消息，`ui.ts` 的 `hubWindow`）；从星港去别的页面要走 `portGo` 或 `Panel.svelte` 的 `closeFor`，Hub 才知道该切到聊天页。Hub 的「收星币」走 `POST /api/v1/hermes/orbit-collect`（`utils/orbit_state.py` 的 `collect`）：改了收入上限（`SAFE_HOURS`）或礼包单价（`GIFT_COINS`）要两边一起改。
 

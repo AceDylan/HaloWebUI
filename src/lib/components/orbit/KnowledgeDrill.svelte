@@ -5,6 +5,7 @@
 	import './play-bar.css';
 	import { toast } from 'svelte-sonner';
 	import { copyToClipboard } from '$lib/utils/clipboard';
+	import { formatError } from '$lib/utils/format-error';
 	import { artUrl } from './art';
 	import { foldOf } from './fold';
 	import { drill, dropDrill, ENOUGH, mineMap, noteDrill, QUESTION_MOST, type Vein } from './knowledge-drill';
@@ -54,7 +55,7 @@
 			marks = veins.map(() => null);
 			if (game) buzz(20);
 		} catch (e) {
-			error = typeof e === 'string' ? e : (e as Error)?.message || '没查成，等会儿再试';
+			error = formatError(e, '没查成，等会儿再试');
 		} finally {
 			busy = false;
 		}
@@ -64,12 +65,12 @@
 		const good = none ? [] : veins.filter((_, i) => marks[i]).map((vein) => vein.file).filter(Boolean);
 		noteDrill(base, asked, good);
 		let coins = 0;
-		change((s) => (coins = takePerk(s, 'drill', `${base}:${asked}`, DRILL_COINS)));
 		if (game) {
+			change((s) => (coins = takePerk(s, 'drill', `${base}:${asked}`, DRILL_COINS)));
 			setMuted($save.pref.mute === true);
 			play(good.length ? 'chest' : 'snap');
 		}
-		said = `${good.length ? `记下了，${new Set(good).size} 份文件答得上` : '记进缺料单了，照着补资料就行'}${game && coins ? `，+${coins} 星币` : ''}`;
+		said = `${good.length ? `记下了，${new Set(good).size} 份文件答得上` : '记进缺料单了，照着补资料就行'}${coins ? `，+${coins} 星币` : ''}`;
 		veins = null;
 		question = '';
 	}

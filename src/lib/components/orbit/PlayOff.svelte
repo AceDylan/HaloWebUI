@@ -32,6 +32,13 @@
 		opacity: 0.45;
 		cursor: pointer;
 	}
+	@media (hover: none) and (pointer: coarse) {
+		.off {
+			width: 36px;
+			height: 36px;
+			margin: -8px -9px -8px -5px;
+		}
+	}
 	.off:hover,
 	.off:focus-visible {
 		opacity: 0.9;

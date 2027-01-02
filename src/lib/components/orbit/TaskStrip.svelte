@@ -141,7 +141,7 @@
 		askTick += 1;
 		if (
 			askTick % 4 === 0 &&
-			live.length > 0 &&
+			(live.length > 0 || asks.length > 0) &&
 			typeof document !== 'undefined' &&
 			document.visibilityState === 'visible'
 		) {
@@ -424,11 +424,15 @@
 		gap: 6px;
 	}
 	.mini-text b {
-		flex: none;
+		flex: 0 1 auto;
+		min-width: 0;
+		overflow: hidden;
 		font-weight: 850;
+		text-overflow: ellipsis;
 		white-space: nowrap;
 	}
 	.mini-text small {
+		flex: 1 1 0;
 		min-width: 0;
 		overflow: hidden;
 		text-overflow: ellipsis;

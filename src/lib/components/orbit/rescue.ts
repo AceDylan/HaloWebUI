@@ -1,9 +1,9 @@
 /** 物流救船: a 定时任务 that did not go through is a ship lying halfway. Sent once more by one's own
  * press, it is home when the next run went well; only then the rescue is paid. */
-import type { HermesJob, OrbitSave } from '$lib/apis/hermes';
+import type { HermesJob } from '$lib/apis/hermes';
 import { scheduleOutcomes } from '$lib/components/workspace/schedule-outcomes';
 import { FLEET_COINS, takePerk } from './perk';
-import { change, num } from './save';
+import { change } from './save';
 import { syncedRows } from './synced';
 
 interface Sent {
@@ -57,4 +57,3 @@ export function settleRescues(jobs: readonly HermesJob[], now = Date.now()): Res
 }
 export const rescueText = (one: RescueNews) =>
 	one.ok ? `「${one.name}」救回来了${one.coins ? `，救援奖 +${one.coins} 星币` : ''}` : `「${one.name}」又没跑成${one.error ? `：${one.error.slice(0, 80)}` : ''}`;
-export const rescuedCount = (s: OrbitSave) => num(s, 'perk.fleet');

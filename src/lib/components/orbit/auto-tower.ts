@@ -104,8 +104,6 @@ export function evaluateTowerGuess(guess: AutoTowerMode, actual: AutoTowerMode) 
 	};
 }
 
-export const towerRewarded = (s: OrbitSave, routeId: string) => marked(s, 'tower', routeId);
-
 /** Settle a pre-dispatch guess once the actual mode lands (call inside `change`). */
 export function settleTowerGuess(
 	s: OrbitSave,

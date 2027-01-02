@@ -9,7 +9,7 @@
 	import { dayKey, hash } from './rand';
 	import { addToday, change } from './save';
 	import { buzz, play } from './sfx';
-	import { portGo } from './ui';
+	import { portGo, sheetOpen } from './ui';
 
 	export let owner: string;
 	const dispatch = createEventDispatcher<{ close: void }>();
@@ -35,7 +35,11 @@
 	}
 	onMount(() => {
 		void load(false);
-		return () => run++;
+		const off = sheetOpen(() => dispatch('close'));
+		return () => {
+			run++;
+			off();
+		};
 	});
 	function light(id: string) {
 		if (!lit.delete(id)) lit.add(id);

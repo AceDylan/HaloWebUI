@@ -16,7 +16,7 @@
 	import { countAsk, loadErrands } from './errands';
 	import { change, closeSave, coinsOf, freshSave, openSave, prefer, save, saveSynced } from './save';
 	import { buzz, closeSound, play, setMuted } from './sfx';
-	import { backToRound, covered, holdClose, placeNames, portGo, resting, taskNews, type Place } from './ui';
+	import { backToRound, covered, holdClose, placeNames, portGo, resting, sheets, taskNews, type Place } from './ui';
 	import { startMission } from './today';
 	import { loadVoyages, recallVoyages, voyages, voyagesOffline } from './voyages';
 	import PortApprovalSheet from './PortApprovalSheet.svelte';
@@ -216,6 +216,12 @@
 		if (activeAsk) {
 			e.preventDefault();
 			activeAsk = null;
+			return;
+		}
+		const sheet = sheets.at(-1);
+		if (sheet) {
+			e.preventDefault();
+			sheet();
 			return;
 		}
 		if (!$holdClose) return;

@@ -99,6 +99,32 @@ describe('#379 TakeoutBar mount', () => {
 		await sleep();
 		expect(target.querySelector('[data-halo-takeout-settled]')?.textContent).toContain('便当送达');
 	});
+
+	it('does not lose the lunch of a task that ended without a crate', async () => {
+		stores.hermesBackgroundRuns.set([
+			{ run_id: 'run-tk-m2', agent: 'codex', chat_id: 'c1', started_at: Date.now() / 1000 } as never
+		]);
+		const target = document.createElement('div');
+		document.body.appendChild(target);
+		app = new TakeoutBar({ target, props: { go: vi.fn() } });
+		await sleep();
+		(target.querySelector('[data-halo-takeout-pack="larder"]') as HTMLButtonElement).click();
+		await sleep();
+		stores.hermesBackgroundRuns.set([]);
+		await sleep();
+
+		const card = target.querySelector('[data-halo-takeout]');
+		expect(card?.textContent).toContain('回来了');
+		expect(card?.textContent).toContain('便当直接送出就行');
+		(target.querySelector('[data-halo-takeout-deliver]') as HTMLButtonElement).click();
+		await sleep();
+		// its thanks stand under its own name, and only then the day's own order takes its place
+		expect(card?.textContent).toContain('Codex 从');
+		expect(target.querySelector('[data-halo-takeout-settled]')?.textContent).toContain('便当送达');
+		(target.querySelector('[data-halo-takeout-settled] button') as HTMLButtonElement).click();
+		await sleep();
+		expect(target.querySelector('[data-halo-takeout]')?.textContent).toContain('今日便当单');
+	});
 });
 
 describe('#380 Flight + FlightExpedition mount', () => {
@@ -122,6 +148,29 @@ describe('#380 Flight + FlightExpedition mount', () => {
 		safeBtn.click();
 		await sleep();
 		expect(target.querySelector('[data-halo-exp-result]')?.textContent).toBeTruthy();
+	});
+});
+
+describe('the strip on a phone', () => {
+	it('marks the row that holds three buttons, so that they go below the sky', async () => {
+		const mountFlight = async (runId: string, step: number) => {
+			const target = document.createElement('div');
+			document.body.appendChild(target);
+			app = new Flight({ target, props: { runId, agent: 'officlaude', step, quiet: 0, owner: 'batch4-u', lastActivity: '改文件' } });
+			await sleep();
+			const row = target.querySelector('.flight') as HTMLElement;
+			const found = { full: row.classList.contains('is-full'), buttons: row.querySelectorAll('.stops-btn').length };
+			app?.$destroy();
+			app = null;
+			return found;
+		};
+		const far = await mountFlight('run-row-1', 20);
+		expect(far).toEqual({ full: true, buttons: 3 });
+		const { setOff } = await import('./off');
+		await saveMod.openSave('batch4-u');
+		setOff('takeout', true);
+		expect(await mountFlight('run-row-1', 20)).toEqual({ full: false, buttons: 2 });
+		saveMod.closeSave('batch4-u');
 	});
 });
 

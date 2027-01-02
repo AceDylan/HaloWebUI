@@ -7,6 +7,7 @@
 	import { toast } from 'svelte-sonner';
 	import type { HermesJob } from '$lib/apis/hermes';
 	import { copyToClipboard } from '$lib/utils';
+	import { formatError } from '$lib/utils/format-error';
 	import { artUrl } from './art';
 	import { offPlays } from './off';
 	import PlayOff from './PlayOff.svelte';
@@ -75,7 +76,7 @@
 			cheer(coins > 0);
 			onChanged?.();
 		} catch (error) {
-			toast.error((error as Error)?.message || '没办成，请再点一次');
+			toast.error(formatError(error, '没办成，请再点一次'));
 		} finally {
 			busy = '';
 			sure = '';
@@ -89,7 +90,7 @@
 			said = '撤回来了';
 			onChanged?.();
 		} catch (error) {
-			toast.error((error as Error)?.message || '没能撤销');
+			toast.error(formatError(error, '没能撤销'));
 		}
 	}
 

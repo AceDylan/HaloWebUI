@@ -2,11 +2,12 @@
 	// 侦察与修线路, for one fault of 星门讨伐: try the line for real, choose the weapon (each is a real
 	// way to put it right), and after the fight do it, with a yes, and try the line once more.
 	import { createEventDispatcher, onMount } from 'svelte';
+	import { formatError } from '$lib/utils/format-error';
 	import { artUrl } from './art';
 	import { faultNames } from './crew-live';
 	import { again, applyMend, beyondRepair, canMoveBack, findLine, mendText, modelsOf, noteFix, forgetFix, planBack, planSwitch, ROUTING_PAGE, tryLine, undoMend, type Blame, type Found, type Mend } from './gate-repair';
 	import { buzz, play } from './sfx';
-	import { portGo } from './ui';
+	import { portGo, sheetOpen } from './ui';
 
 	export let fault: Blame;
 	/** the plan taken along into the fight that was just won */
@@ -29,10 +30,11 @@
 	let undone = false;
 
 	const why = beyondRepair[fault.kind];
-	const say = (error: unknown) => (typeof error === 'string' ? error : (error as Error)?.message || '没连上网关');
+	const say = (error: unknown) => formatError(error, '没连上网关');
 
 	onMount(() => {
 		if (!why && !confirming) void look();
+		return sheetOpen(() => busy || dispatch('close'));
 	});
 	async function run(label: string, work: () => Promise<void>) {
 		if (busy) return;

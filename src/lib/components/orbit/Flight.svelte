@@ -200,7 +200,7 @@
 				<svelte:fragment slot="bar"><slot name="bar" /></svelte:fragment>
 			</Battle>
 		{:else}
-		<div class="flight" class:is-quiet={quiet > 0}>
+		<div class="flight" class:is-quiet={quiet > 0} class:is-full={lunch && expNodes.length > 0 && stops.length > 0}>
 			<button type="button" class="face" title="换装扮" aria-label={`给 ${crew[who].name} 换装扮`} on:click={() => launch('wardrobe')}>
 				<PilotFace {who} frame={wornOf($save, 'frame', who)} size={46} />
 			</button>
@@ -338,6 +338,7 @@
 
 <style>
 	.flight-wrap {
+		container-type: inline-size;
 		display: flex;
 		flex: 1 0 100%;
 		flex-direction: column;
@@ -494,6 +495,23 @@
 	}
 	.is-quiet .words {
 		color: #ffd58a;
+	}
+	/* on a phone three buttons beside the sky leave nothing of it: they go below */
+	@container (max-width: 460px) {
+		.flight.is-full {
+			height: auto;
+			flex-wrap: wrap;
+			padding-bottom: 7px;
+		}
+		.is-full .lane {
+			flex: 1 1 calc(100% - 50px);
+			align-self: auto;
+			height: 62px;
+		}
+		.is-full .stops-btn {
+			flex: 1 1 0;
+			padding: 0 4px;
+		}
 	}
 	.stops-panel {
 		display: flex;

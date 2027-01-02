@@ -9,6 +9,14 @@ export const holdClose = writable<(() => void) | null>(null);
 export const resting = writable(false);
 export const backToRound = writable<(() => void) | null>(null);
 
+/** The sheets that lie open in a room, the last one on top: Esc and the phone's own way back close
+ * that one first, and not the whole window (Panel.svelte). For onMount: what it returns takes it off. */
+export const sheets: Array<() => void> = [];
+export function sheetOpen(close: () => void) {
+	sheets.push(close);
+	return () => void (sheets.includes(close) && sheets.splice(sheets.lastIndexOf(close), 1));
+}
+
 /** Out of the port to a page, from wherever one is in it; a round under way waits (Panel.svelte). */
 export const portGo = writable<((href: string) => void) | null>(null);
 

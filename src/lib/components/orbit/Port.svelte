@@ -35,7 +35,7 @@
 	} from './orbit';
 	import DayLog from './DayLog.svelte';
 	import Errand from './Errand.svelte';
-	import { errandsFor, loadErrands, nothingLeft, stock, stocked } from './errands';
+	import { errandsFor, errandsResting, loadErrands, nothingLeft, stock, stocked } from './errands';
 	import { offPlays } from './off';
 	import PilotFace from './PilotFace.svelte';
 	import PlayOff from './PlayOff.svelte';
@@ -148,8 +148,9 @@
 	async function deal() {
 		await tick();
 		askErrand.set(false);
-		if (waitingErrands.length) errand = true;
-		else if (missions.some((m) => m.errand)) nothingLeft();
+		if (waitingErrands.length) return void (errand = true);
+		if (missions.some((m) => m.errand)) nothingLeft();
+		say('港务台', errandsResting($save) ? '今天说好不再问了，真事卡明天再来。' : '这会儿没有一句话就能办完的事。');
 	}
 
 	const day = dayKey();
@@ -231,9 +232,12 @@
 	] satisfies Array<{ to: Place; art: string; bg: string; far: string }>);
 
 	function talk({ hero, who }: (typeof up)[number]) {
-		talker = hero.name;
-		line = hero.lines[(hero.lines.indexOf(line) + 1) % hero.lines.length];
+		say(hero.name, hero.lines[(hero.lines.indexOf(line) + 1) % hero.lines.length]);
 		play('tap', 1 + (who % 6) * 0.1);
+	}
+	function say(name: string, words: string) {
+		talker = name;
+		line = words;
 		clearTimeout(lineLeft);
 		lineLeft = setTimeout(() => (line = ''), 6000);
 	}

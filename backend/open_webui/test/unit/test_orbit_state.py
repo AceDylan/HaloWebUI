@@ -107,6 +107,15 @@ def test_what_is_laid_out_by_hand_goes_to_the_later_hand_one_by_one():
     assert {key: row["v"] for key, row in first["doc"].items()} == {"base": "dock@2.2", "ship": "old"}
 
 
+def test_every_play_that_keeps_something_has_room_for_it():
+    # 22 of them write one today, and one wears, chooses and turns down some 60 things
+    docs = {f"play.{i}": {"v": "x", "at": 1} for i in range(30)}
+    prefs = {f"pref.{i}": i + 1 for i in range(90)}
+    kept = orbit_state.update_user_state("alice", {"doc": docs, "pref": prefs, "at": 1})
+    assert kept["doc"] == docs
+    assert kept["pref"] == prefs
+
+
 def test_a_layout_is_kept_whole_or_not_at_all():
     rows = {
         "fine": {"v": "a", "at": 1},

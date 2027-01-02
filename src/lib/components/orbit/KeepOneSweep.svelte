@@ -6,6 +6,7 @@
 	import { fallbackToOriginal, imageThumbUrl, type GalleryImage } from '$lib/utils/image-studio-storage';
 	import { keepBoth, outPictures, sweep } from './keep-one';
 	import { buzz, play } from './sfx';
+	import { sheetOpen } from './ui';
 
 	export let known: GalleryImage[] = [];
 	const dispatch = createEventDispatcher<{ close: void; gone: string[] }>();
@@ -30,7 +31,11 @@
 	}
 	onMount(() => {
 		void load();
-		return () => (alive = false);
+		const off = sheetOpen(leave);
+		return () => {
+			alive = false;
+			off();
+		};
 	});
 	$: going = (list ?? []).filter((one) => !back.has(one.id));
 

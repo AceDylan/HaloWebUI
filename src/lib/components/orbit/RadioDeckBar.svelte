@@ -19,6 +19,7 @@
 	import PlayOff from './PlayOff.svelte';
 	import {
 		buildRadioSummary,
+		CALL_LINES_MOST,
 		callOrder,
 		claimRadioReward,
 		formatRadioDuration,
@@ -99,7 +100,7 @@
 		if (rewinding || notes) return;
 		const mine = ++run;
 		rewinding = true;
-		heard = lines;
+		heard = lines.slice(-CALL_LINES_MOST);
 		setMuted($save.pref.mute === true);
 		play('tap');
 		try {

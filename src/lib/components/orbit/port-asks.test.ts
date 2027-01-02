@@ -1,5 +1,5 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
-import { fetchPortAsks, portAskKey } from './port-asks';
+import { lookForAsks, portAskKey } from './port-asks';
 
 const hermes = vi.hoisted(() => ({
 	getTaskInbox: vi.fn(),
@@ -105,7 +105,7 @@ describe('port-asks: fetching and answering runner / team / approval asks inside
 			}
 		});
 
-		const list = await fetchPortAsks('tok');
+		const list = (await lookForAsks('tok')) ?? [];
 		expect(list).toHaveLength(3);
 
 		// 1) Runner QUESTION:
@@ -138,13 +138,13 @@ describe('port-asks: fetching and answering runner / team / approval asks inside
 
 		// Already-answered key is skipped until its timestamp advances.
 		const skip = new Set([portAskKey({ id: 'runner-stat:r-1', timestamp: 1000 })]);
-		const filtered = await fetchPortAsks('tok', skip);
+		const filtered = (await lookForAsks('tok', skip)) ?? [];
 		expect(filtered.map((item) => item.id)).toEqual(['team:t-1', 'hermes:h-1']);
 	});
 
-	it('returns an empty list gracefully when inbox fails or token is empty', async () => {
-		expect(await fetchPortAsks('')).toEqual([]);
+	it('does not say that nothing waits when the inbox cannot be read', async () => {
+		expect(await lookForAsks('')).toBeNull();
 		hermes.getTaskInbox.mockRejectedValue(new Error('offline'));
-		expect(await fetchPortAsks('tok')).toEqual([]);
+		expect(await lookForAsks('tok')).toBeNull();
 	});
 });

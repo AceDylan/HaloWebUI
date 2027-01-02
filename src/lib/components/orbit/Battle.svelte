@@ -1150,7 +1150,8 @@
 		.say {
 			top: 105px;
 			left: 10px;
-			max-width: 66%;
+			/* the buttons beside it: two of them in a row */
+			max-width: min(66%, calc(100% - 136px));
 			padding: 6px 10px;
 			font-size: 12px;
 		}
@@ -1183,7 +1184,7 @@
 			top: 105px;
 			right: 8px;
 			bottom: auto;
-			max-width: 104px;
+			max-width: 112px;
 			flex-wrap: wrap;
 			justify-content: flex-end;
 			gap: 5px;

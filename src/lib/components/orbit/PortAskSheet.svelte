@@ -6,6 +6,7 @@
 	import { formatError } from '$lib/utils/format-error';
 	import { refreshHermesActivitySoon } from '$lib/utils/hermes-activity';
 	import { clearSuggestionDraft } from '$lib/utils/suggestion-drafts';
+	import { ASK_CUT, askChoices } from '$lib/utils/task-asks';
 	import { classifyApprovalRisk } from './approval-risk';
 	import { artUrl } from './art';
 	import type { PortAskItem } from './port-asks';
@@ -54,11 +55,7 @@
 		}
 	}
 
-	/** What was cut off is not seen here, so it cannot be said yes to here either: only 拒绝 is left. */
-	$: choices =
-		item.ask.type === 'approval'
-			? item.ask.choices.filter((choice) => !(item.ask.type === 'approval' && item.ask.cut) || choice.key === 'deny')
-			: [];
+	$: choices = item.ask.type === 'approval' ? askChoices(item.ask) : [];
 
 	async function submitApproval(choice: string) {
 		if (sending || item.ask.type !== 'approval') return;
@@ -125,7 +122,7 @@
 				{/if}
 				{#if item.ask.description}<p class="ask-desc">{item.ask.description}</p>{/if}
 				<pre class="ask-cmd">{item.ask.command}{item.ask.cut ? '\n…（后面还有）' : ''}</pre>
-				{#if item.ask.cut}<p class="ask-desc" data-halo-port-ask-cut>命令太长，这里放不全。要允许，请去原页面看完再点；这里只能拒绝。</p>{/if}
+				{#if item.ask.cut}<p class="ask-desc" data-halo-port-ask-cut>{ASK_CUT}</p>{/if}
 				<div class="ask-choices">
 					{#each choices as choice (choice.key)}
 						<button

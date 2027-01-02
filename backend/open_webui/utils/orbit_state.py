@@ -34,11 +34,11 @@ KEY_RE = re.compile(r"^[a-z0-9][a-z0-9._-]{0,47}$")
 DAY_RE = re.compile(r"^\d{4}-\d{2}-\d{2}$")
 MAX_KEYS = 4000  # cards, fish, dishes, medals and levels, several counters each
 MAX_DAY_KEYS = 600  # one a crate, a flight's encounter, a play: a dozen tasks make a few hundred
-MAX_PREFS = 60
+MAX_PREFS = 120  # what one wears, a style for each module, 「不用」 of each reason: near 60 already
 MAX_TEXT = 64
 MAX_NUMBER = 10**14  # a time in ms must fit
 DAYS_KEEP = 14
-MAX_DOCS = 24
+MAX_DOCS = 40  # 22 in use
 MAX_DOC_TEXT = 6000
 CLOCK_AHEAD_MS = 60_000
 

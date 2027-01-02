@@ -65,6 +65,8 @@ export function buildRadioSummary(input: RadioLogInput): string {
 	return parts.join('\n');
 }
 
+/** What the server reads at most (utils/call_notes.py MAX_LINES): of a longer call, its end. */
+export const CALL_LINES_MOST = 800;
 /** Anything shorter is remembered without notes. */
 export const TAPE_MIN_TURNS = 3;
 export const TAPE_MIN_CHARS = 60;
@@ -93,8 +95,6 @@ export const callOrder = (todos: readonly CallNote[]) =>
 	todos.length === 1
 		? `刚才语音通话里说要做这件事，请帮我做：${todos[0].text}`
 		: ['刚才语音通话里说要做这几件事，请一件件帮我做：', ...todos.map((one, i) => `${i + 1}. ${one.text}`)].join('\n');
-
-export const radioRewarded = (s: OrbitSave, sessionKey: string) => marked(s, 'radio', sessionKey);
 
 export function claimRadioReward(
 	s: OrbitSave,

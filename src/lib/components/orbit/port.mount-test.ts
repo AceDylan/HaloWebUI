@@ -187,6 +187,32 @@ describe('星港', () => {
 		expect(nav.goto).toHaveBeenCalledWith('/c/chat-9');
 		expect(closed).toBe(1);
 	});
+	it('closes the sheet on top first when one goes back, and only then the window', async () => {
+		await open('port');
+		const { sheetOpen } = await import('./ui');
+		let shut = 0;
+		const off = sheetOpen(() => {
+			shut++;
+			off();
+		});
+		const back = () => {
+			const e = new Event('cancel', { cancelable: true });
+			q('dialog').dispatchEvent(e);
+			return e.defaultPrevented;
+		};
+		expect(back()).toBe(true);
+		expect(shut).toBe(1);
+		expect(back()).toBe(false);
+		expect(shut).toBe(1);
+	});
+	it('says so when one came for a card and nothing waits', async () => {
+		const { askErrand } = await import('./ui');
+		await open('port');
+		askErrand.set(true);
+		for (let i = 0; i < 50 && !document.body.textContent?.includes('没有一句话就能办完的事'); i++) await sleep(20);
+		expect(document.body.textContent).toContain('没有一句话就能办完的事');
+		expect(q('[data-halo-errand]')).toBeFalsy();
+	});
 	it('says so when the save did not reach the server', async () => {
 		api.getOrbitState.mockRejectedValue(new Error('down'));
 		await open('port');

@@ -14,7 +14,7 @@
 	import { refreshHermesActivitySoon } from '$lib/utils/hermes-activity';
 	import { inboxChipStatus } from '$lib/utils/status-chip-map';
 	import { clearSuggestionDraft } from '$lib/utils/suggestion-drafts';
-	import { readTaskAsk, taskAskKey as askKey, taskHref, type TaskAsk } from '$lib/utils/task-asks';
+	import { ASK_CUT, askChoices, readTaskAsk, taskAskKey as askKey, taskHref, type TaskAsk } from '$lib/utils/task-asks';
 	import { taskKey, taskWindowRows, type TaskWindowRows } from '$lib/utils/task-window-rows';
 
 	/** The window this is drawn in: its timers keep their pace while the page's tab is hidden. */
@@ -170,9 +170,15 @@
 					</div>
 				{:else if ask?.type === 'approval'}
 					{#if ask.description}<p class="sub">{ask.description}</p>{/if}
-					<pre class="command">{ask.command}{ask.cut ? '\n…（还有，打开对话看全）' : ''}</pre>
+					<pre class="command">{ask.command}{ask.cut ? '\n…（后面还有）' : ''}</pre>
+					{#if ask.cut}<p class="sub" data-halo-task-ask-cut>{ASK_CUT}</p>{/if}
 					<div class="mt-2 flex flex-wrap gap-1.5">
-						{#each ask.choices as choice (choice.key)}
+						{#if ask.cut}
+							<button type="button" class="workspace-primary-button !min-h-8 px-3 !py-1 text-xs" on:click={() => open(item)}
+								>去看全文</button
+							>
+						{/if}
+						{#each askChoices(ask) as choice (choice.key)}
 							<button
 								type="button"
 								class={choice.key === 'once'

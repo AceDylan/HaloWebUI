@@ -16,6 +16,12 @@ export type TaskQuestion = {
 };
 export type TaskAsk = Exclude<TaskInboxAsk, { type: 'question' }> | TaskQuestion;
 
+/** What can be said to a command away from its own page. One that is too long to be sent whole is not
+ * read to its end here, so it cannot be allowed here either: only 拒绝 is left. */
+export const askChoices = (ask: Extract<TaskInboxAsk, { type: 'approval' }>) =>
+	ask.cut ? ask.choices.filter((choice) => choice.key === 'deny') : ask.choices;
+export const ASK_CUT = '命令太长，这里放不全。要允许，请去原页面看完再点；这里只能拒绝。';
+
 /** One round of one thing that waits: asked again later, it is another. */
 export const taskAskKey = (item: Pick<TaskInboxItem, 'id' | 'timestamp'>) => `${item.id}@${Math.round(item.timestamp || 0)}`;
 

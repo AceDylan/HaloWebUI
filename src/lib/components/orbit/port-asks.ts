@@ -56,4 +56,3 @@ export async function lookForAsks(token: string, skipKeys: ReadonlySet<string> =
 		return null;
 	}
 }
-export const fetchPortAsks = async (token: string, skipKeys: ReadonlySet<string> = new Set()) => (await lookForAsks(token, skipKeys)) ?? [];

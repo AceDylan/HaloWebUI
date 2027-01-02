@@ -18,6 +18,7 @@
 	import { dayKey, hash } from './rand';
 	import { change, keepRound, keptRound, save } from './save';
 	import { play } from './sfx';
+	import { sheetOpen } from './ui';
 
 	const dispatch = createEventDispatcher<{ close: void }>();
 	const NAMES = ['甲', '乙'];
@@ -63,7 +64,11 @@
 	}
 	onMount(() => {
 		if (!bout) void load();
-		return () => (alive = false);
+		const off = sheetOpen(() => dispatch('close'));
+		return () => {
+			alive = false;
+			off();
+		};
 	});
 	function another() {
 		play('tap');

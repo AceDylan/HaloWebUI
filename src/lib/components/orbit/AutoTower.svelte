@@ -9,6 +9,7 @@
 	import { toast } from 'svelte-sonner';
 	import { correctAutoRoute, type AutoRoute } from '$lib/apis/auto';
 	import { handOff, HANDOFF_PATH, type HandoffTarget } from '$lib/utils/handoff';
+	import { formatError } from '$lib/utils/format-error';
 	import { artUrl } from './art';
 	import { offPlays } from './off';
 	import PlayOff from './PlayOff.svelte';
@@ -121,7 +122,7 @@
 			if (owner && ready) change((s) => add(s, 'tower.taught'));
 			choosing = false;
 		} catch (error) {
-			toast.error((error as Error)?.message || '没换成，请再试一次');
+			toast.error(formatError(error, '没换成，请再试一次'));
 		} finally {
 			moving = '';
 		}

@@ -3,12 +3,13 @@
 	// says what it gives for it (`boon`) and hands it out on `done`; passing it over costs nothing.
 	import { createEventDispatcher, onDestroy, onMount } from 'svelte';
 	import { answerQuestionsText, recommendedPicks } from '$lib/utils/run-questions';
+	import { formatError } from '$lib/utils/format-error';
 	import { imageThumbUrl } from '$lib/utils/image-studio-storage';
 	import { artUrl } from './art';
 	import { askOnCard, countErrand, errandsFor, errandsPay, restErrands, skipErrand, stock, type Errand, type ErrandDone, type ErrandOption } from './errands';
 	import { save } from './save';
 	import { buzz, play } from './sfx';
-	import { portGo } from './ui';
+	import { portGo, sheetOpen } from './ui';
 
 	/** what the game gives for it, as it is said on the card; empty: coins alone */
 	export let boon = '';
@@ -51,6 +52,7 @@
 	onMount(() => {
 		next();
 		sheet?.focus?.();
+		return sheetOpen(() => busy || dispatch('close'));
 	});
 	$: askOnCard.set(one?.kind === 'ask' ? one.key : '');
 	onDestroy(() => askOnCard.set(''));
@@ -73,7 +75,7 @@
 			if (done.go) return leaveFor(done.go);
 			result = done;
 		} catch (error) {
-			trouble = typeof error === 'string' ? error : (error as Error)?.message || '没办成，请再点一次';
+			trouble = formatError(error, '没办成，请再点一次');
 			play('no');
 		} finally {
 			busy = false;
@@ -87,7 +89,7 @@
 			undone = true;
 			play('snap');
 		} catch (error) {
-			trouble = (error as Error)?.message || '没能撤销';
+			trouble = formatError(error, '没能撤销');
 		} finally {
 			busy = false;
 		}

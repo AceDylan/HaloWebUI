@@ -59,6 +59,20 @@ export const saveOpen = () => !!owner && holders > 0;
 
 const localKey = () => `port.v1.${owner}`;
 
+/** The rows the plays keep on this device (synced.ts) have no name on them: another account that
+ * signs in here starts without them, and gets its own out of its save. */
+const WHOSE = 'halo.orbit.whose';
+function clearOthers(user: string) {
+	try {
+		const last = localStorage.getItem(WHOSE);
+		if (last === user) return;
+		if (last) for (const key of Object.keys(localStorage)) if (/^halo\.orbit\..+\.v1$/.test(key)) localStorage.removeItem(key);
+		localStorage.setItem(WHOSE, user);
+	} catch {
+		// Private mode: nothing is kept there anyway.
+	}
+}
+
 function keep(next: OrbitSave) {
 	try {
 		localStorage.setItem(localKey(), JSON.stringify(next));
@@ -112,6 +126,7 @@ export function openSave(user: string): Promise<void> {
 	holders = 1;
 	owner = user;
 	dirty = false;
+	clearOthers(user);
 	let mine = emptySave();
 	try {
 		mine = mergeSave(mine, JSON.parse(localStorage.getItem(localKey()) || 'null'));

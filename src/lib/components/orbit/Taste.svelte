@@ -15,6 +15,7 @@
 		user
 	} from '$lib/stores';
 	import { knownModels, libraryDestinations, teamsDestination, toolboxDestinations } from '$lib/utils/destinations';
+	import { formatError } from '$lib/utils/format-error';
 	import { artUrl } from './art';
 	import { towerModeLabel, towerProfileOf } from './auto-tower';
 	import { FAVOURITE, nameOfModel, tasteList, type TasteOf } from './blind';
@@ -54,7 +55,7 @@
 			await forgetAutoCorrection(localStorage.token, one.id);
 			learned = learned.filter((other) => other.id !== one.id);
 		} catch (error) {
-			toast.error((error as Error)?.message || '没删掉，请再试一次');
+			toast.error(formatError(error, '没删掉，请再试一次'));
 		}
 	}
 
@@ -166,7 +167,7 @@
 			<section class="g-card" aria-label="塔台调度档案" data-halo-taste-tower>
 				<h3>自动分流 · 塔台调度档案</h3>
 				{#if learned.length}
-					<p class="intel-stat">它学了你 <b>{learned.length}</b> 次纠正，判断时会参考最近的几条{#if towerProfile.since !== null}：学之前派得准 <b>{towerProfile.before ?? 0}%</b>，学之后 <b>{towerProfile.since}%</b>{/if}。</p>
+					<p class="intel-stat">它学了你 <b>{learned.length}</b> 次纠正，判断时会参考最近的几条{#if towerProfile.since !== null}：{#if towerProfile.before !== null}学之前派得准 <b>{towerProfile.before}%</b>，{/if}学之后派得准 <b>{towerProfile.since}%</b>{/if}。</p>
 					<ul class="taught" data-halo-taste-learned>
 						{#each learned as one (one.id)}
 							<li><span>{one.question}</span><small>{towerModeLabel(one.mode)} → {towerModeLabel(one.right)}</small><button type="button" class="hush" aria-label={`忘掉这条：${one.question}`} on:click={() => forget(one)}>忘掉</button></li>
@@ -343,6 +344,7 @@
 		gap: 4px;
 	}
 	.hush {
+		min-height: 32px;
 		padding: 2px 6px;
 		border: 0;
 		background: none;

@@ -8,6 +8,7 @@
 	import PlayOff from './PlayOff.svelte';
 	import { dishOf } from './diner-data';
 	import { pilotOf } from './orbit';
+	import { PERK_DAYS } from './perk';
 	import { dayKey } from './rand';
 	import { change, num, save } from './save';
 	import { buzz, play } from './sfx';
@@ -17,6 +18,7 @@
 		getPackedTakeout,
 		isTakeoutSettled,
 		larderFishFor,
+		listPackedTakeouts,
 		packTakeoutOrder,
 		settleTakeoutInSave,
 		TAKEOUT_SPECIALTIES,
@@ -38,13 +40,29 @@
 	let settledView: TakeoutSettlement | null = null;
 	let selectedOrderId = '';
 	let tick = 0;
+	/** just handed in: it stays until its thanks were read */
+	let handed = '';
 
 	$: liveRuns = $hermesBackgroundRuns.filter((r) => pilotOf(r.agent) >= 0);
+	/** Packed for a task that is over and brought no crate (it failed, or its crate was opened on a
+	 * page that did not know of it): the lunch is not lost, it is handed in here. */
+	$: back = (void tick, void $takeoutRevision, listPackedTakeouts().filter(
+		(p) =>
+			p.runId &&
+			(p.orderId === handed || (!p.settled && !isTakeoutSettled($save, p.orderId))) &&
+			Date.now() - p.packedAt < PERK_DAYS * 86400_000 &&
+			!$hermesBackgroundRuns.some((r) => r.run_id === p.runId)
+	));
+	$: home = new Set(back.map((p) => p.orderId));
 	$: orders = (() => {
 		void tick;
 		const list: TakeoutOrder[] = [];
 		for (const run of liveRuns.slice(0, 3)) {
 			const o = buildTakeoutOrder($save, { runId: run.run_id, agent: run.agent, day });
+			if (o) list.push(o);
+		}
+		for (const p of back.slice(0, 2)) {
+			const o = buildTakeoutOrder($save, { runId: p.runId, who: p.who, day });
 			if (o) list.push(o);
 		}
 		if (!list.length) {
@@ -103,6 +121,7 @@
 
 	function deliverNow(p: PackedTakeout | null) {
 		if (!p || !active) return;
+		selectedOrderId = handed = p.orderId;
 		let result: TakeoutSettlement | null = null;
 		change((s) => {
 			result = settleTakeoutInSave(s, p, { hasCargoLines: hasCargo });
@@ -140,7 +159,7 @@
 			<img class="tk-face" src={artUrl(`face-${active.who}`)} alt="" />
 			<div class="tk-title">
 				<b>
-					{active.runId ? `${active.pilotName} 正在前往${active.planet}` : `${active.pilotName} 的今日便当单 · ${active.planet}`}
+					{home.has(active.id) ? `${active.pilotName} 从${active.planet}回来了` : active.runId ? `${active.pilotName} 正在前往${active.planet}` : `${active.pilotName} 的今日便当单 · ${active.planet}`}
 					{#if active.rare}<em class="tk-rare">稀有加急</em>{/if}
 				</b>
 				<small>
@@ -186,7 +205,7 @@
 						{#if settledView.riskOutcome === 'boost'} · 冒险近路大获全胜！{:else if settledView.riskOutcome === 'bumpy'} · 途中绕过陨石带，保底送达{/if}
 					</small>
 				</div>
-				<button type="button" class="g-btn is-small" on:click={() => (settledView = null)}>收下</button>
+				<button type="button" class="g-btn is-small" on:click={() => { settledView = null; handed = ''; }}>收下</button>
 			</div>
 		{:else if alreadyDone}
 			<p class="tk-status" data-halo-takeout-done>这一单便当已经送达并带回特产了。</p>
@@ -195,11 +214,13 @@
 				<span>
 					已装船（{packed.route === 'risky' ? '冒险近路' : '稳妥快线'} · {packed.prepMode === 'larder' ? '鲜鱼现配' : '厨房现做'}）
 				</span>
-				{#if active.runId}
+				{#if home.has(active.id)}
+					<small>任务已经结束，便当直接送出就行</small>
+				{:else if active.runId}
 					<small>等 {active.pilotName} 交报告开补给箱时自动结算，也可现在先交单</small>
 				{/if}
 				<button type="button" class="g-btn is-small is-gold" data-halo-takeout-deliver on:click={() => deliverNow(packed)}>
-					{active.runId ? '提前领特产' : '送出并领特产'}
+					{active.runId && !home.has(active.id) ? '提前领特产' : '送出并领特产'}
 				</button>
 			</div>
 		{:else}

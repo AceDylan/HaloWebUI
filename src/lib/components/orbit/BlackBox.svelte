@@ -5,6 +5,7 @@
 	import { getHermesJobExecutions, getHermesJobOutputs, type HermesJob } from '$lib/apis/hermes';
 	import { scheduleOutcomes } from '$lib/components/workspace/schedule-outcomes';
 	import { runsTally } from '$lib/components/workspace/schedule-runs';
+	import { formatError } from '$lib/utils/format-error';
 	import { cronErrandKey, cronOptions, settleCron, countSettled, type ErrandOption } from './errands';
 	import { rescuing } from './rescue';
 	import { play } from './sfx';
@@ -51,7 +52,7 @@
 			if (done.go) return $portGo?.(done.go);
 			onDone(`${done.said}${coins ? ` +${coins} 星币` : ''}`);
 		} catch (error) {
-			trouble = (error as Error)?.message || '没办成，请再点一次';
+			trouble = formatError(error, '没办成，请再点一次');
 			play('no');
 		} finally {
 			busy = false;

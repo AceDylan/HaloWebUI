@@ -1,5 +1,5 @@
 /* eslint-disable @typescript-eslint/no-explicit-any -- the test DOM is untyped */
-// Mount tests for 玩法办真事: MemorySort, KnowledgeDrill, Reveal, Darkroom and Arena.
+// Mount tests for 玩法办真事: MemorySort, KnowledgeDrill, Reveal, KeepOneSweep and Arena.
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { installDominoDom } from '$lib/test-support/domino-dom';
 
@@ -154,8 +154,8 @@ describe('暗房留底', () => {
 	const picture = (id: string) => ({ id, url: `/f/${id}`, prompt: '一只橘猫趴在窗台上', model: 'm', size: '', createdAt: 1 });
 	it('stars the one that is kept, and deletes the other only from 待清 and only when told twice', async () => {
 		const { default: Reveal } = await import('./Reveal.svelte');
-		const { default: Darkroom } = await import('./Darkroom.svelte');
-		const { outIds, putOut } = await import('./darkroom');
+		const { default: KeepOneSweep } = await import('./KeepOneSweep.svelte');
+		const { outIds, putOut } = await import('./keep-one');
 		app = new Reveal({ target: document.body, props: { image: picture('a'), rival: picture('b'), title: '第 3 关通过', won: null, canReturn: false, use: vi.fn(), next: '', onNext: vi.fn(), onClose: vi.fn() } });
 		await sleep();
 		studio.setGalleryFavorite.mockRejectedValueOnce(new Error('offline'));
@@ -176,7 +176,7 @@ describe('暗房留底', () => {
 
 		putOut('c');
 		studio.deleteImageStudioItem.mockResolvedValue(true);
-		app = new Darkroom({ target: document.body, props: { known: [picture('a'), picture('c')] } });
+		app = new KeepOneSweep({ target: document.body, props: { known: [picture('a'), picture('c')] } });
 		const gone = vi.fn();
 		app.$on('gone', (e: CustomEvent) => gone(e.detail));
 		await sleep();

@@ -1,6 +1,6 @@
 // Unit tests for 玩法融入正事第五批:
 // 塔台预判 (auto-tower), 验船安检 (ship-inspect), 巡航巡检 (cron-fleet),
-// 金句捕手 (quote-catch), 片场场记 (video-clapper), 情报拆包 (digest-scout), and plays registry.
+// 金句捕手 (quote-catch), 等片时想盯的地方 (video-clapper), 情报拆包 (digest-scout), and plays registry.
 import { describe, expect, it } from 'vitest';
 import { emptySave } from './save';
 import {
@@ -33,12 +33,11 @@ import {
 import {
 	addCustomCheck,
 	buildClapperRevision,
-	claimClapperReward,
 	CLAPPER_PRESETS,
 	clapperStageOf,
-	clapperStatsOf,
 	togglePresetCheck,
-	type DirectorCheck
+	type DirectorCheck,
+	unmarked
 } from './video-clapper';
 import {
 	buildScoutCardCopy,
@@ -51,7 +50,6 @@ import {
 } from './digest-scout';
 import { plays } from './plays';
 import {
-	CLAPPER_COINS,
 	INSPECT_COINS,
 	QUOTE_COINS,
 	SCOUT_COINS,
@@ -208,8 +206,8 @@ describe('quote-catch (多模型讨论金句捕手)', () => {
 	});
 });
 
-describe('video-clapper (视频片场场记)', () => {
-	it('maps video steps to film stages, manages director checklist, and settles reward once all judged', () => {
+describe('video-clapper (等片时想盯的地方)', () => {
+	it('maps video steps to film stages, keeps what one wants to look at, and knows what was not marked', () => {
 		const st = clapperStageOf({
 			chatId: 'vc-1',
 			state: 'running',
@@ -226,23 +224,14 @@ describe('video-clapper (视频片场场记)', () => {
 		list = togglePresetCheck(list, CLAPPER_PRESETS[1]);
 		list = addCustomCheck(list, '第 3 幕诗词断句要对齐');
 		expect(list).toHaveLength(3);
+		expect(buildClapperRevision('长征短片', list)).toBe('');
 
-		const s = emptySave();
-		// Not all judged yet -> cannot settle
-		expect(claimClapperReward(s, 'vc-1:r1', list)).toBe(0);
-
-		const judged: DirectorCheck[] = [
-			{ ...list[0], verdict: 'ok' },
-			{ ...list[1], verdict: 'fix' },
-			{ ...list[2], verdict: 'ok' }
-		];
-		const rev = buildClapperRevision('长征短片', judged);
+		const rev = buildClapperRevision('长征短片', [list[0], { ...list[1], verdict: 'fix' }, list[2]]);
 		expect(rev).toContain('长征短片');
 		expect(rev).toContain('音画');
 
-		expect(claimClapperReward(s, 'vc-1:r1', judged)).toBe(CLAPPER_COINS);
-		expect(claimClapperReward(s, 'vc-1:r1', judged)).toBe(0);
-		expect(clapperStatsOf(s)).toEqual({ runs: 1, checks: 3, fixes: 1 });
+		// what 找茬 marked is counted by its own reasons
+		expect(unmarked(list, [{ text: '字幕错；第二句' }]).map((one) => one.tag)).toEqual(['音画', '自定']);
 	});
 });
 
@@ -279,9 +268,9 @@ describe('digest-scout (链接要点情报拆包)', () => {
 });
 
 describe('plays registry includes all 6 batch 5 modules', () => {
-	it('registers auto-tower, ship-inspect, cron-fleet, quote-catch, video-clapper, digest-scout', () => {
+	it('registers auto-tower, ship-inspect, cron-fleet, quote-catch, digest-scout', () => {
 		const ids = new Set(plays.map((p) => p.id));
-		for (const id of ['auto-tower', 'ship-inspect', 'cron-fleet', 'quote-catch', 'video-clapper', 'digest-scout']) {
+		for (const id of ['auto-tower', 'ship-inspect', 'cron-fleet', 'quote-catch', 'digest-scout']) {
 			expect(ids.has(id)).toBe(true);
 		}
 	});

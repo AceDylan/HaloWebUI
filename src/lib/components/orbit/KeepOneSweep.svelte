@@ -4,7 +4,7 @@
 	import { createEventDispatcher, onMount } from 'svelte';
 	import { toast } from 'svelte-sonner';
 	import { fallbackToOriginal, imageThumbUrl, type GalleryImage } from '$lib/utils/image-studio-storage';
-	import { keepBoth, outPictures, sweep } from './darkroom';
+	import { keepBoth, outPictures, sweep } from './keep-one';
 	import { buzz, play } from './sfx';
 
 	export let known: GalleryImage[] = [];

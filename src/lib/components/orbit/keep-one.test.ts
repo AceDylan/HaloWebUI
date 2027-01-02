@@ -4,7 +4,7 @@ import type { GalleryImage } from '$lib/utils/image-studio-storage';
 const api = vi.hoisted(() => ({ deleteImageStudioItem: vi.fn(), getImageStudioItemPage: vi.fn() }));
 vi.mock('$lib/apis/image-studio', () => api);
 
-import { keepBoth, likeness, outIds, outPictures, putOut, rivalOf, sweep } from './darkroom';
+import { keepBoth, likeness, outIds, outPictures, putOut, rivalOf, sweep } from './keep-one';
 
 const kept = new Map<string, string>();
 vi.stubGlobal('localStorage', {

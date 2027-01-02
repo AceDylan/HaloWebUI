@@ -165,7 +165,7 @@ export const plays: PlayOf[] = [
 		kind: 'hunt',
 		name: '找茬审片',
 		icon: 'feat-film',
-		when: '成片做好、自动审片找到问题时，自己先看一遍，觉得不对就按一下，再对答案。',
+		when: '等视频时先记下想盯的地方；成片做好、自动审片找到问题时，自己先看一遍，觉得不对就按一下，再对答案。',
 		page: 'video',
 		href: '/workspace/videos?tab=library',
 		told: (s) => (times(s, 'hunt') ? `审过 ${times(s, 'hunt')} 部，一起找到 ${num(s, 'hunt.hit')} 处，只有你看出来 ${num(s, 'hunt.mine')} 处` : '')
@@ -275,19 +275,6 @@ export const plays: PlayOf[] = [
 		told: (s) =>
 			times(s, 'quote')
 				? `验真 ${times(s, 'quote')} 场，押过 ${num(s, 'quote.picks')} 条（对上 ${num(s, 'quote.hits')} 条）`
-				: ''
-	},
-	{
-		id: 'video-clapper',
-		kind: 'clapper',
-		name: '片场场记',
-		icon: 'feat-film',
-		when: '等视频时先记下想盯的地方，成片后逐项核对，不满意的合成返工意见。',
-		page: 'video',
-		href: '/workspace/videos',
-		told: (s) =>
-			times(s, 'clapper')
-				? `导演验片 ${times(s, 'clapper')} 部${num(s, 'clapper.fixes') ? `，揪出 ${num(s, 'clapper.fixes')} 处返工` : ''}`
 				: ''
 	},
 	{

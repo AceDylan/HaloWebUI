@@ -6,7 +6,7 @@
 	import { fallbackToOriginal, imageThumbUrl } from '$lib/utils/image-studio-storage';
 	import { copyToClipboard } from '$lib/utils';
 	import { artUrl } from './art';
-	import { keepBoth, putOut } from './darkroom';
+	import { keepBoth, putOut } from './keep-one';
 	import { add, change } from './save';
 	import { play } from './sfx';
 

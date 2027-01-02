@@ -5,8 +5,8 @@
 	import { artUrl } from './art';
 	import Jigsaw from './Jigsaw.svelte';
 	import { cuts } from './jigsaw';
-	import Darkroom from './Darkroom.svelte';
-	import { outIds, putOut, rivalOf, SWEEP_AT } from './darkroom';
+	import KeepOneSweep from './KeepOneSweep.svelte';
+	import { outIds, putOut, rivalOf, SWEEP_AT } from './keep-one';
 	import { allPictures, distinctPrompts, facesFor, type Face } from './pictures';
 	import Reveal from './Reveal.svelte';
 	import { dayKey, hash, seeded, shuffle } from './rand';
@@ -193,7 +193,7 @@
 {/if}
 
 {#if sweeping}
-	<Darkroom known={all} on:close={() => (sweeping = false)} on:gone={(e) => drop(e.detail)} />
+	<KeepOneSweep known={all} on:close={() => (sweeping = false)} on:gone={(e) => drop(e.detail)} />
 {/if}
 
 {#if found}

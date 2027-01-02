@@ -20,7 +20,6 @@ export type PerkKind =
 	| 'inspect'
 	| 'patrol'
 	| 'quote'
-	| 'clapper'
 	| 'scout'
 	| 'sort'
 	| 'audit'
@@ -67,7 +66,6 @@ const A_DAY: Record<PerkKind, number> = {
 	inspect: 3,
 	patrol: 1,
 	quote: 3,
-	clapper: 2,
 	scout: 3,
 	sort: 3,
 	audit: 3,
@@ -110,7 +108,6 @@ export const TOWER_COINS = 30;
 export const INSPECT_COINS = 45;
 export const PATROL_COINS = 35;
 export const QUOTE_COINS = 35;
-export const CLAPPER_COINS = 40;
 export const SCOUT_COINS = 25;
 export const SORT_COINS = 35;
 export const AUDIT_COINS = 35;

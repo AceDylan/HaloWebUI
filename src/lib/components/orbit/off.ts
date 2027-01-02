@@ -5,15 +5,17 @@ import type { OrbitSave } from '$lib/apis/hermes';
 import { change, docOf, save, write } from './save';
 
 const DOC = 'plays.off';
-export const offOf = (s: OrbitSave) => new Set(docOf(s, DOC).split(' ').filter(Boolean));
+/** one that became part of another */
+const NOW: Record<string, string> = { 'video-clapper': 'hunt' };
+export const offOf = (s: OrbitSave) => new Set(docOf(s, DOC).split(' ').filter(Boolean).map((id) => NOW[id] ?? id));
 export const offPlays = derived(save, offOf);
 
 /** The ids (plays.ts) of those that come up by themselves, and so can be told to stay away. */
 export const MUTABLE = new Set([
-	'archive-dig', 'auto-tower', 'bingo', 'cargo-audit', 'chat-sort', 'cron-fleet', 'daylog', 'digest-scout', 'errand', 'fault-doctor',
+	'archive-dig', 'auto-tower', 'bingo', 'cargo-audit', 'chat-sort', 'cron-fleet', 'daylog', 'digest-scout', 'errand', 'fault-doctor', 'hunt',
 	'inbox-sweep', 'intel', 'memory-sort', 'memory-vault', 'mission-debrief', 'pilot-license', 'plan-audit', 'prep-polish',
 	'prompt-deck', 'prompt-forge', 'quote-catch', 'radio-deck', 'selection-verify', 'ship-inspect', 'tool-chain',
-	'toolbox-craft', 'video-clapper', 'voyage-log', 'web-scout', 'xrev'
+	'toolbox-craft', 'voyage-log', 'web-scout', 'xrev'
 ]);
 
 export const setOff = (id: string, off: boolean) =>

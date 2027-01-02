@@ -3,6 +3,7 @@
 	// the list. Once for each version; `open` says the list may be shown.
 	import { createEventDispatcher, onMount } from 'svelte';
 	import { artUrl } from './art';
+	import { offPlays } from './off';
 	import { mark, marked } from './perk';
 	import { change, closeSave, openSave, save } from './save';
 
@@ -12,7 +13,7 @@
 	export let count: number;
 
 	const dispatch = createEventDispatcher<{ open: void; hunt: void }>();
-	$: if (marked($save, 'hunt', round) || marked($save, 'huntskip', round)) dispatch('open');
+	$: if ($offPlays.has('hunt') || marked($save, 'hunt', round) || marked($save, 'huntskip', round)) dispatch('open');
 
 	onMount(() => {
 		void openSave(owner);

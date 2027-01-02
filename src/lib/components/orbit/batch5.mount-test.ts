@@ -256,41 +256,31 @@ describe('QuoteCatchBar mount', () => {
 });
 
 describe('VideoClapper mount', () => {
-	it('plants watchpoints while live, then judges checklist when done and copies revision brief', async () => {
+	it('writes down what to look at while it is made; 找茬 takes over, or the card when nothing was found in it', async () => {
 		const target = document.createElement('div');
 		document.body.appendChild(target);
-		app = new VideoClapper({
-			target,
-			props: {
-				owner: 'batch5-u',
-				live: true,
-				task: { chatId: 'v-b5', title: '测试短片', state: 'running', maker: 'codex', round: 0, now: '正在剪辑合成' }
-			}
-		});
+		const task = { chatId: 'v-b5', title: '测试短片', state: 'running', maker: 'codex', round: 0, now: '正在剪辑合成' };
+		app = new VideoClapper({ target, props: { owner: 'batch5-u', live: true, task } });
 		await sleep();
 
 		(target.querySelector('[data-halo-clapper-preset="sub"]') as HTMLButtonElement).click();
 		(target.querySelector('[data-halo-clapper-preset="sync"]') as HTMLButtonElement).click();
 		await sleep();
 
-		app.$set({
-			live: false,
-			task: { chatId: 'v-b5', title: '测试短片', state: 'done', maker: 'codex', round: 0, now: '已完成' }
-		});
+		app.$set({ live: false, task: { ...task, state: 'done', review: { findings: [{}] } } });
 		await sleep();
+		expect(target.querySelector('[data-halo-video-clapper]')).toBeFalsy();
 
-		(target.querySelector('[data-halo-clapper-ok="sub"]') as HTMLButtonElement).click();
+		app.$set({ live: false, task: { ...task, state: 'done', review: null } });
+		await sleep();
 		(target.querySelector('[data-halo-clapper-fix="sync"]') as HTMLButtonElement).click();
 		await sleep();
-
 		(target.querySelector('[data-halo-clapper-copy]') as HTMLButtonElement).click();
 		await sleep();
 		const { filmNote, takeNote } = await import('$lib/utils/prefill');
-		expect(takeNote(filmNote, 'v-b5')).toBeTruthy();
-
-		(target.querySelector('[data-halo-clapper-claim]') as HTMLButtonElement).click();
-		await sleep();
-		expect(target.querySelector('[data-halo-clapper-done]')).toBeTruthy();
+		const note = takeNote(filmNote, 'v-b5');
+		expect(note).toContain('音画');
+		expect(note).not.toContain('字幕');
 	});
 });
 
@@ -368,7 +358,6 @@ describe('Taste includes batch 5 dashboards & play entries', () => {
 		expect(target.querySelector('[data-halo-play="ship-inspect"]')).toBeTruthy();
 		expect(target.querySelector('[data-halo-play="cron-fleet"]')).toBeTruthy();
 		expect(target.querySelector('[data-halo-play="quote-catch"]')).toBeTruthy();
-		expect(target.querySelector('[data-halo-play="video-clapper"]')).toBeTruthy();
 		expect(target.querySelector('[data-halo-play="digest-scout"]')).toBeTruthy();
 	});
 });

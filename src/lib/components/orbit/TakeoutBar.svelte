@@ -28,6 +28,7 @@
 	import type { Place } from './ui';
 
 	export let go: ((place: Place) => void) | null = null;
+	export let onOpenAlbum: (() => void) | null = null;
 
 	const day = dayKey();
 	let route: TakeoutRoute = 'safe';
@@ -141,7 +142,12 @@
 					{#if active.rare}<em class="tk-rare">稀有加急</em>{/if}
 				</b>
 				<small>
-					特产：{active.specialty.name} · 已收集 {specialties.length}/{TAKEOUT_SPECIALTIES.length}
+					特产：{active.specialty.name} ·
+					{#if onOpenAlbum}
+						<button type="button" class="tk-col-btn" data-halo-takeout-collection on:click={onOpenAlbum}>已收集 {specialties.length}/{TAKEOUT_SPECIALTIES.length} ›</button>
+					{:else}
+						已收集 {specialties.length}/{TAKEOUT_SPECIALTIES.length}
+					{/if}
 					{#if hasCargo} · 物流航线加成生效{/if}
 				</small>
 			</div>
@@ -304,6 +310,16 @@
 		display: block;
 		color: var(--soft);
 		font-size: 11.5px;
+	}
+	.tk-col-btn {
+		padding: 0;
+		border: 0;
+		background: none;
+		color: inherit;
+		font: inherit;
+		font-weight: 800;
+		text-decoration: underline;
+		cursor: pointer;
 	}
 	.tk-rare {
 		padding: 0 6px;

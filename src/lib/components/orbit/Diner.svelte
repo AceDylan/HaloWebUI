@@ -46,6 +46,7 @@
 	import { dayKey } from './rand';
 	import { add, addToday, atLeast, buy, change, earn, num, own, prefer, save, write } from './save';
 	import { buzz, play } from './sfx';
+	import { collectedSpecialties, TAKEOUT_SPECIALTIES } from './takeout-data';
 	import { clockText, holdClose, taskNews, type Place } from './ui';
 	import TakeoutBar from './TakeoutBar.svelte';
 
@@ -79,6 +80,7 @@
 	$: rate = idleRate($save);
 	$: waiting = idleCoins($save, now);
 	$: larder = larderOf($save);
+	$: takeoutOwned = new Set(collectedSpecialties($save).map((sp) => sp.planetIdx));
 	$: next = fame.find(([n]) => served < n);
 	$: specialRarity = speciesOf(special)?.rarity ?? 0;
 	$: if (num($save, 'dn.chef') && !num($save, 'dn.at')) change((s) => atLeast(s, 'dn.at', Math.floor(Date.now() / 1000)));
@@ -319,7 +321,7 @@
 {:else}
 	<div class="g-roll shop" style:background-image={`linear-gradient(${look.wash}, ${look.wash}), url(${artUrl('diner')})`}>
 		<div class="grid">
-			<TakeoutBar {go} />
+			<TakeoutBar {go} onOpenAlbum={() => { tab = 'album'; play('tap'); }} />
 			<section class="g-card front">
 				<img src={artUrl('bld-diner-1')} alt="" />
 				<div>
@@ -342,8 +344,8 @@
 				{/if}
 			</section>
 			<div class="g-tabs">
-				{#each [['menu', '菜单'], ['staff', '厨房'], ['look', '装修'], ['album', '客人']] as [id, name]}
-					<button type="button" aria-pressed={tab === id} on:click={() => { tab = id === 'menu' || id === 'staff' || id === 'look' ? id : 'album'; play('tap'); }}>{name}</button>
+				{#each [['menu', '菜单'], ['staff', '厨房'], ['look', '装修'], ['album', '图鉴']] as [id, name]}
+					<button type="button" aria-pressed={tab === id} data-halo-diner-tab={id} on:click={() => { tab = id === 'menu' || id === 'staff' || id === 'look' ? id : 'album'; play('tap'); }}>{name}</button>
 				{/each}
 			</div>
 			<section class="g-card">
@@ -383,6 +385,25 @@
 						{/each}
 					</div>
 				{:else}
+					<div class="subhead">
+						<b>星际外卖特产</b>
+						<span class="g-tag">{takeoutOwned.size} / {TAKEOUT_SPECIALTIES.length}</span>
+					</div>
+					<div class="tiles specialties" data-halo-diner-specialties>
+						{#each TAKEOUT_SPECIALTIES as sp (sp.planetIdx)}
+							{@const got = takeoutOwned.has(sp.planetIdx)}
+							<div class="tile" class:is-dark={!got}>
+								<img src={artUrl(sp.icon)} alt="" />
+								<b>{got ? sp.name : '未带回'}</b>
+								<small>{sp.planet}{got ? ` · ${sp.note}` : ' · 派送随行便当带回'}</small>
+								{#if got && sp.decoReward}<small class="deco-mark">附赠星港装饰</small>{/if}
+							</div>
+						{/each}
+					</div>
+					<div class="subhead is-next">
+						<b>常来客人</b>
+						<span class="g-tag">{guests.filter((_, i) => num($save, `guest.${i}`) > 0).length} / {guests.length}</span>
+					</div>
 					<div class="tiles">
 						{#each guests as g, i}
 							{@const met = num($save, `guest.${i}`)}
@@ -445,6 +466,22 @@
 	}
 	.door {
 		position: relative;
+	}
+	.subhead {
+		display: flex;
+		align-items: center;
+		justify-content: space-between;
+		gap: 8px;
+		margin-bottom: 8px;
+	}
+	.subhead.is-next {
+		margin-top: 14px;
+		padding-top: 12px;
+		border-top: 2px dashed rgba(42, 20, 64, 0.16);
+	}
+	.deco-mark {
+		color: #8f4700;
+		font-weight: 800;
 	}
 	.shut {
 		position: absolute;

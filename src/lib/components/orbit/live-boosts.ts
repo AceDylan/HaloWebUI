@@ -169,3 +169,25 @@ export function voyageLiveOf(list: readonly CrewNow[], pilotIdx: number): Voyage
 	}
 	return { rateBonus: 0, hpBonus: 0, reason: '' };
 }
+
+/** Human-readable summary of all live non-Gate bonuses a crew member currently grants across 星港. */
+export function crewLiveSummaryOf(list: readonly CrewNow[], heroId: HeroId): string {
+	const one = crewOf(heroId, list);
+	if (!one || !onDuty(one)) return '';
+	const parts: string[] = [];
+	const idx = heroes.findIndex((h) => h.id === heroId);
+	if (idx === 0 || idx === 1 || idx === 2) {
+		const vg = voyageLiveOf(list, idx);
+		const sq = squadLiveOf(list, 0);
+		const dk = deckLiveOf(list, idx, heroId);
+		const energy = one.duty === 'busy' ? 25 : didToday(one) ? 20 : 10;
+		if (vg.rateBonus > 0) parts.push(`远征射速 +${Math.round(vg.rateBonus * 100)}% / 生命 +${vg.hpBonus}`);
+		if (sq.palBonus[idx] > 0) parts.push(`小队演武 +${Math.round(sq.palBonus[idx] * 100)}%`);
+		if (dk.heroHp > 0) parts.push(`星牌生命 +${dk.heroHp}`);
+		if (energy > 0) parts.push(`塔防初始能量 +${energy}`);
+	} else {
+		const dk = deckLiveOf(list, 0, heroId);
+		if (dk.mateGold > 0) parts.push(`星牌同行带 +${dk.mateGold} 金币`);
+	}
+	return parts.join('；');
+}

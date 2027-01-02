@@ -8,7 +8,9 @@
 	import { orbitApproval, setOrbitApprovalMinimized } from './approval-bridge';
 	import { artUrl } from './art';
 	import { fetchPortAsks, type PortAskItem } from './port-asks';
+	import { save } from './save';
 	import { buzz, play } from './sfx';
+	import { getPackedTakeout, isTakeoutSettled, takeoutRevision } from './takeout-data';
 	import {
 		collectWatchItems,
 		diffWatch,
@@ -16,13 +18,17 @@
 		type WatchItem,
 		type WatchNotice
 	} from './task-watch';
-	import { taskNews } from './ui';
+	import { holdClose, taskNews, type Place } from './ui';
 
 	/** Accepts either a bare chatId or an in-app href ("/answer/...", "/teams/...", "/c/..."). */
 	export let onOpen: (target: string) => void;
 	export let onFinished: () => void = () => {};
 	/** Open a pending QUESTION / inbox approval right inside 星港 without leaving the current game. */
 	export let onOpenAsk: ((item: PortAskItem) => void) | null = null;
+	/** Navigate to another room inside 星港 (e.g. Diner to pack a bento) when not inside a locked round. */
+	export let onGo: ((place: Place) => void) | null = null;
+	/** Current place inside 星港 so we don't offer jumping to the same room. */
+	export let currentPlace: Place = 'port';
 	/** Ask keys already answered during this 星港 session. */
 	export let answeredAskKeys: ReadonlySet<string> = new Set();
 	/** in a game: compact single-line live ticker instead of multi-row chips */
@@ -174,6 +180,18 @@
 
 	const canApproveInPlace = (requestId?: string) =>
 		!!$orbitApproval && (!requestId || $orbitApproval.request.request_id === requestId);
+	const canPackBento = (row: WatchItem) => {
+		void $takeoutRevision;
+		return (
+			row.kind === 'runner' &&
+			!!row.runId &&
+			!!onGo &&
+			currentPlace !== 'diner' &&
+			!$holdClose &&
+			!getPackedTakeout(row.runId) &&
+			!isTakeoutSettled($save, row.runId)
+		);
+	};
 
 	const openInPlace = () => {
 		play('tap');
@@ -277,11 +295,28 @@
 								<small>{row.activity || row.title}</small>
 							{/if}
 						</div>
-						{#if row.kind === 'approval' && canApproveInPlace(row.requestId)}
-							<button type="button" class="g-btn is-small is-gold" data-halo-port-approve-here on:click={openInPlace}>原地审批</button>
-						{:else if row.href}
-							<button type="button" class="g-btn is-small" on:click={() => onOpen(row.href)}>去看看</button>
-						{/if}
+						<span class="mini-btns">
+							{#if row.kind === 'approval' && canApproveInPlace(row.requestId)}
+								<button type="button" class="g-btn is-small is-gold" data-halo-port-approve-here on:click={openInPlace}>原地审批</button>
+							{:else}
+								{#if canPackBento(row)}
+									<button
+										type="button"
+										class="g-btn is-small is-gold"
+										data-halo-port-mini-bento={row.runId}
+										on:click={() => {
+											expanded = false;
+											onGo?.('diner');
+										}}
+									>
+										配便当
+									</button>
+								{/if}
+								{#if row.href}
+									<button type="button" class="g-btn is-small" on:click={() => onOpen(row.href)}>去看看</button>
+								{/if}
+							{/if}
+						</span>
 					</li>
 				{/each}
 			</ul>
@@ -409,8 +444,9 @@
 	}
 	.mini-list li {
 		display: flex;
+		flex-wrap: wrap;
 		align-items: center;
-		gap: 8px;
+		gap: 6px 8px;
 		padding: 5px 4px;
 	}
 	.mini-list li + li {
@@ -421,8 +457,16 @@
 		border-radius: 10px;
 	}
 	.mini-row {
-		flex: 1;
+		flex: 1 1 140px;
 		min-width: 0;
+	}
+	.mini-btns {
+		display: inline-flex;
+		flex: none;
+		flex-wrap: wrap;
+		align-items: center;
+		gap: 5px;
+		margin-left: auto;
 	}
 	.mini-row b,
 	.mini-row small {

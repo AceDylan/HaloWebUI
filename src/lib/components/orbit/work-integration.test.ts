@@ -17,7 +17,7 @@ import { rosterOf } from './crew-live';
 import { setOut } from './deck-engine';
 import { speciesOf, weightOf } from './fishing-data';
 import { fishingTideOf } from './fishing-tide';
-import { deckLiveOf, squadLiveOf, towerLiveOf, voyageLiveOf } from './live-boosts';
+import { crewLiveSummaryOf, deckLiveOf, squadLiveOf, towerLiveOf, voyageLiveOf } from './live-boosts';
 import { newGame, startFight } from './squad-engine';
 import { buildTakeoutOrder, packTakeoutOrder, settleTakeoutsForCrates, takeoutRevision } from './takeout-data';
 import { collectWatchItems, runningCaption } from './task-watch';
@@ -312,5 +312,9 @@ describe('live-boosts: real crew-live duty flows into Squad, Deck, and Tower wit
 		const dailyVoyagePlain = startVoyage({ ...baseSetup, mode: 'daily' });
 		expect(dailyVoyageLive.maxHp).toBe(dailyVoyagePlain.maxHp);
 		expect(dailyVoyageLive.stats.fireRate).toBe(dailyVoyagePlain.stats.fireRate);
+
+		expect(crewLiveSummaryOf(list, 'codex')).toContain('远征射速 +8%');
+		expect(crewLiveSummaryOf(list, 'codex')).toContain('塔防初始能量 +25');
+		expect(crewLiveSummaryOf(list, 'gpt')).toContain('星牌同行带 +25 金币');
 	});
 });

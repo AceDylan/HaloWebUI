@@ -214,6 +214,8 @@
 			onOpen={openChat}
 			onFinished={news}
 			onOpenAsk={openAsk}
+			onGo={go}
+			currentPlace={place}
 			{answeredAskKeys}
 			quiet={place !== 'port'}
 		/>

@@ -472,3 +472,43 @@ describe('Wave 3: direct studio seedImage alchemy, multi-runner takeout tabs, Ga
 		expect(Boolean(q('[data-halo-raid-port]'))).toBe(true);
 	});
 });
+
+describe('Wave 4: Diner specialty showcase, Crew live boost summary & Tower link, and mini-bar bento jump', () => {
+	it('opens the 12 takeout specialties showcase from TakeoutBar and shows live boosts in Crew', async () => {
+		const stores = await import('$lib/stores');
+		stores.hermesBackgroundRuns.set([
+			{ run_id: 'r-w4-1', agent: 'officlaude', chat_id: 'c-1', started_at: now - 60, updated_at: now - 5, step: 8 } as any
+		]);
+		await openPanel('fishing');
+		q('[data-halo-port-mini-toggle]').click();
+		await sleep(20);
+		const bentoJump = q('[data-halo-port-mini-bento="r-w4-1"]');
+		expect(Boolean(bentoJump)).toBe(true);
+		bentoJump.click();
+
+		const colBtn = await waitFor(() => q('[data-halo-takeout-collection]') as HTMLButtonElement | null);
+		colBtn.click();
+		const showcase = await waitFor(() => q('[data-halo-diner-specialties]'));
+		expect(showcase.children.length).toBe(12);
+
+		app.$destroy();
+		app = null;
+		document.body.innerHTML = '';
+
+		await openPanel('crew');
+		const claudeCard = await waitFor(() => q('[data-halo-crew-hero="claude"]') as HTMLButtonElement | null);
+		claudeCard.click();
+		const boostLine = await waitFor(() => q('[data-halo-crew-boosts]'));
+		expect(boostLine.textContent).toContain('远征射速 +');
+		expect(boostLine.textContent).toContain('小队演武 +');
+
+		// Faults section on 航线 tab offers a direct jump to 星际塔防.
+		q('[data-halo-crew-sheet="claude"] .g-btn.is-gold')?.click();
+		await sleep(15);
+		q('[data-halo-crew-tab="line"]').click();
+		const towerBtn = await waitFor(() => q('[data-halo-crew-tower]') as HTMLButtonElement | null);
+		towerBtn.click();
+		await waitFor(() => q('h2')?.textContent === '星际塔防');
+		expect(q('h2')?.textContent).toBe('星际塔防');
+	});
+});

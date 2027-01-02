@@ -75,11 +75,13 @@ const ms = (at: number) => (at > 1e11 ? at : at * 1000);
 const ONLY_LOOK = async (): Promise<ErrandDone> => ({ said: '' });
 
 /** What came back and was not looked at yet, the newest first: 星海餐厅 serves it at closing time. */
-export const unseen = writable<Array<{ id: string; title: string; href: string }>>([]);
+export const unseen = writable<Array<{ id: string; title: string; href: string; chatId?: string }>>([]);
 const unseenOf = (ended: readonly TaskInboxItem[], now = Date.now()) =>
 	ended.flatMap((item) => {
 		const href = item.unread && now - ms(item.timestamp) < DAY ? taskHref(item) : '';
-		return href ? [{ id: item.id, title: clip(item.title, 40), href }] : [];
+		return href
+			? [{ id: item.id, title: clip(item.title, 40), href, ...(item.chat_id ? { chatId: item.chat_id } : {}) }]
+			: [];
 	});
 
 export const askKeyOf = (key: string) => `ask:${key}`;

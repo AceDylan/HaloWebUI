@@ -8,13 +8,18 @@ import {
 	cargoControlState,
 	defaultNoteTitle,
 	dispatchFromPort,
+	extractFirstUrl,
+	filterMemoryMatches,
 	HERO_RUNNER_CMD,
 	heroRealPage,
+	inboxItemStoppable,
 	LOT_PORT_PLACE,
 	lotDispatchPrompt,
 	matchHeroModel,
+	normalizeKnowledgeList,
 	OPS_TARGETS,
-	portPlaceForModule
+	portPlaceForModule,
+	probeModelAliasFor
 } from './port-ops';
 
 function makeStorage() {
@@ -135,5 +140,63 @@ describe('port-ops pure helpers', () => {
 		expect(defaultNoteTitle('quick', d)).toBe('2027-01-02 星港随手记');
 		expect(defaultNoteTitle('daylog', d)).toBe('2027-01-02 今天的航线');
 		expect(defaultNoteTitle('weeklog', d)).toBe('2027-01-02 这周的航线');
+	});
+
+	it('extracts the first HTTP(S) URL cleanly and strips trailing punctuation', () => {
+		expect(extractFirstUrl('帮我看这篇文章 https://example.com/a/b?x=1，重点是什么')).toBe(
+			'https://example.com/a/b?x=1'
+		);
+		expect(extractFirstUrl('http://127.0.0.1:8080/health.')).toBe('http://127.0.0.1:8080/health');
+		expect(extractFirstUrl('普通文字没有链接')).toBeNull();
+	});
+
+	it('filters and ranks AI memories with pinned first then newest first', () => {
+		const rows = [
+			{ id: 'm1', content: '喜欢中文简洁回答', pinned: false, updated_at: 200 },
+			{ id: 'm2', content: '默认使用中文', pinned: true, updated_at: 100 },
+			{ id: 'm3', content: '喜欢中文先给结论', pinned: false, updated_at: 300 },
+			{ id: 'm4', content: '英文测试无关项', pinned: true, updated_at: 400 }
+		];
+		expect(filterMemoryMatches(rows, '中文').map((m) => m.id)).toEqual(['m2', 'm3', 'm1']);
+		expect(filterMemoryMatches(rows, '', 2).map((m) => m.id)).toEqual(['m4', 'm2']);
+	});
+
+	it('normalizes both array and {items} knowledge base list payloads', () => {
+		const fromArray = normalizeKnowledgeList([
+			{
+				id: 'kb-1',
+				name: '架构文档',
+				description: '核心设计',
+				files: [{ id: 'f1', meta: { name: 'overview.md' } }, { id: 'f2', filename: 'api.md' }]
+			},
+			{ id: '', name: '无效项' }
+		]);
+		expect(fromArray).toEqual([
+			{
+				id: 'kb-1',
+				name: '架构文档',
+				description: '核心设计',
+				files: [
+					{ id: 'f1', name: 'overview.md' },
+					{ id: 'f2', name: 'api.md' }
+				]
+			}
+		]);
+		expect(normalizeKnowledgeList({ items: [{ id: 'kb-2', name: '运维手册' }] })).toEqual([
+			{ id: 'kb-2', name: '运维手册', description: '', files: [] }
+		]);
+		expect(normalizeKnowledgeList(null)).toEqual([]);
+	});
+
+	it('determines task inbox stop eligibility and partner probe aliases accurately', () => {
+		expect(inboxItemStoppable({ id: 'runner:r1', bucket: 'running', stop_ref: null })).toBe(true);
+		expect(inboxItemStoppable({ id: 'custom:1', bucket: 'running', stop_ref: 'ref-9' })).toBe(true);
+		expect(inboxItemStoppable({ id: 'chat:c1', bucket: 'running', stop_ref: null })).toBe(false);
+		expect(inboxItemStoppable({ id: 'runner:r1', bucket: 'ended', stop_ref: 'r1' })).toBe(false);
+
+		expect(probeModelAliasFor({ lastModel: 'gpt-5', names: ['gpt-4o'], fallbackModelId: 'gpt-fallback' })).toBe('gpt-5');
+		expect(probeModelAliasFor({ lastModel: '', names: ['claude-sonnet'], fallbackModelId: 'c1' })).toBe('claude-sonnet');
+		expect(probeModelAliasFor({ lastModel: null, names: [], fallbackModelId: 'deepseek-chat' })).toBe('deepseek-chat');
+		expect(probeModelAliasFor({})).toBe('');
 	});
 });

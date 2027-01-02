@@ -7,6 +7,7 @@
 	import type { InspirationItem } from '$lib/utils/image-inspiration';
 	import { inspirationThumbUrl } from '$lib/apis/image-inspiration';
 	import { artUrl } from './art';
+	import { launch } from './launch';
 	import { offPlays } from './off';
 	import PlayOff from './PlayOff.svelte';
 	import {
@@ -107,6 +108,15 @@
 				on:click={() => (open = !open)}
 			>
 				{open ? '收起盲盒' : '拆一盒'}
+			</button>
+			<button
+				type="button"
+				class="plb-btn"
+				data-halo-insp-open-alchemy
+				title="进星港灵感炼金把元素混搭成提示词并存进提示词库"
+				on:click={() => void launch('alchemy')}
+			>
+				灵感炼金 ›
 			</button>
 			<PlayOff id="prompt-forge" />
 		</header>

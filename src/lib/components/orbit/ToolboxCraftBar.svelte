@@ -10,6 +10,7 @@
 	import { foldOf } from './fold';
 	import { findTool, toolHref, TOOLS } from '$lib/utils/toolbox/tools';
 	import { artUrl } from './art';
+	import { launch } from './launch';
 	import { offPlays } from './off';
 	import PlayOff from './PlayOff.svelte';
 	import { dayKey } from './rand';
@@ -126,6 +127,15 @@
 					领「{readyMilestone.name}」+{readyMilestone.coins}
 				</button>
 			{/if}
+			<button
+				type="button"
+				class="plb-btn"
+				data-halo-tc-open-base
+				title="进星港建设看看甲板建筑和数字城区"
+				on:click={() => void launch('base')}
+			>
+				星港建设 ›
+			</button>
 			<FoldButton open={$open} label="图鉴" toggle={open.toggle} />
 			<PlayOff id="toolbox-craft" />
 		</header>

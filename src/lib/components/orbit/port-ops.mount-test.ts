@@ -30,11 +30,28 @@ const hermesApi = vi.hoisted(() => ({
 	getOrbitTotals: vi.fn(),
 	getOrbitCrew: vi.fn(),
 	getOrbitCity: vi.fn(),
-	gatewayVersions: vi.fn()
+	gatewayVersions: vi.fn(),
+	getOfficialQuotas: vi.fn(),
+	probeHermesRoutingModel: vi.fn(),
+	markHermesChatRead: vi.fn(),
+	actOnTaskInboxItem: vi.fn()
 }));
 const notesApi = vi.hoisted(() => ({
 	createNewNote: vi.fn(),
-	getNotes: vi.fn(async () => [])
+	getNotes: vi.fn(async () => []),
+	searchNotes: vi.fn(async () => ({ items: [], total: 0 }))
+}));
+const linksApi = vi.hoisted(() => ({
+	startLinkDigest: vi.fn()
+}));
+const knowledgeApi = vi.hoisted(() => ({
+	getKnowledgeBaseList: vi.fn(async () => [])
+}));
+const retrievalApi = vi.hoisted(() => ({
+	queryCollection: vi.fn(async () => ({ documents: [[]], metadatas: [[]] }))
+}));
+const autoApi = vi.hoisted(() => ({
+	correctAutoRoute: vi.fn()
 }));
 const memApi = vi.hoisted(() => ({
 	addNewMemory: vi.fn(),
@@ -86,6 +103,10 @@ const toastMod = vi.hoisted(() => ({
 
 vi.mock('$lib/apis/hermes', () => hermesApi);
 vi.mock('$lib/apis/notes', () => notesApi);
+vi.mock('$lib/apis/links', () => linksApi);
+vi.mock('$lib/apis/knowledge', () => knowledgeApi);
+vi.mock('$lib/apis/retrieval', () => retrievalApi);
+vi.mock('$lib/apis/auto', () => autoApi);
 vi.mock('$lib/apis/memories', () => memApi);
 vi.mock('$lib/apis/prompts', () => promptsApi);
 vi.mock('$lib/apis/prompts/use', () => promptsUseApi);
@@ -166,8 +187,30 @@ beforeEach(async () => {
 		calls: { today: {}, week: {}, month: {}, latest: {}, hours: {}, running: [], feed: [], faults: [], served: ['gpt-chat', 'claude-chat'], days: [] }
 	});
 	hermesApi.getOrbitCity.mockReset().mockResolvedValue({});
+	hermesApi.getOfficialQuotas.mockReset().mockResolvedValue({ quotas: [], fetched_at: now });
+	hermesApi.probeHermesRoutingModel.mockReset().mockResolvedValue({
+		model: 'gpt-5',
+		ok: true,
+		latency_ms: 420,
+		reply: 'pong',
+		error: null
+	});
+	hermesApi.markHermesChatRead.mockReset().mockResolvedValue({ ok: true });
+	hermesApi.actOnTaskInboxItem.mockReset().mockResolvedValue({ ok: true });
 	notesApi.createNewNote.mockReset().mockResolvedValue({ id: 'n-101', title: '星港笔记' });
+	notesApi.getNotes.mockReset().mockResolvedValue([]);
+	notesApi.searchNotes.mockReset().mockResolvedValue({ items: [], total: 0 });
+	linksApi.startLinkDigest.mockReset().mockResolvedValue({
+		id: 'ld-1',
+		url: 'https://example.com/post',
+		title: '示例文章',
+		status: 'running',
+		step: 'fetch'
+	});
+	knowledgeApi.getKnowledgeBaseList.mockReset().mockResolvedValue([]);
+	retrievalApi.queryCollection.mockReset().mockResolvedValue({ documents: [[]], metadatas: [[]] });
 	memApi.addNewMemory.mockReset().mockResolvedValue({ id: 'm-202', content: '优先写单测' });
+	memApi.getMemories.mockReset().mockResolvedValue([]);
 	memApi.deleteMemoryById.mockReset().mockResolvedValue(true);
 	memApi.setMemoryPinned.mockReset().mockResolvedValue(true);
 	promptsApi.createNewPrompt.mockReset().mockResolvedValue({ id: 'p-303' });
@@ -538,5 +581,413 @@ describe('星港真功能操控与反向直达 mount tests', () => {
 		await waitFor(() => q('[data-halo-cron-open-cargo]'));
 		q<HTMLButtonElement>('[data-halo-cron-open-cargo]').click();
 		expect(launchMod.launch).toHaveBeenCalledWith('cargo');
+	});
+
+	it('PortOpsSheet detects pasted URLs for in-place Link Digest, searches Notes/Memories/Knowledge, and operates Task Inbox', async () => {
+		notesApi.getNotes.mockResolvedValue([
+			{ id: 'n-1', title: '部署复盘', content: '切流量前要看 /health/ready' }
+		]);
+		notesApi.searchNotes.mockResolvedValue({
+			items: [{ id: 'n-2', title: '星港架构', content: '双向操控以预填为主' }],
+			total: 1
+		});
+		memApi.getMemories.mockResolvedValue([
+			{ id: 'm-1', content: '回答优先用中文', pinned: false, updated_at: now - 10 }
+		]);
+		knowledgeApi.getKnowledgeBaseList.mockResolvedValue([
+			{ id: 'kb-1', name: '运维知识库', description: '线上排障', files: [{ id: 'f-1', meta: { name: 'deploy.md' } }] }
+		]);
+		retrievalApi.queryCollection.mockResolvedValue({
+			documents: [['发布前用 deploy.sh 检查 /health/busy 归零。']],
+			metadatas: [[{ file_id: 'f-1', name: 'deploy.md' }]]
+		});
+		hermesApi.getTaskInbox.mockResolvedValue({
+			attention: [
+				{
+					id: 'chat:c-unread',
+					bucket: 'attention',
+					title: '早间巡检报告',
+					chat_id: 'c-unread',
+					unread: true,
+					status_label: '待阅读'
+				}
+			],
+			running: [
+				{
+					id: 'runner:r-9',
+					bucket: 'running',
+					title: '后台跑单测',
+					stop_ref: 'r-9',
+					activity: '正在执行 vitest'
+				}
+			],
+			ended: [
+				{
+					id: 'team:t-3',
+					bucket: 'ended',
+					title: '旧协作任务',
+					summary: '已完成'
+				}
+			]
+		});
+
+		const { default: PortOpsSheet } = await import('./PortOpsSheet.svelte');
+		app = new PortOpsSheet({ target: document.body, props: { onClose: vi.fn(), onOpen: vi.fn() } });
+		await waitFor(() => q('[data-halo-ops-input]'));
+
+		// 1. URL detection -> startLinkDigest in place
+		const input = q<HTMLTextAreaElement>('[data-halo-ops-input]');
+		input.value = '帮我拆这个链接 https://example.com/post';
+		input.dispatchEvent(new Event('input'));
+		await waitFor(() => q('[data-halo-ops-digest]'));
+		q<HTMLButtonElement>('[data-halo-ops-digest]').click();
+		await waitFor(() => q('[data-halo-ops-digest-started="ld-1"]'));
+		expect(linksApi.startLinkDigest).toHaveBeenCalledWith('tok', '帮我拆这个链接 https://example.com/post');
+
+		// 2. Lookup: Notes -> Memories (pin + 2-step delete) -> Knowledge Base retrieval
+		q<HTMLButtonElement>('[data-halo-ops-tab="lookup"]').click();
+		await waitFor(() => q('[data-halo-ops-note-hit="n-1"]'));
+		const lookupInput = q<HTMLInputElement>('[data-halo-ops-lookup-input]');
+		lookupInput.value = '星港';
+		lookupInput.dispatchEvent(new Event('input'));
+		await sleep();
+		q<HTMLButtonElement>('[data-halo-ops-lookup-go]').click();
+		await waitFor(() => q('[data-halo-ops-note-hit="n-2"]'));
+		expect(notesApi.searchNotes).toHaveBeenCalledWith('tok', '星港', 0, 'updated_at', 8);
+
+		// Memories: pin & two-step delete
+		q<HTMLButtonElement>('[data-halo-ops-src="memories"]').click();
+		await waitFor(() => q('[data-halo-ops-lookup-input]'));
+		lookupInput.value = '';
+		lookupInput.dispatchEvent(new Event('input'));
+		await waitFor(() => q('[data-halo-ops-mem-hit="m-1"]'));
+		q<HTMLButtonElement>('[data-halo-ops-mem-toggle-pin="m-1"]').click();
+		await waitFor(() => q('[data-halo-ops-mem-toggle-pin="m-1"]')?.textContent?.includes('取消置顶'));
+		expect(memApi.setMemoryPinned).toHaveBeenCalledWith('tok', 'm-1', true);
+
+		q<HTMLButtonElement>('[data-halo-ops-mem-del="m-1"]').click();
+		await waitFor(() => q('[data-halo-ops-mem-del="m-1"]')?.textContent?.includes('确定删除'));
+		expect(memApi.deleteMemoryById).not.toHaveBeenCalled();
+		q<HTMLButtonElement>('[data-halo-ops-mem-del="m-1"]').click();
+		await waitFor(() => !q('[data-halo-ops-mem-hit="m-1"]'));
+		expect(memApi.deleteMemoryById).toHaveBeenCalledWith('tok', 'm-1');
+
+		// Knowledge Base vector search (zero chat spend)
+		q<HTMLButtonElement>('[data-halo-ops-src="knowledge"]').click();
+		await waitFor(() => q('[data-halo-ops-kb-select]'));
+		const kbInput = q<HTMLInputElement>('[data-halo-ops-lookup-input]');
+		kbInput.value = '如何检查 busy';
+		kbInput.dispatchEvent(new Event('input'));
+		await sleep();
+		q<HTMLButtonElement>('[data-halo-ops-lookup-go]').click();
+		await waitFor(() => q('[data-halo-ops-kb-hit="0"]'));
+		expect(retrievalApi.queryCollection).toHaveBeenCalledWith('tok', ['kb-1'], '如何检查 busy', 5);
+		expect(q('[data-halo-ops-kb-hit="0"]')?.textContent).toContain('/health/busy');
+
+		// 3. Task Inbox: mark read, two-step stop, hide ended
+		q<HTMLButtonElement>('[data-halo-ops-tab="inbox"]').click();
+		await waitFor(() => q('[data-halo-ops-inbox-read="chat:c-unread"]'));
+		q<HTMLButtonElement>('[data-halo-ops-inbox-read="chat:c-unread"]').click();
+		await waitFor(() => !q('[data-halo-ops-inbox-read="chat:c-unread"]'));
+		expect(hermesApi.markHermesChatRead).toHaveBeenCalledWith('tok', 'c-unread');
+
+		q<HTMLButtonElement>('[data-halo-ops-inbox-stop="runner:r-9"]').click();
+		await waitFor(() => q('[data-halo-ops-inbox-stop="runner:r-9"]')?.textContent?.includes('确认停止'));
+		expect(hermesApi.actOnTaskInboxItem).not.toHaveBeenCalled();
+		q<HTMLButtonElement>('[data-halo-ops-inbox-stop="runner:r-9"]').click();
+		await waitFor(() => hermesApi.getTaskInbox.mock.calls.length >= 2);
+		await sleep();
+		expect(hermesApi.actOnTaskInboxItem).toHaveBeenCalledWith('tok', 'runner:r-9', 'stop', 'r-9');
+
+		q<HTMLButtonElement>('[data-halo-ops-inbox-hide="team:t-3"]').click();
+		await waitFor(() => !q('[data-halo-ops-inbox-item="team:t-3"]'));
+		expect(hermesApi.actOnTaskInboxItem).toHaveBeenLastCalledWith('tok', 'team:t-3', 'hide');
+	});
+
+	it('Crew integrates FuelBay quota tab (with fresh refresh) and live partner latency probe; standalone FuelBay jumps to crew', async () => {
+		const sampleQuotas = [
+			{
+				runner: 'officlaude',
+				available: true,
+				plan: 'Max',
+				checked_at: new Date().toISOString(),
+				windows: [{ key: 'five_hour', label: '5 小时窗口', utilization: 25 }]
+			},
+			{
+				runner: 'codex',
+				available: true,
+				plan: 'Pro',
+				checked_at: new Date().toISOString(),
+				windows: [{ key: 'five_hour', label: '5 小时窗口', utilization: 60 }]
+			}
+		];
+		hermesApi.getOfficialQuotas.mockResolvedValue({ quotas: sampleQuotas, fetched_at: now });
+		hermesApi.getOrbitCrew.mockResolvedValue({
+			halo: { today: { 'gpt-5': 2 }, week: { 'gpt-5': 5 }, month: { 'gpt-5': 10 }, rooms: {} },
+			calls: {
+				today: { 'gpt-5': { n: 2, bad: 0, gone: 0, ms: 900, tokens: 500, cost: 0.02 } },
+				week: { 'gpt-5': { n: 5, bad: 0, gone: 0, ms: 900, tokens: 1200, cost: 0.05 } },
+				month: { 'gpt-5': { n: 10, bad: 0, gone: 0, ms: 900, tokens: 2400, cost: 0.1 } },
+				latest: { 'gpt-5': { at: now - 30, upstream: 'gpt-5', channel: 'openai' } },
+				hours: {},
+				running: [],
+				feed: [],
+				faults: [],
+				served: ['gpt-5'],
+				days: []
+			}
+		});
+
+		const { default: Crew } = await import('./Crew.svelte');
+		app = new Crew({
+			target: document.body,
+			props: { fleet: { tasks: [1, 0, 0], total: 1, today: [1, 0, 0], rank: 0, alloy: 3 }, go: vi.fn(), leaveFor: vi.fn() }
+		});
+		await waitFor(() => q('[data-halo-crew-hero="gpt"]'));
+
+		// Live latency probe from partner sheet
+		q<HTMLButtonElement>('[data-halo-crew-hero="gpt"]').click();
+		await waitFor(() => q('[data-halo-crew-probe="gpt"]'));
+		q<HTMLButtonElement>('[data-halo-crew-probe="gpt"]').click();
+		await waitFor(() => q('[data-halo-crew-probe-result]')?.textContent?.includes('420 ms'));
+		expect(hermesApi.probeHermesRoutingModel).toHaveBeenCalledWith('tok', 'gpt-5');
+
+		// Close sheet and switch to FuelBay tab
+		const okBtn = Array.from(document.querySelectorAll('[data-halo-crew-sheet="gpt"] button')).find(
+			(b) => b.textContent?.trim() === '好'
+		) as HTMLButtonElement;
+		okBtn.click();
+		await sleep();
+
+		q<HTMLButtonElement>('[data-halo-crew-tab="fuel"]').click();
+		await waitFor(() => q('[data-halo-crew-fuel] [data-halo-official-quota-card="officlaude"]'));
+		expect(hermesApi.getOfficialQuotas).toHaveBeenCalledWith('tok', { fresh: false });
+		// Inside Crew port, FuelBay must NOT render the redundant "进调度塔" button
+		expect(q('[data-halo-fuel-open-crew]')).toBeFalsy();
+
+		q<HTMLButtonElement>('[data-halo-crew-fuel-refresh]').click();
+		await waitFor(() => hermesApi.getOfficialQuotas.mock.calls.length === 2);
+		expect(hermesApi.getOfficialQuotas).toHaveBeenLastCalledWith('tok', { fresh: true });
+
+		// Standalone FuelBay (outside port) exposes "进调度塔 ›"
+		app.$destroy();
+		document.body.innerHTML = '';
+		const { default: FuelBay } = await import('./FuelBay.svelte');
+		app = new FuelBay({ target: document.body, props: { quotas: sampleQuotas as any } });
+		await waitFor(() => q('[data-halo-fuel-open-crew]'));
+		q<HTMLButtonElement>('[data-halo-fuel-open-crew]').click();
+		expect(launchMod.launch).toHaveBeenCalledWith('crew');
+	});
+
+	it('Wardrobe toggles notificationSound / opens gallery, Dex enables playLayer in place, and Diner marks unseen reports read', async () => {
+		const stores = await import('$lib/stores');
+		const { portGo, holdClose } = await import('./ui');
+		const { unseen } = await import('./errands');
+		const { get } = await import('svelte/store');
+
+		const go = vi.fn();
+		portGo.set(go);
+
+		// 1. Wardrobe sound toggle + frame gallery jump
+		stores.settings.set({ models: ['claude-sonnet'], notificationSound: true, playLayer: true } as any);
+		const { default: Wardrobe } = await import('./Wardrobe.svelte');
+		app = new Wardrobe({ target: document.body });
+		await sleep();
+		const soundTab = Array.from(document.querySelectorAll('.g-tabs button')).find((b) =>
+			b.textContent?.includes('音效')
+		) as HTMLButtonElement;
+		soundTab.click();
+		await waitFor(() => q('[data-halo-wardrobe-sound-toggle]'));
+		q<HTMLButtonElement>('[data-halo-wardrobe-sound-toggle]').click();
+		await waitFor(() => userSettings.saveUserSettingsPatch.mock.calls.length === 1);
+		expect(userSettings.saveUserSettingsPatch).toHaveBeenCalledWith('tok', { notificationSound: false });
+
+		const frameTab = Array.from(document.querySelectorAll('.g-tabs button')).find((b) =>
+			b.textContent?.includes('头像框')
+		) as HTMLButtonElement;
+		frameTab.click();
+		await waitFor(() => q('[data-halo-wardrobe-gallery]'));
+		q<HTMLButtonElement>('[data-halo-wardrobe-gallery]').click();
+		expect(go).toHaveBeenCalledWith('/workspace/images?tab=gallery');
+
+		// 2. Dex turns playLayer on in place
+		app.$destroy();
+		document.body.innerHTML = '';
+		stores.settings.set({ models: ['claude-sonnet'], playLayer: false } as any);
+		const { default: Dex } = await import('./Dex.svelte');
+		app = new Dex({ target: document.body, props: { go: vi.fn() } });
+		await waitFor(() => q('[data-halo-dex-enable-play]'));
+		q<HTMLButtonElement>('[data-halo-dex-enable-play]').click();
+		await waitFor(() => userSettings.saveUserSettingsPatch.mock.calls.length === 2);
+		expect(userSettings.saveUserSettingsPatch).toHaveBeenLastCalledWith('tok', { playLayer: true });
+
+		// 3. Diner closing screen marks unseen report read in place
+		app.$destroy();
+		document.body.innerHTML = '';
+		unseen.set([{ id: 'u1', title: '巡检报告', href: '/c/chat-42', chatId: 'chat-42' }]);
+		const { default: Diner } = await import('./Diner.svelte');
+		app = new Diner({
+			target: document.body,
+			props: { fleet: { tasks: [1, 0, 0], total: 1, today: [0, 0, 0], rank: 0, alloy: 0 } }
+		});
+		await sleep();
+		const openBtn = Array.from(document.querySelectorAll('button')).find((b) =>
+			b.textContent?.includes('开门营业')
+		) as HTMLButtonElement;
+		openBtn.click();
+		await waitFor(() => q('.nights button'));
+		q<HTMLButtonElement>('.nights button').click();
+		await waitFor(() => Boolean(get(holdClose)));
+		get(holdClose)?.();
+		await waitFor(() => Array.from(document.querySelectorAll('button')).some((b) => b.textContent?.includes('提前打烊')));
+		const closeEarlyBtn = Array.from(document.querySelectorAll('button')).find((b) =>
+			b.textContent?.includes('提前打烊')
+		) as HTMLButtonElement;
+		closeEarlyBtn.click();
+		await waitFor(() => q('[data-halo-diner-unseen-read="u1"]'));
+		q<HTMLButtonElement>('[data-halo-diner-unseen-read="u1"]').click();
+		await waitFor(() => hermesApi.markHermesChatRead.mock.calls.length === 1);
+		expect(hermesApi.markHermesChatRead).toHaveBeenCalledWith('tok', 'chat-42');
+
+		unseen.set([]);
+		portGo.set(null);
+	});
+
+	it('remaining 8 workspace play bars expose direct jumps into their matching 星港 rooms', async () => {
+		const checkBar = async (
+			mount: () => Promise<any>,
+			selector: string,
+			expectedPlace: string
+		) => {
+			launchMod.launch.mockReset();
+			app = await mount();
+			await waitFor(() => q(selector));
+			q<HTMLButtonElement>(selector).click();
+			expect(launchMod.launch).toHaveBeenCalledWith(expectedPlace);
+			app.$destroy();
+			app = null;
+			document.body.innerHTML = '';
+		};
+
+		await checkBar(
+			async () => {
+				const { default: AssistantDexBar } = await import('./AssistantDexBar.svelte');
+				return new AssistantDexBar({
+					target: document.body,
+					props: { rows: [{ id: 'a1', name: '专家甲' }] as any, stats: {}, ready: true }
+				});
+			},
+			'[data-halo-dex-open-crew]',
+			'crew'
+		);
+
+		await checkBar(
+			async () => {
+				const { default: ToolboxCraftBar } = await import('./ToolboxCraftBar.svelte');
+				return new ToolboxCraftBar({ target: document.body, props: { owner: '' } });
+			},
+			'[data-halo-tc-open-base]',
+			'base'
+		);
+
+		await checkBar(
+			async () => {
+				const { default: PilotLicenseBar } = await import('./PilotLicenseBar.svelte');
+				return new PilotLicenseBar({
+					target: document.body,
+					props: {
+						owner: '',
+						messageCount: 12,
+						totalTokens: 50000,
+						models: [{ model_id: 'gpt-5', count: 12 }] as any
+					}
+				});
+			},
+			'[data-halo-pl-open-mastery]',
+			'mastery'
+		);
+
+		await checkBar(
+			async () => {
+				const { default: DigestScout } = await import('./DigestScout.svelte');
+				return new DigestScout({
+					target: document.body,
+					props: {
+						owner: '',
+						job: { id: 'dg-1', url: 'https://example.com', status: 'running', step: 'fetch' }
+					}
+				});
+			},
+			'[data-halo-scout-open-taste]',
+			'taste'
+		);
+
+		await checkBar(
+			async () => {
+				const { default: InspirationBlindBox } = await import('./InspirationBlindBox.svelte');
+				return new InspirationBlindBox({
+					target: document.body,
+					props: {
+						owner: '',
+						onUse: vi.fn(),
+						items: [
+							{ id: 'i1', title: '图1', category: '风景' },
+							{ id: 'i2', title: '图2', category: '风景' },
+							{ id: 'i3', title: '图3', category: '科幻' }
+						] as any
+					}
+				});
+			},
+			'[data-halo-insp-open-alchemy]',
+			'alchemy'
+		);
+
+		await checkBar(
+			async () => {
+				const { default: AutoTower } = await import('./AutoTower.svelte');
+				return new AutoTower({
+					target: document.body,
+					props: { routeId: 'rt-1', status: 'routing', owner: '' }
+				});
+			},
+			'[data-halo-tower-open-crew]',
+			'crew'
+		);
+
+		await checkBar(
+			async () => {
+				const { default: PlanAuditBar } = await import('./PlanAuditBar.svelte');
+				return new PlanAuditBar({
+					target: document.body,
+					props: {
+						owner: '',
+						auditInput: {
+							teamId: 'tm-1',
+							tasks: [{ key: 't1', title: '任务一', member: 'dev' }],
+							members: [{ name: 'dev' }],
+							layersCount: 1
+						}
+					}
+				});
+			},
+			'[data-halo-audit-open-gate]',
+			'gate'
+		);
+
+		await checkBar(
+			async () => {
+				const { default: ShipInspectBar } = await import('./ShipInspectBar.svelte');
+				return new ShipInspectBar({
+					target: document.body,
+					props: {
+						owner: '',
+						teamId: 'tm-2',
+						files: [{ path: 'src/app.ts', added: 5, deleted: 1 }] as any
+					}
+				});
+			},
+			'[data-halo-inspect-open-gate]',
+			'gate'
+		);
 	});
 });

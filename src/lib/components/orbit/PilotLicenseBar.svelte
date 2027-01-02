@@ -10,6 +10,7 @@
 	import { toast } from 'svelte-sonner';
 	import { copyToClipboard } from '$lib/utils/clipboard';
 	import { artUrl } from './art';
+	import { launch } from './launch';
 	import { offPlays } from './off';
 	import PlayOff from './PlayOff.svelte';
 	import {
@@ -75,6 +76,15 @@
 				<span class="plb-tag">{monthKey}</span>
 				<small>主力座驾：{license.flagshipName}（{license.flagshipPct}%）· 等效航程 {license.lightYears} 光年</small>
 			</div>
+			<button
+				type="button"
+				class="plb-btn"
+				data-halo-pl-open-mastery
+				title="进星港舰长手册看全部星港成长进度"
+				on:click={() => void launch('mastery')}
+			>
+				舰长手册 ›
+			</button>
 			<FoldButton open={$open} label="执照" toggle={open.toggle} />
 			<PlayOff id="pilot-license" />
 		</header>

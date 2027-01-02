@@ -9,6 +9,7 @@
 	import { copyToClipboard } from '$lib/utils';
 	import { handOff, HANDOFF_PATH } from '$lib/utils/handoff';
 	import { artUrl } from './art';
+	import { launch } from './launch';
 	import { offPlays } from './off';
 	import PlayOff from './PlayOff.svelte';
 	import { change, closeSave, openSave, save } from './save';
@@ -205,6 +206,15 @@
 					on:click={() => (expanded = !expanded)}
 				>
 					{expanded ? '收起清单' : '逐舱安检'}
+				</button>
+				<button
+					type="button"
+					class="plb-btn"
+					data-halo-inspect-open-gate
+					title="进星港星门讨伐查看战利品与星门状态"
+					on:click={() => void launch('gate')}
+				>
+					星门讨伐 ›
 				</button>
 			</div>
 			<PlayOff id="ship-inspect" />

@@ -8,6 +8,7 @@
 	import { toast } from 'svelte-sonner';
 	import { copyToClipboard } from '$lib/utils/clipboard';
 	import { artUrl } from './art';
+	import { launch } from './launch';
 	import { offPlays } from './off';
 	import PlayOff from './PlayOff.svelte';
 	import {
@@ -127,6 +128,15 @@
 					收进档案
 				</button>
 			{/if}
+			<button
+				type="button"
+				class="plb-btn"
+				data-halo-scout-open-taste
+				title="进星港我的眼光看拆包与审美统计"
+				on:click={() => void launch('taste')}
+			>
+				我的眼光 ›
+			</button>
 			<PlayOff id="digest-scout" />
 		</header>
 

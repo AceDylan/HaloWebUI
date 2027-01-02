@@ -11,6 +11,7 @@
 	import { handOff, HANDOFF_PATH, type HandoffTarget } from '$lib/utils/handoff';
 	import { formatError } from '$lib/utils/format-error';
 	import { artUrl } from './art';
+	import { launch } from './launch';
 	import { offPlays } from './off';
 	import PlayOff from './PlayOff.svelte';
 	import {
@@ -269,6 +270,15 @@
 				{/if}
 			</div>
 		{/if}
+		<button
+			type="button"
+			class="plb-btn tw-port"
+			data-halo-tower-open-crew
+			title="进星港调度塔看各伙伴最近表现和分流战绩"
+			on:click={() => void launch('crew')}
+		>
+			调度塔 ›
+		</button>
 		<PlayOff id="auto-tower" />
 	</div>
 {/if}
@@ -284,7 +294,8 @@
 	.plb-grow {
 		gap: 6px;
 	}
-	.tw-switch .plb-btn {
+	.tw-switch .plb-btn,
+	.tw-port {
 		min-height: 30px;
 		padding: 0 9px;
 		font-size: 11.5px;

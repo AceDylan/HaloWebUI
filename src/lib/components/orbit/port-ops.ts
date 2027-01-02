@@ -3,7 +3,7 @@
  * - 让游戏内每个房间/伙伴/项目大楼都能操作真实 HaloWebUI 功能（绝不擅自自动发送扣费请求）
  * - 让 HaloWebUI 各个真功能页在等待或操作时一键直达最对应的星港房间
  */
-import type { HermesJob } from '$lib/apis/hermes';
+import type { HermesJob, TaskInboxItem } from '$lib/apis/hermes';
 import { getModelRequestId } from '$lib/utils/chat-model-request';
 import { handOff, HANDOFF_PATH, takeHandoff, type HandoffTarget } from '$lib/utils/handoff';
 import { copyToClipboard } from '$lib/utils';
@@ -263,4 +263,93 @@ export function defaultNoteTitle(kind: 'quick' | 'daylog' | 'weeklog', now = new
 	if (kind === 'daylog') return `${y}-${m}-${d} 今天的航线`;
 	if (kind === 'weeklog') return `${y}-${m}-${d} 这周的航线`;
 	return `${y}-${m}-${d} 星港随手记`;
+}
+
+// ---- Batch 2: in-game search / inbox / link digest / live probe helpers ----
+
+const URL_RE = /https?:\/\/[^\s<>()[\]{}"'，。；！？、（）【】《》「」『』：“”‘’]+/i;
+/** Detect an HTTP(S) URL pasted into the dispatch box so the user can start Link Digest in place. */
+export function extractFirstUrl(text: string): string | null {
+	const m = URL_RE.exec(text.trim());
+	return m ? m[0].replace(/[.,;!?]+$/, '') : null;
+}
+
+export interface MemoryItemLike {
+	id: string;
+	content: string;
+	pinned?: boolean;
+	updated_at?: number;
+	created_at?: number;
+}
+
+/** Filter and rank real AI memories locally: pinned first, then newest first. */
+export function filterMemoryMatches<T extends MemoryItemLike>(
+	list: readonly T[],
+	query: string,
+	limit = 8
+): T[] {
+	const q = query.trim().toLowerCase();
+	return [...list]
+		.filter((item) => item?.id && (!q || String(item.content ?? '').toLowerCase().includes(q)))
+		.sort(
+			(a, b) =>
+				Number(Boolean(b.pinned)) - Number(Boolean(a.pinned)) ||
+				(b.updated_at ?? b.created_at ?? 0) - (a.updated_at ?? a.created_at ?? 0)
+		)
+		.slice(0, limit);
+}
+
+export interface KnowledgeBaseBrief {
+	id: string;
+	name: string;
+	description: string;
+	files: Array<{ id: string; name: string }>;
+}
+
+/** Normalize `/knowledge/list` or `/knowledge/` response shapes into compact briefs for in-port search. */
+export function normalizeKnowledgeList(raw: unknown): KnowledgeBaseBrief[] {
+	const rows = Array.isArray(raw)
+		? raw
+		: raw && typeof raw === 'object' && Array.isArray((raw as { items?: unknown[] }).items)
+			? (raw as { items: unknown[] }).items
+			: [];
+	const out: KnowledgeBaseBrief[] = [];
+	for (const row of rows) {
+		if (!row || typeof row !== 'object') continue;
+		const r = row as Record<string, unknown>;
+		const id = String(r.id ?? '').trim();
+		const name = String(r.name ?? '').trim();
+		if (!id || !name) continue;
+		const rawFiles = Array.isArray(r.files) ? r.files : [];
+		const files = rawFiles
+			.map((f) => {
+				if (!f || typeof f !== 'object') return null;
+				const fr = f as Record<string, unknown>;
+				const fid = String(fr.id ?? '').trim();
+				const meta = (fr.meta ?? {}) as Record<string, unknown>;
+				const fname = String(meta.name ?? fr.filename ?? fr.name ?? '').trim();
+				return fid ? { id: fid, name: fname || fid } : null;
+			})
+			.filter((x): x is { id: string; name: string } => x !== null);
+		out.push({ id, name, description: String(r.description ?? '').trim(), files });
+	}
+	return out;
+}
+
+/** Mirrors `actOnTaskInboxItem(..., 'stop')` eligibility so the UI never offers an unsupported stop. */
+export function inboxItemStoppable(
+	item: Pick<TaskInboxItem, 'id' | 'bucket' | 'stop_ref'>
+): boolean {
+	return item.bucket === 'running' && (Boolean(item.stop_ref) || /^(runner|team|auto):/.test(item.id));
+}
+
+/** Pick the best gateway model alias to live-probe from Crew.svelte for a given partner. */
+export function probeModelAliasFor(
+	opts: { lastModel?: string | null; names?: readonly string[]; fallbackModelId?: string | null }
+): string {
+	const direct = (opts.lastModel ?? '').trim();
+	if (direct) return direct;
+	const first = (opts.names ?? []).find((n) => n && n.trim())?.trim();
+	if (first) return first;
+	return (opts.fallbackModelId ?? '').trim();
 }

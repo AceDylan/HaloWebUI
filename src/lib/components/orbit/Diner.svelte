@@ -1,6 +1,7 @@
 <script lang="ts">
 	// 星海餐厅: the counter by day, one evening at a time; robots keep it open in between.
 	import { onDestroy, onMount } from 'svelte';
+	import { markHermesChatRead } from '$lib/apis/hermes';
 	import { hermesBackgroundRuns } from '$lib/stores';
 	import { artUrl } from './art';
 	import {
@@ -203,10 +204,24 @@
 		});
 	}
 	/** a result nobody has looked at yet: off to it, and the table is cleared */
+	let readingId = '';
 	function serve(one: { id: string; href: string }) {
 		unseen.update((list) => list.filter((other) => other.id !== one.id));
 		leave();
 		$portGo?.(one.href);
+	}
+	async function markRead(one: { id: string; chatId?: string }) {
+		if (!one.chatId || readingId) return;
+		readingId = one.id;
+		try {
+			await markHermesChatRead(localStorage.token, one.chatId);
+			unseen.update((list) => list.filter((other) => other.id !== one.id));
+			play('snap');
+		} catch {
+			play('no');
+		} finally {
+			readingId = '';
+		}
 	}
 	function leave() {
 		lateTable = false;
@@ -360,7 +375,22 @@
 					{#if $unseen.length && $portGo}
 						<div class="unseen" data-halo-diner-unseen>
 							<small>今天做好、你还没看的</small>
-							{#each $unseen.slice(0, 3) as one (one.id)}<button type="button" class="g-btn is-small" on:click={() => serve(one)}>{one.title}</button>{/each}
+							{#each $unseen.slice(0, 3) as one (one.id)}
+								<span class="unseen-row">
+									<button type="button" class="g-btn is-small" on:click={() => serve(one)}>{one.title}</button>
+									{#if one.chatId}
+										<button
+											type="button"
+											class="g-btn is-small is-mint"
+											disabled={readingId === one.id}
+											data-halo-diner-unseen-read={one.id}
+											on:click={() => void markRead(one)}
+										>
+											已读
+										</button>
+									{/if}
+								</span>
+							{/each}
 						</div>
 					{/if}
 					<div class="g-acts">
@@ -631,6 +661,12 @@
 		background: #eef9f3;
 		font-size: 12.5px;
 		font-weight: 800;
+	}
+	.unseen-row {
+		display: inline-flex;
+		flex-wrap: wrap;
+		align-items: center;
+		gap: 5px;
 	}
 	.nights img {
 		width: 50px;

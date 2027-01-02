@@ -1,22 +1,42 @@
 <script lang="ts">
 	// 星港真活指挥台: operate real HaloWebUI functions without leaving 星港 —
-	// 1) dispatch work (chat / 精答 / 讨论 / 生图 / 协作 / 后台任务) with your real Prompt Deck
+	// 1) dispatch work (chat / 精答 / 讨论 / 生图 / 协作 / 后台任务) + in-place Link Digest when a URL is pasted
 	// 2) save a real workspace note right in place (createNewNote)
 	// 3) save & optionally pin a real AI memory right in place (addNewMemory / setMemoryPinned, undoable)
+	// 4) search real Notes / Memories / Knowledge Bases (zero chat-model spend), copy or feed straight into dispatch
+	// 5) inspect & clear real Task Inbox items in place (mark read / hide / two-step stop)
 	import { onDestroy, onMount } from 'svelte';
-	import { addNewMemory, deleteMemoryById, setMemoryPinned } from '$lib/apis/memories';
-	import { createNewNote } from '$lib/apis/notes';
+	import {
+		actOnTaskInboxItem,
+		getTaskInbox,
+		markHermesChatRead,
+		type TaskInboxItem
+	} from '$lib/apis/hermes';
+	import { getKnowledgeBaseList } from '$lib/apis/knowledge';
+	import { startLinkDigest, type LinkDigestJob } from '$lib/apis/links';
+	import { addNewMemory, deleteMemoryById, getMemories, setMemoryPinned } from '$lib/apis/memories';
+	import { createNewNote, getNotes, searchNotes, type NoteRecord } from '$lib/apis/notes';
 	import { getPromptList, type PromptRecord } from '$lib/apis/prompts';
+	import { queryCollection } from '$lib/apis/retrieval';
 	import { config, models, user } from '$lib/stores';
+	import { copyToClipboard } from '$lib/utils';
 	import { formatError } from '$lib/utils/format-error';
 	import { hermesModelSelection } from '$lib/utils/hermes';
+	import { taskHref } from '$lib/utils/task-asks';
 	import { artUrl } from './art';
+	import { veinsOf, type Vein } from './knowledge-drill';
 	import {
 		buildOpsDispatch,
 		defaultNoteTitle,
 		dispatchFromPort,
+		extractFirstUrl,
+		filterMemoryMatches,
+		inboxItemStoppable,
+		normalizeKnowledgeList,
 		OPS_TARGETS,
 		RUNNER_CHOICES,
+		type KnowledgeBaseBrief,
+		type MemoryItemLike,
 		type OpsTargetId,
 		type RunnerChoiceId
 	} from './port-ops';
@@ -25,7 +45,7 @@
 	export let onClose: () => void;
 	export let onOpen: (href: string) => void;
 
-	type Tab = 'dispatch' | 'note' | 'memory';
+	type Tab = 'dispatch' | 'note' | 'memory' | 'lookup' | 'inbox';
 	let tab: Tab = 'dispatch';
 	let sheet: HTMLElement;
 	let alive = true;
@@ -33,7 +53,7 @@
 	const admin = $user?.role === 'admin';
 	$: targets = OPS_TARGETS.filter((t) => !t.adminOnly || admin);
 
-	// ---- tab 1: dispatch + real prompts ----
+	// ---- tab 1: dispatch + real prompts + inline link digest ----
 	let target: OpsTargetId = 'chat';
 	let runner: RunnerChoiceId = 'officlaude';
 	let promptText = '';
@@ -41,6 +61,9 @@
 	let promptsLoaded = false;
 	let dispatchError = '';
 	let dispatchHint = '';
+	let digestBusy = false;
+	let digestJob: LinkDigestJob | null = null;
+	$: detectedUrl = extractFirstUrl(promptText);
 
 	// ---- tab 2: quick note ----
 	let noteTitle = '';
@@ -55,6 +78,36 @@
 	let memBusy = false;
 	let memError = '';
 	let savedMem: { id: string; content: string; pinned: boolean; undone?: boolean } | null = null;
+
+	// ---- tab 4: lookup (Notes / Memories / Knowledge) ----
+	type LookupSource = 'notes' | 'memories' | 'knowledge';
+	let lookupSource: LookupSource = 'notes';
+	let lookupQuery = '';
+	let lookupBusy = false;
+	let lookupError = '';
+	let lookupNotice = '';
+	let noteHits: NoteRecord[] = [];
+	let allMemories: MemoryItemLike[] = [];
+	let memoriesLoaded = false;
+	let kbList: KnowledgeBaseBrief[] = [];
+	let kbLoaded = false;
+	let selectedKbId = '';
+	let kbHits: Vein[] = [];
+	let kbSearched = false;
+	let armedMemDelete = '';
+	let memActionId = '';
+	$: memHits = filterMemoryMatches(allMemories, lookupQuery, 8);
+
+	// ---- tab 5: in-port task inbox ----
+	let inboxLoading = false;
+	let inboxLoaded = false;
+	let inboxError = '';
+	let inboxNotice = '';
+	let inboxItems: TaskInboxItem[] = [];
+	let inboxBusyId = '';
+	let armedStopInboxId = '';
+	let inboxStopTimer: ReturnType<typeof setTimeout> | null = null;
+	$: unreadChatItems = inboxItems.filter((it) => it.unread && it.chat_id);
 
 	const keepKeys = (event: KeyboardEvent) => {
 		if (event.key !== 'Escape' && !sheet?.contains(event.target as Node)) event.stopPropagation();
@@ -80,16 +133,25 @@
 	});
 	onDestroy(() => {
 		alive = false;
+		if (inboxStopTimer) clearTimeout(inboxStopTimer);
 		window.removeEventListener('keydown', keepKeys, true);
 	});
 
 	$: currentTarget = targets.find((t) => t.id === target) ?? targets[0];
+
+	function switchTab(next: Tab) {
+		tab = next;
+		play('tap');
+		if (next === 'lookup') void ensureLookupLoaded(lookupSource);
+		if (next === 'inbox' && !inboxLoaded) void loadInbox();
+	}
 
 	function pickPrompt(item: PromptRecord) {
 		const content = String(item.content ?? '').trim();
 		if (!content) return;
 		promptText = content;
 		dispatchError = '';
+		digestJob = null;
 		dispatchHint = `已填入提示词「${item.name || item.command || '未命名'}」`;
 		play('tap');
 	}
@@ -122,6 +184,24 @@
 		}
 		play('snap');
 		buzz(20);
+	}
+
+	async function digestLinkInPlace() {
+		if (!detectedUrl || digestBusy) return;
+		digestBusy = true;
+		dispatchError = '';
+		dispatchHint = '';
+		try {
+			const job = await startLinkDigest(localStorage.token, promptText.trim());
+			digestJob = job;
+			play('win');
+			buzz(22);
+		} catch (error) {
+			dispatchError = formatError(error, '没发起链接要点，请检查链接后重试');
+			play('no');
+		} finally {
+			digestBusy = false;
+		}
 	}
 
 	async function saveNote() {
@@ -171,6 +251,7 @@
 			savedMem = { id, content, pinned };
 			memText = '';
 			memPin = false;
+			memoriesLoaded = false;
 			play('win');
 			buzz(24);
 		} catch (error) {
@@ -188,6 +269,7 @@
 		try {
 			await deleteMemoryById(localStorage.token, savedMem.id);
 			savedMem = { ...savedMem, undone: true };
+			memoriesLoaded = false;
 			play('snap');
 		} catch (error) {
 			memError = formatError(error, '没能撤回，请去设置里删除');
@@ -196,6 +278,258 @@
 			memBusy = false;
 		}
 	}
+
+	// ---- Lookup actions ----
+	async function ensureLookupLoaded(source: LookupSource) {
+		lookupError = '';
+		lookupNotice = '';
+		if (source === 'notes' && !noteHits.length && !lookupQuery.trim()) {
+			await runLookup();
+		} else if (source === 'memories' && !memoriesLoaded) {
+			lookupBusy = true;
+			try {
+				const rows = await getMemories(localStorage.token);
+				if (alive) {
+					allMemories = Array.isArray(rows) ? (rows as MemoryItemLike[]) : [];
+					memoriesLoaded = true;
+				}
+			} catch (error) {
+				if (alive) lookupError = formatError(error, '没读到记忆列表');
+			} finally {
+				if (alive) lookupBusy = false;
+			}
+		} else if (source === 'knowledge' && !kbLoaded) {
+			lookupBusy = true;
+			try {
+				const raw = await getKnowledgeBaseList(localStorage.token);
+				if (alive) {
+					kbList = normalizeKnowledgeList(raw);
+					kbLoaded = true;
+					if (!selectedKbId && kbList[0]) selectedKbId = kbList[0].id;
+				}
+			} catch (error) {
+				if (alive) lookupError = formatError(error, '没读到知识库列表');
+			} finally {
+				if (alive) lookupBusy = false;
+			}
+		}
+	}
+
+	function pickLookupSource(source: LookupSource) {
+		lookupSource = source;
+		armedMemDelete = '';
+		lookupError = '';
+		lookupNotice = '';
+		play('tap');
+		void ensureLookupLoaded(source);
+	}
+
+	async function runLookup() {
+		if (lookupBusy) return;
+		lookupError = '';
+		lookupNotice = '';
+		const q = lookupQuery.trim();
+		if (lookupSource === 'memories') {
+			if (!memoriesLoaded) await ensureLookupLoaded('memories');
+			return;
+		}
+		if (lookupSource === 'knowledge') {
+			if (!kbLoaded) await ensureLookupLoaded('knowledge');
+			if (!selectedKbId || !q) return;
+			lookupBusy = true;
+			kbSearched = true;
+			try {
+				const kb = kbList.find((k) => k.id === selectedKbId);
+				const found = await queryCollection(localStorage.token, [selectedKbId], q, 5);
+				if (alive) kbHits = veinsOf(found, kb?.files ?? []);
+			} catch (error) {
+				if (alive) lookupError = formatError(error, '知识库检索失败，请重试');
+			} finally {
+				if (alive) lookupBusy = false;
+			}
+			return;
+		}
+		lookupBusy = true;
+		try {
+			if (q) {
+				const res = await searchNotes(localStorage.token, q, 0, 'updated_at', 8);
+				if (alive) noteHits = res.items;
+			} else {
+				const rows = (await getNotes(localStorage.token)) as NoteRecord[];
+				if (alive) noteHits = rows.slice(0, 8);
+			}
+		} catch (error) {
+			if (alive) lookupError = formatError(error, '没读到工作区笔记');
+		} finally {
+			if (alive) lookupBusy = false;
+		}
+	}
+
+	async function copySnippet(text: string) {
+		if (await copyToClipboard(text)) {
+			lookupNotice = '已复制到剪贴板';
+			play('tap');
+		} else {
+			lookupError = '复制失败，请手动选中文字';
+		}
+	}
+
+	function feedToDispatch(text: string, label: string) {
+		promptText = text.trim().slice(0, 1200);
+		dispatchHint = `已带入「${label}」的内容，选好去向即可派发`;
+		dispatchError = '';
+		tab = 'dispatch';
+		play('gem');
+	}
+
+	async function togglePinMemory(item: MemoryItemLike) {
+		if (memActionId) return;
+		memActionId = item.id;
+		lookupError = '';
+		try {
+			const nextPinned = !item.pinned;
+			await setMemoryPinned(localStorage.token, item.id, nextPinned);
+			allMemories = allMemories.map((m) => (m.id === item.id ? { ...m, pinned: nextPinned } : m));
+			lookupNotice = nextPinned ? '已置顶这条记忆' : '已取消置顶';
+			play('snap');
+		} catch (error) {
+			lookupError = formatError(error, '置顶操作失败');
+			play('no');
+		} finally {
+			memActionId = '';
+		}
+	}
+
+	async function removeMemory(item: MemoryItemLike) {
+		if (memActionId) return;
+		if (armedMemDelete !== item.id) {
+			armedMemDelete = item.id;
+			play('tap');
+			return;
+		}
+		memActionId = item.id;
+		armedMemDelete = '';
+		lookupError = '';
+		try {
+			await deleteMemoryById(localStorage.token, item.id);
+			allMemories = allMemories.filter((m) => m.id !== item.id);
+			lookupNotice = '已从记忆库删除';
+			play('snap');
+		} catch (error) {
+			lookupError = formatError(error, '删除失败，请重试');
+			play('no');
+		} finally {
+			memActionId = '';
+		}
+	}
+
+	// ---- Inbox actions ----
+	async function loadInbox() {
+		if (inboxLoading) return;
+		inboxLoading = true;
+		inboxError = '';
+		try {
+			const res = await getTaskInbox(localStorage.token, 7);
+			if (!alive) return;
+			inboxItems = [
+				...(res.attention ?? []),
+				...(res.running ?? []),
+				...(res.ended ?? []).slice(0, 10)
+			];
+			inboxLoaded = true;
+		} catch (error) {
+			if (alive) inboxError = formatError(error, '没读到任务收件箱');
+		} finally {
+			if (alive) inboxLoading = false;
+		}
+	}
+
+	async function markReadItem(item: TaskInboxItem) {
+		if (!item.chat_id || inboxBusyId) return;
+		inboxBusyId = item.id;
+		inboxError = '';
+		try {
+			await markHermesChatRead(localStorage.token, item.chat_id);
+			inboxItems = inboxItems.map((row) => (row.id === item.id ? { ...row, unread: false } : row));
+			inboxNotice = `已标为已读：「${item.title.slice(0, 24)}」`;
+			play('snap');
+		} catch (error) {
+			inboxError = formatError(error, '标记已读失败');
+			play('no');
+		} finally {
+			inboxBusyId = '';
+		}
+	}
+
+	async function markAllUnreadRead() {
+		if (!unreadChatItems.length || inboxBusyId) return;
+		inboxBusyId = '__all__';
+		inboxError = '';
+		let ok = 0;
+		const targetsToRead = [...unreadChatItems];
+		for (const item of targetsToRead) {
+			try {
+				await markHermesChatRead(localStorage.token, item.chat_id!);
+				ok += 1;
+				inboxItems = inboxItems.map((row) => (row.id === item.id ? { ...row, unread: false } : row));
+			} catch {
+				// continue clearing remaining unread items
+			}
+		}
+		inboxBusyId = '';
+		inboxNotice = ok ? `已将 ${ok} 条未读报告标为已读` : '没能标记已读，请稍后再试';
+		play(ok ? 'win' : 'no');
+	}
+
+	async function hideInboxItem(item: TaskInboxItem) {
+		if (inboxBusyId) return;
+		inboxBusyId = item.id;
+		inboxError = '';
+		try {
+			await actOnTaskInboxItem(localStorage.token, item.id, 'hide');
+			inboxItems = inboxItems.filter((row) => row.id !== item.id);
+			inboxNotice = '已从收件箱隐藏';
+			play('tap');
+		} catch (error) {
+			inboxError = formatError(error, '隐藏失败');
+			play('no');
+		} finally {
+			inboxBusyId = '';
+		}
+	}
+
+	async function stopInboxItem(item: TaskInboxItem) {
+		if (inboxBusyId) return;
+		if (armedStopInboxId !== item.id) {
+			armedStopInboxId = item.id;
+			if (inboxStopTimer) clearTimeout(inboxStopTimer);
+			inboxStopTimer = setTimeout(() => {
+				if (armedStopInboxId === item.id) armedStopInboxId = '';
+			}, 5000);
+			play('tap');
+			return;
+		}
+		armedStopInboxId = '';
+		inboxBusyId = item.id;
+		inboxError = '';
+		try {
+			await actOnTaskInboxItem(localStorage.token, item.id, 'stop', item.stop_ref || undefined);
+			inboxNotice = `已请求停止「${item.title.slice(0, 24)}」`;
+			play('snap');
+			await loadInbox();
+		} catch (error) {
+			inboxError = formatError(error, '没能停止该任务');
+			play('no');
+		} finally {
+			inboxBusyId = '';
+		}
+	}
+
+	const bucketLabel: Record<TaskInboxItem['bucket'], string> = {
+		attention: '待处理',
+		running: '进行中',
+		ended: '已结束'
+	};
 </script>
 
 <!-- svelte-ignore a11y-no-static-element-interactions -->
@@ -218,9 +552,11 @@
 		</div>
 
 		<nav class="g-tabs ops-tabs" aria-label="指挥台功能">
-			<button type="button" aria-pressed={tab === 'dispatch'} data-halo-ops-tab="dispatch" on:click={() => { tab = 'dispatch'; play('tap'); }}>发指令</button>
-			<button type="button" aria-pressed={tab === 'note'} data-halo-ops-tab="note" on:click={() => { tab = 'note'; play('tap'); }}>记笔记</button>
-			<button type="button" aria-pressed={tab === 'memory'} data-halo-ops-tab="memory" on:click={() => { tab = 'memory'; play('tap'); }}>记记忆</button>
+			<button type="button" aria-pressed={tab === 'dispatch'} data-halo-ops-tab="dispatch" on:click={() => switchTab('dispatch')}>发指令</button>
+			<button type="button" aria-pressed={tab === 'note'} data-halo-ops-tab="note" on:click={() => switchTab('note')}>记笔记</button>
+			<button type="button" aria-pressed={tab === 'memory'} data-halo-ops-tab="memory" on:click={() => switchTab('memory')}>记记忆</button>
+			<button type="button" aria-pressed={tab === 'lookup'} data-halo-ops-tab="lookup" on:click={() => switchTab('lookup')}>查资料</button>
+			<button type="button" aria-pressed={tab === 'inbox'} data-halo-ops-tab="inbox" on:click={() => switchTab('inbox')}>收件箱</button>
 		</nav>
 
 		{#if tab === 'dispatch'}
@@ -279,11 +615,42 @@
 						? '写下想画的画面提示词…'
 						: target === 'runner'
 							? '写下要交办的后台任务要求…'
-							: `写下要发给「${currentTarget.label}」的内容…`}
+							: `写下要发给「${currentTarget.label}」的内容，或粘贴链接直接拆要点…`}
 					aria-label="要发送的指令内容"
 					data-halo-ops-input
 					bind:value={promptText}
 				></textarea>
+
+				{#if detectedUrl}
+					<div class="url-bar" data-halo-ops-url-bar>
+						<span>检测到链接：可直接在后台启动「链接要点」拆包</span>
+						<button
+							type="button"
+							class="g-btn is-small is-sky"
+							disabled={digestBusy}
+							data-halo-ops-digest
+							on:click={() => void digestLinkInPlace()}
+						>
+							{digestBusy ? '发起中…' : '原地拆链接要点'}
+						</button>
+					</div>
+				{/if}
+
+				{#if digestJob}
+					<div class="ok-box" role="status" data-halo-ops-digest-started={digestJob.id}>
+						<span>✓ 链接要点已在后台启动：{digestJob.title || digestJob.url}</span>
+						<button
+							type="button"
+							class="link-btn"
+							on:click={() => {
+								onClose();
+								onOpen('/workspace/links');
+							}}
+						>
+							去链接页看进度 ›
+						</button>
+					</div>
+				{/if}
 
 				{#if dispatchHint}<p class="ok" role="status">{dispatchHint}</p>{/if}
 				{#if dispatchError}<p class="bad" role="alert">{dispatchError}</p>{/if}
@@ -350,7 +717,7 @@
 					<button type="button" class="g-btn is-small" on:click={onClose}>回星港</button>
 				</div>
 			</div>
-		{:else}
+		{:else if tab === 'memory'}
 			<div class="ops-body" data-halo-ops-pane="memory">
 				<textarea
 					rows="3"
@@ -403,6 +770,226 @@
 					<button type="button" class="g-btn is-small" on:click={onClose}>回星港</button>
 				</div>
 			</div>
+		{:else if tab === 'lookup'}
+			<div class="ops-body" data-halo-ops-pane="lookup">
+				<div class="pills" role="group" aria-label="查哪类资料">
+					<button type="button" aria-pressed={lookupSource === 'notes'} data-halo-ops-src="notes" on:click={() => pickLookupSource('notes')}>工作区笔记</button>
+					<button type="button" aria-pressed={lookupSource === 'memories'} data-halo-ops-src="memories" on:click={() => pickLookupSource('memories')}>AI 记忆</button>
+					<button type="button" aria-pressed={lookupSource === 'knowledge'} data-halo-ops-src="knowledge" on:click={() => pickLookupSource('knowledge')}>知识库检索</button>
+				</div>
+
+				{#if lookupSource === 'knowledge'}
+					{#if kbList.length}
+						<select class="kb-select" aria-label="选择知识库" data-halo-ops-kb-select bind:value={selectedKbId}>
+							{#each kbList as kb (kb.id)}
+								<option value={kb.id}>{kb.name}</option>
+							{/each}
+						</select>
+					{:else if kbLoaded}
+						<small class="muted">还没有可用知识库，可先去「知识库」页上传资料。</small>
+					{/if}
+				{/if}
+
+				<form class="search-row" on:submit|preventDefault={() => void runLookup()}>
+					<input
+						type="text"
+						placeholder={lookupSource === 'notes'
+							? '搜笔记标题或内容（留空看最近）…'
+							: lookupSource === 'memories'
+								? '按关键词筛 AI 记忆…'
+								: '输入问题直接检索知识库段落（不耗对话额度）…'}
+						aria-label="搜索关键词"
+						data-halo-ops-lookup-input
+						bind:value={lookupQuery}
+					/>
+					{#if lookupSource !== 'memories'}
+						<button
+							type="button"
+							class="g-btn is-small is-gold"
+							disabled={lookupBusy || (lookupSource === 'knowledge' && (!selectedKbId || !lookupQuery.trim()))}
+							data-halo-ops-lookup-go
+							on:click={() => void runLookup()}
+						>
+							{lookupBusy ? '查询中…' : '查找'}
+						</button>
+					{/if}
+				</form>
+
+				{#if lookupError}<p class="bad" role="alert">{lookupError}</p>{/if}
+				{#if lookupNotice}<p class="ok" role="status">{lookupNotice}</p>{/if}
+
+				<div class="list-box" data-halo-ops-lookup-list>
+					{#if lookupBusy && !noteHits.length && !memHits.length && !kbHits.length}
+						<small class="muted">正在翻找资料…</small>
+					{:else if lookupSource === 'notes'}
+						{#if noteHits.length}
+							{#each noteHits as note (note.id)}
+								<article class="hit-card" data-halo-ops-note-hit={note.id}>
+									<b>{note.title || '无标题笔记'}</b>
+									<p>{(note.content || '').slice(0, 140)}{(note.content || '').length > 140 ? '…' : ''}</p>
+									<div class="hit-acts">
+										<button type="button" class="mini-btn" on:click={() => feedToDispatch(note.content || note.title, note.title || '笔记')}>带去发指令</button>
+										<button type="button" class="mini-btn" on:click={() => void copySnippet(note.content || note.title)}>复制</button>
+										<button
+											type="button"
+											class="mini-btn"
+											on:click={() => {
+												onClose();
+												onOpen(`/workspace/notes?item=${encodeURIComponent(note.id)}`);
+											}}
+										>
+											打开笔记 ›
+										</button>
+									</div>
+								</article>
+							{/each}
+						{:else}
+							<small class="muted">{lookupQuery.trim() ? '没搜到匹配的笔记。' : '还没有工作区笔记，可以去「记笔记」写第一条。'}</small>
+						{/if}
+					{:else if lookupSource === 'memories'}
+						{#if memHits.length}
+							{#each memHits as item (item.id)}
+								<article class="hit-card" data-halo-ops-mem-hit={item.id}>
+									<p>{item.pinned ? '📌 ' : ''}{item.content}</p>
+									<div class="hit-acts">
+										<button
+											type="button"
+											class="mini-btn"
+											disabled={memActionId === item.id}
+											data-halo-ops-mem-toggle-pin={item.id}
+											on:click={() => void togglePinMemory(item)}
+										>
+											{item.pinned ? '取消置顶' : '置顶'}
+										</button>
+										<button
+											type="button"
+											class="mini-btn is-danger"
+											disabled={memActionId === item.id}
+											data-halo-ops-mem-del={item.id}
+											on:click={() => void removeMemory(item)}
+										>
+											{armedMemDelete === item.id ? '确定删除' : '删除'}
+										</button>
+									</div>
+								</article>
+							{/each}
+						{:else}
+							<small class="muted">{lookupQuery.trim() ? '没找到包含这个词的记忆。' : '还没有记录 AI 记忆。'}</small>
+						{/if}
+					{:else}
+						{#if kbHits.length}
+							{#each kbHits as vein, i (`${vein.file}-${i}`)}
+								<article class="hit-card" data-halo-ops-kb-hit={i}>
+									<b>{vein.name}</b>
+									<p>{vein.text.slice(0, 180)}{vein.text.length > 180 ? '…' : ''}</p>
+									<div class="hit-acts">
+										<button type="button" class="mini-btn" on:click={() => feedToDispatch(vein.text, vein.name)}>带去发指令</button>
+										<button type="button" class="mini-btn" on:click={() => void copySnippet(vein.text)}>复制段落</button>
+									</div>
+								</article>
+							{/each}
+						{:else if kbSearched}
+							<small class="muted">这个知识库里没检索到相关段落。</small>
+						{:else}
+							<small class="muted">选好知识库、输入问题点「查找」，只走向量检索不消耗聊天模型。</small>
+						{/if}
+					{/if}
+				</div>
+			</div>
+		{:else}
+			<div class="ops-body" data-halo-ops-pane="inbox">
+				<div class="inbox-head">
+					<small>最近 7 天任务（待处理 / 进行中 / 已结束）</small>
+					<div class="hit-acts">
+						{#if unreadChatItems.length}
+							<button
+								type="button"
+								class="mini-btn is-mint"
+								disabled={!!inboxBusyId}
+								data-halo-ops-inbox-read-all
+								on:click={() => void markAllUnreadRead()}
+							>
+								未读全标已读 ({unreadChatItems.length})
+							</button>
+						{/if}
+						<button type="button" class="mini-btn" disabled={inboxLoading} data-halo-ops-inbox-refresh on:click={() => void loadInbox()}>
+							{inboxLoading ? '刷新中…' : '刷新'}
+						</button>
+					</div>
+				</div>
+
+				{#if inboxError}<p class="bad" role="alert">{inboxError}</p>{/if}
+				{#if inboxNotice}<p class="ok" role="status">{inboxNotice}</p>{/if}
+
+				<div class="list-box" data-halo-ops-inbox-list>
+					{#if inboxLoading && !inboxLoaded}
+						<small class="muted">正在读取任务收件箱…</small>
+					{:else if inboxItems.length}
+						{#each inboxItems as item (item.id)}
+							{@const href = taskHref(item)}
+							<article class="hit-card" class:is-unread={item.unread} data-halo-ops-inbox-item={item.id}>
+								<div class="inbox-title">
+									<span class="badge is-{item.bucket}">{bucketLabel[item.bucket]}</span>
+									<b>{item.title || '未命名任务'}</b>
+									{#if item.unread}<em class="unread-dot">未读</em>{/if}
+								</div>
+								{#if item.activity || item.summary || item.status_label}
+									<p>{item.activity || item.summary || item.status_label}</p>
+								{/if}
+								<div class="hit-acts">
+									{#if item.unread && item.chat_id}
+										<button
+											type="button"
+											class="mini-btn is-mint"
+											disabled={inboxBusyId === item.id}
+											data-halo-ops-inbox-read={item.id}
+											on:click={() => void markReadItem(item)}
+										>
+											标已读
+										</button>
+									{/if}
+									{#if inboxItemStoppable(item)}
+										<button
+											type="button"
+											class="mini-btn is-danger"
+											disabled={inboxBusyId === item.id}
+											data-halo-ops-inbox-stop={item.id}
+											on:click={() => void stopInboxItem(item)}
+										>
+											{armedStopInboxId === item.id ? '确认停止' : '停止'}
+										</button>
+									{/if}
+									{#if item.bucket === 'ended'}
+										<button
+											type="button"
+											class="mini-btn"
+											disabled={inboxBusyId === item.id}
+											data-halo-ops-inbox-hide={item.id}
+											on:click={() => void hideInboxItem(item)}
+										>
+											隐藏
+										</button>
+									{/if}
+									{#if href}
+										<button
+											type="button"
+											class="mini-btn"
+											on:click={() => {
+												onClose();
+												onOpen(href);
+											}}
+										>
+											打开查看 ›
+										</button>
+									{/if}
+								</div>
+							</article>
+						{/each}
+					{:else}
+						<small class="muted">收件箱很干净，近 7 天没有待看任务。</small>
+					{/if}
+				</div>
+			</div>
 		{/if}
 	</div>
 </div>
@@ -412,7 +999,7 @@
 		z-index: 34;
 	}
 	.ops-sheet {
-		width: min(540px, 100%);
+		width: min(560px, 100%);
 		text-align: left;
 		user-select: text;
 	}
@@ -499,7 +1086,8 @@
 		color: var(--soft);
 	}
 	input[type='text'],
-	textarea {
+	textarea,
+	.kb-select {
 		box-sizing: border-box;
 		width: 100%;
 		padding: 8px 10px;
@@ -512,6 +1100,119 @@
 	}
 	textarea {
 		resize: vertical;
+	}
+	.url-bar {
+		display: flex;
+		flex-wrap: wrap;
+		align-items: center;
+		justify-content: space-between;
+		gap: 8px;
+		padding: 7px 10px;
+		border: 2px solid var(--ink);
+		border-radius: 12px;
+		background: #e4f4ff;
+		font-size: 12px;
+		font-weight: 750;
+	}
+	.search-row {
+		display: flex;
+		gap: 7px;
+		align-items: stretch;
+	}
+	.search-row input {
+		flex: 1;
+		min-width: 0;
+	}
+	.list-box {
+		display: grid;
+		gap: 7px;
+		max-height: 44dvh;
+		overflow: auto;
+		padding-right: 2px;
+	}
+	.hit-card {
+		display: grid;
+		gap: 5px;
+		padding: 8px 10px;
+		border: 2px solid var(--ink);
+		border-radius: 13px;
+		background: var(--paper);
+	}
+	.hit-card.is-unread {
+		background: #fff9e6;
+	}
+	.hit-card b {
+		font-size: 13.5px;
+		font-weight: 850;
+		overflow-wrap: anywhere;
+	}
+	.hit-card p {
+		margin: 0;
+		font-size: 12.5px;
+		line-height: 1.45;
+		color: var(--soft);
+		overflow-wrap: anywhere;
+	}
+	.hit-acts {
+		display: flex;
+		flex-wrap: wrap;
+		gap: 6px;
+	}
+	.mini-btn {
+		min-height: 30px;
+		padding: 2px 9px;
+		border: 2px solid var(--ink);
+		border-radius: 999px;
+		background: #f5f0ff;
+		color: var(--ink);
+		font-size: 11.5px;
+		font-weight: 800;
+		cursor: pointer;
+	}
+	.mini-btn.is-mint {
+		background: #cbf5df;
+	}
+	.mini-btn.is-danger {
+		background: #ffe0da;
+	}
+	.mini-btn:disabled {
+		opacity: 0.55;
+	}
+	.inbox-head {
+		display: flex;
+		flex-wrap: wrap;
+		align-items: center;
+		justify-content: space-between;
+		gap: 6px;
+	}
+	.inbox-title {
+		display: flex;
+		flex-wrap: wrap;
+		align-items: center;
+		gap: 6px;
+	}
+	.badge {
+		padding: 1px 7px;
+		border: 1.5px solid var(--ink);
+		border-radius: 999px;
+		font-size: 10.5px;
+		font-weight: 850;
+		background: #ece4ff;
+	}
+	.badge.is-attention {
+		background: #ffe4a6;
+	}
+	.badge.is-running {
+		background: #cfeaff;
+	}
+	.unread-dot {
+		padding: 0 6px;
+		border-radius: 999px;
+		background: var(--coral);
+		color: #fff;
+		font-size: 10.5px;
+		font-style: normal;
+		font-weight: 850;
 	}
 	.pin-check {
 		display: inline-flex;
@@ -560,5 +1261,11 @@
 		font-weight: 850;
 		text-decoration: underline;
 		cursor: pointer;
+	}
+	@media (max-width: 420px) {
+		.ops-tabs button {
+			padding: 0 3px;
+			font-size: 12.5px;
+		}
 	}
 </style>

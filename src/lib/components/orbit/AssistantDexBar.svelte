@@ -3,6 +3,7 @@
 	// are lit, quick-filters for 王牌 / 待点亮 / 长期吃灰, and one-time milestone coin rewards.
 	import type { AssistantUsageStat } from '$lib/apis/assistant-library';
 	import { artUrl } from './art';
+	import { launch } from './launch';
 	import {
 		claimableDexMilestones,
 		pickDexSpotlight,
@@ -79,6 +80,15 @@
 					{spotlight ? '再抽一位' : '盲抽试用'}
 				</button>
 			{/if}
+			<button
+				type="button"
+				class="dex-port"
+				data-halo-dex-open-crew
+				title="进星港调度塔看伙伴战绩、切默认模型或实测延迟"
+				on:click={() => void launch('crew')}
+			>
+				调度塔 ›
+			</button>
 		</div>
 		{#if spotlight}
 			<div class="dex-spot" data-halo-dex-spotlight={spotlight.row.id}>
@@ -181,7 +191,8 @@
 		width: 20px;
 		height: 20px;
 	}
-	.dex-roll {
+	.dex-roll,
+	.dex-port {
 		flex: none;
 		min-height: 36px;
 		padding: 0 12px;
@@ -190,6 +201,13 @@
 		color: #ffe7a6;
 		font-size: 12.5px;
 		font-weight: 750;
+	}
+	.dex-port {
+		color: #f4ecff;
+	}
+	.dex-roll:hover,
+	.dex-port:hover {
+		background: rgba(255, 255, 255, 0.22);
 	}
 	.dex-spot {
 		display: flex;

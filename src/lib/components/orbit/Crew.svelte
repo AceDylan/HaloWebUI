@@ -3,14 +3,21 @@
 	// from what HaloWebUI keeps (crew-live.ts); a model the gateway has no channel for sleeps by itself.
 	import { onDestroy, onMount } from 'svelte';
 	import { toast } from 'svelte-sonner';
-	import type { ModelCall } from '$lib/apis/hermes';
+	import {
+		getOfficialQuotas,
+		probeHermesRoutingModel,
+		type HermesRoutingProbe,
+		type ModelCall,
+		type RunnerQuota
+	} from '$lib/apis/hermes';
 	import { config, models, settings, user } from '$lib/stores';
 	import { formatError } from '$lib/utils/format-error';
 	import { hermesModelSelection } from '$lib/utils/hermes';
 	import { resolveModelSelectionId } from '$lib/utils/model-identity';
 	import { saveUserSettingsPatch } from '$lib/utils/user-settings';
 	import { artUrl } from './art';
-	import { dispatchFromPort, HERO_RUNNER_CMD, heroRealPage, matchHeroModel } from './port-ops';
+	import FuelBay from './FuelBay.svelte';
+	import { dispatchFromPort, HERO_RUNNER_CMD, heroRealPage, matchHeroModel, probeModelAliasFor } from './port-ops';
 	import { byDuty, crewBook, crewLost, type CrewNow, dutyNames, dutyWaiting, faultNames, lineOf, liveOf, loadCrew, onDuty, rooms, roomOf, roster, takeDuty, versionOf, wellOf } from './crew-live';
 	import {
 		cheerCrewMvp,
@@ -34,14 +41,27 @@
 	/** out of the port, to a page of HaloWebUI */
 	export let leaveFor: (href: string) => void;
 
-	const tabs = [
-		{ id: 'crew', name: '在岗' },
-		{ id: 'line', name: '航线' },
-		{ id: 'use', name: '谁在用' }
-	] as const;
-	let tab: (typeof tabs)[number]['id'] = 'crew';
+	type CrewTab = 'crew' | 'line' | 'use' | 'fuel';
 	const admin = $user?.role === 'admin';
+	const tabs: ReadonlyArray<{ id: CrewTab; name: string }> = admin
+		? [
+				{ id: 'crew', name: '在岗' },
+				{ id: 'line', name: '航线' },
+				{ id: 'use', name: '谁在用' },
+				{ id: 'fuel', name: '燃料舱' }
+			]
+		: [
+				{ id: 'crew', name: '在岗' },
+				{ id: 'line', name: '航线' },
+				{ id: 'use', name: '谁在用' }
+			];
+	let tab: CrewTab = 'crew';
 	let known = false;
+	let quotas: RunnerQuota[] = [];
+	let quotasLoaded = false;
+	let quotasLoading = false;
+	let quotasError = '';
+	let alive = true;
 	let now = Date.now();
 	// the running calls are looked at closely, the rest now and then; a hidden page asks nothing
 	const look = () => {
@@ -53,10 +73,29 @@
 		void Promise.all([loadTotals(30_000), admin ? loadVoyages(30_000) : null, admin ? loadCrew(15_000) : null]).finally(() => (known = true));
 	});
 	onDestroy(() => {
+		alive = false;
 		clearInterval(clock);
 		clearTimeout(quiet);
 	});
-	$: if (tab) look();
+	$: if (tab) {
+		look();
+		if (tab === 'fuel' && admin && !quotasLoaded && !quotasLoading) void loadQuotas(false);
+	}
+	async function loadQuotas(fresh: boolean) {
+		if (!admin || quotasLoading) return;
+		quotasLoading = true;
+		quotasError = '';
+		try {
+			const res = await getOfficialQuotas(localStorage.token, { fresh });
+			if (!alive) return;
+			quotas = Array.isArray(res?.quotas) ? res.quotas : [];
+			quotasLoaded = true;
+		} catch (error) {
+			if (alive) quotasError = formatError(error, '没读到官方账号实时额度');
+		} finally {
+			if (alive) quotasLoading = false;
+		}
+	}
 
 	$: book = $crewBook;
 	$: calls = book?.calls ?? null;
@@ -112,15 +151,28 @@
 	let savingDefault = false;
 	let defaultNote = '';
 	let undoDefaultModels: string[] | null = null;
+	let probing = false;
+	let probeResult: HermesRoutingProbe | null = null;
+	let probeError = '';
 	let lastPicked = '';
 	$: one = $roster.find((c) => c.hero.id === picked) ?? null;
 	$: if (picked !== lastPicked) {
 		lastPicked = picked;
 		defaultNote = '';
 		undoDefaultModels = null;
+		probeResult = null;
+		probeError = '';
 	}
 	$: oneRunnerCmd = one && admin ? (HERO_RUNNER_CMD[one.hero.id] ?? '') : '';
 	$: oneModel = one ? matchHeroModel(one.hero.id, $models as never, [one.last?.model ?? '', ...one.names]) : null;
+	$: oneProbeAlias =
+		one && admin
+			? probeModelAliasFor({
+					lastModel: one.last?.model,
+					names: one.names,
+					fallbackModelId: oneModel?.id
+				})
+			: '';
 	$: onePage = one ? heroRealPage(one.hero.id) : null;
 	$: currentDefault = resolveModelSelectionId($models as never, ($settings?.models ?? [])[0] ?? '');
 	$: deeds = heroDeeds($totals.models, fleet.tasks);
@@ -144,6 +196,25 @@
 	function chatWithModel(modelId: string) {
 		picked = '';
 		void dispatchFromPort({ to: 'chat', models: [modelId], ownerId: $user?.id }, { go: leaveFor });
+	}
+	async function probeOne(modelAlias: string) {
+		if (!admin || !modelAlias || probing) return;
+		probing = true;
+		probeResult = null;
+		probeError = '';
+		try {
+			const res = await probeHermesRoutingModel(localStorage.token, modelAlias);
+			if (!alive || !one) return;
+			probeResult = res;
+			play(res.ok ? 'snap' : 'no');
+		} catch (error) {
+			if (alive) {
+				probeError = formatError(error, '测速没连上网关');
+				play('no');
+			}
+		} finally {
+			if (alive) probing = false;
+		}
 	}
 	async function adoptDefaultModel(target: { id: string; name: string }) {
 		if (savingDefault) return;
@@ -334,6 +405,33 @@
 					{:else}<p class="none">一次失败都没有。</p>{/if}
 				</section>
 			{/if}
+		{:else if tab === 'fuel' && admin}
+			<section class="g-card" data-halo-crew-fuel>
+				<div class="head">
+					<div>
+						<h3>官方订阅燃料舱</h3>
+						<small>Claude / Codex / AGY 实时剩余额度与补给重置倒计时</small>
+					</div>
+					<button
+						type="button"
+						class="g-btn is-small is-gold"
+						disabled={quotasLoading}
+						data-halo-crew-fuel-refresh
+						on:click={() => void loadQuotas(true)}
+					>
+						{quotasLoading ? '刷新中…' : '刷新额度'}
+					</button>
+				</div>
+				{#if quotasError}
+					<p class="probe-bad" role="alert">{quotasError}</p>
+				{:else if quotasLoading && !quotasLoaded}
+					<p class="none">正在读取燃料舱液位…</p>
+				{:else if quotas.length}
+					<FuelBay {quotas} inPort />
+				{:else}
+					<p class="none">暂未配置可查询的官方额度账号。</p>
+				{/if}
+			</section>
 		{:else}
 			<p class="lead">近 30 天，HaloWebUI 的每个功能由谁在干。点名字看详情，点功能直接过去。</p>
 			{#each uses as use (use.id)}
@@ -375,9 +473,25 @@
 				{/if}
 			</p>
 		{/if}
+		{#if probeResult}
+			<p class:default-note={probeResult.ok} class:probe-bad={!probeResult.ok} role="status" data-halo-crew-probe-result>
+				{#if probeResult.ok}
+					✓ {probeResult.model} 实测连通 · {probeResult.latency_ms} ms{probeResult.reply ? `（${probeResult.reply.slice(0, 32)}）` : ''}
+				{:else}
+					✗ {probeResult.model} 探测失败：{probeResult.error || '没有回应'}
+				{/if}
+			</p>
+		{:else if probeError}
+			<p class="probe-bad" role="alert" data-halo-crew-probe-error>{probeError}</p>
+		{/if}
 		<div class="g-acts">
 			{#if oneRunnerCmd}
 				<button type="button" class="g-btn is-small is-coral" data-halo-crew-dispatch={one.hero.id} on:click={() => dispatchHero(oneRunnerCmd)}>给它派件活</button>
+			{/if}
+			{#if oneProbeAlias}
+				<button type="button" class="g-btn is-small" disabled={probing} data-halo-crew-probe={one.hero.id} on:click={() => void probeOne(oneProbeAlias)}>
+					{probing ? '实测中…' : '实测延迟'}
+				</button>
 			{/if}
 			{#if oneModel}
 				<button type="button" class="g-btn is-small is-sky" data-halo-crew-chat={one.hero.id} on:click={() => oneModel && chatWithModel(oneModel.id)}>用它开新对话</button>
@@ -777,6 +891,16 @@
 		padding: 6px 10px;
 		border-radius: 11px;
 		background: #d9f6e6;
+		font-size: 12.5px;
+		font-weight: 750;
+		text-align: center;
+	}
+	.probe-bad {
+		margin: 8px 0 0;
+		padding: 6px 10px;
+		border-radius: 11px;
+		background: #ffe6df;
+		color: #8c1914;
 		font-size: 12.5px;
 		font-weight: 750;
 		text-align: center;

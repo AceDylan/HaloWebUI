@@ -2,7 +2,9 @@
 	// 战斗图鉴: which world each part of HaloWebUI fights in, with a scene to try it by who really
 	// works there; whom they have met. And what real work has brought, by part.
 	import { onMount } from 'svelte';
-	import { user } from '$lib/stores';
+	import { settings, user } from '$lib/stores';
+	import { formatError } from '$lib/utils/format-error';
+	import { saveUserSettingsPatch } from '$lib/utils/user-settings';
 	import { artUrl } from './art';
 	import Battle from './Battle.svelte';
 	import { BLOWS, type BeatKind } from './battle';
@@ -12,7 +14,7 @@
 	import { haulOf, haulWaiting, takeHauls } from './haul';
 	import { crewOf, onDuty, roster, workersOf } from './crew-live';
 	import { castArt, heroOf } from './heroes';
-	import { playOn } from './on';
+	import { playOn, rememberPlay } from './on';
 	import { loadTotals, totals } from './records';
 	import { colorOf, rallyBlows, rallyView } from './reply-fight';
 	import { change, prefer, save } from './save';
@@ -40,6 +42,25 @@
 
 	// ---- 战场 ----
 	let picked: Module = 'chat';
+	let enablingPlay = false;
+	let enableError = '';
+	async function turnPlayOn() {
+		if (enablingPlay) return;
+		enablingPlay = true;
+		enableError = '';
+		const before = $settings;
+		try {
+			await saveUserSettingsPatch(localStorage.token, { playLayer: true });
+			settings.set({ ...before, playLayer: true });
+			rememberPlay(true);
+			play('snap');
+		} catch (error) {
+			enableError = formatError(error, '没打开成功，请去设置里试');
+			play('no');
+		} finally {
+			enablingPlay = false;
+		}
+	}
 	$: part = modules.find((one) => one.id === picked) ?? modules[0];
 	$: world = styleFor($save, picked);
 	$: haul = haulOf(picked);
@@ -120,7 +141,19 @@
 			{#if !$playOn || $fightFolded || $chatFolded}
 				<section class="g-card off">
 					{#if !$playOn}
-						<p>「游戏点缀」关着，任务执行时不会出现战斗画面。在「设置 → 界面」里打开。</p>
+						<p>
+							<span>「游戏点缀」关着，任务执行时不会出现战斗画面。</span>
+							<button
+								type="button"
+								class="g-btn is-small is-gold"
+								disabled={enablingPlay}
+								data-halo-dex-enable-play
+								on:click={() => void turnPlayOn()}
+							>
+								{enablingPlay ? '打开中…' : '立即打开游戏点缀'}
+							</button>
+						</p>
+						{#if enableError}<small role="alert">{enableError}</small>{/if}
 					{:else}
 						{#if $fightFolded}<p><span>后台任务和各工作台的战斗画面收起来了</span><button type="button" class="g-btn is-small is-gold" data-halo-dex-unfold on:click={() => fightFolded.set(false)}>重新打开</button></p>{/if}
 						{#if $chatFolded}<p><span>聊天回答下面的战斗画面收起来了</span><button type="button" class="g-btn is-small is-gold" data-halo-dex-unfold-chat on:click={() => chatFolded.set(false)}>重新打开</button></p>{/if}

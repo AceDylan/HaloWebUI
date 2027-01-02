@@ -1,9 +1,13 @@
 <script lang="ts">
+	import { settings } from '$lib/stores';
+	import { formatError } from '$lib/utils/format-error';
+	import { saveUserSettingsPatch } from '$lib/utils/user-settings';
 	import { artUrl } from './art';
 	import { crew } from './orbit';
 	import PilotFace from './PilotFace.svelte';
 	import { buy, change, coinsOf, prefer, save } from './save';
 	import { buzz, play } from './sfx';
+	import { portGo } from './ui';
 	import {
 		applyWardrobeSet,
 		claimWardrobeSet,
@@ -25,6 +29,26 @@
 	let who = 0;
 	let short = '';
 	let shortLeft: ReturnType<typeof setTimeout>;
+	let savingSound = false;
+	$: notifySoundOn = $settings?.notificationSound ?? true;
+
+	async function toggleNotifySound() {
+		if (savingSound) return;
+		savingSound = true;
+		const next = !notifySoundOn;
+		const before = $settings;
+		try {
+			await saveUserSettingsPatch(localStorage.token, { notificationSound: next });
+			settings.set({ ...before, notificationSound: next });
+			play('snap');
+			say(next ? '已打开 HaloWebUI 通知提示音' : '已关掉 HaloWebUI 通知提示音');
+		} catch (error) {
+			play('no');
+			say(formatError(error, '没改成功，请稍后再试'));
+		} finally {
+			savingSound = false;
+		}
+	}
 
 	$: about = kinds.find(([k]) => k === kind)?.[2];
 	$: list = wears.filter((w) => w.kind === kind);
@@ -131,7 +155,30 @@
 			</div>
 		{/each}
 	</section>
-	<p class="about">{about}</p>
+	<div class="about-row">
+		<p class="about">{about}</p>
+		{#if kind === 'sound'}
+			<button
+				type="button"
+				class="g-btn is-small {notifySoundOn ? 'is-mint' : 'is-gold'}"
+				disabled={savingSound}
+				aria-pressed={notifySoundOn}
+				data-halo-wardrobe-sound-toggle
+				on:click={() => void toggleNotifySound()}
+			>
+				{savingSound ? '切换中…' : notifySoundOn ? '通知提示音：已开' : '通知提示音：已关（点此打开）'}
+			</button>
+		{:else if kind === 'frame' && $portGo}
+			<button
+				type="button"
+				class="g-btn is-small is-sky"
+				data-halo-wardrobe-gallery
+				on:click={() => $portGo?.('/workspace/images?tab=gallery')}
+			>
+				去图库集画册 ›
+			</button>
+		{/if}
+	</div>
 	<div class="shelf">
 		{#each list as w (w.id)}
 			{@const mine = ownsWear($save, w)}
@@ -164,6 +211,17 @@
 			padding-inline: 2px;
 			font-size: 13px;
 		}
+	}
+	.about-row {
+		display: flex;
+		flex-wrap: wrap;
+		align-items: center;
+		justify-content: center;
+		gap: 6px 10px;
+		padding: 0 12px;
+	}
+	.about-row .about {
+		margin: 4px 0;
 	}
 	.stage {
 		position: relative;

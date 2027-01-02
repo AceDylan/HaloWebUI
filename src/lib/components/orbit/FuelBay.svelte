@@ -13,11 +13,14 @@
 	} from '$lib/utils/runner-quotas';
 	import { artUrl } from './art';
 	import { fuelLine, fuelOf } from './fuel';
+	import { launch } from './launch';
 	import { crew } from './orbit';
 	import { pilotOf } from './pilots';
 
 	/** in the order they are shown */
 	export let quotas: RunnerQuota[];
+	/** already rendered inside 星港调度塔: omit the port-jump shortcut */
+	export let inPort = false;
 
 	const colors = ['#ffa24d', '#a992ff', '#4fd3f5'];
 	let now = Date.now();
@@ -39,10 +42,15 @@
 </script>
 
 <div class="bay">
-	{#if fullest}
+	{#if fullest || !inPort}
 		<p class="best" data-halo-fuel-best>
-			<img src={artUrl('icon-battery')} alt="" />
-			{even ? '三位的油一样多' : `现在油最多的是 ${crew[fullest.who].name}，还剩 ${fullest.left}%`}
+			{#if fullest}
+				<img src={artUrl('icon-battery')} alt="" />
+				<span>{even ? '三位的油一样多' : `现在油最多的是 ${crew[fullest.who].name}，还剩 ${fullest.left}%`}</span>
+			{/if}
+			{#if !inPort}
+				<button type="button" class="to-crew" data-halo-fuel-open-crew on:click={() => void launch('crew')}>进调度塔 ›</button>
+			{/if}
 		</p>
 	{/if}
 	{#each quotas as quota, i (`${getQuotaMeta(quota).runner}-${i}`)}
@@ -112,11 +120,24 @@
 	}
 	.best {
 		display: flex;
+		flex-wrap: wrap;
 		align-items: center;
 		gap: 6px;
 		margin: 0;
 		font-size: 13px;
 		font-weight: 600;
+	}
+	.to-crew {
+		margin-left: auto;
+		min-height: 30px;
+		padding: 0 10px;
+		border: 1.5px solid currentColor;
+		border-radius: 999px;
+		background: transparent;
+		color: inherit;
+		font-size: 12px;
+		font-weight: 700;
+		cursor: pointer;
 	}
 	.best img {
 		width: 24px;

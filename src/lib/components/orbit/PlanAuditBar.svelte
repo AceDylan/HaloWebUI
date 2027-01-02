@@ -6,6 +6,7 @@
 	import { onMount } from 'svelte';
 	import './play-bar.css';
 	import { artUrl } from './art';
+	import { launch } from './launch';
 	import { offPlays } from './off';
 	import PlayOff from './PlayOff.svelte';
 	import {
@@ -138,6 +139,15 @@
 						{expanded ? '收起提示' : '逐项检阅'}
 					</button>
 				{/if}
+				<button
+					type="button"
+					class="plb-btn"
+					data-halo-audit-open-gate
+					title="进星港星门讨伐看看本次协作任务的星门进度"
+					on:click={() => void launch('gate')}
+				>
+					星门讨伐 ›
+				</button>
 			</div>
 			<PlayOff id="plan-audit" />
 		</header>

@@ -5,6 +5,7 @@
  * been bought and how far a building is raised are counters, so two devices never lose them.
  */
 import type { CityRows, OrbitSave, RunnerVoyage } from '$lib/apis/hermes';
+import { comboBonusOf } from './base-combos';
 import { lotsNow, plotsOf } from './city-data';
 import { canBuild, cellKey, CITY_SIZE, CITY_X, type Ground, groundFor, isWay, lotAt, SIDES } from './ground';
 import type { Fleet } from './orbit';
@@ -292,6 +293,8 @@ export interface Income {
 	linked: Set<string>;
 	/** 数字城区: by its floors, and by who lives in the homes one put up */
 	city: { floors: number; pop: number; charm: number; rate: number };
+	/** 星港主题街区组合额外加成 */
+	combos: { pct: number; count: number };
 }
 /** What stands between the houses of the city makes all of them earn more; the same again counts half. */
 export function cityCharm(items: readonly Item[]): number {
@@ -309,7 +312,8 @@ export const popOf = (items: readonly Item[]) => items.reduce((sum, i) => sum + 
 export const shiftBonus = (fleet: Fleet) => Math.min(40, (fleet.today[0] + fleet.today[1] + fleet.today[2]) * 2);
 
 export function incomeOf(save: OrbitSave, items: Item[], fleet: Fleet, rows: CityRows | null = null): Income {
-	const linked = linkedOf(items, groundOf(save));
+	const ground = groundOf(save);
+	const linked = linkedOf(items, ground);
 	const by: Income['by'] = {};
 	let rate = 0;
 	for (const item of items) {
@@ -325,7 +329,9 @@ export function incomeOf(save: OrbitSave, items: Item[], fleet: Fleet, rows: Cit
 	const pop = popOf(items);
 	const charm = cityCharm(items);
 	const city = { floors, pop, charm, rate: (floors * 2 + pop / 2) * (1 + charm / 100) };
-	return { rate: rate + city.rate, by, linked, city };
+	const cb = comboBonusOf(items, ground, Boolean(rows && Object.keys(rows).length));
+	const total = (rate + city.rate) * (1 + cb.pct / 100);
+	return { rate: total, by, linked, city, combos: { pct: cb.pct, count: cb.active.length } };
 }
 export const SAFE_HOURS = 12;
 export const waitingOf = (save: OrbitSave, rate: number, now = Date.now()) => {

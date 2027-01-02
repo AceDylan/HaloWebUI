@@ -6,9 +6,10 @@
 	import type { FaultKind } from '$lib/apis/hermes';
 	import { user } from '$lib/stores';
 	import { artUrl } from './art';
-	import { crewBook, crewOf, dutyWaiting, faultNames, liveOf, loadCrew, roster } from './crew-live';
+	import { crewBook, crewOf, dutyWaiting, faultNames, liveOf, loadCrew, onDuty, roster } from './crew-live';
 	import FaultRepair from './FaultRepair.svelte';
 	import { beyondRepair, fixedNow, fixes, heldFixes, type Blame, type Mend } from './gate-repair';
+	import { nearSynergyOf, synergiesOf } from './gate-synergy';
 	import GateBag from './GateBag.svelte';
 	import GateCrew from './GateCrew.svelte';
 	import GateFight from './GateFight.svelte';
@@ -52,9 +53,15 @@
 	$: plan = planOf($save);
 	$: bag = bagOf($save);
 	$: awake = new Set(fighters.map((f) => f.id).filter((id) => STARTERS.includes(id) || crewOf(id, $roster)?.duty !== 'rest'));
+	$: dutyIds = new Set(fighters.map((f) => f.id).filter((id) => {
+		const one = crewOf(id, $roster);
+		return Boolean(one && onDuty(one));
+	}));
 	$: liveMap = new Map(fighters.map((f) => [f.id, liveOf(crewOf(f.id, $roster))]));
 	$: sheets = new Map<HeroId, Sheet>(fighters.map((f) => [f.id, sheetOf(f.id, grownOf($save, f.id), wornBy(plan, bag, f.id), liveMap.get(f.id))]));
 	$: team = teamOf(plan.team, awake);
+	$: synergies = synergiesOf(team, dutyIds);
+	$: nearSynergy = nearSynergyOf(team);
 	const teamOf = (kept: HeroId[], up: Set<HeroId>) => [...new Set([...kept.filter((id) => up.has(id)), ...STARTERS])].slice(0, 4);
 	$: power = team.reduce((n, id) => n + sheets.get(id)!.power, 0);
 	let picking = -1;
@@ -254,7 +261,7 @@
 
 {#if fighting && trip}
 	{#key seed}
-		<GateFight stage={trip.stage} {seed} team={team.map((id) => ({ sheet: sheets.get(id) ?? sheetOf(id, { level: 1, rise: 0 }, []), name: heroOf(id).name }))} on:over={over} on:quit={() => ((fighting = false), (trip = null))} />
+		<GateFight stage={trip.stage} {seed} {dutyIds} team={team.map((id) => ({ sheet: sheets.get(id) ?? sheetOf(id, { level: 1, rise: 0 }, []), name: heroOf(id).name }))} on:over={over} on:quit={() => ((fighting = false), (trip = null))} />
 	{/key}
 {:else}
 	<div class="g-tabs">
@@ -425,6 +432,20 @@
 					</button>
 				{/each}
 			</div>
+			{#if synergies.length || nearSynergy}
+				<div class="synergies" data-halo-gate-synergies>
+					{#each synergies as syn (syn.id)}
+						<span class="syn-chip" class:is-top={syn.tier === 2} title={syn.about} data-halo-gate-syn={syn.id}>
+							<img src={artUrl(syn.icon)} alt="" />
+							<b>{syn.name}</b>
+							<small>{syn.about}</small>
+						</span>
+					{/each}
+					{#if nearSynergy && synergies.length < 3}
+						<small class="syn-hint">差 1 人凑「{nearSynergy.name}」：{nearSynergy.hint}</small>
+					{/if}
+				</div>
+			{/if}
 			{#if picking >= 0}
 				<div class="bench" role="group" aria-label="换谁上">
 					{#each fighters.filter((f) => awake.has(f.id)).sort((a, b) => (sheets.get(b.id)?.power ?? 0) - (sheets.get(a.id)?.power ?? 0)) as f (f.id)}
@@ -900,5 +921,46 @@
 		flex-wrap: wrap;
 		gap: 6px;
 		margin-left: auto;
+	}
+	.synergies {
+		display: grid;
+		gap: 5px;
+		margin-top: 8px;
+		text-align: left;
+	}
+	.syn-chip {
+		display: flex;
+		align-items: center;
+		gap: 6px;
+		padding: 4px 8px;
+		border: 2px solid var(--ink);
+		border-radius: 12px;
+		background: #f2ebff;
+		font-size: 11.5px;
+	}
+	.syn-chip.is-top {
+		background: #fff2be;
+	}
+	.syn-chip img {
+		flex: none;
+		width: 18px;
+		height: 18px;
+		object-fit: contain;
+	}
+	.syn-chip b {
+		flex: none;
+		font-weight: 900;
+		white-space: nowrap;
+	}
+	.syn-chip small {
+		min-width: 0;
+		color: var(--soft);
+		font-size: 11px;
+	}
+	.syn-hint {
+		display: block;
+		text-align: center;
+		font-size: 11px;
+		color: var(--soft);
 	}
 </style>

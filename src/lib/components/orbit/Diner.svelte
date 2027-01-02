@@ -175,6 +175,8 @@
 			for (const [g, n] of Object.entries(evening.met)) add(s, `guest.${g}`, n);
 			addToday(s, 'shift');
 			addToday(s, 'serve', evening.served);
+			if (evening.crewTips.shards) add(s, 'shard.in', evening.crewTips.shards);
+			if (evening.crewTips.shrimp) add(s, 'shrimp.in', evening.crewTips.shrimp);
 			// a meal together: the crew remember it in the dormitory
 			for (const g of Object.keys(evening.met)) if (Number(g) >= CREW_GUEST && Number(g) < CREW_GUEST + crew.length && !s.day[day]?.[`meal.${g}`]) {
 				addToday(s, `meal.${g}`);
@@ -271,6 +273,13 @@
 		play(have ? 'tap' : 'level');
 	}
 	const nameOf = (g: number) => (g >= CREW_GUEST ? heroAt(g - CREW_GUEST).name : guests[g].name);
+	const crewBadgeOf = (g: number) => {
+		const idx = g - CREW_GUEST;
+		if (idx < 0) return '';
+		const h = heroAt(idx);
+		if (idx < 3 && fleet.today[idx] > 0) return `${h.name} · 刚交 ${fleet.today[idx]} 单`;
+		return `${h.name} · 今日在岗`;
+	};
 	const canUpgrade = (id: string) => upgrades.filter((u) => u.id === id)[0];
 	$: panel = e?.setup.menu.map(dishOf) ?? [];
 </script>
@@ -282,6 +291,7 @@
 		<div class="line">
 			<b class="clock">{e.t < OPEN_SECONDS ? `打烊 ${clockText(OPEN_SECONDS - e.t)}` : '最后几位'}</b>
 			<span class="g-money"><img src={artUrl('icon-coin')} alt="营业额" />{e.coins}</span>
+			{#if e.fever > 0}<span class="fever-pill" data-halo-diner-fever>满堂红 {Math.ceil(e.fever)}s</span>{/if}
 			{#if e.combo > 1}{#key e.combo}<span class="combo">连上 ×{e.combo}</span>{/key}{/if}
 			<button type="button" class="g-round" aria-label="暂停" on:click={() => pause()}><svg viewBox="0 0 20 20" aria-hidden="true"><path d="M7 5v10M13 5v10" /></svg></button>
 		</div>
@@ -296,6 +306,7 @@
 								<i class="wait"><i style:transform={`scaleX(${Math.max(0, s.left / s.patience)})`} style:background={s.left > s.patience * 0.5 ? '#46d39a' : s.left > s.patience * 0.25 ? '#ffc83d' : '#ff5a50'}></i></i>
 							</div>
 							<img class="guest" class:is-crew={s.guest >= CREW_GUEST} class:is-bye={s.bye > 0} class:is-angry={!s.happy} src={artUrl(guestArt(s.guest))} alt={nameOf(s.guest)} />
+							{#if s.guest >= CREW_GUEST && !s.bye}<span class="crew-tag" data-halo-diner-crew-guest={s.guest - CREW_GUEST}>{crewBadgeOf(s.guest)}</span>{/if}
 						{/key}
 					{/if}
 					{#each e.notes.filter((n) => n.seat === seat) as n}<b class="float" class:is-bad={n.kind === 'leave'} style:--up={1.1 - n.life}>{n.text}</b>{/each}
@@ -335,7 +346,15 @@
 					<img class="prize" src={artUrl(result.stars ? 'kit-chef' : 'guest-4')} alt="" />
 					<h3>{['今天有点忙乱', '打烊了', '生意不错', '座无虚席！'][result.stars]}</h3>
 					<p class="stars" aria-label={`${result.stars} 星`}>{#each [1, 2, 3] as n}<i class:is-on={result.stars >= n}>★</i>{/each}</p>
-					<p>招待好 {result.happy} 位{result.lost ? `，等不及走了 ${result.lost} 位` : '，一位都没走'} · 上菜 {result.e.served} 道 · 最长连上 {result.e.bestCombo}</p>
+					<p>招待好 {result.happy} 位{result.lost ? `，等不及走了 ${result.lost} 位` : '，一位都没走'} · 上菜 {result.e.served} 道 · 最长连上 {result.e.bestCombo}{#if result.e.fevers} · 满堂红 {result.e.fevers} 次{/if}</p>
+					{#if result.e.crewTips.shards || result.e.crewTips.shrimp}
+						<p class="crew-bonus" data-halo-diner-crew-tips>
+							在岗伙伴谢礼：{[
+								result.e.crewTips.shards ? `星牌碎片 ×${result.e.crewTips.shards}` : '',
+								result.e.crewTips.shrimp ? `蓝虾饵 ×${result.e.crewTips.shrimp}` : ''
+							].filter(Boolean).join('、')}
+						</p>
+					{/if}
 					{#if opened}<p><b>夜市等级 {opened} 开了</b>：客人更多更急，菜价也更高。</p>{/if}
 					<p class="gain"><img src={artUrl('icon-coin')} alt="星币" />+{result.coins}<small>营业额 {result.e.coins}，扣掉食材和房租</small></p>
 					{#if $unseen.length && $portGo}
@@ -574,6 +593,44 @@
 	}
 	.nights button.is-work {
 		background: linear-gradient(125deg, #fff3c7, #ffe1ec);
+	}
+	.fever-pill {
+		padding: 2px 10px;
+		border: 2.5px solid var(--ink);
+		border-radius: 999px;
+		background: linear-gradient(90deg, #ff9966, #ffd25e);
+		color: var(--ink);
+		font-size: 12px;
+		font-weight: 900;
+		white-space: nowrap;
+	}
+	.crew-tag {
+		position: absolute;
+		bottom: 4px;
+		left: 50%;
+		z-index: 2;
+		max-width: 96%;
+		padding: 1px 6px;
+		overflow: hidden;
+		border: 2px solid var(--ink);
+		border-radius: 999px;
+		background: #fff3c4;
+		color: var(--ink);
+		font-size: 10px;
+		font-weight: 850;
+		text-overflow: ellipsis;
+		white-space: nowrap;
+		transform: translateX(-50%);
+		pointer-events: none;
+	}
+	.crew-bonus {
+		margin: 4px 0;
+		padding: 4px 10px;
+		border: 2px solid var(--ink);
+		border-radius: 12px;
+		background: #eef9f3;
+		font-size: 12.5px;
+		font-weight: 800;
 	}
 	.nights img {
 		width: 50px;

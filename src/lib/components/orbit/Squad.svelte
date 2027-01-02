@@ -1,6 +1,7 @@
 <script lang="ts">
 	// 小队演武: hire, place, and watch them fight. Drag, or tap one and then the place.
 	import { onDestroy, onMount } from 'svelte';
+	import { hermesBackgroundRuns } from '$lib/stores';
 	import { artUrl, fitCanvas, INK } from './art';
 	import { levelOf } from './base-data';
 	import { pic } from './base-draw';
@@ -10,8 +11,9 @@
 	import { loadTotals, totals } from './records';
 	import { add, addToday, atLeast, change, earn, keepRound, keptRound, num, own, prefer, save } from './save';
 	import { buzz, play } from './sfx';
-	import { BENCH, bondBonus, bondLevel, BOND_STEPS, COLS, jobs, LEVEL_MAX, LIVES, members, pals, rankOf, ranks, REROLL, ROUNDS, ROWS, runes, XP_COST, xpFor, type RuneId } from './squad-data';
-	import { advance, at, bondsOf, dismiss, enemiesOf, fill, goOn, hire, newGame, onBoard, payOf, put, reroll, roomOf, startFight, stepFight, study, takeRune, worth, type Bond, type Fight, type Fighter, type Game, type Unit } from './squad-engine';
+	import { BENCH, bondBonus, bondLevel, BOND_STEPS, COLS, jobs, LEVEL_MAX, LIVES, members, pals, rankOf, ranks, REROLL, ROUNDS, ROWS, runes, starterToolOf, TOOL_SLOTS, toolOf, XP_COST, xpFor, type RuneId, type SquadToolId } from './squad-data';
+	import { advance, at, bondsOf, dismiss, enemiesOf, equip, fill, goOn, hire, newGame, onBoard, payOf, put, reroll, roomOf, startFight, stepFight, study, takeRune, unequip, worth, type Bond, type Fight, type Fighter, type Game, type Unit } from './squad-engine';
+	import { loadToday, todayCounts } from './today';
 	import { holdClose, resting, taskNews } from './ui';
 	import { foeName } from './tower-data';
 	import { bosses } from './voyage-data';
@@ -35,8 +37,10 @@
 	let drag: { unit: Unit; x: number; y: number; sx: number; sy: number; moved: boolean } | null = null;
 	let fast = false;
 	let paused = false;
-	let told: { won: boolean; gold: number } | null = null;
+	let told: { won: boolean; gold: number; drop?: SquadToolId | null } | null = null;
 	let ended: { won: boolean; coins: number; wins: number } | null = null;
+	/** selected index into g.bag waiting to be equipped onto a tapped unit */
+	let holdingTool = -1;
 	let note = '';
 	let noteTimer: ReturnType<typeof setTimeout>;
 	let frame = 0;
@@ -50,6 +54,14 @@
 	$: arena = levelOf($save, 'arena');
 	$: won = members.map((_, i) => num($save, `sq.x.${i}`));
 	$: liveSquad = squadLiveOf($roster, $totals.teams ?? 0);
+	$: starterTool = starterToolOf({
+		asks: $todayCounts.ask,
+		tasks: $todayCounts.task,
+		runningTasks: $hermesBackgroundRuns.length,
+		discussions: $todayCounts.discuss,
+		papers: $todayCounts.paper,
+		draws: ($todayCounts.draw ?? 0) + ($todayCounts.redraw ?? 0)
+	});
 	// fifteen rounds won before there were ranks are the first of them
 	$: beaten = Math.min(ranks.length, Math.max(num($save, 'sq.rank'), best >= ROUNDS ? 1 : 0));
 	$: rank = Math.max(1, Math.min(beaten + 1, ranks.length, Number($save.pref['sq.rank'] ?? beaten + 1)));
@@ -61,10 +73,11 @@
 	};
 	const keep = () => keepRound('squad', g && !g.over ? g : null);
 	function begin(old: Game | null = null) {
-		g = old ?? newGame((Date.now() ^ (Math.random() * 1e9)) >>> 0, rank, liveSquad.startGold);
+		g = old ?? newGame((Date.now() ^ (Math.random() * 1e9)) >>> 0, rank, liveSquad.startGold, starterTool?.id ?? null);
 		kept = null;
 		ended = told = null;
 		picked = null;
+		holdingTool = -1;
 		fight = null;
 		keep();
 		play('ult');
@@ -105,12 +118,49 @@
 	}
 	function fire(u: Unit) {
 		if (!g || fight) return;
-		tell(`送走${members[u.who].name}，+${worth(u)} 金币`);
+		const hadTools = u.tools?.length ?? 0;
+		tell(`送走${members[u.who].name}，+${worth(u)} 金币${hadTools ? '（装备已退回工具箱）' : ''}`);
 		dismiss(g, u);
 		picked = null;
+		holdingTool = -1;
 		g = g;
 		play('coin');
 		keep();
+	}
+	function fitTool(u: Unit, bagIdx: number) {
+		if (!g || fight) return;
+		const tid = g.bag?.[bagIdx];
+		if (!tid) return;
+		if (!equip(g, u, bagIdx)) {
+			tell(`${members[u.who].name} 已经带满 ${TOOL_SLOTS} 件装备了`);
+			return play('no');
+		}
+		holdingTool = -1;
+		tell(`${members[u.who].name} 装上了「${toolOf(tid).name}」`);
+		play('match');
+		g = g;
+		keep();
+	}
+	function stripTool(u: Unit, slotIdx: number) {
+		if (!g || fight) return;
+		const tid = u.tools?.[slotIdx];
+		if (!tid || !unequip(g, u, slotIdx)) return;
+		tell(`已卸下「${toolOf(tid).name}」放回工具箱`);
+		play('tap', 0.9);
+		g = g;
+		keep();
+	}
+	function pickBagTool(i: number) {
+		if (!g || fight) return;
+		if (picked && (picked.tools?.length ?? 0) < TOOL_SLOTS) {
+			fitTool(picked, i);
+			return;
+		}
+		holdingTool = holdingTool === i ? -1 : i;
+		play('tap');
+		if (holdingTool >= 0 && g.bag?.[holdingTool]) {
+			tell(`已拿「${toolOf(g.bag[holdingTool]).name}」，点一名队员装上`);
+		}
 	}
 	function rune(id: RuneId) {
 		if (!g || !takeRune(g, id)) return;
@@ -141,8 +191,8 @@
 		const boss = g.round % 5 === 0;
 		const team = [...new Set(onBoard(g).map((u) => u.who))];
 		const beat = g.round === ROUNDS && !g.endless ? (g.rank ?? 1) : 0;
-		advance(g, victory);
-		told = { won: victory, gold: g.gold - before };
+		const drop = advance(g, victory);
+		told = { won: victory, gold: g.gold - before, drop };
 		change((s) => {
 			addToday(s, 'bout');
 			if (g?.over === 'won' && beat) atLeast(s, 'sq.rank', beat);
@@ -240,7 +290,8 @@
 		};
 		if (was?.moved) place(was.unit);
 		else if (was) {
-			if (picked && picked !== was.unit) place(picked);
+			if (holdingTool >= 0 && g.bag?.[holdingTool]) fitTool(was.unit, holdingTool);
+			else if (picked && picked !== was.unit) place(picked);
 			else {
 				picked = picked === was.unit ? null : was.unit;
 				play('tap');
@@ -250,7 +301,7 @@
 		keep();
 	}
 
-	function portrait(ctx: CanvasRenderingContext2D, art: string, x: number, y: number, h: number, how: { star?: number; flip?: boolean; flash?: number; dim?: boolean } = {}) {
+	function portrait(ctx: CanvasRenderingContext2D, art: string, x: number, y: number, h: number, how: { star?: number; tools?: number; flip?: boolean; flash?: number; dim?: boolean } = {}) {
 		const img = pic(art);
 		ctx.fillStyle = 'rgba(42,20,64,0.3)';
 		ctx.beginPath();
@@ -275,6 +326,17 @@
 			ctx.strokeText('★', sx, y + h * 0.13);
 			ctx.fillStyle = how.star === 3 ? '#ff8ac0' : '#ffd25e';
 			ctx.fillText('★', sx, y + h * 0.13);
+		}
+		for (let i = 0; i < (how.tools ?? 0); i++) {
+			const rx = x + h * 0.28;
+			const ry = y - h * (0.28 + i * 0.22);
+			ctx.beginPath();
+			ctx.arc(rx, ry, Math.max(3.5, h * 0.08), 0, 7);
+			ctx.fillStyle = '#46d39a';
+			ctx.fill();
+			ctx.lineWidth = 1.6;
+			ctx.strokeStyle = INK;
+			ctx.stroke();
 		}
 	}
 	function paint(ctx: CanvasRenderingContext2D, size: { w: number; h: number; dpr: number }, time: number) {
@@ -320,9 +382,9 @@
 			for (const u of [...g.units].sort((p, q) => p.y - q.y)) {
 				if (drag?.moved && drag.unit === u) continue;
 				const p = foot(u);
-				portrait(ctx, `squad-${u.who}`, p.x, p.y - Math.abs(Math.sin(time * 2 + u.id)) * 2, p.h, { star: u.star });
+				portrait(ctx, `squad-${u.who}`, p.x, p.y - Math.abs(Math.sin(time * 2 + u.id)) * 2, p.h, { star: u.star, tools: u.tools?.length ?? 0 });
 			}
-			if (drag?.moved) portrait(ctx, `squad-${drag.unit.who}`, drag.x, drag.y + b.cell * 0.35, b.cell * 1.02, { star: drag.unit.star });
+			if (drag?.moved) portrait(ctx, `squad-${drag.unit.who}`, drag.x, drag.y + b.cell * 0.35, b.cell * 1.02, { star: drag.unit.star, tools: drag.unit.tools?.length ?? 0 });
 		}
 		ctx.setTransform(1, 0, 0, 1, 0, 0);
 	}
@@ -340,7 +402,7 @@
 			ctx.lineWidth = 3;
 			ctx.stroke();
 		}
-		portrait(ctx, u.art, x, y - Math.abs(Math.sin(time * 6 + u.id)) * 3, h, { star: u.star, flash: u.flash, flip: !!aim && aim.x < u.x });
+		portrait(ctx, u.art, x, y - Math.abs(Math.sin(time * 6 + u.id)) * 3, h, { star: u.star, tools: u.toolCount, flash: u.flash, flip: !!aim && aim.x < u.x });
 		if (u.shield > 1) {
 			ctx.beginPath();
 			ctx.arc(x, y - h * 0.42, h * 0.52, 0, 7);
@@ -401,6 +463,7 @@
 
 	onMount(() => {
 		void loadTotals(60_000);
+		void loadToday(30_000);
 		let last = performance.now();
 		const loop = (now: number) => {
 			frame = requestAnimationFrame(loop);
@@ -461,7 +524,7 @@
 		<div class="field">
 			<canvas bind:this={canvas} aria-label="演武场" on:pointerdown={down} on:pointermove={move} on:pointerup={up} on:pointercancel={() => (drag = null)}></canvas>
 			{#if note}<div class="note" role="status">{note}</div>{/if}
-			{#if told && !fight && !ended}<button type="button" class="told" class:is-bad={!told.won} on:click={() => (told = null)}>{told.won ? '赢了这一轮' : `输了一轮，还有 ${g.lives} 次机会`} · 金币 +{told.gold}</button>{/if}
+			{#if told && !fight && !ended}<button type="button" class="told" class:is-bad={!told.won} on:click={() => (told = null)}>{told.won ? '赢了这一轮' : `输了一轮，还有 ${g.lives} 次机会`} · 金币 +{told.gold}{#if told.drop} · 掉落「{toolOf(told.drop).name}」{/if}</button>{/if}
 		</div>
 		{#if !fight}
 			<div class="bar">
@@ -470,11 +533,36 @@
 					{@const livePct = Math.round((liveSquad.palBonus[m.pal] ?? 0) * 100)}
 					<div class="info">
 						<img src={artUrl(`squad-${info}`)} alt="" />
-						<div><b>{m.name}</b> <span class="g-tag">{jobName(info)}</span>{#if livePct > 0} <span class="g-tag is-live" data-halo-squad-info-live>在岗 +{livePct}%</span>{/if}<small>{m.range > 1 ? '远程' : '近战'} · 「{m.skill}」{m.note}</small></div>
+						<div>
+							<b>{m.name}</b> <span class="g-tag">{jobName(info)}</span>{#if livePct > 0} <span class="g-tag is-live" data-halo-squad-info-live>在岗 +{livePct}%</span>{/if}
+							<small>{m.range > 1 ? '远程' : '近战'} · 「{m.skill}」{m.note}</small>
+							{#if picked?.tools?.length}
+								<div class="worn-tools" data-halo-squad-unit-tools>
+									{#each picked.tools as tid, si (`${tid}.${si}`)}
+										<button type="button" class="tool-pill is-worn" title={`点一下卸下 · ${toolOf(tid).note}`} on:click={() => picked && stripTool(picked, si)}>
+											<img src={artUrl(toolOf(tid).art)} alt="" />{toolOf(tid).name} ×
+										</button>
+									{/each}
+								</div>
+							{/if}
+						</div>
 						{#if picked}<button type="button" class="g-btn is-small" on:click={() => picked && fire(picked)}>送走 +{worth(picked)}</button>{:else}<button type="button" class="g-x" aria-label="关闭" on:click={() => (shown = null)}>×</button>{/if}
 					</div>
 				{:else if bond}
 					<div class="info"><div><b>{bond.name}</b>{#each bond.steps as [need, text], i}<small class:is-reached={i < bond.on}>{need} 人：{text}</small>{/each}</div><button type="button" class="g-x" aria-label="关闭" on:click={() => (bond = null)}>×</button></div>
+				{/if}
+				{#if g.bag?.length}
+					<div class="bag-bar" data-halo-squad-bag>
+						<small class="bag-label">工具箱{picked ? `（点一下装给${members[picked.who].name}）` : '（点一件，再点队员装上）'}</small>
+						<div class="bag-items">
+							{#each g.bag as tid, bi (`${tid}.${bi}`)}
+								{@const item = toolOf(tid)}
+								<button type="button" class="tool-pill" aria-pressed={holdingTool === bi} title={`${item.name}：${item.note}`} data-halo-squad-tool={tid} on:click={() => pickBagTool(bi)}>
+									<img src={artUrl(item.art)} alt="" /><span><b>{item.name}</b><small>{item.note}</small></span>
+								</button>
+							{/each}
+						</div>
+					</div>
 				{/if}
 				<div class="shop">
 					{#each g.shop as who, i}
@@ -553,6 +641,11 @@
 							{lead.name} 班 · {lead.reason}{lead.bonusPct ? `（攻血 +${lead.bonusPct}%）` : ''}
 						</span>
 					{/each}
+					{#if starterTool}
+						<span class="g-tag is-hot" title={starterTool.note} data-halo-squad-starter-tool={starterTool.id}>
+							今日真活赠礼 · 「{starterTool.name}」
+						</span>
+					{/if}
 				</div>
 			</section>
 			<section class="g-card" data-halo-arena-door>
@@ -828,6 +921,61 @@
 		padding: 8px 10px 14px;
 		border-top: 3px solid var(--ink);
 		background: var(--cream);
+	}
+	.bag-bar {
+		display: grid;
+		gap: 4px;
+		padding: 6px 8px;
+		border: 2px solid var(--ink);
+		border-radius: 12px;
+		background: #eef9f3;
+	}
+	.bag-label {
+		font-size: 11px;
+		font-weight: 800;
+		color: var(--soft);
+	}
+	.bag-items,
+	.worn-tools {
+		display: flex;
+		flex-wrap: wrap;
+		gap: 5px;
+		margin-top: 3px;
+	}
+	.tool-pill {
+		display: inline-flex;
+		align-items: center;
+		gap: 5px;
+		padding: 3px 8px 3px 5px;
+		border: 2px solid var(--ink);
+		border-radius: 10px;
+		background: var(--paper);
+		color: var(--ink);
+		font-size: 11.5px;
+		font-weight: 800;
+		text-align: left;
+		cursor: pointer;
+	}
+	.tool-pill[aria-pressed='true'] {
+		background: var(--gold);
+	}
+	.tool-pill.is-worn {
+		background: #d8f8e8;
+	}
+	.tool-pill img {
+		width: 18px;
+		height: 18px;
+		flex: none;
+		object-fit: contain;
+	}
+	.tool-pill span {
+		display: grid;
+		line-height: 1.15;
+	}
+	.tool-pill span small {
+		font-size: 10px;
+		font-weight: 600;
+		color: var(--soft);
 	}
 	.shop {
 		display: grid;

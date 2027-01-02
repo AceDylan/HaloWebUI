@@ -101,6 +101,47 @@ export const runes: Array<{ id: RuneId; name: string; note: string; art: string 
 export const RUNE_ROUNDS = [2, 6, 11];
 export const starUp = (star: number) => Math.pow(1.85, star - 1);
 
+/** 工作台装备: HaloWebUI-inspired tools dropped on milestone wins & gifted from today's real work. */
+export type SquadToolId = 'context' | 'search' | 'review' | 'answer' | 'router' | 'retry' | 'wrench' | 'vault';
+export interface SquadTool {
+	id: SquadToolId;
+	name: string;
+	art: string;
+	note: string;
+	source: string;
+}
+export const TOOL_SLOTS = 2;
+export const TOOL_BAG_MAX = 6;
+export const TOOL_DROP_ROUNDS = [3, 5, 8, 10, 12];
+export const squadTools: readonly SquadTool[] = [
+	{ id: 'context', name: '上下文扩容器', art: 'icon-battery', note: '生命 +28%，开场得 18% 最大生命护盾', source: '长对话续航' },
+	{ id: 'search', name: '联网搜索雷达', art: 'icon-orb', note: '射程 +1 格，攻速 +18%', source: '联网与出图' },
+	{ id: 'review', name: '代码审查镜', art: 'icon-mirror', note: '伤害 +22%，暴击率 +20%', source: '讨论与复核' },
+	{ id: 'answer', name: '精答思维链', art: 'icon-book', note: '开场能量 +35，技能威力 +30%', source: '精答研究' },
+	{ id: 'router', name: '自动路由芯片', art: 'icon-bolt', note: '攻速 +28%，普攻额外回 5 点能量', source: '自动分流' },
+	{ id: 'retry', name: '重试护盾舱', art: 'icon-shield', note: '护甲 +10，每秒回复 2.5% 最大生命', source: '稳定兜底' },
+	{ id: 'wrench', name: '并行工单扳手', art: 'icon-hammer', note: '伤害 +18%，击倒敌人回 30 点能量', source: '后台任务' },
+	{ id: 'vault', name: '知识库图谱', art: 'icon-chest', note: '生命 +15%，释放技能标记目标弱点', source: '文件与知识库' }
+];
+export const toolOf = (id: SquadToolId) => squadTools.find((t) => t.id === id)!;
+
+/** Gift 1 starting HaloWebUI tool matching today's real work (null when nothing done today yet). */
+export function starterToolOf(input: {
+	asks?: number;
+	tasks?: number;
+	runningTasks?: number;
+	discussions?: number;
+	papers?: number;
+	draws?: number;
+}): SquadTool | null {
+	if ((input.asks ?? 0) > 0) return toolOf('answer');
+	if ((input.runningTasks ?? 0) > 0 || (input.tasks ?? 0) > 0) return toolOf('wrench');
+	if ((input.discussions ?? 0) > 0) return toolOf('review');
+	if ((input.papers ?? 0) > 0) return toolOf('vault');
+	if ((input.draws ?? 0) > 0) return toolOf('search');
+	return null;
+}
+
 export interface Enemy {
 	/** foe-<k>.webp, or boss-<k> */
 	k: number;

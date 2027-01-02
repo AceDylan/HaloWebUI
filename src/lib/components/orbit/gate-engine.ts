@@ -3,6 +3,7 @@
  * GateFight.svelte plays one after the other. What each partner can do is in gate-kits.ts. */
 import { type El, elList, fighterOf, type FoeSpec, type Sheet, sets, type Stage, type Trick, type Twist } from './gate-data';
 import { kits } from './gate-kits';
+import { synergiesOf, synergyBy, type ActiveSynergy } from './gate-synergy';
 import type { HeroId } from './heroes';
 import { seeded } from './rand';
 import type { StyleId } from './styles';
@@ -107,6 +108,8 @@ export interface Fight {
 	memory: { who: number; at: number } | null;
 	/** skills used since the gatekeeper last counted */
 	heat: number;
+	/** active 4-partner team synergies (gate-synergy.ts) */
+	synergies: ActiveSynergy[];
 	beats: Beat[];
 }
 export const POINTS = 5;
@@ -204,7 +207,13 @@ export function hit(f: Fight, by: Unit, to: Unit, blow: Blow): number {
 	if (by.four.includes('cyber') && blow.kind === 'ult') up += 0.25;
 	if (by.four.includes('yokai')) up += Math.min(0.28, badOf(to) * 0.07);
 	if (by.four.includes('toon') && to.broken) up += 0.25;
-	if (!by.foe) up += kits[by.id as HeroId]?.up?.(f, by, to) ?? 0;
+	if (!by.foe) {
+		const coreSyn = synergyBy(f.synergies, 'core');
+		if (coreSyn && to.foe) up += Math.min(coreSyn.tier === 2 ? 0.24 : 0.16, badOf(to) * (coreSyn.tier === 2 ? 0.06 : 0.04));
+		const studioSyn = synergyBy(f.synergies, 'studio');
+		if (studioSyn && blow.kind === 'ult') up += studioSyn.tier === 2 ? 0.2 : 0.12;
+		up += kits[by.id as HeroId]?.up?.(f, by, to) ?? 0;
+	}
 	const crit = roll(f, Math.min(1, (by.crit + sum(by, 'crit') + (blow.crit ?? 0)) / 100));
 	const street = by.fx.find((fx) => fx.id === 'pixel')?.n ?? 0;
 	const edge = crit ? 1 + Math.max(0, by.cdmg + sum(by, 'cdmg') + street * 8) / 100 : 1;
@@ -244,9 +253,10 @@ function shatter(f: Fight, by: Unit, to: Unit, el: El) {
 	to.broken = true;
 	to.charge = false;
 	f.beats.push({ t: 'break', to: to.uid, el });
-	const force = atkOf(by) * (1 + by.brk / 100) * soak(by, to);
+	const force = atkOf(by) * (1 + by.brk / 100) * soak(by, to) * (synergyBy(f.synergies, 'runners')?.tier === 2 ? 1.18 : 1);
 	hurt(f, by, to, force * (to.kind === 'boss' ? 2.6 : 1.8), el);
 	advance(to, el === 'ice' ? -0.45 : el === 'light' ? -0.35 : -0.25);
+	if (synergyBy(f.synergies, 'prism')) for (const mate of teamOf(f)) advance(mate, 0.1);
 	if (to.hp > 0) {
 		if (el === 'fire' || el === 'bolt' || el === 'dark') give(f, to, { id: `brk.${el}`, name: { fire: '灼烧', bolt: '触电', dark: '侵蚀' }[el], good: false, turns: 2, dot: force * 0.7, el });
 		if (el === 'wind') give(f, to, { id: 'brk.wind', name: '撕裂', good: false, turns: 2, dot: Math.min(force * 1.4, to.max * 0.05), el });
@@ -283,20 +293,45 @@ const fresh = (u: Unit, f: Fight) => (u.av = (10_000 / spdOf(u)) * (0.92 + rnd(f
 function enter(f: Fight) {
 	f.units = f.units.filter((u) => !u.foe);
 	const join = f.stage.waves[f.wave].map((spec) => foeUnit(f, spec));
-	for (const u of join) fresh(u, f);
+	const coreSyn = synergyBy(f.synergies, 'core');
+	for (const u of join) {
+		fresh(u, f);
+		if (coreSyn?.tier === 2) u.fx.push({ id: 'syn.core', name: '路由压制', good: false, turns: 2, def: -10 });
+	}
 	f.units.push(...join);
 	f.beats.push({ t: 'wave', n: f.wave + 1, join: join.map(copyOf) });
 }
-export function startFight(stage: Stage, team: ReadonlyArray<{ sheet: Sheet; name: string }>, seed: number): Fight {
-	const f: Fight = { stage, units: [], wave: 0, points: 3, pointsMax: POINTS, now: -1, turns: 0, lost: 0, over: '', seed, rolls: 0, nextUid: 1, memory: null, heat: 0, beats: [] };
+export function startFight(
+	stage: Stage,
+	team: ReadonlyArray<{ sheet: Sheet; name: string }>,
+	seed: number,
+	onDutyIds?: ReadonlySet<HeroId>
+): Fight {
+	const synergies = synergiesOf(team.map((t) => t.sheet.id), onDutyIds);
+	const runnerSyn = synergyBy(synergies, 'runners');
+	const tableSyn = synergyBy(synergies, 'roundtable');
+	const dutySyn = synergyBy(synergies, 'duty');
+	const focusSyn = synergyBy(synergies, 'focus');
+	const f: Fight = { stage, units: [], wave: 0, points: 3, pointsMax: POINTS, now: -1, turns: 0, lost: 0, over: '', seed, rolls: 0, nextUid: 1, memory: null, heat: 0, synergies, beats: [] };
 	for (const { sheet, name } of team) {
 		const own = fighterOf(sheet.id);
+		const focusMatch = focusSyn?.el === own.el;
+		const spdMul = (has(f, 'heavy') ? 0.92 : 1) * (runnerSyn ? (runnerSyn.tier === 2 ? 1.1 : 1.05) : 1);
 		const u: Unit = {
 			uid: f.nextUid++, foe: false, id: sheet.id, name, art: `hero-${sheet.id}`, el: own.el, kind: 'hero', level: sheet.level,
-			max: sheet.hp, hp: sheet.hp, shield: 0, atk: sheet.atk, def: sheet.def, spd: sheet.spd * (has(f, 'heavy') ? 0.92 : 1), crit: sheet.crit, cdmg: sheet.cdmg, brk: sheet.brk, elUp: sheet.el, heal: sheet.heal, eff: sheet.eff,
+			max: sheet.hp, hp: sheet.hp, shield: 0,
+			atk: sheet.atk * (dutySyn ? 1.07 : 1),
+			def: sheet.def,
+			spd: sheet.spd * spdMul,
+			crit: sheet.crit + (tableSyn ? (tableSyn.tier === 2 ? 12 : 7) : 0),
+			cdmg: sheet.cdmg,
+			brk: sheet.brk + (focusMatch ? (focusSyn!.tier === 2 ? 30 : 18) : 0),
+			elUp: sheet.el + (focusMatch && focusSyn!.tier === 2 ? 10 : 0),
+			heal: sheet.heal + (tableSyn ? (tableSyn.tier === 2 ? 16 : 10) : 0),
+			eff: sheet.eff,
 			rise: sheet.rise, energy: 0, full: own.full - (sheet.rise >= 6 ? 20 : 0), four: sheet.four, tough: 0, toughMax: 0, weak: [], broken: false, trick: 'none', charge: false, turns: 0, stack: 0, av: 0, fx: []
 		};
-		u.energy = Math.min(u.full, u.full * 0.4 + (sheet.rise >= 2 ? 30 : 0));
+		u.energy = Math.min(u.full, u.full * 0.4 + (sheet.rise >= 2 ? 30 : 0) + (dutySyn ? 12 : 0));
 		f.units.push(u);
 		fresh(u, f);
 		if (u.four.includes('space')) {
@@ -304,6 +339,7 @@ export function startFight(stage: Stage, team: ReadonlyArray<{ sheet: Sheet; nam
 			advance(u, 0.4);
 		}
 	}
+	if (runnerSyn) f.points++;
 	if (stage.waves.flat().some((spec) => spec.trick === 'limit')) f.pointsMax = 4;
 	if (has(f, 'dry')) f.points -= 2;
 	enter(f);
@@ -488,6 +524,11 @@ function after(f: Fight, u: Unit, kind: 'basic' | 'skill' | 'ult') {
 	for (const mate of teamOf(f)) kits[mate.id as HeroId]?.after?.(f, mate, u, kind);
 	if (kind === 'skill' && u.four.includes('academy')) charge(f, u, 6);
 	if (kind === 'ult' && u.four.includes('cyber')) advance(u, 0.25);
+	const studioSyn = synergyBy(f.synergies, 'studio');
+	if (kind === 'ult' && studioSyn) {
+		const gain = studioSyn.tier === 2 ? 7 : 5;
+		for (const mate of teamOf(f)) if (mate !== u) charge(f, mate, gain);
+	}
 }
 /** The one whose turn it is strikes, or uses the skill; then on until the next decision. */
 export function act(f: Fight, kind: 'basic' | 'skill', target: number): Beat[] {

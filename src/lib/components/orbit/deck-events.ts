@@ -31,11 +31,11 @@ const relic = (run: Run, rares: number[]) => {
 	gainRelic(run, id);
 	return `「${relicOf(id).name}」`;
 };
-const offer = (run: Run, rare: number, by: number[]) => {
+const offer = (run: Run, rare: number, by: number[], up = false) => {
 	const from = run.pool.filter((id) => cards.some((c) => c.id === id && c.rare === rare && by.includes(c.by)));
 	const id = pick(from.length ? from : run.pool, dice(run));
-	gainCard(run, id);
-	return `「${cards.find((c) => c.id === id)!.name}」`;
+	gainCard(run, id, up);
+	return `「${cards.find((c) => c.id === id)!.name}${up ? '+' : ''}」`;
 };
 const upSome = (run: Run, n: number) => {
 	const names: string[] = [];
@@ -169,6 +169,105 @@ export const stories: Story[] = [
 		choices: [
 			{ label: '帮她整理', hint: '挑一张删掉，再随机升级一张', not: (run) => run.deck.length < 2 && '只剩一张牌了', go: (run) => { const up = upSome(run, 1); run.ask = { what: 'drop', n: 1 }; return `书架整齐了，脑子也整齐了：${up}。`; } },
 			{ label: '偷偷带走一本', hint: '得一张稀有牌，掉 5 点生命', not: weakened(5), go: (run) => (lose(run, 5), `被书咬了一口，学会了${offer(run, 2, [run.hero])}。`) }
+		]
+	},
+	{
+		id: 'terminal', name: '深夜终端', art: 'deco-arcade', text: '一台半夜还亮着屏的旧终端，光标在报错行旁一闪一闪：「要热修，还是回滚重来？」',
+		choices: [
+			{
+				label: '手写热补丁',
+				hint: '挑一张升级（带「航线补给」免扣血，否则掉 5 生命）',
+				not: (run) => (!choices(run, 'up').length && '都升过了') || (run.boon !== 'task' && weakened(5)(run)),
+				go: (run) => {
+					if (run.boon !== 'task') lose(run, 5);
+					run.ask = { what: 'up', n: 1 };
+					return run.boon === 'task' ? '今天刚练过手，几行补丁无伤过测！' : '敲完最后一行，揉了揉发酸的手腕。';
+				}
+			},
+			{
+				label: '回滚并重铸',
+				hint: '挑一张牌重铸成高阶新牌',
+				not: (run) => !choices(run, 'morph').length && '没有可重铸的牌',
+				go: (run) => ((run.ask = { what: 'morph', n: 1 }), '旧分支清干净，冒出了一个更好的点子。')
+			},
+			{ label: '先打个补丁走人', hint: '得一张「补丁」', go: (run) => (gainCard(run, 'n-patch'), '「补丁」收进口袋，有备无患。') }
+		]
+	},
+	{
+		id: 'prompts', name: '羊皮提示卷', art: 'deco-books', text: '桌面堆着一摞写满咒语的提示词草稿，最上面写着：「请一步步思考……」',
+		choices: [
+			{
+				label: '精简提示词',
+				hint: '挑一张删掉，得 30 金币',
+				not: (run) => run.deck.length < 2 && '只剩一张牌了',
+				go: (run) => (gainGold(run, 30), (run.ask = { what: 'drop', n: 1 }), '删掉废话之后，思路瞬间清爽了不少。')
+			},
+			{
+				label: '套用思维链',
+				hint: '随机升级 2 张牌，牌里多一张「困惑」',
+				go: (run) => (gainCard(run, 'z-fog'), `多想了三层，顿悟了${upSome(run, 2)}，也多了一点小困惑。`)
+			},
+			{
+				label: '抄一段顺手的',
+				hint: '得一张稀有牌（带精答或圆桌祝福时自带升级）',
+				go: (run) => {
+					const upgraded = run.boon === 'ask' || run.boon === 'discuss';
+					return `记下了最顺手的一段：${offer(run, 2, [run.hero, 3], upgraded)}。`;
+				}
+			}
+		]
+	},
+	{
+		id: 'router', name: '星门分岔口', art: 'deco-dish', text: '路由牌吱呀呀转个不停，三条光缆分别亮着快车道、深潜道和默认道。',
+		choices: [
+			{
+				label: '切进快车道',
+				hint: '得一张「深呼吸」（带热机通道再得 35 金币）',
+				go: (run) => {
+					gainCard(run, 'n-breath');
+					if (run.boon === 'gateway') {
+						gainGold(run, 35);
+						return '线路全绿一路畅通！顺手领了 35 金币和一张「深呼吸」。';
+					}
+					return '切换成功，收获一张 0 费「深呼吸」。';
+				}
+			},
+			{
+				label: '走深度研究线',
+				hint: '花 45 金币，得一件稀有或史诗宝物',
+				not: poor(45),
+				go: (run) => (gainGold(run, -45), `在深潜回廊的尽头找到了${relic(run, [2, 3])}。`)
+			},
+			{ label: '稳妥默认路由', hint: '回 14 点生命', go: (run) => (heal(run, 14), '零报错抵达下一站，顺带歇了口气。') }
+		]
+	},
+	{
+		id: 'gallery', name: '暗房灵光墙', art: 'icon-album', text: '暗房里挂着几张刚显影的星港画作，色彩正微微往外溢出光点。',
+		choices: [
+			{
+				label: '临摹一张绝招',
+				hint: '复制一张牌（带「灵感泼墨」免扣血，否则掉 6 生命）',
+				not: (run) => (!choices(run, 'copy').length && '没有可复制的牌') || (run.boon !== 'draw' && weakened(6)(run)),
+				go: (run) => {
+					if (run.boon !== 'draw') lose(run, 6);
+					run.ask = { what: 'copy', n: 1 };
+					return run.boon === 'draw' ? '今天画过图，笔触一气呵成！' : '蘸着微光拓印出一张一模一样的牌。';
+				}
+			},
+			{
+				label: '把废片兑成颜料',
+				hint: '得 50 金币和一份随机便当',
+				go: (run) => {
+					gainGold(run, 50);
+					const got = gainSnack(run, pick(snacks, dice(run)).id);
+					if (!got) {
+						gainGold(run, 20);
+						return '包里装不下便当，老板多补了 20 金币。';
+					}
+					return '换来 50 金币，还蹭到一份热腾腾的暗房夜宵。';
+				}
+			},
+			{ label: '欣赏一会儿就走', hint: '回 10 点生命', go: (run) => (heal(run, 10), '看了几幅好画，精神好了不少。') }
 		]
 	}
 ];

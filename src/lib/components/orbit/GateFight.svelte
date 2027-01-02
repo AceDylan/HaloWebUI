@@ -14,9 +14,10 @@
 	export let stage: Stage;
 	export let team: Array<{ sheet: Sheet; name: string }>;
 	export let seed = Math.floor(Math.random() * 4294967296);
+	export let dutyIds: ReadonlySet<HeroId> | undefined = undefined;
 
 	const dispatch = createEventDispatcher<{ over: Fight; quit: void }>();
-	const f = startFight(stage, team, seed);
+	const f = startFight(stage, team, seed, dutyIds);
 	const quiet = calm();
 	const kitOf = (u: Unit) => kits[u.id as HeroId];
 
@@ -267,6 +268,13 @@
 	</div>
 
 	<div class="field">
+		{#if f.synergies.length}
+			<div class="syn-bar" aria-label="生效羁绊" data-halo-gate-fight-syns>
+				{#each f.synergies as syn (syn.id)}
+					<span class="syn-pill" title={syn.about}><img src={artUrl(syn.icon)} alt="" />{syn.name}</span>
+				{/each}
+			</div>
+		{/if}
 		{#if banner}<p class="banner" aria-live="polite">{banner}</p>{/if}
 		<div class="side foes">
 			{#each foes as u (u.uid)}
@@ -452,6 +460,35 @@
 		overflow: hidden;
 		background: linear-gradient(rgba(30, 14, 52, 0.12), rgba(30, 14, 52, 0.34)), var(--bg) center / cover;
 		container-type: size;
+	}
+	.syn-bar {
+		position: absolute;
+		top: 4px;
+		left: 8px;
+		z-index: 3;
+		display: flex;
+		flex-wrap: wrap;
+		gap: 4px;
+		max-width: 72%;
+		pointer-events: auto;
+	}
+	.syn-pill {
+		display: inline-flex;
+		align-items: center;
+		gap: 3px;
+		padding: 1px 7px 1px 4px;
+		border: 2px solid var(--ink);
+		border-radius: 999px;
+		background: rgba(255, 248, 224, 0.92);
+		color: var(--ink);
+		font-size: 10.5px;
+		font-weight: 850;
+		white-space: nowrap;
+	}
+	.syn-pill img {
+		width: 14px;
+		height: 14px;
+		object-fit: contain;
 	}
 	.side {
 		display: flex;

@@ -2,6 +2,7 @@
 	// A climb under way: the map, and what each stop has (fight, prizes, shop, rest, a meeting).
 	import { createEventDispatcher, tick } from 'svelte';
 	import { artUrl } from './art';
+	import { boonOf } from './deck-boons';
 	import DeckCard from './DeckCard.svelte';
 	import DeckFight from './DeckFight.svelte';
 	import Errand from './Errand.svelte';
@@ -63,7 +64,8 @@
 			!stop ? [] : r === ROWS - 1 ? [{ x1: X(lane), y1: Y(r), x2: 50, y2: Y(r + 0.9), on: run.row === r && run.lane === lane }] : stop.to.map((to) => ({ x1: X(lane), y1: Y(r), x2: X(to), y2: Y(r + 1), on: run.row === r && run.lane === lane }))
 		)
 	);
-	const askText = { drop: '删掉哪一张？', up: '升级哪一张？', copy: '要哪一张的分身？' };
+	const askText = { drop: '删掉哪一张？', up: '升级哪一张？', copy: '要哪一张的分身？', morph: '把哪一张重铸成高阶新牌？' };
+	$: activeBoon = boonOf(run.boon);
 	$: sorted = [...run.deck].sort((a, b) => cardOf(a.id).by - cardOf(b.id).by || a.id.localeCompare(b.id));
 	const powers = (id: string, up: boolean) => fxOf(cardOf(id), up).length > 0 || goneOf(cardOf(id), up);
 </script>
@@ -96,7 +98,8 @@
 			</div>
 		</div>
 		<div class="bag">
-			{#each run.relics as id (id)}<span title={relicOf(id).about}><img src={artUrl(`rl-${id}`)} alt="" /><small>{relicOf(id).name}</small></span>{:else}<small>还没有宝物。宝箱、精英和商店里会有。</small>{/each}
+			{#if activeBoon}<span class="boon-tag" title={`${activeBoon.source}：${activeBoon.about}`} data-halo-deck-active-boon={activeBoon.id}><img src={artUrl(activeBoon.icon)} alt="" /><small>{activeBoon.name}</small></span>{/if}
+			{#each run.relics as id (id)}<span title={relicOf(id).about}><img src={artUrl(`rl-${id}`)} alt="" /><small>{relicOf(id).name}</small></span>{:else}{#if !activeBoon}<small>还没有宝物。宝箱、精英和商店里会有。</small>{/if}{/each}
 		</div>
 		<div class="foot">
 			{#each Object.entries(names) as [kind, name]}{#if kind !== 'boss'}<span><img src={artUrl(artFor(kind === 'elite' ? 'elite' : kind === 'shop' ? 'shop' : kind === 'rest' ? 'rest' : kind === 'chest' ? 'chest' : kind === 'event' ? 'event' : 'fight'))} alt="" />{name}</span>{/if}{/each}
@@ -159,7 +162,8 @@
 			{:else}<div class="g-acts">
 				<button type="button" class="g-btn is-mint" disabled={has(run, 'sun')} on:click={() => did(() => rest(run, 'sleep'), 'level')}><img src={artUrl('rl-pillow')} alt="" />{has(run, 'sun') ? '太阳太亮，睡不着' : `睡一觉，回 ${Math.min(restHeal(run), run.max - run.hp)}`}</button>
 				<button type="button" class="g-btn is-gold" disabled={!choices(run, 'up').length} on:click={() => did(() => rest(run, 'study'))}><img src={artUrl('icon-book')} alt="" />练一张牌</button>
-				{#if has(run, 'sun') && !choices(run, 'up').length}<button type="button" class="g-btn" on:click={() => did(() => leaveRoom(run))}>坐一会儿就走</button>{/if}
+				<button type="button" class="g-btn is-sky" disabled={!choices(run, 'morph').length} data-halo-deck-morph on:click={() => did(() => rest(run, 'morph'))}><img src={artUrl('icon-mix')} alt="" />重铸一张牌</button>
+				{#if has(run, 'sun') && !choices(run, 'up').length && !choices(run, 'morph').length}<button type="button" class="g-btn" on:click={() => did(() => leaveRoom(run))}>坐一会儿就走</button>{/if}
 			</div>{/if}
 		</div></div>
 	{:else if room?.kind === 'event' && story}
@@ -241,6 +245,10 @@
 		margin-left: auto;
 		padding: 3px 10px;
 		white-space: nowrap;
+	}
+	.bag .boon-tag {
+		border-color: var(--ink);
+		background: #ffe48a;
 	}
 	.map {
 		position: relative;

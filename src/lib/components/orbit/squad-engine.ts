@@ -18,13 +18,18 @@ import {
 	RUNE_ROUNDS,
 	runes,
 	SHOP_SIZE,
+	squadTools,
 	STAR_MOST,
 	starUp,
+	TOOL_BAG_MAX,
+	TOOL_DROP_ROUNDS,
+	TOOL_SLOTS,
 	XP_COST,
 	xpFor,
 	type Enemy,
 	type Job,
-	type RuneId
+	type RuneId,
+	type SquadToolId
 } from './squad-data';
 
 export interface Unit {
@@ -34,6 +39,8 @@ export interface Unit {
 	/** on the board: column and row (0 is the front); on the bench: x is the seat, y is −1 */
 	x: number;
 	y: number;
+	/** equipped HaloWebUI workbench tools (0..2) */
+	tools?: SquadToolId[];
 }
 export interface Game {
 	round: number;
@@ -59,9 +66,32 @@ export interface Game {
 	rank?: number;
 	runes?: RuneId[];
 	offer?: RuneId[] | null;
+	/** unequipped HaloWebUI tools waiting in the toolbox */
+	bag?: SquadToolId[];
 }
-export function newGame(seed: number, rank = 1, bonusGold = 0): Game {
-	const g: Game = { rank, runes: [], offer: null, round: 1, gold: 5 + Math.max(0, Math.min(3, Math.floor(bonusGold))), level: 3, xp: 0, lives: LIVES, units: [], shop: [], locked: false, streak: 0, wins: 0, ids: 1, seed, rolls: 0, over: '', endless: false, paid: 0 };
+export function newGame(seed: number, rank = 1, bonusGold = 0, startTool?: SquadToolId | null): Game {
+	const g: Game = {
+		rank,
+		runes: [],
+		offer: null,
+		bag: startTool ? [startTool] : [],
+		round: 1,
+		gold: 5 + Math.max(0, Math.min(3, Math.floor(bonusGold))),
+		level: 3,
+		xp: 0,
+		lives: LIVES,
+		units: [],
+		shop: [],
+		locked: false,
+		streak: 0,
+		wins: 0,
+		ids: 1,
+		seed,
+		rolls: 0,
+		over: '',
+		endless: false,
+		paid: 0
+	};
 	stock(g);
 	return g;
 }
@@ -92,6 +122,10 @@ function combine(g: Game, who: number): Unit | null {
 		const same = g.units.filter((u) => u.who === who && u.star === star).sort((a, b) => b.y - a.y);
 		if (same.length < 3) continue;
 		const [keep, ...rest] = same.slice(0, 3);
+		const allTools = [...(keep.tools ?? []), ...rest.flatMap((u) => u.tools ?? [])];
+		keep.tools = allTools.slice(0, TOOL_SLOTS);
+		const overflow = allTools.slice(TOOL_SLOTS);
+		if (overflow.length) g.bag = [...(g.bag ?? []), ...overflow].slice(0, TOOL_BAG_MAX);
 		g.units = g.units.filter((u) => !rest.includes(u));
 		keep.star++;
 		made = keep;
@@ -111,8 +145,28 @@ export function hire(g: Game, i: number): { ok: boolean; made: Unit | null } {
 }
 export const worth = (u: Unit) => members[u.who].cost * 3 ** (u.star - 1);
 export function dismiss(g: Game, u: Unit) {
+	if (u.tools?.length) g.bag = [...(g.bag ?? []), ...u.tools].slice(0, TOOL_BAG_MAX);
 	g.gold += worth(u);
 	g.units = g.units.filter((o) => o !== u);
+}
+export function equip(g: Game, u: Unit, bagIndex: number): boolean {
+	const bag = g.bag ?? [];
+	const tool = bag[bagIndex];
+	const cur = u.tools ?? [];
+	if (!tool || cur.length >= TOOL_SLOTS) return false;
+	bag.splice(bagIndex, 1);
+	g.bag = bag;
+	u.tools = [...cur, tool];
+	return true;
+}
+export function unequip(g: Game, u: Unit, slotIndex: number): boolean {
+	const cur = u.tools ?? [];
+	const tool = cur[slotIndex];
+	if (!tool) return false;
+	cur.splice(slotIndex, 1);
+	u.tools = cur;
+	g.bag = [...(g.bag ?? []), tool].slice(0, TOOL_BAG_MAX);
+	return true;
 }
 export function reroll(g: Game): boolean {
 	if (g.gold < REROLL) return false;
@@ -217,26 +271,36 @@ export function enemiesOf(round: number, seed: number, rank = 1): Enemy[] {
 	return out;
 }
 
-/** After a fight: pay, interest, a new shop. */
-export function advance(g: Game, won: boolean) {
+/** After a fight: pay, interest, optional tool drop, a new shop. Returns dropped tool id if any. */
+export function advance(g: Game, won: boolean): SquadToolId | null {
 	g.streak = won ? Math.max(1, g.streak + 1) : Math.min(-1, g.streak - 1);
 	if (won) g.wins++;
 	else g.lives--;
 	const interest = Math.min(3, Math.floor(g.gold / 10));
 	g.gold += 5 + interest + hasRune(g, 'bounty') * 2 + (won ? 1 : 0) + (Math.abs(g.streak) >= 3 ? 1 : 0) + (won && g.round % 5 === 0 ? 3 : 0);
 	learn(g, 2);
+	let drop: SquadToolId | null = null;
+	if (won && (TOOL_DROP_ROUNDS.includes(g.round) || (g.round > ROUNDS && g.round % 5 === 0))) {
+		const bag = g.bag ?? [];
+		if (bag.length < TOOL_BAG_MAX) {
+			const idx = Math.floor(seeded(g.seed + g.round * 3571)() * squadTools.length);
+			drop = squadTools[idx].id;
+			g.bag = [...bag, drop];
+		}
+	}
 	if (g.lives <= 0) {
 		g.over = 'lost';
-		return;
+		return drop;
 	}
 	if (g.round === ROUNDS && !g.endless) {
 		g.over = 'won';
-		return;
+		return drop;
 	}
 	if (RUNE_ROUNDS.includes(g.round) || (g.round > ROUNDS && g.round % 5 === 1)) offerRunes(g);
 	g.round++;
 	if (!g.locked) stock(g);
 	g.locked = false;
+	return drop;
 }
 export function goOn(g: Game) {
 	g.paid += payOf(g);
@@ -277,6 +341,13 @@ export interface Fighter {
 	lunge: number;
 	dead: boolean;
 	dealt: number;
+	critBonus: number;
+	spellBonus: number;
+	regenRate: number;
+	manaOnHit: number;
+	manaOnKill: number;
+	markOnCast: boolean;
+	toolCount: number;
 }
 export interface Fx { kind: 'shot' | 'hit' | 'ring' | 'word' | 'star' | 'heal'; x: number; y: number; tx: number; ty: number; life: number; max: number; text: string; color: string; r: number }
 export interface Fight {
@@ -304,10 +375,15 @@ export function startFight(
 	const on = Object.fromEntries(bondsOf(units).map((b) => [b.id, b.on]));
 	const all: Fighter[] = units.map((u) => {
 		const m = members[u.who];
+		const tools = u.tools ?? [];
+		const hasT = (id: SquadToolId) => tools.filter((t) => t === id).length;
 		const liveMul = 1 + Math.max(0, Math.min(0.1, palBonus[m.pal] ?? 0));
 		const up = starUp(u.star) * (1 + bondBonus(bondLevel(won[u.who] ?? 0))) * (1 + (u.star === 1 ? rune('rookie') : u.star === 3 ? rune('elite') : 0) * 0.35) * liveMul;
-		const life = m.hp * up * (1 + rune('vigor') * 0.2);
+		const life = m.hp * up * (1 + rune('vigor') * 0.2 + hasT('context') * 0.28 + hasT('vault') * 0.15);
 		const dev = on.dev ?? 0;
+		const speedMul =
+			((on['1'] ?? 0) >= 2 ? [1.4, 1.65][on['1'] - 2] : (on['1'] ?? 0) === 1 && m.pal === 1 ? 1.25 : 1) *
+			(1 + rune('haste') * 0.15 + hasT('search') * 0.18 + hasT('router') * 0.28);
 		return {
 			id: u.id,
 			side: 0,
@@ -319,14 +395,14 @@ export function startFight(
 			y: ROWS + u.y + 0.5,
 			hp: life,
 			max: life,
-			hurt: m.hurt * up * few * (1 + rune('might') * 0.18) * [1, 1, 1, 1.45, 1.8][dev] * (m.job === 'dev' ? 1 + Math.min(2, dev) * 0.25 : 1),
-			every: m.every / ((on['1'] ?? 0) >= 2 ? [1.4, 1.65][on['1'] - 2] : (on['1'] ?? 0) === 1 && m.pal === 1 ? 1.25 : 1) / (1 + rune('haste') * 0.15),
-			range: m.range,
-			armor: m.armor + rune('armor') * 9,
+			hurt: m.hurt * up * few * (1 + rune('might') * 0.18 + hasT('review') * 0.22 + hasT('wrench') * 0.18) * [1, 1, 1, 1.45, 1.8][dev] * (m.job === 'dev' ? 1 + Math.min(2, dev) * 0.25 : 1),
+			every: m.every / speedMul,
+			range: m.range + hasT('search'),
+			armor: m.armor + rune('armor') * 9 + hasT('retry') * 10,
 			cd: 0.4 + (u.id % 5) * 0.08,
-			mana: [0, 30, 55, 100][on.plan ?? 0] + rune('spark') * 25,
+			mana: [0, 30, 55, 100][on.plan ?? 0] + rune('spark') * 25 + hasT('answer') * 35,
 			need: m.mana,
-			shield: life * 0.2 * rune('shield'),
+			shield: life * (0.2 * rune('shield') + hasT('context') * 0.18),
 			stun: 0,
 			mark: 0,
 			spikes: 0,
@@ -336,7 +412,14 @@ export function startFight(
 			flash: 0,
 			lunge: 0,
 			dead: false,
-			dealt: 0
+			dealt: 0,
+			critBonus: hasT('review') * 0.2,
+			spellBonus: 1 + hasT('answer') * 0.3,
+			regenRate: hasT('retry') * 0.025,
+			manaOnHit: hasT('router') * 5,
+			manaOnKill: hasT('wrench') * 30,
+			markOnCast: hasT('vault') > 0,
+			toolCount: tools.length
 		};
 	});
 	enemies.forEach((e, i) =>
@@ -368,7 +451,14 @@ export function startFight(
 			flash: 0,
 			lunge: 0,
 			dead: false,
-			dealt: 0
+			dealt: 0,
+			critBonus: 0,
+			spellBonus: 1,
+			regenRate: 0,
+			manaOnHit: 0,
+			manaOnKill: 0,
+			markOnCast: false,
+			toolCount: 0
 		})
 	);
 	const agy = on['2'] ?? 0;
@@ -400,7 +490,7 @@ function strike(f: Fight, from: Fighter | null, to: Fighter, hurt: number, spell
 		const slip = Math.max(f.team.dodge, members[to.who]?.pal === 2 ? f.team.dodgePal : 0);
 		if (f.rand() < slip) return spark(f, { kind: 'word', x: to.x, y: to.y - 0.5, text: '躲开', color: '#bfe9ff', life: 0.6, max: 0.6 });
 	}
-	const crit = from?.side === 0 && f.rand() < f.team.crit;
+	const crit = from?.side === 0 && f.rand() < f.team.crit + from.critBonus;
 	let real = hurt * (crit ? 1.8 : 1) * (from?.side === 0 && to.boss ? f.team.giant : 1) * (to.mark > 0 ? 1.35 : 1) * (from && from.might > 0 ? 1.25 : 1) * (to.side === 0 ? 1 - f.team.soak : 1) * (spell ? 1 : 30 / (30 + to.armor)) * (1 + Math.max(0, f.t - 22) * 0.07);
 	if (to.spikes > 0 && from && from !== to) {
 		const back = real * 0.5;
@@ -420,6 +510,7 @@ function strike(f: Fight, from: Fighter | null, to: Fighter, hurt: number, spell
 		one.dead = true;
 		spark(f, { kind: 'ring', x: one.x, y: one.y, color: '#fff3c4', r: 0.7 });
 		f.sounds.push('kill');
+		if (one === to && from && !from.dead && from.manaOnKill > 0) from.mana = Math.min(from.need, from.mana + from.manaOnKill);
 	}
 }
 function cast(f: Fight, u: Fighter) {
@@ -428,7 +519,7 @@ function cast(f: Fight, u: Fighter) {
 	if (!foes.length) return;
 	const near = [...foes].sort((a, b) => far(a, u) - far(b, u));
 	const crowd = [...foes].sort((a, b) => foes.filter((o) => far(o, b) < 1.4).length - foes.filter((o) => far(o, a) < 1.4).length)[0];
-	const power = starUp(Math.max(1, u.star)) * f.team.spell;
+	const power = starUp(Math.max(1, u.star)) * f.team.spell * u.spellBonus;
 	const area = (x: number, y: number, r: number, hurt: number, color: string) => {
 		spark(f, { kind: 'ring', x, y, r, color, life: 0.5, max: 0.5 });
 		for (const o of foes) if (Math.hypot(o.x - x, o.y - y) < r) strike(f, u, o, hurt, true);
@@ -438,6 +529,7 @@ function cast(f: Fight, u: Fighter) {
 		area(near[0].x, near[0].y, 1.5, u.hurt * 1.5, '#ff7a6a');
 		return;
 	}
+	if (u.markOnCast && near[0]) near[0].mark = Math.max(near[0].mark, 4);
 	spark(f, { kind: 'word', x: u.x, y: u.y - 0.8, text: members[u.who].skill, color: '#fff', life: 0.9, max: 0.9 });
 	switch (u.who) {
 		case 0:
@@ -553,7 +645,8 @@ export function stepFight(f: Fight, dt: number) {
 	for (const u of f.all) {
 		if (u.dead) continue;
 		for (const key of ['flash', 'mark', 'spikes', 'might', 'haste', 'lunge'] as const) u[key] = Math.max(0, u[key] - dt);
-		if (u.side === 0 && f.team.regen) u.hp = Math.min(u.max, u.hp + u.max * f.team.regen * dt);
+		const regen = (u.side === 0 ? f.team.regen : 0) + u.regenRate;
+		if (regen) u.hp = Math.min(u.max, u.hp + u.max * regen * dt);
 		if (u.stun > 0) {
 			u.stun -= dt;
 			continue;
@@ -590,7 +683,7 @@ export function stepFight(f: Fight, dt: number) {
 		u.cd -= dt * (u.haste > 0 ? 1.4 : 1);
 		if (u.cd > 0) continue;
 		u.cd = u.every;
-		u.mana += 12;
+		u.mana += 12 + u.manaOnHit;
 		u.lunge = 0.18;
 		if (u.range > 1) spark(f, { kind: 'shot', x: u.x, y: u.y - 0.2, tx: aim.x, ty: aim.y - 0.1, color: u.side ? '#ff8a7a' : '#ffe066', life: 0.18, max: 0.18 });
 		else spark(f, { kind: 'hit', x: (u.x + aim.x) / 2, y: (u.y + aim.y) / 2, life: 0.15, max: 0.15 });

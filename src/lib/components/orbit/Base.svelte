@@ -5,6 +5,7 @@
 	import type { RunnerVoyage } from '$lib/apis/hermes';
 	import { acts } from './acts';
 	import { artUrl } from './art';
+	import { claimCombos, combosOf, combosWaiting } from './base-combos';
 	import {
 		arranged,
 		buildingOf,
@@ -130,6 +131,15 @@
 	$: standing = (items, lots, beat, new Set(view ? view.folk.spots.map((s) => s.kind) : []));
 	$: granted = wishesOf($save).filter((w) => wishDone($save, items, w)).length;
 	$: booked = bookWaiting($save);
+	$: combos = combosOf($save, items, ground, lots.length > 0);
+	$: dueCombos = combosWaiting($save, items, ground, lots.length > 0);
+	const LOT_PLACE: Partial<Record<LotId, { place: Place; label: string }>> = {
+		tower: { place: 'crew', label: '去调度塔' },
+		power: { place: 'gate', label: '去星门讨伐' },
+		lab: { place: 'cargo', label: '去星际物流' },
+		studio: { place: 'treasure', label: '去图库寻宝' },
+		library: { place: 'taste', label: '去我的眼光' }
+	};
 
 	onMount(() => {
 		recallCity();
@@ -429,6 +439,17 @@
 		play('chest');
 		tell(`玩法图鉴 ${list.at(-1)?.at} 种，得 ${list.reduce((n, g) => n + g.coins, 0)} 星币`);
 	}
+	function takeCombos() {
+		const list = dueCombos;
+		if (!list.length) return;
+		let paid = 0;
+		change((s) => (paid = claimCombos(s, list)));
+		if (!paid) return;
+		play('win');
+		buzz(35);
+		for (const w of about()) view.folk.cheer(w, '★');
+		tell(`主题街区「${list.map((c) => c.name).join('、')}」落成，得 ${paid} 星币`);
+	}
 	function giveWish(i: number) {
 		const wish = wishesOf($save)[i];
 		if (!wish) return;
@@ -528,8 +549,10 @@
 		<div class="top">
 			<button type="button" class="g-btn is-small is-gold" disabled={waiting < 1} on:click={collect}><img src={artUrl('icon-coin')} alt="星币" />收 {waiting}</button>
 			{#if gifts}<button type="button" class="g-btn is-small is-coral" on:click={() => unwrap(lots)}><img src={artUrl('city-gift')} alt="" />竣工礼包 {gifts}</button>{/if}
+			{#if dueCombos.length}<button type="button" class="g-btn is-small is-gold" data-halo-base-combo-claim on:click={takeCombos}>领街区奖 +{dueCombos.reduce((n, c) => n + c.coins, 0)}</button>{/if}
 			{#if booked.length}<button type="button" class="g-btn is-small is-coral" on:click={takeBook}>领图鉴 {booked.at(-1)?.at} 种</button>{/if}
-			<span class="chip" title={`最多攒 ${SAFE_HOURS} 小时${lots.length ? `。城区 ${income.city.floors} 层楼，住 ${income.city.pop} 人，每小时 ${Math.round(income.city.rate)}` : ''}`}>每小时 {Math.round(income.rate)}</span>
+			<span class="chip" title={`最多攒 ${SAFE_HOURS} 小时${lots.length ? `。城区 ${income.city.floors} 层楼，住 ${income.city.pop} 人，每小时 ${Math.round(income.city.rate)}` : ''}${income.combos.pct ? `。主题街区 +${income.combos.pct}%` : ''}`}>每小时 {Math.round(income.rate)}</span>
+			{#if income.combos.count}<span class="chip is-mint" data-halo-base-combos-chip>街区 {income.combos.count}/{combos.length} +{income.combos.pct}%</span>{/if}
 			{#if shiftBonus(fleet)}<span class="chip is-mint">今天的任务 +{shiftBonus(fleet)}%</span>{/if}
 			{#if due.length}
 				<button type="button" class="g-btn is-small is-coral" on:click={claim}>领「{due.at(-1)?.title}」</button>
@@ -596,6 +619,7 @@
 				</div>
 				<div class="acts">
 					{#if here.fresh}<button type="button" class="g-btn is-small is-gold" on:click={() => here && unwrap([here])}>拆礼包 +{here.fresh * GIFT_COINS}</button>{/if}
+					{#if LOT_PLACE[here.lot.id]}<button type="button" class="g-btn is-small is-mint" data-halo-city-lot-go={here.lot.id} on:click={() => { const t = here && LOT_PLACE[here.lot.id]; if (t) go(t.place); }}>{LOT_PLACE[here.lot.id]?.label}</button>{/if}
 					<button type="button" class="g-btn is-small is-sky" on:click={() => spot && send(spot)}>叫人来{act?.name}</button>
 				</div>
 			</div>
@@ -683,7 +707,7 @@
 			{:else if tab === 'wish'}
 				<YardWish {items} onGive={giveWish} onSwap={swapWish} onDo={doWish} />
 			{:else if tab === 'book'}
-				<YardBook {standing} {onPlay} />
+				<YardBook {standing} {combos} {onPlay} />
 			{:else if tab === 'set'}
 				<YardSet onChange={onSet} />
 			{/if}

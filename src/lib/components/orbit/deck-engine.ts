@@ -8,6 +8,7 @@ import {
 	wayAt, ways, worldIds,
 	type Act, type Card, type Fx, type Relic, type RelicId, type St, type StatusId, type TurretId, type TwistId
 } from './deck-data';
+import type { WorkBoonId } from './deck-boons';
 import { hash, pick, pickWeighted, shuffle } from './rand';
 import { add, addToday, atLeast, earn, num } from './save';
 import { styleOf, type StyleId } from './styles';
@@ -73,6 +74,8 @@ export interface Fight {
 	later: { draw: number; energy: number };
 	firstHit: boolean;
 	struck: boolean;
+	boonSkillUsed?: boolean;
+	boonEnergyTurn?: boolean;
 }
 export interface Offer {
 	id: string;
@@ -112,7 +115,9 @@ export interface Run {
 	room: Room | null;
 	fight: Fight | null;
 	/** a card to choose: for what */
-	ask: { what: 'drop' | 'up' | 'copy'; n: number } | null;
+	ask: { what: 'drop' | 'up' | 'copy' | 'morph'; n: number } | null;
+	/** optional real-work HaloWebUI boon carried for this climb */
+	boon?: WorkBoonId;
 	u: number;
 	drops: number;
 	again: number;
@@ -176,6 +181,8 @@ export interface Start {
 	/** Optional bounded live-duty boosts (climb mode only; ignored in daily for fairness). */
 	liveHp?: number;
 	liveGold?: number;
+	/** Optional HaloWebUI work boon unlocked by today's real work (climb mode only). */
+	boon?: WorkBoonId | '';
 }
 export const dailyOf = (day: string) => {
 	const rng = { rng: hash(`deck.${day}`) };
@@ -193,7 +200,8 @@ export function setOut(s: OrbitSave, go: Start): Run {
 		// what is not open yet cannot turn up; the day's climb is the same for everybody
 		pool: cards.filter((one) => one.rare > 0 && (one.by === hero || one.by === 3) && (daily || cardOpen(s, one))).map((one) => one.id),
 		rpool: relics.filter((r) => r.rare < 4 && (r.by === undefined || r.by === hero) && (daily || relicOpen(s, r))).map((r) => r.id),
-		shards: 0, floors: 0, elites: 0, bosses: 0, best: 0, seen: {}, beaten: {}, at: Date.now()
+		shards: 0, floors: 0, elites: 0, bosses: 0, best: 0, seen: {}, beaten: {}, at: Date.now(),
+		...(daily || !go.boon ? {} : { boon: go.boon })
 	};
 	const rand = dice(run);
 	run.worlds = shuffle(worldIds, rand);
@@ -350,16 +358,17 @@ export function beginFight(run: Run, kind: Fight['kind'], log: Beat[] = []) {
 	if (mate(run, 'glm')) give('thorns', 1 + Math.ceil(mate(run, 'glm') / 2));
 	if (mate(run, 'gemini')) give('dex', 1);
 	if (mate(run, 'grok')) give('str', 1);
+	if (run.boon === 'paper') give('dex', 1);
 	for (const foe of foes) {
-		if (has(run, 'lens')) foe.st.vul = 1;
+		if (has(run, 'lens') || run.boon === 'ask') foe.st.vul = (foe.st.vul ?? 0) + 1;
 		if (has(run, 'fan')) foe.st.weak = 1;
 		if (has(run, 'anchor')) foe.st.str = (foe.st.str ?? 0) + 1;
 		if (has(run, 'compass') && foe.kind !== 'foe') foe.hp = Math.round(foe.hp * 0.8);
 	}
 	const deck = shuffle(run.deck, rand).map((one) => ({ ...one }));
 	run.fight = {
-		kind, turn: 0, phase: 'me', queue: [], foes, energy: 0, block: 0, st: me, pages: has(run, 'ink') ? 3 : 0, turrets: has(run, 'toolbox') ? ['laser'] : [],
-		draw: deck, hand: [], pile: [], gone: [], played: 0, attacks: 0, total: 0, later: { draw: 0, energy: 0 }, firstHit: true, struck: false
+		kind, turn: 0, phase: 'me', queue: [], foes, energy: 0, block: 0, st: me, pages: (has(run, 'ink') ? 3 : 0) + (run.boon === 'paper' ? 2 : 0), turrets: has(run, 'toolbox') ? ['laser'] : [],
+		draw: deck, hand: [], pile: [], gone: [], played: 0, attacks: 0, total: 0, later: { draw: 0, energy: 0 }, firstHit: true, struck: false, boonSkillUsed: false, boonEnergyTurn: false
 	};
 	run.room = { kind: 'fight' };
 	openTurn(run, log);
@@ -611,6 +620,15 @@ export function playCard(run: Run, u: number, foeU: number | null, log: Beat[] =
 		if (has(run, 'duck') && f.attacks % 3 === 0) giveMe(run, 'str', 1, log);
 	}
 	if (has(run, 'metro') && f.total % 8 === 0) f.energy++;
+	if (run.boon === 'draw' && card.kind === 'skill' && !f.boonSkillUsed) {
+		f.boonSkillUsed = true;
+		takeCards(run, 1);
+	}
+	if (run.boon === 'discuss' && f.played === 4 && !f.boonEnergyTurn) {
+		f.boonEnergyTurn = true;
+		f.energy++;
+		log.push({ k: 'say', who: ME, text: '圆桌共振 +1 能量' });
+	}
 	// a power stays in the air; what is used up is gone for this fight
 	if (card.kind !== 'power') (goneOf(card, one.up) ? f.gone : f.pile).push({ u: one.u, id: one.id, up: one.up });
 	settle(run, log);
@@ -645,6 +663,7 @@ export function openTurn(run: Run, log: Beat[] = []) {
 	f.energy = most + f.later.energy + (has(run, 'battery') ? f.energy : 0) + (f.turn === 1 && has(run, 'boots') ? 1 : 0);
 	f.played = f.attacks = 0;
 	f.struck = false;
+	f.boonEnergyTurn = false;
 	if (f.st.burn) {
 		const n = f.st.burn;
 		change(f.st, 'burn', -1);
@@ -657,8 +676,8 @@ export function openTurn(run: Run, log: Beat[] = []) {
 	if (has(run, 'clock') && f.turn >= 4) giveMe(run, 'str', 2, log);
 	let n = 5 + (f.st.more ?? 0) + f.later.draw + (has(run, 'book') ? 1 : 0) - (has(run, 'moon') ? 1 : 0) + (twist(run, 'library') ? 2 : 0);
 	if (f.turn === 1) {
-		n += (has(run, 'sticky') ? 2 : 0) + (mate(run, 'mistral') ? (mate(run, 'mistral') >= 4 ? 2 : 1) : 0);
-		guard(run, (has(run, 'cushion') ? 8 : 0) + (mate(run, 'deepseek') ? 3 + mate(run, 'deepseek') * 2 : 0) + mate(run, 'mistral') + (mate(run, 'gemini') > 1 ? mate(run, 'gemini') * 2 : 0), log);
+		n += (has(run, 'sticky') ? 2 : 0) + (mate(run, 'mistral') ? (mate(run, 'mistral') >= 4 ? 2 : 1) : 0) + (run.boon === 'task' ? 1 : 0);
+		guard(run, (has(run, 'cushion') ? 8 : 0) + (run.boon === 'task' ? 5 : 0) + (mate(run, 'deepseek') ? 3 + mate(run, 'deepseek') * 2 : 0) + mate(run, 'mistral') + (mate(run, 'gemini') > 1 ? mate(run, 'gemini') * 2 : 0), log);
 		if (has(run, 'bell')) f.hand.push(held(run, 'a-dart'), held(run, 'a-dart'));
 	}
 	f.later = { draw: 0, energy: 0 };
@@ -788,7 +807,7 @@ function settle(run: Run, log: Beat[]) {
 	if (!f || run.over || alive(run).length) return;
 	const kind = f.kind;
 	run.fight = null;
-	const back = (has(run, 'tea') ? 5 : 0) + (run.tal.mend ?? 0) + (mate(run, 'qwen') ? mate(run, 'qwen') + 1 : 0);
+	const back = (has(run, 'tea') ? 5 : 0) + (run.boon === 'gateway' ? 2 : 0) + (run.tal.mend ?? 0) + (mate(run, 'qwen') ? mate(run, 'qwen') + 1 : 0);
 	mend(run, back, log);
 	run.shards += Math.round((kind === 'boss' ? 24 : kind === 'elite' ? 8 : 2) * (1 + run.act * 0.25));
 	if (kind === 'elite') run.elites++;
@@ -854,7 +873,7 @@ export const gainGold = (run: Run, n: number) => void (run.gold = Math.max(0, ru
 function prizeOf(run: Run, kind: Fight['kind']): Room {
 	const rand = dice(run);
 	const coin = (kind === 'boss' ? 90 : kind === 'elite' ? between(rand, 28, 38) : between(rand, 12, 20)) * (1 + run.act * 0.15);
-	const gold = has(run, 'star') ? 0 : Math.round(coin * (has(run, 'coin') ? 1.4 : 1) * (1 + mate(run, 'hermes') * 0.12) * (run.heat >= 8 ? 0.8 : 1));
+	const gold = has(run, 'star') ? 0 : Math.round(coin * (has(run, 'coin') ? 1.4 : 1) * (1 + mate(run, 'hermes') * 0.12) * (run.heat >= 8 ? 0.8 : 1)) + (run.boon === 'gateway' ? 8 : 0);
 	const food = twist(run, 'hungry') || rand() < 0.34 + mate(run, 'image') * 0.08;
 	return { kind: 'prize', from: kind, gold, offers: offersOf(run, offerCount(run), kind, rand), relic: kind === 'elite' ? rollRelic(run, [1, 2, 3]) : '', snack: food ? pick(snacks, rand).id : '' };
 }
@@ -969,26 +988,39 @@ export function buyDrop(run: Run) {
 
 // ---- rest, and choosing a card ----
 export const restHeal = (run: Run) => Math.round(run.max * (run.heat >= 5 ? 0.22 : 0.3) + run.max * mate(run, 'kimi') * 0.06) + (has(run, 'pillow') ? 15 : 0);
-export function rest(run: Run, what: 'sleep' | 'study') {
+export function rest(run: Run, what: 'sleep' | 'study' | 'morph') {
 	if (run.room?.kind !== 'rest' || run.room.done) return;
 	if (what === 'sleep') {
 		if (has(run, 'sun')) return;
 		const before = run.hp;
 		run.hp = Math.min(run.max, run.hp + restHeal(run));
 		run.room.done = `睡了一觉，回了 ${run.hp - before} 点生命。`;
+	} else if (what === 'morph') {
+		if (!choices(run, 'morph').length) return;
+		run.ask = { what: 'morph', n: 1 };
+		run.room.done = '趁着炭火把旧牌重铸成了一张新招。';
 	} else {
 		if (!choices(run, 'up').length) return;
 		run.ask = { what: 'up', n: 1 };
 		run.room.done = '翻来覆去练了一晚上。';
 	}
 }
-export const choices = (run: Run, what: NonNullable<Run['ask']>['what']) => run.deck.filter((one) => (what === 'up' ? !one.up && Object.keys(cardOf(one.id).up).length > 0 : what === 'copy' ? cardOf(one.id).kind !== 'curse' : true));
+export const choices = (run: Run, what: NonNullable<Run['ask']>['what']) =>
+	run.deck.filter((one) => (what === 'up' ? !one.up && Object.keys(cardOf(one.id).up).length > 0 : what === 'copy' || what === 'morph' ? cardOf(one.id).kind !== 'curse' : true));
 export function answer(run: Run, u: number) {
 	const one = run.deck.find((h) => h.u === u);
 	if (!run.ask || !one || !choices(run, run.ask.what).includes(one)) return;
 	if (run.ask.what === 'up') one.up = true;
 	else if (run.ask.what === 'copy') gainCard(run, one.id, one.up);
-	else {
+	else if (run.ask.what === 'morph') {
+		const curRare = cardOf(one.id).rare;
+		const wantRare = curRare === 0 ? [2] : [2, 3];
+		const pool = run.pool.filter((id) => id !== one.id && wantRare.includes(cardOf(id).rare));
+		const fallback = run.pool.filter((id) => id !== one.id);
+		const picked = pick(pool.length ? pool : fallback.length ? fallback : [one.id], dice(run));
+		one.id = picked;
+		one.up = one.up && Object.keys(cardOf(picked).up).length > 0;
+	} else {
 		run.deck = run.deck.filter((h) => h !== one);
 		run.drops++;
 	}

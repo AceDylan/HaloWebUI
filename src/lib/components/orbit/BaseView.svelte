@@ -89,7 +89,8 @@
 	$: guests = visitorsOf($roster).join();
 	$: about = [...crew.keys(), ...(guests ? guests.split(',').map(Number) : [])];
 	$: night = skyOf($save) === 'night';
-	$: (folk.set({ items, ground, city: lots.length > 0, night, life: lifeOf($save) }), gather(about, away, flights));
+	$: hotLots = new Set(lots.filter((l) => l.week > 0 || l.open > 0).map((l) => `city-${l.lot.id}`));
+	$: (folk.set({ items, ground, city: lots.length > 0, night, life: lifeOf($save), hotLots }), gather(about, away, flights));
 	$: (folk.own(master, !!pet), about, away);
 	function gather(list: number[], out: number[], flying: Flight[]) {
 		// one who flies home is here when the ship is down

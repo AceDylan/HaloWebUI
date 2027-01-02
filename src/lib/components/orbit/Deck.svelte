@@ -1,7 +1,9 @@
 <script lang="ts">
 	// 星牌秘境: who sets out, with whom and how dangerous; what one has found; what lasts.
 	import { onDestroy, onMount } from 'svelte';
+	import { hermesBackgroundRuns } from '$lib/stores';
 	import { artUrl } from './art';
+	import { availableBoonsOf, type WorkBoonId } from './deck-boons';
 	import DeckCard from './DeckCard.svelte';
 	import DeckClimb from './DeckClimb.svelte';
 	import {
@@ -9,12 +11,13 @@
 		type Card, type Mate, type Refund, type Talent
 	} from './deck-data';
 	import { bank, dailyOf, heatOpen, setOut, type Result, type Run } from './deck-engine';
-	import { crewOf, dutyNames, onDuty, roster, weekOf } from './crew-live';
+	import { crewBook, crewOf, dutyNames, onDuty, roster, weekOf } from './crew-live';
 	import { heroes, heroOf } from './heroes';
 	import { deckLiveOf } from './live-boosts';
 	import { dayKey } from './rand';
 	import { add, change, earn, keepRound, keptRound, num, own, prefer, save, stockOf } from './save';
 	import { buzz, play } from './sfx';
+	import { loadToday, todayCounts } from './today';
 
 	type Tab = 'go' | 'cards' | 'relics' | 'sky' | 'mates';
 	let tab: Tab = 'go';
@@ -32,8 +35,17 @@
 		const old = keptRound<Run>(ROUND);
 		kept = old?.v === 1 && !old.over ? old : null;
 		refund = refundOf($save);
+		void loadToday(30_000);
 	});
 	onDestroy(() => run && !run.over && keepRound(ROUND, run));
+
+	$: boons = availableBoonsOf({
+		today: $todayCounts,
+		runningTasks: $hermesBackgroundRuns.length,
+		crewBook: $crewBook
+	});
+	let chosenBoon: WorkBoonId | '' = '';
+	$: activeBoon = boons.some((b) => b.id === chosenBoon) ? chosenBoon : (boons[0]?.id ?? '');
 
 	$: shards = stockOf($save, 'shard');
 	$: who = Math.min(2, Math.max(0, Number($save.pref['dk.hero'] ?? 0))) as 0 | 1 | 2;
@@ -71,7 +83,8 @@
 			day,
 			seed: Math.floor(Math.random() * 4294967296),
 			liveHp: liveDeck.heroHp,
-			liveGold: liveDeck.mateGold
+			liveGold: liveDeck.mateGold,
+			boon: mode === 'climb' ? activeBoon : ''
 		});
 		kept = null;
 		keep();
@@ -206,6 +219,19 @@
 						<button type="button" class="g-btn is-small" on:click={() => (tab = 'mates')}>换人</button>
 					</section>
 				</div>
+				{#if boons.length}
+					<section class="g-card boons" data-halo-deck-boons>
+						<div class="boon-head"><b>今日真活祝愿</b><small>今天用过的 HaloWebUI 功能会化作一条构筑规则，带进本次爬塔</small></div>
+						<div class="boon-row">
+							{#each boons as b (b.id)}
+								<button type="button" class="boon-btn" aria-pressed={activeBoon === b.id} data-halo-deck-boon={b.id} on:click={() => ((chosenBoon = b.id), play('tap'))}>
+									<img src={artUrl(b.icon)} alt="" />
+									<span><b>{b.name}</b><small>{b.about}</small></span>
+								</button>
+							{/each}
+						</div>
+					</section>
+				{/if}
 				<div class="g-acts">
 					<button type="button" class="g-btn is-gold big" on:click={() => start('climb')}>出发</button>
 				</div>
@@ -515,6 +541,53 @@
 	}
 	.is-live {
 		background: #ffe48a;
+	}
+	.boons {
+		display: grid;
+		gap: 8px;
+		background: #fff7dd;
+	}
+	.boon-head {
+		display: flex;
+		flex-wrap: wrap;
+		align-items: baseline;
+		gap: 4px 8px;
+	}
+	.boon-row {
+		display: grid;
+		grid-template-columns: repeat(auto-fit, minmax(min(220px, 100%), 1fr));
+		gap: 8px;
+	}
+	.boon-btn {
+		display: flex;
+		align-items: center;
+		gap: 8px;
+		padding: 7px 9px;
+		border: 2.5px solid var(--ink);
+		border-radius: 14px;
+		background: var(--paper);
+		color: var(--ink);
+		text-align: left;
+		cursor: pointer;
+	}
+	.boon-btn[aria-pressed='true'] {
+		background: var(--gold);
+	}
+	.boon-btn img {
+		flex: none;
+		width: 30px;
+		height: 30px;
+		object-fit: contain;
+	}
+	.boon-btn span {
+		min-width: 0;
+	}
+	.boon-btn b {
+		display: block;
+		font-size: 13px;
+	}
+	.boon-btn small {
+		font-size: 11.5px;
 	}
 	.acts {
 		display: flex;

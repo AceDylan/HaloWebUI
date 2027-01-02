@@ -92,6 +92,8 @@ export interface World {
 	city: boolean;
 	night: boolean;
 	life: Life;
+	/** active project buildings (`city-<lot>`) with recent work or open suggestions draw extra visits */
+	hotLots?: ReadonlySet<string>;
 }
 export type FolkEvent = { type: 'use' | 'done'; who: number; spot: Spot; sent: boolean };
 
@@ -275,8 +277,9 @@ export class Folk {
 				const liking = 0.6 + (((w.who + 3) * 37 + spot.kind.length * 11 + spot.kind.charCodeAt(0)) % 10) / 9;
 				// one that plays draws others, and twenty lamps are not twenty times the fun of a swing
 				const draw = act.seats.length > 2 && this.taken(spot.key).size ? 1.8 : 1;
+				const hot = this.world.hotLots?.has(spot.kind) ? 1.75 : 1;
 				const dull = act.secs < 8 ? 0.35 : 1;
-				return { spot, w: w.past.includes(spot.kind) ? 0 : ((liking * draw * dull * (night ? (act.night ?? 0.8) : 1)) / (3 + far)) };
+				return { spot, w: w.past.includes(spot.kind) ? 0 : ((liking * draw * hot * dull * (night ? (act.night ?? 0.8) : 1)) / (3 + far)) };
 			})
 			.filter((r) => r.w > 0);
 		for (let tries = 0; tries < 3 && rows.length; tries++) {

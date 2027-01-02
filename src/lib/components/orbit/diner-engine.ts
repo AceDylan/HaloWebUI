@@ -63,6 +63,11 @@ export interface Evening {
 	combo: number;
 	bestCombo: number;
 	comboLeft: number;
+	/** 满堂红 Fever remaining seconds (triggered every FEVER_AT combo) */
+	fever: number;
+	fevers: number;
+	/** Prompt-service thank-you tips from real-work crew guests (capped per evening) */
+	crewTips: { shards: number; shrimp: number; count: number };
 	plates: Record<string, number>;
 	met: Record<number, number>;
 	chefIn: number;
@@ -74,6 +79,9 @@ export interface Evening {
 }
 export const OPEN_SECONDS = 100;
 export const BURN_AFTER = 9;
+export const FEVER_AT = 6;
+export const FEVER_SECONDS = 10;
+export const CREW_TIP_CAP = 2;
 const COMBO_SECONDS = 5;
 
 export const start = (setup: Setup): Evening => ({
@@ -91,6 +99,9 @@ export const start = (setup: Setup): Evening => ({
 	combo: 0,
 	bestCombo: 0,
 	comboLeft: 0,
+	fever: 0,
+	fevers: 0,
+	crewTips: { shards: 0, shrimp: 0, count: 0 },
 	plates: {},
 	met: {},
 	chefIn: 3,
@@ -159,10 +170,17 @@ function serve(e: Evening, s: Sitting, dish: string) {
 	e.combo = e.comboLeft > 0 ? e.combo + 1 : 1;
 	e.comboLeft = setup.night?.combo ?? COMBO_SECONDS;
 	e.bestCombo = Math.max(e.bestCombo, e.combo);
+	if (e.combo > 0 && e.combo % FEVER_AT === 0) {
+		e.fever = FEVER_SECONDS;
+		e.fevers++;
+		e.sounds.push('ult');
+		e.notes.push({ kind: 'serve', seat: s.seat, text: '满堂红！', life: 1.4 });
+	}
 	const who = guests[s.guest];
 	const taste = (d.stove === setup.crowd ? 1.5 : 1) * (who?.likes === d.stove ? 1.2 : 1);
 	const cheer = 1 + (s.left / s.patience) * 0.4 * (who?.tip ?? 2) * setup.tip;
-	const coins = Math.round(d.price * setup.price * (1 + skillOf(setup.mastery[dish] ?? 0)) * taste * cheer * (1 + Math.min(e.combo - 1, setup.night?.run ? 25 : 10) * (setup.night?.run ?? 0.04)) * (setup.night?.stove === d.stove ? 2.5 : 1) * (s.guest >= CREW_GUEST ? 1.6 : 1));
+	const feverMul = e.fever > 0 ? 1.3 : 1;
+	const coins = Math.round(d.price * setup.price * feverMul * (1 + skillOf(setup.mastery[dish] ?? 0)) * taste * cheer * (1 + Math.min(e.combo - 1, setup.night?.run ? 25 : 10) * (setup.night?.run ?? 0.04)) * (setup.night?.stove === d.stove ? 2.5 : 1) * (s.guest >= CREW_GUEST ? 1.6 : 1));
 	s.paid += coins;
 	e.coins += coins;
 	e.served++;
@@ -173,6 +191,17 @@ function serve(e: Evening, s: Sitting, dish: string) {
 	if (s.order.every((o) => o.done)) {
 		s.bye = 1.1;
 		e.happy++;
+		if (s.guest >= CREW_GUEST && s.left >= s.patience * 0.45 && e.crewTips.count < CREW_TIP_CAP) {
+			e.crewTips.count++;
+			if (e.crewTips.count % 2 === 1) {
+				e.crewTips.shards += 2;
+				e.notes.push({ kind: 'pay', seat: s.seat, text: '谢礼 +2碎片', life: 1.5 });
+			} else {
+				e.crewTips.shrimp += 1;
+				e.notes.push({ kind: 'pay', seat: s.seat, text: '谢礼 +1蓝虾', life: 1.5 });
+			}
+			e.sounds.push('chest');
+		}
 	}
 }
 
@@ -182,6 +211,7 @@ export function step(e: Evening, dt: number) {
 	e.t += dt;
 	e.comboLeft = Math.max(0, e.comboLeft - dt);
 	if (!e.comboLeft) e.combo = 0;
+	e.fever = Math.max(0, e.fever - dt);
 	for (const n of e.notes) n.life -= dt;
 	e.notes = e.notes.filter((n) => n.life > 0);
 
@@ -207,11 +237,12 @@ export function step(e: Evening, dt: number) {
 	}
 	e.sittings = e.sittings.filter((s) => !s.bye || s.bye > 0.001);
 
+	const fireRate = setup.fire * (e.fever > 0 ? 1.35 : 1);
 	for (const p of e.pans) {
 		if (p.done < 1) {
-			p.done += (dt * setup.fire) / dishOf(p.dish).seconds;
+			p.done += (dt * fireRate) / dishOf(p.dish).seconds;
 			if (p.done >= 1) e.sounds.push('bite');
-		} else if (stoves[p.stove].burns && !p.burnt) {
+		} else if (stoves[p.stove].burns && !p.burnt && e.fever <= 0) {
 			p.stood += dt;
 			if (p.stood >= BURN_AFTER) {
 				p.burnt = true;

@@ -6,7 +6,7 @@
 	import Errand from './Errand.svelte';
 	import { errandsFor, stock as errandStock } from './errands';
 	import FishTank from './FishTank.svelte';
-	import { fishingTideOf, tideRadarOf } from './fishing-tide';
+	import { activeTidesOf, tideRadarOf } from './fishing-tide';
 	import { offPlays } from './off';
 	import { loadToday, todayCounts } from './today';
 	import { covered } from './ui';
@@ -94,12 +94,22 @@
 	$: zone = open[Number($save.pref.zone ?? 0)] ? Number($save.pref.zone ?? 0) : 0;
 	$: hour = hourOf(now);
 	$: weather = weatherOf(now);
-	$: tide = fishingTideOf({
+	$: tides = activeTidesOf({
 		runningTasks: $hermesBackgroundRuns.length,
 		runningWork: $workActivity.filter((w) => w.kind !== 'chat').length,
 		today: $todayCounts,
 		crewBook: $crewBook
 	});
+	let tidePick = '';
+	$: tide = tides.find((t) => t.weather === tidePick) ?? tides[0] ?? null;
+	function cycleTide() {
+		if (tides.length < 2) return;
+		const i = Math.max(0, tides.findIndex((t) => t.weather === tide?.weather));
+		const next = tides[(i + 1) % tides.length];
+		tidePick = next.weather;
+		play('tap', 1.1);
+		say(`已切换至${next.name}（${next.reason}）：${next.bonus}`);
+	}
 	$: tideRadar = tideRadarOf(tide, zone, $save, open);
 	$: tideSub = (() => {
 		if (!tide) return '';
@@ -341,11 +351,13 @@
 				data-halo-fishing-tide={tide.weather}
 				title={`${tide.reason}：${tide.bonus}`}
 				on:click={() => {
+					if (tides.length > 1) return cycleTide();
 					const names = tideRadar.here.map((t) => `${t.species.name}${t.caught ? '' : '（未解锁）'}`).join('、');
 					say(`${tide.name}（${tide.reason}）：${tide.bonus}${names ? `。本海域重点：${names}` : ''}`);
 				}}
 			>
-				<b>{tide.name}</b><small>{tideSub}</small>
+				<b>{tide.name}{#if tides.length > 1}<em class="tide-idx" data-halo-fishing-tide-switch>{tides.findIndex((t) => t.weather === tide?.weather) + 1}/{tides.length} 换</em>{/if}</b>
+				<small>{tideSub}</small>
 			</button>
 			{#if tideRadar.moveTo}
 				<button
@@ -616,6 +628,18 @@
 		font-size: 15px;
 		font-weight: 900;
 		line-height: 1.25;
+	}
+	.tide-idx {
+		display: inline-block;
+		margin-left: 5px;
+		padding: 0 5px;
+		border: 1.5px solid var(--ink);
+		border-radius: 999px;
+		background: #fffdf8;
+		font-size: 10.5px;
+		font-style: normal;
+		font-weight: 850;
+		vertical-align: 1px;
 	}
 	.chip.is-tide {
 		background: #e6ddff;

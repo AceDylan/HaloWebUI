@@ -2,6 +2,7 @@
 	// 玩法图鉴: everything that can be used in 星港 and who has been sent to do it.
 	import { acts } from './acts';
 	import { artUrl } from './art';
+	import type { DistrictComboState } from './base-combos';
 	import { itemArt } from './base-draw';
 	import { buildingOf, levelOf } from './base-data';
 	import { num, save } from './save';
@@ -9,10 +10,12 @@
 
 	/** the kinds that stand somewhere now */
 	export let standing: ReadonlySet<string>;
+	export let combos: DistrictComboState[] = [];
 	export let onPlay: (kind: string) => void;
 
 	$: done = bookDone($save);
 	$: next = bookGoals.find((g) => done < g.at);
+	$: combosOn = combos.filter((c) => c.active).length;
 	// what can be played now and was not yet, first
 	$: rows = bookKinds
 		.map((kind) => ({ kind, did: num($save, didKey(kind)), there: standing.has(kind) }))
@@ -21,6 +24,20 @@
 	const nameOf = (kind: string) => buildingOf(kind)?.name ?? nameOfKind(kind);
 </script>
 
+{#if combos.length}
+	<p class="sum" data-halo-yard-combos><b>主题街区 {combosOn} / {combos.length}</b>，相邻摆放自动触发全港收益加成与首次落成赏。</p>
+	<div class="combos">
+		{#each combos as c (c.id)}
+			<div class="combo-card" class:is-active={c.active} data-halo-yard-combo={c.id}>
+				<img src={artUrl(c.art)} alt="" loading="lazy" />
+				<span>
+					<b>{c.name} <em>+{c.pct}%</em></b>
+					<small>{c.active ? (c.claimed ? '已落成生效' : `已落成 · 可领 +${c.coins}`) : c.hint}</small>
+				</span>
+			</div>
+		{/each}
+	</div>
+{/if}
 <p class="sum"><b>玩过 {done} / {bookKinds.length} 种</b>{next ? `，到 ${next.at} 种得 ${next.coins} 星币` : '，全玩过了'}。点一样，叫人去玩。</p>
 <div class="rows">
 	{#each rows as r (r.kind)}
@@ -37,6 +54,56 @@
 		margin: 0;
 		padding: 10px 14px 0;
 		font-size: 13px;
+	}
+	.combos {
+		display: flex;
+		gap: 8px;
+		padding: 7px 12px 2px;
+		overflow-x: auto;
+		overscroll-behavior: contain;
+	}
+	.combo-card {
+		display: flex;
+		flex: none;
+		align-items: center;
+		gap: 7px;
+		width: 215px;
+		padding: 6px 8px;
+		border: 2.5px solid var(--ink);
+		border-radius: 14px;
+		background: var(--paper);
+		opacity: 0.72;
+	}
+	.combo-card.is-active {
+		background: #dcf8e8;
+		opacity: 1;
+	}
+	.combo-card img {
+		flex: none;
+		width: 38px;
+		height: 38px;
+		object-fit: contain;
+	}
+	.combo-card span {
+		min-width: 0;
+		text-align: left;
+	}
+	.combo-card b {
+		display: block;
+		font-size: 12.5px;
+	}
+	.combo-card em {
+		padding: 0 4px;
+		border-radius: 99px;
+		background: var(--gold);
+		font-size: 10.5px;
+		font-style: normal;
+	}
+	.combo-card small {
+		display: block;
+		font-size: 11px;
+		text-align: left;
+		line-height: 1.25;
 	}
 	.rows {
 		display: grid;

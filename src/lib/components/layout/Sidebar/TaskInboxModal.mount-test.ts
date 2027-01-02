@@ -80,7 +80,7 @@ describe('TaskInboxModal', () => {
 	it('hands out what waits one by one in 星港, only when there is more than one', async () => {
 		const ask = (id: string) => ({ id, bucket: 'attention', source: 'web', kind: 'hermes', title: id, status: 'waiting', status_label: '等你回答', timestamp: 1 });
 		const { user } = await import('$lib/stores');
-		user.set({ id: 'u1', role: 'admin' } as any);
+		user.set({ id: 'u1', role: 'admin' } as never);
 		const box = (attention: unknown[]) => ({ days: 7, attention, running: [], ended: [], counts: { attention: attention.length, running: 0, ended: 0 } });
 		api.getTaskInbox.mockResolvedValue(box([ask('a'), ask('b')]));
 		await mount();

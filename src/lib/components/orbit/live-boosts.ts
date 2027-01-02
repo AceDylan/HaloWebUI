@@ -145,3 +145,27 @@ export function towerLiveOf(
 
 	return { energyBonus, pilotReason, alert };
 }
+
+// ---- 星际远征 ----
+export interface VoyageLive {
+	/** bounded fire-rate bonus (0 .. 0.08), ignored in daily mode */
+	rateBonus: number;
+	/** bounded starting max-HP bonus (0 .. 15), ignored in daily mode */
+	hpBonus: number;
+	reason: string;
+}
+
+export function voyageLiveOf(list: readonly CrewNow[], pilotIdx: number): VoyageLive {
+	const id = heroes[Math.min(2, Math.max(0, pilotIdx))]?.id ?? 'claude';
+	const one = crewOf(id, list);
+	if (one?.duty === 'busy') {
+		return { rateBonus: 0.08, hpBonus: 15, reason: '正在干活，射速 +8%、生命 +15' };
+	}
+	if (one && onDuty(one) && didToday(one)) {
+		return { rateBonus: 0.05, hpBonus: 10, reason: '今日在岗，射速 +5%、生命 +10' };
+	}
+	if (one && onDuty(one)) {
+		return { rateBonus: 0.03, hpBonus: 5, reason: '本周在岗，射速 +3%、生命 +5' };
+	}
+	return { rateBonus: 0, hpBonus: 0, reason: '' };
+}

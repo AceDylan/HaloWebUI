@@ -19,6 +19,8 @@
 	import { startMission } from './today';
 	import { loadVoyages, recallVoyages, voyages, voyagesOffline } from './voyages';
 	import PortApprovalSheet from './PortApprovalSheet.svelte';
+	import PortAskSheet from './PortAskSheet.svelte';
+	import type { PortAskItem } from './port-asks';
 	import TaskStrip from './TaskStrip.svelte';
 	import Port from './Port.svelte';
 	import Voyage from './Voyage.svelte';
@@ -60,6 +62,8 @@
 	let box: HTMLDialogElement;
 	let ready = false;
 	let alchemySeed: GalleryImage | null = null;
+	let activeAsk: PortAskItem | null = null;
+	let answeredAskKeys = new Set<string>();
 	const admin = $user?.role === 'admin';
 	// what was known last time, so that levels and alloy do not start from nothing
 	if (admin) recallVoyages(owner);
@@ -107,8 +111,22 @@
 		closeSound();
 	});
 
+	function openAsk(item: PortAskItem) {
+		$holdClose?.();
+		play('tap');
+		activeAsk = item;
+	}
+	function markAskAnswered(key: string) {
+		answeredAskKeys = new Set([...answeredAskKeys, key]);
+		activeAsk = null;
+	}
+
 	function leave() {
 		if ($orbitApproval && !$orbitApproval.minimized) return;
+		if (activeAsk) {
+			activeAsk = null;
+			return;
+		}
 		if ($holdClose) $holdClose();
 		else box.close();
 	}
@@ -152,6 +170,11 @@
 			e.preventDefault();
 			return;
 		}
+		if (activeAsk) {
+			e.preventDefault();
+			activeAsk = null;
+			return;
+		}
 		if (!$holdClose) return;
 		e.preventDefault();
 		$holdClose();
@@ -186,7 +209,13 @@
 				<svg viewBox="0 0 20 20" aria-hidden="true"><path d="m5.500 5.500 9 9m0-9-9 9" /></svg>
 			</button>
 		</header>
-		<TaskStrip onOpen={openChat} onFinished={news} quiet={place !== 'port'} />
+		<TaskStrip
+			onOpen={openChat}
+			onFinished={news}
+			onOpenAsk={openAsk}
+			{answeredAskKeys}
+			quiet={place !== 'port'}
+		/>
 		{#if ready && ((admin && $voyagesOffline) || !$saveSynced)}
 			<p class="g-note">{!$saveSynced ? '没连上服务器，进度先记在这台设备上，连上后自动合并。' : '没连上任务记录，补给箱和合金按上次看到的算。'}</p>
 		{/if}
@@ -216,6 +245,8 @@
 						<svelte:component this={room.default} {go} />
 					{:else if place === 'crew'}
 						<svelte:component this={room.default} {fleet} {go} leaveFor={openChat} />
+					{:else if place === 'cargo'}
+						<svelte:component this={room.default} {fleet} leaveFor={openChat} />
 					{:else if place === 'dex'}
 						<svelte:component this={room.default} {go} />
 					{:else if place === 'taste'}
@@ -237,6 +268,13 @@
 					chatId={$orbitApproval.chatId}
 					onAnswer={(choice) => void answerOrbitApproval(choice)}
 					onMinimize={() => setOrbitApprovalMinimized(true)}
+					onOpenChat={openChat}
+				/>
+			{:else if activeAsk}
+				<PortAskSheet
+					item={activeAsk}
+					onAnswered={markAskAnswered}
+					onClose={() => (activeAsk = null)}
 					onOpenChat={openChat}
 				/>
 			{/if}

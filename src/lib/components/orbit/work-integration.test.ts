@@ -17,10 +17,11 @@ import { rosterOf } from './crew-live';
 import { setOut } from './deck-engine';
 import { speciesOf, weightOf } from './fishing-data';
 import { fishingTideOf } from './fishing-tide';
-import { deckLiveOf, squadLiveOf, towerLiveOf } from './live-boosts';
+import { deckLiveOf, squadLiveOf, towerLiveOf, voyageLiveOf } from './live-boosts';
 import { newGame, startFight } from './squad-engine';
-import { buildTakeoutOrder, packTakeoutOrder, settleTakeoutsForCrates } from './takeout-data';
+import { buildTakeoutOrder, packTakeoutOrder, settleTakeoutsForCrates, takeoutRevision } from './takeout-data';
 import { collectWatchItems, runningCaption } from './task-watch';
+import { start as startVoyage } from './voyage-engine';
 
 const emptySave = (): OrbitSave => ({
 	n: {},
@@ -135,6 +136,9 @@ describe('fishing-tide: real HaloWebUI work triggers additive fishing tides', ()
 			fishingTideOf({
 				crewBook: {
 					calls: {
+						at: 0,
+						midnight: 0,
+						sources: {},
 						today: { 'gpt-chat': { n: 40, bad: 0, gone: 0, ms: 900, tokens: 0, cost: 0 } },
 						week: {},
 						month: {},
@@ -146,7 +150,8 @@ describe('fishing-tide: real HaloWebUI work triggers additive fishing tides', ()
 						faults: [],
 						served: []
 					},
-					halo: { today: {}, week: {}, month: {}, rooms: {} }
+					halo: { today: {}, week: {}, month: {}, rooms: {} },
+					offline: ''
 				}
 			})?.weather
 		).toBe('storm');
@@ -174,13 +179,17 @@ describe('takeout-data: batch crate settlement covers run and later ids without 
 		const s = emptySave();
 		s.n['coin.in'] = 500;
 		s.n['fish.bluefin'] = 3;
+		const revBefore = get(takeoutRevision);
 		const order = buildTakeoutOrder(s, { runId: 'run-followup-2', agent: 'codex' })!;
 		const packed = packTakeoutOrder(s, order, 'safe', 'larder', (fn) => fn(s));
 		expect(packed.ok).toBe(true);
+		expect(get(takeoutRevision)).toBeGreaterThan(revBefore);
 
+		const revAfterPack = get(takeoutRevision);
 		const settled = settleTakeoutsForCrates(s, [{ id: 'voyage-root-1', run: 'run-followup-2' }]);
 		expect(settled).toHaveLength(1);
 		expect(settled[0].coins).toBeGreaterThan(0);
+		expect(get(takeoutRevision)).toBeGreaterThan(revAfterPack);
 
 		// Calling again on the same crate/run never double-pays.
 		expect(settleTakeoutsForCrates(s, [{ id: 'voyage-root-1', run: 'run-followup-2' }])).toHaveLength(0);
@@ -227,6 +236,9 @@ describe('alchemy-gallery: artwork extraction and gallery resonance', () => {
 describe('live-boosts: real crew-live duty flows into Squad, Deck, and Tower with strict caps', () => {
 	const makeBook = (): OrbitCrew => ({
 		calls: {
+			at: 0,
+			midnight: 0,
+			sources: {},
 			today: { 'gpt-chat': { n: 20, bad: 0, gone: 0, ms: 1200, tokens: 0, cost: 0 } },
 			week: { 'gpt-chat': { n: 100, bad: 1, gone: 0, ms: 1200, tokens: 0, cost: 0 } },
 			month: { 'gpt-chat': { n: 300, bad: 2, gone: 0, ms: 1200, tokens: 0, cost: 0 } },
@@ -235,10 +247,11 @@ describe('live-boosts: real crew-live duty flows into Squad, Deck, and Tower wit
 			latest: {},
 			running: [],
 			feed: [],
-			faults: [{ kind: 'limit', model: 'gpt-chat', channel: 'ch1', n: 3, at: Math.floor(Date.now() / 1000) - 60 }],
+			faults: [{ kind: 'limit', model: 'gpt-chat', channel: 'ch1', n: 3, status: 429, at: Math.floor(Date.now() / 1000) - 60 }],
 			served: ['gpt-chat']
 		},
-		halo: { today: {}, week: {}, month: {}, rooms: {} }
+		halo: { today: {}, week: {}, month: {}, rooms: {} },
+		offline: ''
 	});
 
 	it('computes bounded Squad, Deck, and Tower live boosts and respects daily-mode fairness', () => {
@@ -275,5 +288,29 @@ describe('live-boosts: real crew-live duty flows into Squad, Deck, and Tower wit
 		expect(tw.energyBonus).toBe(25); // Codex busy
 		expect(tw.alert?.kind).toBe('limit');
 		expect(tw.alert?.claimed).toBe(false);
+
+		const vg = voyageLiveOf(list, 1);
+		expect(vg.rateBonus).toBe(0.08);
+		expect(vg.hpBonus).toBe(15);
+		const baseSetup = {
+			mode: 'chapter' as const,
+			chapter: 0,
+			seed: 42,
+			pilot: 1,
+			pilotLevel: 3,
+			modules: {},
+			training: {},
+			arsenal: ['bolt' as const],
+			mutators: []
+		};
+		const plainRun = startVoyage(baseSetup);
+		const liveRun = startVoyage({ ...baseSetup, liveRate: vg.rateBonus, liveHp: vg.hpBonus });
+		expect(liveRun.maxHp - plainRun.maxHp).toBe(15);
+		expect(liveRun.stats.fireRate).toBeCloseTo(1.08, 5);
+		// Daily voyage ignores live boosts for fair leaderboards.
+		const dailyVoyageLive = startVoyage({ ...baseSetup, mode: 'daily', liveRate: 0.08, liveHp: 15 });
+		const dailyVoyagePlain = startVoyage({ ...baseSetup, mode: 'daily' });
+		expect(dailyVoyageLive.maxHp).toBe(dailyVoyagePlain.maxHp);
+		expect(dailyVoyageLive.stats.fireRate).toBe(dailyVoyagePlain.stats.fireRate);
 	});
 });

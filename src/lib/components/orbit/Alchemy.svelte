@@ -3,10 +3,12 @@
 	import { onMount } from 'svelte';
 	import { goto } from '$app/navigation';
 	import { toast } from 'svelte-sonner';
+	import type { AlbumId } from '$lib/apis/image-studio';
 	import { user } from '$lib/stores';
 	import { copyToClipboard } from '$lib/utils';
 	import { handOff, HANDOFF_PATH } from '$lib/utils/handoff';
 	import { fallbackToOriginal, imageThumbUrl, type GalleryImage } from '$lib/utils/image-studio-storage';
+	import { ALBUM_LABELS } from './album-data';
 	import { artUrl } from './art';
 	import {
 		extractCardsFromArtwork,
@@ -66,6 +68,8 @@
 	let looked: Card | null = null;
 	let gallery: GalleryImage[] = [];
 	let showPicker = false;
+	let pickerAlbum: AlbumId | '' = '';
+	let pickerPage = 0;
 	let extractedFrom: { image: GalleryImage; matched: number; albumName: string } | null = null;
 	let seededKey = '';
 
@@ -88,6 +92,13 @@
 	$: themeDone = today($save, 'theme') > 0;
 	$: resonance = galleryResonanceOf(gallery, $todayCounts);
 	$: resonanceDone = today($save, 'alc.res') > 0;
+	$: pickerAlbums = (Object.keys(ALBUM_LABELS) as AlbumId[])
+		.map((id) => ({ id, name: ALBUM_LABELS[id], count: gallery.filter((i) => i.album === id).length }))
+		.filter((row) => row.count > 0)
+		.sort((a, b) => b.count - a.count);
+	$: pickerPool = pickerAlbum ? gallery.filter((i) => i.album === pickerAlbum) : gallery;
+	$: pickerPages = Math.max(1, Math.ceil(pickerPool.length / 12));
+	$: pickerSlice = pickerPool.slice((pickerPage % pickerPages) * 12, (pickerPage % pickerPages) * 12 + 12);
 	$: saved = !!result && book.some((row) => bookText([row]) === bookText([result!.brew.ids]));
 
 	onMount(() => {
@@ -285,9 +296,25 @@
 				</div>
 				{#if showPicker && gallery.length}
 					<div class="g-card picker" data-halo-alchemy-picker>
-						<div class="cap"><b>选一幅你画过的图，拆成灵感卡放进锅里</b><button type="button" class="g-x" aria-label="关闭" on:click={() => (showPicker = false)}>×</button></div>
+						<div class="cap">
+							<b>选一幅你画过的图，拆成灵感卡放进锅里</b>
+							<span class="picker-acts">
+								{#if pickerPages > 1}
+									<button type="button" class="g-btn is-small" data-halo-alchemy-picker-next on:click={() => { pickerPage = (pickerPage + 1) % pickerPages; play('tap'); }}>换一批 ({(pickerPage % pickerPages) + 1}/{pickerPages})</button>
+								{/if}
+								<button type="button" class="g-x" aria-label="关闭" on:click={() => (showPicker = false)}>×</button>
+							</span>
+						</div>
+						{#if pickerAlbums.length}
+							<div class="picker-albums" role="group" aria-label="按画册筛图">
+								<button type="button" aria-pressed={pickerAlbum === ''} on:click={() => { pickerAlbum = ''; pickerPage = 0; play('tap'); }}>全部 {gallery.length}</button>
+								{#each pickerAlbums as a (a.id)}
+									<button type="button" aria-pressed={pickerAlbum === a.id} on:click={() => { pickerAlbum = a.id; pickerPage = 0; play('tap'); }}>{a.name} {a.count}</button>
+								{/each}
+							</div>
+						{/if}
 						<div class="thumbs">
-							{#each gallery.slice(0, 12) as img (img.id)}
+							{#each pickerSlice as img (img.id)}
 								<button type="button" title={img.title || img.prompt?.slice(0, 40) || '拆解灵感'} on:click={() => extractFrom(img)}>
 									<img src={imageThumbUrl(img.url)} alt="" loading="lazy" on:error={(e) => fallbackToOriginal(e, img.url)} />
 								</button>
@@ -482,10 +509,36 @@
 	}
 	.picker .cap {
 		display: flex;
+		flex-wrap: wrap;
 		align-items: center;
 		justify-content: space-between;
 		gap: 8px;
 		margin-bottom: 8px;
+	}
+	.picker-acts {
+		display: inline-flex;
+		align-items: center;
+		gap: 6px;
+	}
+	.picker-albums {
+		display: flex;
+		flex-wrap: wrap;
+		gap: 6px;
+		margin-bottom: 8px;
+	}
+	.picker-albums button {
+		min-height: 28px;
+		padding: 0 9px;
+		border: 2px solid var(--ink);
+		border-radius: 999px;
+		background: #f1e9ff;
+		color: var(--ink);
+		font-size: 11.5px;
+		font-weight: 800;
+		cursor: pointer;
+	}
+	.picker-albums button[aria-pressed='true'] {
+		background: var(--gold);
 	}
 	.thumbs {
 		display: grid;

@@ -5,6 +5,7 @@
  * Purely client-side game logic persisted via existing orbit_state CRDT counters/own keys and
  * browser storage for active in-flight orders. Never modifies or delays any real task or cron job.
  */
+import { writable } from 'svelte/store';
 import type { OrbitSave } from '$lib/apis/hermes';
 import { dishes, dishOf, knows, larderOf } from './diner-data';
 import { FLIGHT_PLANETS, planetAt } from './flight-log';
@@ -97,6 +98,9 @@ export interface TakeoutSettlement {
 const STORAGE_KEY = 'halo.orbit.takeout.v1';
 const MAX_STORED = 24;
 
+/** Bumped whenever packed/settled bento state changes in localStorage so Flight/Port/TakeoutBar stay live. */
+export const takeoutRevision = writable(0);
+
 function readPackedMap(): Record<string, PackedTakeout> {
 	try {
 		const raw = localStorage.getItem(STORAGE_KEY);
@@ -119,6 +123,7 @@ function writePackedMap(map: Record<string, PackedTakeout>) {
 	} catch {
 		// Private mode or storage quota full.
 	}
+	takeoutRevision.update((n) => n + 1);
 }
 
 export function getPackedTakeout(orderId: string): PackedTakeout | null {

@@ -3,10 +3,11 @@
 	// 协作, 普通对话, or a pending command approval): show what is running (compact mini ticker inside
 	// a game, full chips in the hall), pause clock games when anything finishes or needs attention,
 	// and handle live command approvals right inside 星港 without abandoning the current round.
-	import { onDestroy } from 'svelte';
-	import { hermesActiveRuns, hermesBackgroundRuns, workActivity } from '$lib/stores';
+	import { onDestroy, onMount } from 'svelte';
+	import { hermesActiveRuns, hermesBackgroundRuns, user, workActivity } from '$lib/stores';
 	import { orbitApproval, setOrbitApprovalMinimized } from './approval-bridge';
 	import { artUrl } from './art';
+	import { fetchPortAsks, type PortAskItem } from './port-asks';
 	import { buzz, play } from './sfx';
 	import {
 		collectWatchItems,
@@ -20,14 +21,56 @@
 	/** Accepts either a bare chatId or an in-app href ("/answer/...", "/teams/...", "/c/..."). */
 	export let onOpen: (target: string) => void;
 	export let onFinished: () => void = () => {};
+	/** Open a pending QUESTION / inbox approval right inside 星港 without leaving the current game. */
+	export let onOpenAsk: ((item: PortAskItem) => void) | null = null;
+	/** Ask keys already answered during this 星港 session. */
+	export let answeredAskKeys: ReadonlySet<string> = new Set();
 	/** in a game: compact single-line live ticker instead of multi-row chips */
 	export let quiet = false;
 
 	let notices: WatchNotice[] = [];
 	let live: WatchItem[] = [];
+	let asks: PortAskItem[] = [];
+	let seenAskKeys = new Set<string>();
+	let dismissedAskKeys = new Set<string>();
+	let lastAskScan = 0;
+	let scanningAsks = false;
+	let asksInitialized = false;
+	let alive = true;
 	let initialized = false;
 	let expanded = false;
 	let now = Date.now() / 1000;
+
+	async function scanAsks(force = false) {
+		if (!onOpenAsk || $user?.role !== 'admin') return;
+		const token = typeof localStorage !== 'undefined' ? localStorage.token : '';
+		if (!token) return;
+		const t = Date.now();
+		if (scanningAsks || (!force && t - lastAskScan < 8000)) return;
+		scanningAsks = true;
+		lastAskScan = t;
+		try {
+			const skip = new Set([...answeredAskKeys, ...dismissedAskKeys]);
+			const found = await fetchPortAsks(token, skip);
+			if (!alive) return;
+			const fresh = found.some((item) => !seenAskKeys.has(item.key));
+			for (const item of found) seenAskKeys.add(item.key);
+			asks = found;
+			if (!asksInitialized) {
+				asksInitialized = true;
+			} else if (fresh && found.length) {
+				play('snap');
+				buzz([45, 35, 45]);
+				taskNews.update((n) => n + 1);
+			}
+		} finally {
+			scanningAsks = false;
+		}
+	}
+
+	onMount(() => {
+		void scanAsks(true);
+	});
 
 	let runners = $hermesBackgroundRuns ?? [];
 	let work = $workActivity ?? [];
@@ -70,7 +113,13 @@
 		play(added.some((n) => n.urgent) ? 'snap' : 'win');
 		buzz(added.some((n) => n.urgent) ? [45, 35, 45] : [60, 60, 60]);
 		taskNews.update((n) => n + 1);
-		if (added.some((n) => n.kind === 'runner')) onFinished();
+		if (added.some((n) => n.kind === 'runner')) {
+			onFinished();
+			// A runner just ended: check shortly whether its report ended with QUESTION: so it can be answered in-place.
+			setTimeout(() => alive && void scanAsks(true), 1200);
+		} else if (added.some((n) => n.urgent)) {
+			void scanAsks(true);
+		}
 	}
 
 	const clock = setInterval(() => {
@@ -92,6 +141,7 @@
 	});
 
 	onDestroy(() => {
+		alive = false;
 		clearInterval(clock);
 		offRunners();
 		offWork();
@@ -101,6 +151,16 @@
 	const dismiss = (key: string) => {
 		notices = notices.filter((n) => n.key !== key);
 	};
+	const dismissAsk = (key: string) => {
+		dismissedAskKeys = new Set([...dismissedAskKeys, key]);
+		asks = asks.filter((a) => a.key !== key);
+	};
+	$: visibleAsks = asks.filter(
+		(a) =>
+			!answeredAskKeys.has(a.key) &&
+			!dismissedAskKeys.has(a.key) &&
+			!(a.ask.type === 'approval' && $orbitApproval)
+	);
 
 	const canApproveInPlace = (requestId?: string) =>
 		!!$orbitApproval && (!requestId || $orbitApproval.request.request_id === requestId);
@@ -121,6 +181,32 @@
 		<button type="button" class="g-btn is-small is-gold" data-halo-port-approve-here on:click={openInPlace}>原地审批</button>
 	</div>
 {/if}
+
+{#each visibleAsks.slice(0, 2) as askItem (askItem.key)}
+	<div
+		class="news is-urgent"
+		role="status"
+		data-halo-port-notice={askItem.ask.type === 'question' ? 'question' : 'inbox-approval'}
+	>
+		<img src={artUrl(askItem.ask.type === 'approval' ? 'icon-shield' : 'icon-paper')} alt="" />
+		<span>
+			{askItem.ask.type === 'question'
+				? `${askItem.ask.runner || askItem.agent || '任务'}有 ${askItem.ask.questions.length} 个问题等你确认：${askItem.title.slice(0, 20)}`
+				: `命令等你审批：${askItem.ask.command.slice(0, 24)}`}
+		</span>
+		{#if onOpenAsk}
+			<button
+				type="button"
+				class="g-btn is-small is-gold"
+				data-halo-port-answer-here={askItem.id}
+				on:click={() => onOpenAsk?.(askItem)}
+			>
+				{askItem.ask.type === 'question' ? '原地回答' : '原地审批'}
+			</button>
+		{/if}
+		<button type="button" class="g-x" aria-label="知道了" on:click={() => dismissAsk(askItem.key)}>×</button>
+	</div>
+{/each}
 
 {#each notices as row (row.key)}
 	<div class="news" class:is-urgent={row.urgent} role="status" data-halo-port-notice={row.kind}>

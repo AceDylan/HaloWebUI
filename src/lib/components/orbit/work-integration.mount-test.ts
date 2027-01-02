@@ -27,7 +27,10 @@ const api = vi.hoisted(() => ({
 	listHermesJobs: vi.fn(),
 	getOrbitToday: vi.fn(),
 	getOrbitTotals: vi.fn(),
-	getOrbitCrew: vi.fn()
+	getOrbitCrew: vi.fn(),
+	getTaskInbox: vi.fn(),
+	getTaskInboxAsk: vi.fn(),
+	answerTaskInboxAsk: vi.fn()
 }));
 const studio = vi.hoisted(() => ({
 	getImageStudioItemPage: vi.fn(),
@@ -42,6 +45,15 @@ vi.mock('$app/navigation', () => nav);
 vi.mock('$lib/utils', () => ({ copyToClipboard: vi.fn(async () => true) }));
 
 const sleep = (ms = 25) => new Promise((r) => setTimeout(r, ms));
+async function waitFor<T>(fn: () => T | null | undefined, timeoutMs = 4000): Promise<T> {
+	const end = Date.now() + timeoutMs;
+	while (Date.now() < end) {
+		const hit = fn();
+		if (hit) return hit;
+		await sleep(15);
+	}
+	throw new Error('waitFor timed out');
+}
 let app: any;
 let closed = 0;
 let real: ((name: string) => HTMLElement) | undefined;
@@ -108,6 +120,9 @@ beforeEach(async () => {
 		voyages: [{ id: 'v1', agent: 'officlaude', at: now - 120, title: '测试任务', duration_s: 360 }]
 	});
 	api.listHermesJobs.mockReset().mockResolvedValue([]);
+	api.getTaskInbox.mockReset().mockResolvedValue({ attention: [], running: [], ended: [], source_status: {} });
+	api.getTaskInboxAsk.mockReset().mockResolvedValue({ type: 'open' });
+	api.answerTaskInboxAsk.mockReset().mockResolvedValue(undefined);
 	api.getOrbitToday.mockReset().mockResolvedValue({ task: 1, draw: 1 });
 	api.getOrbitTotals.mockReset().mockResolvedValue({ teams: 49, models: { 'gpt-chat': 20 } });
 	api.getOrbitCrew.mockReset().mockResolvedValue({
@@ -128,10 +143,16 @@ beforeEach(async () => {
 	studio.getGalleryAlbums.mockReset().mockResolvedValue({ albums: [], unsorted: 0 });
 	studio.getImageTaste.mockReset().mockResolvedValue({ themes: [] });
 	studio.getImageStudioItemPage.mockReset().mockResolvedValue({
-		items: [
-			{ id: 'img-a', kind: 'gallery', data: { url: '/a.png', prompt: '白狐少女 水墨', album: 'sword' }, created_at: Math.floor(now) - 10 },
-			{ id: 'img-b', kind: 'gallery', data: { url: '/b.png', prompt: '橘猫早餐店', album: 'pets' }, created_at: Math.floor(now) - 20 }
-		],
+		items: Array.from({ length: 14 }, (_, idx) => ({
+			id: `img-${idx}`,
+			kind: 'gallery',
+			data: {
+				url: `/${idx}.png`,
+				prompt: idx % 2 === 0 ? `白狐少女 水墨 第${idx}幅` : `橘猫早餐店 第${idx}幅`,
+				album: idx % 2 === 0 ? 'sword' : 'pets'
+			},
+			created_at: Math.floor(now) - idx * 10
+		})),
 		next: null
 	});
 	nav.goto.mockReset();
@@ -236,12 +257,15 @@ describe('gallery albums in Treasure and artwork extraction / resonance in Alche
 		document.body.innerHTML = '';
 
 		await openPanel('alchemy');
-		await sleep(40);
+		await waitFor(() => q('[data-halo-alchemy-resonance]'));
 		expect(Boolean(q('[data-halo-alchemy-resonance]'))).toBe(true);
 		expect(Boolean(q('[data-halo-alchemy-from-gallery]'))).toBe(true);
 
 		q('[data-halo-alchemy-from-gallery]').click();
 		await sleep(20);
+		expect(Boolean(q('[data-halo-alchemy-picker-next]'))).toBe(true);
+		q('[data-halo-alchemy-picker-next]').click();
+		await sleep(15);
 		const firstThumb = q('[data-halo-alchemy-picker] .thumbs button');
 		expect(Boolean(firstThumb)).toBe(true);
 		firstThumb.click();
@@ -250,26 +274,129 @@ describe('gallery albums in Treasure and artwork extraction / resonance in Alche
 	});
 });
 
+describe('in-place runner QUESTION: answering inside 星港 and live hall/voyage/cargo signals', () => {
+	it('lets the user answer a pending runner QUESTION: inside Fishing without closing the game', async () => {
+		api.getTaskInbox.mockResolvedValue({
+			attention: [
+				{
+					id: 'runner-stat:run-q1',
+					kind: 'runner',
+					bucket: 'attention',
+					title: '确认分支方案',
+					status: 'waiting',
+					status_label: '等你回答',
+					summary: '需要确认分支名',
+					agent: 'officlaude',
+					timestamp: Math.floor(now),
+					href: '/c/chat-q1'
+				}
+			],
+			running: [],
+			ended: [],
+			source_status: {}
+		});
+		api.getTaskInboxAsk.mockResolvedValue({
+			type: 'question',
+			run_id: 'run-q1',
+			runner: 'officlaude',
+			question: 'QUESTION:\n1. 怎么处理？\n   - A. 保留（推荐）：稳妥\n   - B. 删除：省空间'
+		});
+
+		await openPanel('fishing');
+		await sleep(50);
+
+		const btn = q('[data-halo-port-answer-here="runner-stat:run-q1"]');
+		expect(Boolean(btn)).toBe(true);
+		btn.click();
+		await sleep(30);
+
+		expect(Boolean(q('[data-halo-port-ask="runner-stat:run-q1"]'))).toBe(true);
+		expect(Boolean(q('[data-halo-port-ask-question]'))).toBe(true);
+
+		const confirm = Array.from(document.querySelectorAll('button')).find((b) =>
+			b.textContent?.includes('确认并继续')
+		) as HTMLButtonElement | undefined;
+		expect(Boolean(confirm)).toBe(true);
+		confirm!.click();
+		await sleep(40);
+
+		expect(api.answerTaskInboxAsk).toHaveBeenCalledWith(
+			'tok',
+			'runner-stat:run-q1',
+			expect.objectContaining({ text: expect.stringContaining('保留') })
+		);
+		expect(Boolean(q('[data-halo-port-ask="runner-stat:run-q1"]'))).toBe(false);
+		expect(closed).toBe(0);
+		expect(q('h2')?.textContent).toBe('星海垂钓');
+	});
+
+	it('shows live signals on Port doors, Voyage live pilot boost, and Cargo troubleshoot link', async () => {
+		const stores = await import('$lib/stores');
+		stores.hermesBackgroundRuns.set([
+			{ run_id: 'r-busy', agent: 'codex', chat_id: 'c-1', started_at: now - 30, updated_at: now - 5 } as any
+		]);
+		await openPanel('port');
+		await sleep(50);
+		const navText = q('nav.games')?.textContent ?? '';
+		expect(navText).toContain('流星潮');
+		expect(navText).toContain('故障首领待讨伐');
+		expect(navText).toContain('网关警报待守');
+
+		app.$destroy();
+		app = null;
+		document.body.innerHTML = '';
+
+		await openPanel('voyage');
+		await sleep(40);
+		expect(q('[data-halo-voyage-live]')?.textContent).toContain('射速 +');
+
+		app.$destroy();
+		app = null;
+		document.body.innerHTML = '';
+
+		api.listHermesJobs.mockResolvedValue([
+			{
+				id: 'job-err',
+				name: '夜间同步',
+				schedule_display: '每天 02:00',
+				repeat: { completed: 5 },
+				enabled: true,
+				state: 'scheduled',
+				created_at: new Date(Date.now() - 86400_000).toISOString(),
+				last_run_at: new Date(Date.now() - 3600_000).toISOString(),
+				next_run_at: new Date(Date.now() + 3600_000).toISOString(),
+				last_status: 'error'
+			}
+		]);
+		await openPanel('cargo');
+		const fixBtn = await waitFor(() => q('[data-halo-cargo-troubleshoot]'));
+		expect(Boolean(fixBtn)).toBe(true);
+		fixBtn.click();
+		await sleep(20);
+		expect(nav.goto).toHaveBeenCalledWith('/workspace/schedules');
+	});
+});
+
 describe('live crew & gateway status inside Squad, Deck, and Tower', () => {
 	it('surfaces real crew lead morale in Squad, live mate bonus in Deck, and gateway fault alert in Tower', async () => {
 		await openPanel('squad');
-		await sleep(50);
-		expect(q('[data-halo-squad-live]')?.textContent).toContain('Claude 班');
+		const sqLive = await waitFor(() => q('[data-halo-squad-live]'));
+		expect(sqLive.textContent).toContain('Claude 班');
 
 		app.$destroy();
 		app = null;
 		document.body.innerHTML = '';
 
 		await openPanel('deck');
-		await sleep(50);
-		expect(Boolean(q('[data-halo-deck-live-mate]'))).toBe(true);
+		const dkLive = await waitFor(() => q('[data-halo-deck-live-mate]'));
+		expect(Boolean(dkLive)).toBe(true);
 
 		app.$destroy();
 		app = null;
 		document.body.innerHTML = '';
 
 		await openPanel('tower');
-		await sleep(50);
-		expect(q('[data-halo-tower-alert="limit"]')?.textContent).toContain('限流门神');
+		const twAlert = await waitFor(() => q('[data-halo-tower-alert="limit"]'));
+		expect(twAlert.textContent).toContain('限流门神');
 	});
 });

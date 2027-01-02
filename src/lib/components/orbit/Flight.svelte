@@ -31,7 +31,8 @@
 	import {
 		getPackedTakeout,
 		isTakeoutSettled,
-		TAKEOUT_SPECIALTIES
+		TAKEOUT_SPECIALTIES,
+		takeoutRevision
 	} from './takeout-data';
 
 	export let runId: string;
@@ -106,7 +107,7 @@
 		null;
 	$: expNodes = expeditionNodesOf(runId, steps);
 	$: expPending = expNodes.filter((n) => !isNodeResolved($save, n.id)).length;
-	$: packedTakeout = runId ? getPackedTakeout(runId) : null;
+	$: packedTakeout = ($takeoutRevision, runId ? getPackedTakeout(runId) : null);
 	$: takeoutDone = runId ? isTakeoutSettled($save, runId) : false;
 	$: takeoutSpec = packedTakeout
 		? TAKEOUT_SPECIALTIES[packedTakeout.planetIdx % TAKEOUT_SPECIALTIES.length]

@@ -181,7 +181,7 @@
 
 		<section class="g-card">
 			<PromptMatch
-				images={pool}
+				images={activePool.length >= 4 ? activePool : pool}
 				owner={$user?.id ?? ''}
 				onUse={canReturn ? use : null}
 			/>

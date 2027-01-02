@@ -18,6 +18,7 @@
 		packTakeoutOrder,
 		settleTakeoutInSave,
 		TAKEOUT_SPECIALTIES,
+		takeoutRevision,
 		type PackedTakeout,
 		type TakeoutOrder,
 		type TakeoutPrepMode,
@@ -52,7 +53,7 @@
 	})();
 
 	$: active = orders[0] ?? null;
-	$: packed = active ? (void tick, getPackedTakeout(active.id)) : null;
+	$: packed = active ? (void tick, void $takeoutRevision, getPackedTakeout(active.id)) : null;
 	$: alreadyDone = active ? isTakeoutSettled($save, active.id) : false;
 	$: freshFish = active ? larderFishFor($save, active) : null;
 	$: specialties = collectedSpecialties($save);

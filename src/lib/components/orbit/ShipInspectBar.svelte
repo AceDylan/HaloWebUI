@@ -17,12 +17,16 @@
 		buildInspectItems,
 		buildReworkPrompt,
 		claimInspectReward,
+		filterInspectItems,
+		inspectRankOf,
 		inspectRewarded,
 		inspectSummaryOf,
 		loadInspectMarks,
+		safeLowRiskPending,
 		saveInspectMarks,
 		signOf,
 		type ChangeFileLike,
+		type InspectFilter,
 		type InspectMark,
 		type InspectVerdict
 	} from './ship-inspect';
@@ -39,6 +43,7 @@
 	let ready = false;
 	let expanded = false;
 	let showAll = false;
+	let filter: InspectFilter = 'all';
 	let marks: Record<string, InspectMark> = {};
 	let loadedTeam = '';
 	let paid = 0;
@@ -48,6 +53,7 @@
 		if (!id || `${id}|${all}` === loadedTeam) return;
 		loadedTeam = `${id}|${all}`;
 		marks = loadInspectMarks(id);
+		filter = 'all';
 		paid = 0;
 	}
 
@@ -64,9 +70,21 @@
 	$: hydrate(teamId, ready);
 	$: items = buildInspectItems(files, marks);
 	$: summary = inspectSummaryOf(items);
+	$: rank = inspectRankOf($save);
+	$: lowPending = safeLowRiskPending(items);
+	$: activeFilter = (
+		filter === 'high' && summary.highTotal === 0
+			? 'all'
+			: filter === 'pending' && summary.checked >= summary.total
+				? 'all'
+				: filter === 'flagged' && summary.flagged === 0
+					? 'all'
+					: filter
+	) as InspectFilter;
+	$: filteredItems = filterInspectItems(items, activeFilter);
 	$: rewarded = inspectRewarded($save, teamId);
 	$: pct = summary.target ? Math.min(100, Math.round((summary.checked / summary.target) * 100)) : 0;
-	$: visibleItems = showAll ? items : items.slice(0, Math.max(4, summary.highTotal));
+	$: visibleItems = showAll || activeFilter !== 'all' ? filteredItems : filteredItems.slice(0, Math.max(4, summary.highTotal));
 	$: reworkText = buildReworkPrompt(projectName, branch, items);
 
 	const signAt = (path: string) => signOf(files.find((file) => file.path === path) ?? { path });
@@ -91,6 +109,20 @@
 			[path]: { verdict: 'flag', sign: signAt(path), note: note.slice(0, 120) }
 		};
 		saveInspectMarks(teamId, marks);
+	}
+
+	function passLowRisk() {
+		const safe = safeLowRiskPending(items);
+		if (!safe.length) return;
+		const next = { ...marks };
+		for (const item of safe) {
+			next[item.path] = { verdict: 'pass', sign: signAt(item.path), note: '' };
+		}
+		marks = next;
+		saveInspectMarks(teamId, marks);
+		setMuted($save.pref.mute === true);
+		play('tap');
+		buzz(14);
 	}
 
 	function settle() {
@@ -144,6 +176,9 @@
 						{#if summary.flagged > 0}
 							<span class="plb-chip is-warn">{summary.flagged} 存疑</span>
 						{/if}
+						{#if rank.runs > 0}
+							<span class="plb-chip" data-halo-inspect-rank>{rank.title} · {rank.runs} 次</span>
+						{/if}
 					</span>
 				</div>
 				<div class="plb-meter" aria-hidden="true">
@@ -178,6 +213,56 @@
 			<p class="plb-note">
 				重点舱（登录/权限/迁移/构建配置/大改动）排在最前；点文件名可直接展开下方 diff。全部重点舱且至少核对 {summary.target} 个文件即可完成验船。
 			</p>
+			{#if items.length >= 3 || lowPending.length > 0}
+				<div class="plb-row" data-halo-inspect-filters>
+					{#if items.length >= 3}
+						<button
+							type="button"
+							class="plb-pick {activeFilter === 'all' ? 'is-on' : ''}"
+							aria-pressed={activeFilter === 'all'}
+							data-halo-inspect-filter="all"
+							on:click={() => (filter = 'all')}>全部 {items.length}</button
+						>
+						{#if summary.highTotal > 0}
+							<button
+								type="button"
+								class="plb-pick {activeFilter === 'high' ? 'is-on' : ''}"
+								aria-pressed={activeFilter === 'high'}
+								data-halo-inspect-filter="high"
+								on:click={() => (filter = 'high')}>重点舱 {summary.highTotal}</button
+							>
+						{/if}
+						{#if summary.checked < summary.total}
+							<button
+								type="button"
+								class="plb-pick {activeFilter === 'pending' ? 'is-on' : ''}"
+								aria-pressed={activeFilter === 'pending'}
+								data-halo-inspect-filter="pending"
+								on:click={() => (filter = 'pending')}>待检 {summary.total - summary.checked}</button
+							>
+						{/if}
+						{#if summary.flagged > 0}
+							<button
+								type="button"
+								class="plb-pick {activeFilter === 'flagged' ? 'is-on' : ''}"
+								aria-pressed={activeFilter === 'flagged'}
+								data-halo-inspect-filter="flagged"
+								on:click={() => (filter = 'flagged')}>存疑 {summary.flagged}</button
+							>
+						{/if}
+					{/if}
+					{#if lowPending.length > 0}
+						<button
+							type="button"
+							class="plb-btn"
+							data-halo-inspect-pass-low
+							on:click={passLowRisk}
+						>
+							文档/测试舱放行（{lowPending.length}）
+						</button>
+					{/if}
+				</div>
+			{/if}
 			<ul class="plb-list">
 				{#each visibleItems as item (item.path)}
 					<li class="plb-item" data-risk={item.risk} data-verdict={item.verdict} data-halo-inspect-row={item.path}>

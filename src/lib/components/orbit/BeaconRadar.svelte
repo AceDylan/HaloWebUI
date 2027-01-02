@@ -3,7 +3,13 @@
 	// sub-question, or fetched web source lights up a planet beacon that can be tapped to preview.
 	// Respects Fold6 touch rules: state transitions only, zero infinite per-frame SVG animations.
 	import { artUrl } from './art';
-	import type { BeaconNode } from './beacon-map';
+	import {
+		beaconRadarStats,
+		filterBeacons,
+		nextUntaggedBeacon,
+		type BeaconFilter,
+		type BeaconNode
+	} from './beacon-map';
 	import {
 		INTEL_TAGS,
 		MAX_INTEL_PICKS,
@@ -21,11 +27,23 @@
 	export let onIntelChange: ((picks: IntelPick[]) => void) | null = null;
 
 	let pickedId: string | null = null;
+	let filter: BeaconFilter = 'all';
 
-	$: litCount = beacons.filter((b) => b.state === 'lit').length;
-	$: searchingCount = beacons.filter((b) => b.state === 'searching').length;
-	$: picked = pickedId ? beacons.find((b) => b.id === pickedId) ?? null : null;
 	$: tagByUrl = new Map(intelPicks.map((p) => [p.url, p.tag]));
+	$: taggedUrls = new Set(intelPicks.map((p) => p.url));
+	$: stats = beaconRadarStats(beacons, taggedUrls);
+	$: litCount = stats.lit;
+	$: searchingCount = stats.searching;
+	$: activeFilter = (
+		filter === 'lit' && stats.lit === 0
+			? 'all'
+			: filter === 'tagged' && stats.tagged === 0
+				? 'all'
+				: filter
+	) as BeaconFilter;
+	$: visibleBeacons = filterBeacons(beacons, activeFilter, taggedUrls);
+	$: picked = pickedId ? beacons.find((b) => b.id === pickedId) ?? null : null;
+	$: showTools = beacons.length >= 3 || (enableIntel && stats.sources >= 2);
 	$: heading =
 		title ||
 		(live
@@ -36,6 +54,13 @@
 
 	function toggle(id: string) {
 		pickedId = pickedId === id ? null : id;
+	}
+
+	function jumpNextUntagged() {
+		const next = nextUntaggedBeacon(beacons, taggedUrls, pickedId);
+		if (!next) return;
+		if (filter === 'tagged') filter = 'all';
+		pickedId = next.id;
 	}
 
 	const tagLabel = (tag: IntelTag) => INTEL_TAGS.find((m) => m.key === tag)?.label ?? '';
@@ -52,14 +77,65 @@
 		<div class="head">
 			<img src={artUrl('icon-orb')} alt="" />
 			<b>{heading}</b>
+			{#if stats.distinctDomains >= 2}
+				<small class="domain-pill" data-halo-beacon-domains>{stats.distinctDomains} 站点</small>
+			{/if}
 			{#if enableIntel}
 				<small class="intel-count" data-halo-intel-count>情报标记 {intelPicks.length}/{MAX_INTEL_PICKS}</small>
 			{:else if litCount}
 				<small>点星点预览</small>
 			{/if}
 		</div>
+		{#if showTools}
+			<div class="tools" data-halo-beacon-tools>
+				<button
+					type="button"
+					class="tool-chip"
+					class:is-on={activeFilter === 'all'}
+					aria-pressed={activeFilter === 'all'}
+					data-halo-beacon-filter="all"
+					on:click={() => (filter = 'all')}
+				>
+					全部 {stats.total}
+				</button>
+				{#if stats.lit > 0 && stats.lit < stats.total}
+					<button
+						type="button"
+						class="tool-chip"
+						class:is-on={activeFilter === 'lit'}
+						aria-pressed={activeFilter === 'lit'}
+						data-halo-beacon-filter="lit"
+						on:click={() => (filter = 'lit')}
+					>
+						已点亮 {stats.lit}
+					</button>
+				{/if}
+				{#if enableIntel && stats.tagged > 0}
+					<button
+						type="button"
+						class="tool-chip"
+						class:is-on={activeFilter === 'tagged'}
+						aria-pressed={activeFilter === 'tagged'}
+						data-halo-beacon-filter="tagged"
+						on:click={() => (filter = 'tagged')}
+					>
+						已标 {stats.tagged}
+					</button>
+				{/if}
+				{#if enableIntel && stats.untaggedSources > 0 && intelPicks.length < MAX_INTEL_PICKS}
+					<button
+						type="button"
+						class="tool-chip is-jump"
+						data-halo-beacon-next
+						on:click={jumpNextUntagged}
+					>
+						巡检下一颗（{stats.untaggedSources}）
+					</button>
+				{/if}
+			</div>
+		{/if}
 		<ol class="nodes">
-			{#each beacons as node (node.id)}
+			{#each visibleBeacons as node (node.id)}
 				{@const mark = (enableIntel && node.url && tagByUrl.get(node.url)) || null}
 				<li class="is-{node.state}" class:is-picked={picked?.id === node.id} class:is-tagged={Boolean(mark)}>
 					<button
@@ -155,6 +231,39 @@
 		flex: none;
 		color: #c5b6e8;
 		font-size: 11px;
+	}
+	.domain-pill {
+		padding: 1px 7px;
+		border-radius: 999px;
+		background: rgba(85, 189, 255, 0.16);
+		color: #bce6ff !important;
+		font-weight: 700;
+	}
+	.tools {
+		display: flex;
+		flex-wrap: wrap;
+		align-items: center;
+		gap: 5px;
+	}
+	.tool-chip {
+		min-height: 26px;
+		padding: 2px 9px;
+		border-radius: 999px;
+		background: rgba(255, 255, 255, 0.09);
+		color: #e4dcfa;
+		font-size: 11px;
+		font-weight: 650;
+		cursor: pointer;
+	}
+	.tool-chip.is-on {
+		background: rgba(255, 200, 61, 0.25);
+		color: #ffe89e;
+		box-shadow: inset 0 0 0 1px rgba(255, 200, 61, 0.65);
+	}
+	.tool-chip.is-jump {
+		margin-left: auto;
+		background: rgba(85, 189, 255, 0.2);
+		color: #d6f1ff;
 	}
 	.nodes {
 		display: grid;

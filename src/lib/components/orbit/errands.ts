@@ -27,7 +27,7 @@ import { ERRAND_COINS, leftToday, marked, markOf, takePerk } from './perk';
 import type { WaitingKind } from './orbit';
 import { portAsksOf, type PortAskItem } from './port-asks';
 import { noteRescue, rescuing } from './rescue';
-import { add, addToday, change, closeSave, openSave, save, today } from './save';
+import { add, addToday, change, closeSave, earn, num, openSave, save, today } from './save';
 
 export type ErrandKind = 'ask' | 'cron' | 'outcome' | 'compare' | 'film' | 'sort' | 'memory' | 'draft' | 'bookmark' | 'archive' | 'note';
 export interface ErrandOption {
@@ -554,3 +554,65 @@ export async function countElsewhere(who: string, kind: ErrandKind, key: string)
 /** A question answered in the 置顶小窗. */
 export const countAnswer = (who: string, item: TaskInboxItem) => countElsewhere(who, 'ask', askKeyOf(taskAskKey(item)));
 export const errandsPay = (s: OrbitSave) => (leftToday(s, 'errand') ? ERRAND_COINS : 0);
+
+export const ERRAND_DAILY_GOAL = 3;
+export const ERRAND_DAILY_BONUS_COINS = 45;
+
+const ERRAND_KINDS: readonly ErrandKind[] = [
+	'ask',
+	'cron',
+	'outcome',
+	'compare',
+	'film',
+	'sort',
+	'memory',
+	'draft',
+	'bookmark',
+	'archive',
+	'note'
+];
+
+export interface ErrandDailyProgress {
+	doneToday: number;
+	paidLeft: number;
+	seenLeft: number;
+	resting: boolean;
+	goal: number;
+	bonusClaimed: boolean;
+	bonusReady: boolean;
+	totalDone: number;
+	topKind: { kind: ErrandKind; count: number } | null;
+}
+
+/** Summarise today's errand progress, remaining coin quota, and daily bonus eligibility. */
+export function errandDailyProgress(s: OrbitSave): ErrandDailyProgress {
+	const doneToday = today(s, 'errand.done');
+	const bonusClaimed = today(s, 'errand.bonus') > 0;
+	let topKind: { kind: ErrandKind; count: number } | null = null;
+	for (const kind of ERRAND_KINDS) {
+		const count = num(s, `errand.${kind}`);
+		if (count > 0 && (!topKind || count > topKind.count)) {
+			topKind = { kind, count };
+		}
+	}
+	return {
+		doneToday,
+		paidLeft: leftToday(s, 'errand'),
+		seenLeft: errandsLeft(s),
+		resting: errandsResting(s),
+		goal: ERRAND_DAILY_GOAL,
+		bonusClaimed,
+		bonusReady: doneToday >= ERRAND_DAILY_GOAL && !bonusClaimed,
+		totalDone: num(s, 'perk.errand'),
+		topKind
+	};
+}
+
+/** Claim today's 3-errand clean-sweep bonus once per day (call inside `change`). */
+export function claimErrandDailyBonus(s: OrbitSave): number {
+	if (today(s, 'errand.done') < ERRAND_DAILY_GOAL || today(s, 'errand.bonus') > 0) return 0;
+	addToday(s, 'errand.bonus');
+	earn(s, ERRAND_DAILY_BONUS_COINS);
+	add(s, 'candy.in', 1);
+	return ERRAND_DAILY_BONUS_COINS;
+}

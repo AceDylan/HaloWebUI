@@ -194,3 +194,72 @@ export function auditStatsOf(s: OrbitSave) {
 		flagged: num(s, 'audit.flagged')
 	};
 }
+
+export interface AuditSeverityCounts {
+	high: number;
+	medium: number;
+	low: number;
+	total: number;
+}
+
+export function auditSeverityCounts(findings: readonly PlanFinding[]): AuditSeverityCounts {
+	let high = 0;
+	let medium = 0;
+	let low = 0;
+	for (const f of findings) {
+		if (f.severity === 'high') high++;
+		else if (f.severity === 'medium') medium++;
+		else low++;
+	}
+	return { high, medium, low, total: findings.length };
+}
+
+export interface AuditProgress {
+	total: number;
+	judged: number;
+	ok: number;
+	fix: number;
+	pending: number;
+	highUnresolved: number;
+	allJudged: boolean;
+}
+
+export function auditProgressOf(
+	findings: readonly PlanFinding[],
+	choices: Record<string, AuditChoice>
+): AuditProgress {
+	let ok = 0;
+	let fix = 0;
+	let highUnresolved = 0;
+	for (const f of findings) {
+		const c = choices[f.id] ?? 'pending';
+		if (c === 'ok') ok++;
+		else if (c === 'fix') fix++;
+		else if (f.severity === 'high') highUnresolved++;
+	}
+	const total = findings.length;
+	const judged = ok + fix;
+	return {
+		total,
+		judged,
+		ok,
+		fix,
+		pending: Math.max(0, total - judged),
+		highUnresolved,
+		allJudged: total === 0 || judged >= total
+	};
+}
+
+export interface AuditRank {
+	runs: number;
+	flagged: number;
+	tier: number;
+	title: string;
+}
+
+export function auditRankOf(s: OrbitSave): AuditRank {
+	const { runs, flagged } = auditStatsOf(s);
+	const tier = runs >= 8 ? 3 : runs >= 3 ? 2 : runs >= 1 ? 1 : 0;
+	const titles = ['沙盘新兵', '战前参谋', '战术总审', '星港大参谋长'];
+	return { runs, flagged, tier, title: titles[tier] };
+}

@@ -288,3 +288,90 @@ export function beaconsFromAnswerRun(
 
 	return out;
 }
+
+export type BeaconFilter = 'all' | 'lit' | 'tagged' | 'untagged';
+
+export interface BeaconRadarStats {
+	total: number;
+	lit: number;
+	searching: number;
+	dim: number;
+	error: number;
+	sources: number;
+	distinctDomains: number;
+	domains: string[];
+	tagged: number;
+	untaggedSources: number;
+}
+
+/** Summarise beacon states, site diversity, and intel tagging progress without fabricating data. */
+export function beaconRadarStats(
+	beacons: readonly BeaconNode[],
+	taggedUrls: ReadonlySet<string> = new Set()
+): BeaconRadarStats {
+	let lit = 0;
+	let searching = 0;
+	let dim = 0;
+	let error = 0;
+	let sources = 0;
+	let tagged = 0;
+	let untaggedSources = 0;
+	const domainSet = new Set<string>();
+
+	for (const b of beacons) {
+		if (b.state === 'lit') lit++;
+		else if (b.state === 'searching') searching++;
+		else if (b.state === 'error') error++;
+		else dim++;
+
+		if (b.kind === 'source') {
+			sources++;
+			const d = (b.domain || (b.url ? hostOfUrl(b.url) : '')).trim().toLowerCase();
+			if (d) domainSet.add(d);
+		}
+		if (b.url) {
+			if (taggedUrls.has(b.url)) tagged++;
+			else if (b.kind === 'source') untaggedSources++;
+		}
+	}
+
+	const domains = [...domainSet];
+	return {
+		total: beacons.length,
+		lit,
+		searching,
+		dim,
+		error,
+		sources,
+		distinctDomains: domains.length,
+		domains,
+		tagged,
+		untaggedSources
+	};
+}
+
+/** Filter beacons cleanly for dense search/research sessions. */
+export function filterBeacons(
+	beacons: readonly BeaconNode[],
+	filter: BeaconFilter,
+	taggedUrls: ReadonlySet<string> = new Set()
+): BeaconNode[] {
+	if (filter === 'all') return [...beacons];
+	if (filter === 'lit') return beacons.filter((b) => b.state === 'lit');
+	if (filter === 'tagged') return beacons.filter((b) => Boolean(b.url && taggedUrls.has(b.url)));
+	return beacons.filter((b) => Boolean(b.url && !taggedUrls.has(b.url)));
+}
+
+/** Pick the next untagged source beacon (cycling past `afterId` when provided) for 1-tap scanning. */
+export function nextUntaggedBeacon(
+	beacons: readonly BeaconNode[],
+	taggedUrls: ReadonlySet<string>,
+	afterId?: string | null
+): BeaconNode | null {
+	const candidates = beacons.filter((b) => b.kind === 'source' && Boolean(b.url) && !taggedUrls.has(b.url));
+	if (!candidates.length) return null;
+	if (!afterId) return candidates[0];
+	const idx = candidates.findIndex((b) => b.id === afterId);
+	if (idx === -1) return candidates[0];
+	return candidates[(idx + 1) % candidates.length];
+}

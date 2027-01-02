@@ -9,7 +9,10 @@
 	import { offPlays } from './off';
 	import PlayOff from './PlayOff.svelte';
 	import {
+		auditProgressOf,
+		auditRankOf,
 		auditRewarded,
+		auditSeverityCounts,
 		auditTeamPlan,
 		buildPlanReplanNote,
 		claimAuditReward,
@@ -39,11 +42,12 @@
 	});
 
 	$: report = auditTeamPlan(auditInput);
+	$: sev = auditSeverityCounts(report.findings);
+	$: progress = auditProgressOf(report.findings, choices);
+	$: rank = auditRankOf($save);
 	$: rewarded = auditRewarded($save, auditInput.teamId);
-	$: allJudged =
-		report.findings.length === 0 ||
-		report.findings.every((f) => choices[f.id] === 'ok' || choices[f.id] === 'fix');
-	$: flaggedCount = report.findings.filter((f) => choices[f.id] === 'fix').length;
+	$: allJudged = progress.allJudged;
+	$: flaggedCount = progress.fix;
 	$: replanNote = buildPlanReplanNote(report.findings, choices);
 
 	function pick(id: string, choice: AuditChoice) {
@@ -53,6 +57,22 @@
 		};
 		setMuted($save.pref.mute === true);
 		play(choice === 'fix' ? 'snap' : 'tap');
+		buzz(14);
+	}
+
+	function flagAllHigh() {
+		const next = { ...choices };
+		let changed = 0;
+		for (const item of report.findings) {
+			if (item.severity === 'high' && (next[item.id] ?? 'pending') === 'pending') {
+				next[item.id] = 'fix';
+				changed++;
+			}
+		}
+		if (!changed) return;
+		choices = next;
+		setMuted($save.pref.mute === true);
+		play('snap');
 		buzz(14);
 	}
 
@@ -84,6 +104,12 @@
 					<span class="plb-tag {report.tone === 'good' ? 'is-good' : report.tone === 'warn' ? 'is-warn' : 'is-bad'}" data-tone={report.tone} data-halo-audit-score>
 						{report.score} 分 · {report.grade}
 					</span>
+					{#if sev.high > 0}
+						<span class="plb-chip is-bad" data-halo-audit-high>{sev.high} 高危</span>
+					{/if}
+					{#if rank.runs > 0}
+						<span class="plb-chip" data-halo-audit-rank>{rank.title}</span>
+					{/if}
 					<span class="plb-note">
 						{report.findings.length > 0
 							? `检出 ${report.findings.length} 项战前提示`
@@ -117,6 +143,21 @@
 		</header>
 
 		{#if expanded && report.findings.length > 0}
+			<div class="plb-row" data-halo-audit-bar>
+				<span class="plb-chip" data-halo-audit-progress>
+					已审 {progress.judged}/{progress.total}{#if progress.fix > 0} · {progress.fix} 需补齐{/if}
+				</span>
+				{#if editable && progress.highUnresolved > 0}
+					<button
+						type="button"
+						class="plb-btn"
+						data-halo-audit-flag-high
+						on:click={flagAllHigh}
+					>
+						高危项标为需补齐（{progress.highUnresolved}）
+					</button>
+				{/if}
+			</div>
 			<ul class="plb-list">
 				{#each report.findings as item (item.id)}
 					{@const choice = choices[item.id] ?? 'pending'}

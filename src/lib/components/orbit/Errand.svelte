@@ -6,8 +6,22 @@
 	import { formatError } from '$lib/utils/format-error';
 	import { imageThumbUrl } from '$lib/utils/image-studio-storage';
 	import { artUrl } from './art';
-	import { askOnCard, countErrand, errandsFor, errandsPay, restErrands, skipErrand, stock, type Errand, type ErrandDone, type ErrandOption } from './errands';
-	import { save } from './save';
+	import {
+		askOnCard,
+		claimErrandDailyBonus,
+		countErrand,
+		ERRAND_DAILY_BONUS_COINS,
+		errandDailyProgress,
+		errandsFor,
+		errandsPay,
+		restErrands,
+		skipErrand,
+		stock,
+		type Errand,
+		type ErrandDone,
+		type ErrandOption
+	} from './errands';
+	import { change, save } from './save';
 	import { buzz, play } from './sfx';
 	import { portGo, sheetOpen } from './ui';
 
@@ -22,6 +36,7 @@
 	let one: Errand | null = null;
 	let result: ErrandDone | null = null;
 	let coins = 0;
+	let bonusPaid = 0;
 	let undone = false;
 	let busy = false;
 	let trouble = '';
@@ -33,7 +48,19 @@
 	let sheet: HTMLElement;
 
 	$: left = errandsFor($save, $stock).filter((other) => other.key !== one?.key).length;
+	$: progress = errandDailyProgress($save);
 	$: questions = one?.questions ?? [];
+
+	function takeDailyBonus() {
+		let got = 0;
+		change((s) => {
+			got = claimErrandDailyBonus(s);
+		});
+		if (!got) return;
+		bonusPaid = got;
+		play('win');
+		buzz(24);
+	}
 	$: asked = questions[at];
 	$: said = questions.length && at >= questions.length ? answerQuestionsText(questions, picks, { own }) : '';
 	$: answered = !!asked && (picks[at]?.length > 0 || !!own[at]?.trim());
@@ -126,6 +153,23 @@
 	<!-- svelte-ignore a11y-no-static-element-interactions -->
 	<div class="g-veil errand" on:keydown={keyed} on:keyup|stopPropagation on:pointerdown|stopPropagation>
 		<div class="g-sheet" role="group" aria-label="真事卡" tabindex="-1" bind:this={sheet} data-halo-errand={one.kind}>
+			<div class="meter" data-halo-errand-meter>
+				<span>今日顺手 {progress.doneToday}/{progress.goal}</span>
+				<span>星币额剩 {progress.paidLeft}</span>
+				{#if left > 0}<span>后续 {left} 件</span>{/if}
+				{#if progress.bonusReady}
+					<button
+						type="button"
+						class="bonus-btn"
+						data-halo-errand-bonus
+						on:click={takeDailyBonus}
+					>
+						领清场奖 +{ERRAND_DAILY_BONUS_COINS} 星币 · +1 星糖
+					</button>
+				{:else if bonusPaid || progress.bonusClaimed}
+					<span class="bonus-done" data-halo-errand-bonus-done>✓ 清场奖已领</span>
+				{/if}
+			</div>
 			{#if result}
 				<img class="pic" src={artUrl(one.icon)} alt="" />
 				<h3>{undone ? '撤回来了' : '办好了'}</h3>
@@ -196,6 +240,37 @@
 	}
 	.errand .g-sheet:focus {
 		outline: none;
+	}
+	.meter {
+		display: flex;
+		flex-wrap: wrap;
+		align-items: center;
+		gap: 4px 8px;
+		margin-bottom: 10px;
+		padding: 5px 9px;
+		border-radius: 10px;
+		background: rgba(15, 23, 42, 0.06);
+		color: var(--soft);
+		font-size: 11.5px;
+		font-weight: 700;
+	}
+	.bonus-btn {
+		margin-left: auto;
+		min-height: 26px;
+		padding: 2px 9px;
+		border: 2px solid var(--ink);
+		border-radius: 999px;
+		background: #ffe07d;
+		color: var(--ink);
+		font: inherit;
+		font-size: 11.5px;
+		font-weight: 800;
+		cursor: pointer;
+	}
+	.bonus-done {
+		margin-left: auto;
+		color: #15803d;
+		font-weight: 800;
 	}
 	.pic {
 		display: block;

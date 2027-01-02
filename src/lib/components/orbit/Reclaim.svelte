@@ -5,13 +5,16 @@
 	import { artUrl } from './art';
 	import {
 		album,
+		bestMoveOf,
 		canMerge,
+		claimReclaimMilestone,
 		countStep,
 		CRYSTAL,
 		crystalAs,
 		dayGoal,
 		endRun,
 		type Event,
+		FIRST_HOME,
 		HAMMER,
 		JELLY,
 		keepRun,
@@ -21,6 +24,7 @@
 		NOTES,
 		OPEN,
 		pieceArt,
+		reclaimCodexOf,
 		ROCK,
 		type Run,
 		runOf,
@@ -48,6 +52,8 @@
 	let asking = false;
 	let sure: '' | 'free' | 'day' = '';
 	let prize = 0;
+	let lastCheer = '';
+	let claimNote = '';
 	let moving = 0;
 	let board: HTMLElement;
 	const still = calm();
@@ -57,11 +63,29 @@
 	$: coins = coinsOf($save);
 	$: mapDone = today($save, 'reclaim.map') > 0;
 	$: kinds = album($save);
+	$: codex = reclaimCodexOf($save);
 	$: home = run ? keepsake(run) : 0;
+	$: bestMove = bestMoveOf(run);
+	$: bestCell =
+		bestMove && (bestMove.chain >= 2 || bestMove.made >= FIRST_HOME || bestMove.optionsCount >= 2)
+			? bestMove.cell
+			: -1;
 	$: tip = !run ? '' : NOTES[run.cur] ?? (run.b.some((p) => OPEN[p]) ? '点一下宝箱，把钱拿出来' : run.turn < 3 ? '会亮的格子，放下去就能合成' : home ? `收工能带走${NAMES[home]}` : '');
 	const hints = (b: readonly number[], now: Run | null) =>
 		b.map((p, c) => !!now && !now.over && !p && now.cur !== HAMMER && (now.cur === CRYSTAL ? crystalAs(b, c) !== ROCK || canMerge(b, c, ROCK) : canMerge(b, c, now.cur)));
 	$: lit = hints(shown, run);
+
+	function takeMilestone(id: string) {
+		let reward: { coins: number; candy: number } | null = null;
+		change((s) => {
+			reward = claimReclaimMilestone(s, id);
+		});
+		if (!reward) return;
+		const got = reward as { coins: number; candy: number };
+		claimNote = `图鉴达成：+${got.coins} 星币，+${got.candy} 星糖`;
+		play('win');
+		buzz(24);
+	}
 
 	onMount(() => sheetOpen(back));
 	onDestroy(() => moving++);
@@ -88,11 +112,13 @@
 		asking = false;
 		sure = '';
 		prize = 0;
+		lastCheer = '';
 		screen = 'play';
 		play('snap');
 	}
 	function resume() {
 		shown = run ? [...run.b] : [];
+		lastCheer = '';
 		screen = 'play';
 		play('tap');
 	}
@@ -163,6 +189,21 @@
 		}
 		if (next.events[0].type !== 'open') before = run;
 		run = next.run;
+		const merges = next.events.filter(
+			(e): e is Extract<Event, { type: 'merge' }> => e.type === 'merge'
+		);
+		if (merges.length) {
+			const topChain = Math.max(...merges.map((m) => m.chain));
+			const topMade = Math.max(...merges.map((m) => m.made));
+			lastCheer =
+				topChain >= 2
+					? `${topChain} 连合！合成${NAMES[topMade]}`
+					: topMade >= FIRST_HOME
+						? `盖出了${NAMES[topMade]}！`
+						: '';
+		} else {
+			lastCheer = '';
+		}
 		let won = false;
 		change((s) => void (won = countStep(s, next.run, next.events)));
 		if (won) {
@@ -229,6 +270,28 @@
 			<section class="g-card">
 				<h3>我的纪录</h3>
 				<p>最高 {num($save, 'rc.best').toLocaleString('en-US')} 分 · 开过 {num($save, 'rc.games')} 局 · 合成 {num($save, 'rc.merges').toLocaleString('en-US')} 次</p>
+				<div class="codex" data-halo-rc-codex>
+					<span class="codex-tag">房型图鉴 {codex.unlocked}/{codex.total}</span>
+					{#each codex.milestones as m (m.id)}
+						{#if m.claimable}
+							<button
+								type="button"
+								class="g-btn is-small is-gold"
+								data-halo-rc-claim={m.id}
+								on:click={() => takeMilestone(m.id)}
+							>
+								领 {m.title} +{m.coins} 星币 · +{m.candy} 星糖
+							</button>
+						{:else if m.claimed}
+							<span class="codex-pill is-done" data-halo-rc-done={m.id}>✓ {m.title}</span>
+						{:else}
+							<span class="codex-pill">{m.title} {codex.unlocked}/{m.need}</span>
+						{/if}
+					{/each}
+				</div>
+				{#if claimNote}
+					<p class="codex-note" role="status" data-halo-rc-claimed>{claimNote}</p>
+				{/if}
 				<ul class="album">
 					{#each kinds as k (k.piece)}
 						<li class:is-none={!k.made}><img src={artUrl(pieceArt(k.piece))} alt="" /><b>{k.made ? NAMES[k.piece] : '还没盖出过'}</b><small>{k.made ? `${k.made} 座` : ''}</small></li>
@@ -245,6 +308,14 @@
 					<div class="cur"><small>手里</small><img src={artUrl(pieceArt(run.cur))} alt="" /><b>{NAMES[run.cur]}</b></div>
 					<button type="button" class="hold" aria-label="和小碟里的对调" on:click={trade}><small>小碟 · 对调</small>{#if run.hold}<img src={artUrl(pieceArt(run.hold))} alt={NAMES[run.hold]} />{:else}<em>空</em>{/if}</button>
 				</div>
+				{#if lastCheer}
+					<p class="cheer" role="status" data-halo-rc-cheer>{lastCheer}</p>
+				{/if}
+				{#if bestMove}
+					<p class="best-hint" data-halo-rc-best>
+						推荐落子：可合出 {NAMES[bestMove.made]}{#if bestMove.chain >= 2}（{bestMove.chain} 连合）{/if}
+					</p>
+				{/if}
 				<p class="tip" role="status">{tip}</p>
 			</div>
 			<div class="mid">
@@ -254,9 +325,10 @@
 							type="button"
 							class:is-odd={(c + Math.floor(c / N)) % 2}
 							class:is-lit={lit[c]}
+							class:is-best={bestCell === c}
 							class:is-slime={p === SLIME}
 							class:is-target={p && (run.cur === HAMMER || OPEN[p])}
-							aria-label={`第 ${Math.floor(c / N) + 1} 行第 ${(c % N) + 1} 列，${NAMES[p] || '空地'}${lit[c] ? '，放这里能合成' : ''}`}
+							aria-label={`第 ${Math.floor(c / N) + 1} 行第 ${(c % N) + 1} 列，${NAMES[p] || '空地'}${lit[c] ? (bestCell === c ? '，推荐落子可合出更高阶' : '，放这里能合成') : ''}`}
 							on:click={() => tap(c)}
 							on:keydown={(e) => arrows(e, c)}
 						>{#if p}{#key p}<img src={artUrl(pieceArt(p))} alt="" draggable="false" />{/key}{/if}</button>
@@ -478,8 +550,58 @@
 	.board .is-lit {
 		background: #ffe98a;
 	}
+	.board .is-best {
+		background: #ffd966;
+		box-shadow: inset 0 0 0 3px #d97706;
+	}
 	.board .is-target {
 		box-shadow: inset 0 0 0 3px var(--coral);
+	}
+	.codex {
+		display: flex;
+		flex-wrap: wrap;
+		align-items: center;
+		gap: 6px;
+		margin-bottom: 10px;
+	}
+	.codex-tag {
+		padding: 2px 8px;
+		border-radius: 999px;
+		background: #eef6ff;
+		color: #1e40af;
+		font-size: 12px;
+		font-weight: 800;
+	}
+	.codex-pill {
+		padding: 2px 8px;
+		border-radius: 999px;
+		background: rgba(15, 23, 42, 0.06);
+		color: var(--soft);
+		font-size: 11.5px;
+		font-weight: 700;
+	}
+	.codex-pill.is-done {
+		background: #dcfce7;
+		color: #166534;
+	}
+	.codex-note {
+		margin: 0 0 8px;
+		color: #b45309;
+		font-size: 12.5px;
+		font-weight: 800;
+	}
+	.cheer,
+	.best-hint {
+		grid-column: 1;
+		margin: 0;
+		font-size: 12.5px;
+		font-weight: 800;
+	}
+	.cheer {
+		color: #b45309;
+	}
+	.best-hint {
+		color: #1d4ed8;
 	}
 	.board button:focus-visible {
 		outline: 4px solid var(--ink);

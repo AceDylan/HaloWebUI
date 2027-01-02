@@ -4,7 +4,7 @@
  * board is kept in the save (`doc.reclaim`), so that another device goes on with it.
  */
 import type { OrbitSave } from '$lib/apis/hermes';
-import { add, addToday, atLeast, docOf, earn, num, today, write } from './save';
+import { add, addToday, atLeast, docOf, earn, num, own, today, write } from './save';
 
 export const N = 6;
 export const CELLS = N * N;
@@ -236,4 +236,109 @@ export function endRun(s: OrbitSave): string {
 	atLeast(s, 'rc.best', run.score);
 	keepRun(s, null);
 	return home;
+}
+
+export interface ReclaimMilestone {
+	id: string;
+	need: number;
+	title: string;
+	coins: number;
+	candy: number;
+}
+
+export const RECLAIM_MILESTONES: readonly ReclaimMilestone[] = [
+	{ id: 'rc.m2', need: 2, title: '初具村落', coins: 80, candy: 1 },
+	{ id: 'rc.m4', need: 4, title: '镇上热土', coins: 180, candy: 2 },
+	{ id: 'rc.m6', need: 6, title: '天空全图鉴', coins: 400, candy: 4 }
+];
+
+export interface ReclaimMilestoneStatus extends ReclaimMilestone {
+	reached: boolean;
+	claimed: boolean;
+	claimable: boolean;
+}
+
+export interface ReclaimCodex {
+	unlocked: number;
+	total: number;
+	milestones: ReclaimMilestoneStatus[];
+	claimable: ReclaimMilestoneStatus[];
+	next: ReclaimMilestoneStatus | null;
+}
+
+/** Summarise cumulative home-tier codex progress and claimable rewards from the save. */
+export function reclaimCodexOf(s: OrbitSave): ReclaimCodex {
+	const entries = album(s);
+	const unlocked = entries.filter((e) => e.made > 0).length;
+	const milestones: ReclaimMilestoneStatus[] = RECLAIM_MILESTONES.map((m) => {
+		const reached = unlocked >= m.need;
+		const claimed = s.own.includes(m.id);
+		return { ...m, reached, claimed, claimable: reached && !claimed };
+	});
+	return {
+		unlocked,
+		total: entries.length,
+		milestones,
+		claimable: milestones.filter((m) => m.claimable),
+		next: milestones.find((m) => !m.claimed) ?? null
+	};
+}
+
+/** Claim a reached home-tier codex milestone once (call inside `change`). */
+export function claimReclaimMilestone(
+	s: OrbitSave,
+	id: string
+): { coins: number; candy: number } | null {
+	const m = RECLAIM_MILESTONES.find((item) => item.id === id);
+	if (!m || s.own.includes(id)) return null;
+	const unlocked = album(s).filter((e) => e.made > 0).length;
+	if (unlocked < m.need) return null;
+	own(s, id);
+	earn(s, m.coins);
+	add(s, 'candy.in', m.candy);
+	return { coins: m.coins, candy: m.candy };
+}
+
+export interface BestMoveHint {
+	cell: number;
+	made: number;
+	chain: number;
+	scoreGain: number;
+	optionsCount: number;
+}
+
+/** Pure lookahead for the strongest immediate merge cell without mutating `run`. */
+export function bestMoveOf(run: Run | null): BestMoveHint | null {
+	if (!run || run.over || run.cur === HAMMER) return null;
+	let best: Omit<BestMoveHint, 'optionsCount'> | null = null;
+	let optionsCount = 0;
+
+	for (let c = 0; c < CELLS; c++) {
+		if (run.b[c] !== 0) continue;
+		const can =
+			run.cur === CRYSTAL
+				? crystalAs(run.b, c) !== ROCK || canMerge(run.b, c, ROCK)
+				: canMerge(run.b, c, run.cur);
+		if (!can) continue;
+		const res = step(run, c);
+		if (!res) continue;
+		const merges = res.events.filter(
+			(e): e is Extract<Event, { type: 'merge' }> => e.type === 'merge'
+		);
+		if (!merges.length) continue;
+		optionsCount++;
+		const chain = Math.max(...merges.map((e) => e.chain));
+		const made = Math.max(...merges.map((e) => e.made));
+		const scoreGain = res.run.score - run.score;
+		if (
+			!best ||
+			chain > best.chain ||
+			(chain === best.chain && made > best.made) ||
+			(chain === best.chain && made === best.made && scoreGain > best.scoreGain)
+		) {
+			best = { cell: c, made, chain, scoreGain };
+		}
+	}
+
+	return best ? { ...best, optionsCount } : null;
 }

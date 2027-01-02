@@ -193,3 +193,40 @@ export function inspectStatsOf(s: OrbitSave) {
 		flagged: num(s, 'inspect.flagged')
 	};
 }
+
+export type InspectFilter = 'all' | 'high' | 'pending' | 'flagged';
+
+export function filterInspectItems(
+	items: readonly InspectItem[],
+	filter: InspectFilter
+): InspectItem[] {
+	if (filter === 'all') return [...items];
+	if (filter === 'high') return items.filter((i) => i.risk === 'high');
+	if (filter === 'pending') return items.filter((i) => i.verdict === 'pending');
+	return items.filter((i) => i.verdict === 'flag');
+}
+
+/**
+ * Only low-risk (`risk === 'low'`, i.e. tests/styles/docs) pending files may be batch-passed.
+ * High-risk and medium business-logic files are strictly excluded and must be stamped explicitly.
+ */
+export function safeLowRiskPending(items: readonly InspectItem[]): InspectItem[] {
+	return items.filter((i) => i.risk === 'low' && i.verdict === 'pending');
+}
+
+export interface InspectRank {
+	runs: number;
+	files: number;
+	flagged: number;
+	tier: number;
+	title: string;
+	catchRate: number;
+}
+
+export function inspectRankOf(s: OrbitSave): InspectRank {
+	const { runs, files, flagged } = inspectStatsOf(s);
+	const tier = runs >= 8 ? 3 : runs >= 3 ? 2 : runs >= 1 ? 1 : 0;
+	const titles = ['见习验船员', '值班安检官', '资深验船师', '首席适航官'];
+	const catchRate = files > 0 ? Math.round((flagged / files) * 100) : 0;
+	return { runs, files, flagged, tier, title: titles[tier], catchRate };
+}

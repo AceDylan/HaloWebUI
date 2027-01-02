@@ -1,11 +1,14 @@
 <script lang="ts">
+	import { onMount } from 'svelte';
+	import { hermesBackgroundRuns } from '$lib/stores';
 	import { artUrl } from './art';
-	import { roster } from './crew-live';
+	import { crewBook, roster } from './crew-live';
 	import { voyageLiveOf } from './live-boosts';
 	import { crew, flightBonus, pilotLevel, type Fleet } from './orbit';
 	import { dayKey, hash, seeded, shuffle } from './rand';
 	import { add, addToday, atLeast, buy, change, earn, num, prefer, save, today } from './save';
 	import { play } from './sfx';
+	import { loadToday, todayCounts } from './today';
 	import { clockText } from './ui';
 	import Fly from './Fly.svelte';
 	import {
@@ -24,12 +27,14 @@
 		TRAIN_MAX,
 		trainCost,
 		trainOf,
+		weaponOf,
 		weapons,
 		type Module,
 		type MutatorId,
 		type Weapon
 	} from './voyage-data';
 	import type { Mode, Run, Setup } from './voyage-engine';
+	import { unlockedVoyageContracts, VOYAGE_SYNERGIES, type VoyageContractId } from './voyage-synergy';
 	import { levelOf } from './base-data';
 	import { masterBonus } from './mastery';
 
@@ -39,6 +44,11 @@
 	let tab: 'map' | 'hangar' = 'map';
 	let flight: Setup | null = null;
 	let flightNo = 0;
+	let pickedContract: VoyageContractId | '' = '';
+
+	onMount(() => {
+		void loadToday(30_000);
+	});
 
 	const day = dayKey();
 	const twist: MutatorId[] = shuffle(mutators, seeded(hash(`twist.${day}`))).slice(0, 2).map((m) => m.id);
@@ -59,6 +69,9 @@
 	$: endlessOpen = cleared >= ENDLESS_AFTER;
 	$: bonus = flightBonus(fleet, pilot) + levelOf($save, 'dock') * 0.02 + masterBonus($save, 'voyage');
 	$: liveVoyage = voyageLiveOf($roster, pilot);
+	$: gatewayCallsToday = Object.values($crewBook?.calls?.today ?? {}).reduce((sum, row) => sum + (row.n ?? 0), 0);
+	$: contracts = unlockedVoyageContracts($todayCounts, $hermesBackgroundRuns.length, gatewayCallsToday);
+	$: activeContract = contracts.find((c) => c.id === pickedContract) ?? contracts[0] ?? null;
 	$: levels = fleet.tasks.map(pilotLevel);
 	$: affordable = modules.some((m) => {
 		const n = num($save, `mod.${m.id}`);
@@ -80,7 +93,8 @@
 			mutators: mode === 'daily' ? twist : [],
 			grade: mode === 'chapter' ? grade : 0,
 			liveRate: liveVoyage.rateBonus,
-			liveHp: liveVoyage.hpBonus
+			liveHp: liveVoyage.hpBonus,
+			contract: mode === 'daily' ? undefined : activeContract?.id
 		};
 		flightNo++;
 		play('ult');
@@ -164,6 +178,28 @@
 					</small>
 				</section>
 
+				{#if contracts.length}
+					<section class="g-card contracts" data-halo-voyage-contracts>
+						<div class="cap">
+							<h3>今日真活航程契约</h3>
+							<small>今天在 HaloWebUI 做过的真事可带进章节与无尽（每日异变公平模式不生效）</small>
+						</div>
+						<div class="con-list" role="group" aria-label="选择航程契约">
+							{#each contracts as c (c.id)}
+								<button
+									type="button"
+									aria-pressed={activeContract?.id === c.id}
+									data-halo-voyage-contract={c.id}
+									on:click={() => { pickedContract = c.id; play('tap'); }}
+								>
+									<img src={artUrl(c.art)} alt="" />
+									<span><b>{c.name}</b><small>{c.note}</small></span>
+								</button>
+							{/each}
+						</div>
+					</section>
+				{/if}
+
 				<section class="g-card">
 					<div class="tiers" role="group" aria-label="难度">
 						{#each grades as t, d}
@@ -245,6 +281,22 @@
 										<img src={artUrl('icon-coin')} alt="" />{trainCost(n)}
 									</button>
 								{/if}
+							</div>
+						{/each}
+					</div>
+				</section>
+				<section class="g-card" data-halo-voyage-synergy-guide>
+					<div class="cap"><h3>双武器星轨共鸣</h3><small>同一局里同时拿到两件搭档武器即刻激活，升级选卡时会高亮提示</small></div>
+					<div class="syn-grid">
+						{#each VOYAGE_SYNERGIES as s (s.id)}
+							<div class="syn-item" style:--syn={s.color}>
+								<div class="syn-icons">
+									<img src={artUrl(`icon-${s.pair[0]}`)} alt="" />
+									<span>+</span>
+									<img src={artUrl(`icon-${s.pair[1]}`)} alt="" />
+									<b>{s.name}</b>
+								</div>
+								<small>{weaponOf(s.pair[0]).name} + {weaponOf(s.pair[1]).name}：{s.note}</small>
 							</div>
 						{/each}
 					</div>
@@ -499,6 +551,65 @@
 		font-weight: 800;
 		text-align: center;
 		text-shadow: 0 1px 0 var(--ink);
+	}
+	.contracts {
+		background: #eef7ff;
+	}
+	.con-list {
+		display: grid;
+		grid-template-columns: repeat(auto-fit, minmax(min(210px, 100%), 1fr));
+		gap: 8px;
+	}
+	.con-list button {
+		display: flex;
+		align-items: center;
+		gap: 8px;
+		padding: 6px 9px;
+		border: 2.5px solid var(--ink);
+		border-radius: 14px;
+		background: var(--paper);
+		color: var(--ink);
+		text-align: left;
+		cursor: pointer;
+	}
+	.con-list button[aria-pressed='true'] {
+		background: var(--gold);
+		box-shadow: 0 3px 0 var(--ink);
+	}
+	.con-list img {
+		width: 30px;
+		height: 30px;
+		flex: none;
+		object-fit: contain;
+	}
+	.con-list b,
+	.con-list small {
+		display: block;
+		line-height: 1.3;
+	}
+	.syn-grid {
+		display: grid;
+		grid-template-columns: repeat(auto-fit, minmax(min(220px, 100%), 1fr));
+		gap: 8px;
+	}
+	.syn-item {
+		display: grid;
+		gap: 4px;
+		padding: 8px 10px;
+		border: 2.5px solid var(--ink);
+		border-radius: 14px;
+		background: color-mix(in srgb, var(--syn) 15%, var(--paper));
+	}
+	.syn-icons {
+		display: flex;
+		align-items: center;
+		gap: 5px;
+		font-weight: 900;
+	}
+	.syn-icons img {
+		width: 24px;
+		height: 24px;
+		object-fit: contain;
 	}
 	@media (max-width: 420px) {
 		.path {

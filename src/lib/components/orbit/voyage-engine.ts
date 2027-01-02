@@ -23,6 +23,13 @@ import {
 	type MutatorId,
 	type WeaponId
 } from './voyage-data';
+import {
+	activeVoyageSynergies,
+	synergyWeaponBonus,
+	voyageContractOf,
+	type VoyageContractId,
+	type VoyageSynergy
+} from './voyage-synergy';
 
 export type Mode = 'chapter' | 'endless' | 'daily';
 export interface Setup {
@@ -41,6 +48,8 @@ export interface Setup {
 	/** optional bounded live-duty boosts (chapter/endless only; ignored in daily for fairness) */
 	liveRate?: number;
 	liveHp?: number;
+	/** optional HaloWebUI real-work contract (chapter/endless only; ignored in daily for fairness) */
+	contract?: VoyageContractId;
 }
 const gradeOf = (setup: Setup) => (setup.mode === 'chapter' ? (grades[setup.grade ?? 0] ?? grades[0]) : grades[0]);
 
@@ -164,6 +173,7 @@ export interface Run {
 	boss: Foe | null;
 	sounds: Sound[];
 	stats: Stats;
+	synergies: VoyageSynergy[];
 	mul: number;
 	ids: number;
 }
@@ -203,16 +213,31 @@ function reckon(run: Run) {
 	const giant = has(run, 'giant');
 	const liveRate = mode === 'daily' ? 0 : Math.max(0, Math.min(0.1, run.setup.liveRate ?? 0));
 	const liveHp = mode === 'daily' ? 0 : Math.max(0, Math.min(20, Math.floor(run.setup.liveHp ?? 0)));
+	const contract = mode === 'daily' ? null : voyageContractOf(run.setup.contract);
+	const syns = activeVoyageSynergies(run.gear);
+	run.synergies = syns;
+	let synCrit = 0;
+	let synCool = 1;
+	let synPull = 1;
+	let synCharge = 1;
+	let synRegen = 0;
+	for (const s of syns) {
+		synCrit += s.crit ?? 0;
+		if (s.coolMul) synCool *= s.coolMul;
+		if (s.pullMul) synPull *= s.pullMul;
+		if (s.chargeMul) synCharge *= s.chargeMul;
+		synRegen += s.regen ?? 0;
+	}
 	run.stats = {
-		hurt: (1 + 0.12 * chip('sword')) * (1 + 0.06 * mod('atk')) * (1 + 0.015 * pilotLevel) * (glass ? 2 : 1),
-		crit: 0.05 + 0.06 * chip('clover') + 0.02 * mod('aim'),
-		cool: Math.pow(0.93, chip('glass')),
-		speed: 205 * (1 + 0.08 * chip('boot')) * (1 + 0.03 * mod('engine')) * (pilot === 2 ? 1.1 : 1) * (has(run, 'rush') ? 1.3 : 1),
-		pull: 74 * (1 + 0.3 * chip('magnet')) * (1 + 0.14 * mod('pull')),
+		hurt: (1 + 0.12 * chip('sword')) * (1 + 0.06 * mod('atk')) * (1 + 0.015 * pilotLevel) * (1 + (contract?.hurt ?? 0)) * (glass ? 2 : 1),
+		crit: 0.05 + 0.06 * chip('clover') + 0.02 * mod('aim') + synCrit + (contract?.crit ?? 0),
+		cool: Math.pow(0.93, chip('glass')) * synCool * (contract?.coolMul ?? 1),
+		speed: 205 * (1 + 0.08 * chip('boot')) * (1 + 0.03 * mod('engine')) * (pilot === 2 ? 1.1 : 1) * (has(run, 'rush') ? 1.3 : 1) * (contract?.speedMul ?? 1),
+		pull: 74 * (1 + 0.3 * chip('magnet')) * (1 + 0.14 * mod('pull')) * synPull * (contract?.pullMul ?? 1),
 		armor: 1.5 * chip('armor'),
-		regen: 0.45 * chip('heart'),
-		xp: 1 + 0.1 * chip('book'),
-		charge: (1 + 0.1 * mod('ult')) * (has(run, 'surge') ? 2 : 1),
+		regen: 0.45 * chip('heart') + synRegen + (contract?.regen ?? 0),
+		xp: (1 + 0.1 * chip('book')) * (contract?.xpMul ?? 1),
+		charge: (1 + 0.1 * mod('ult')) * (has(run, 'surge') ? 2 : 1) * synCharge,
 		density: has(run, 'swarm') ? 1.5 : 1,
 		foeSpeed: has(run, 'rush') ? 1.3 : 1,
 		foeHp: giant ? 1.7 : 1,
@@ -232,6 +257,7 @@ function reckon(run: Run) {
 const needFor = (level: number) => Math.round(5 + level * 4.2 + level * level * 0.36);
 
 export function start(setup: Setup, view = { w: 260, h: 260 }): Run {
+	const contract = setup.mode === 'daily' ? null : voyageContractOf(setup.contract);
 	const run: Run = {
 		setup,
 		rand: seeded(setup.seed),
@@ -274,11 +300,11 @@ export function start(setup: Setup, view = { w: 260, h: 260 }): Run {
 		bossKills: 0,
 		combo: 0,
 		comboLeft: 0,
-		charge: 0,
+		charge: contract?.startCharge ?? 0,
 		charges: 0,
 		choices: [],
 		loot: [],
-		rerolls: setup.modules.reroll ?? 0,
+		rerolls: (setup.modules.reroll ?? 0) + (contract?.rerolls ?? 0),
 		core: setup.modules.core ?? 0,
 		revived: false,
 		spawnIn: 0,
@@ -291,6 +317,7 @@ export function start(setup: Setup, view = { w: 260, h: 260 }): Run {
 		boss: null,
 		sounds: [],
 		stats: {} as Stats,
+		synergies: [],
 		mul: setup.mode === 'chapter' ? chapters[setup.chapter].mul * gradeOf(setup).mul : setup.mode === 'daily' ? 2 : 1.5,
 		ids: 1
 	};
@@ -440,8 +467,9 @@ function die(run: Run, foe: Foe) {
 function wound(run: Run, foe: Foe, base: number, w: WeaponId | '', kx = 0, ky = 0) {
 	if (foe.dead) return;
 	const trained = w ? 1 + trainOf(run.setup.training[w] ?? 0) : 1;
+	const synMul = 1 + synergyWeaponBonus(run.synergies, w);
 	const crit = run.rand() < run.stats.crit;
-	const hurt = base * run.stats.hurt * trained * (crit ? 2 : 1) * (0.9 + run.rand() * 0.2);
+	const hurt = base * run.stats.hurt * trained * synMul * (crit ? 2 : 1) * (0.9 + run.rand() * 0.2);
 	foe.hp -= hurt;
 	foe.flash = 0.09;
 	if (foe.boss < 0) {

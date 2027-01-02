@@ -23,6 +23,7 @@
 		type Run,
 		type Setup
 	} from './voyage-engine';
+	import { completesVoyageSynergy, voyageContractOf } from './voyage-synergy';
 
 	export let setup: Setup;
 	export let bonus = 0;
@@ -57,10 +58,12 @@
 		boss: run.boss ? { name: lordName(run.boss.boss), hp: Math.max(0, run.boss.hp / run.boss.max) } : null,
 		gear: Object.entries(run.gear),
 		chips: Object.entries(run.chips),
+		synergies: run.synergies,
 		choices: run.choices,
 		loot: run.loot,
 		rerolls: run.rerolls
 	});
+	$: activeContract = setup.mode === 'daily' ? null : voyageContractOf(setup.contract);
 	let hud = read();
 
 	const keys = new Set<string>();
@@ -247,6 +250,7 @@
 		const gun = (Object.keys(run.gear) as Array<keyof typeof run.gear>).find((id) => weaponOf(id).with === c.id);
 		return gun && run.gear[gun]! <= WEAPON_MAX ? `能让「${weaponOf(gun).name}」进化` : '';
 	};
+	const synergyHintOf = (c: Choice) => (c.kind === 'weapon' ? completesVoyageSynergy(run.gear, c.id) : null);
 	const gearText = (r: Run) =>
 		(Object.keys(r.gear) as Array<keyof typeof r.gear>).map((id) => weaponName(id, r.gear[id] ?? 0)).join('、');
 	const bossIn = (t: number) => Math.max(0, BOSS_AT - t);
@@ -277,6 +281,12 @@
 			{#each hud.gear as [id, lv] (id)}<span class:is-top={lv > WEAPON_MAX}><img src={artUrl(`icon-${id}`)} alt={id} /><i>{lv > WEAPON_MAX ? '★' : lv}</i></span>{/each}
 			{#each hud.chips as [id, lv] (id)}<span class="is-chip"><img src={artUrl(`icon-${id}`)} alt={id} /><i>{lv}</i></span>{/each}
 		</div>
+		{#if hud.synergies.length || activeContract}
+			<div class="syn-row" data-halo-voyage-synergies>
+				{#if activeContract}<span class="syn-badge is-con">{activeContract.name}</span>{/if}
+				{#each hud.synergies as s (s.id)}<span class="syn-badge" style:--syn={s.color}>✦ {s.name}</span>{/each}
+			</div>
+		{/if}
 	</div>
 	{#if warnLeft > 0 && warn}{#key warn}<div class="shout">{warn}</div>{/key}{/if}
 	{#if hud.combo >= 30}<div class="combo">{hud.combo}<small>连击</small></div>{/if}
@@ -294,12 +304,14 @@
 				<h3>升到 {hud.level} 级，挑一个</h3>
 				<div class="cards">
 					{#each hud.choices as c, i}
+						{@const syn = synergyHintOf(c)}
 						<button type="button" class="card is-{c.kind}" on:click={() => pickOne(i)}>
 							<img src={iconOf(c)} alt="" />
 							<span>
 								<b>{titleOf(c)}</b>
 								{#if c.kind === 'evolve'}<em>进化</em>{:else if c.level === 1}<em class="is-new">新</em>{/if}
 								<small>{noteOf(c)}</small>
+								{#if syn}<small class="syn-tip" data-halo-voyage-pick-syn={syn.id}>✦ 凑成共鸣「{syn.name}」：{syn.note}</small>{/if}
 								{#if pairOf(c)}<small class="pair">{pairOf(c)}</small>{/if}
 								{#if c.level && c.kind !== 'evolve'}
 									<span class="pips" aria-label={`第 ${c.level} 级`}>{#each [1, 2, 3, 4, 5] as n}<i class:is-on={n <= c.level}></i>{/each}</span>
@@ -335,6 +347,7 @@
 				<h3>{why || '先停一下'}</h3>
 				<p>{clockText(hud.t)} · 击落 {hud.kills} · {hud.coins} 星币</p>
 				{#if setup.mutators.length}<p>{setup.mutators.map((id) => mutators.find((m) => m.id === id)?.note).join('；')}</p>{/if}
+				{#if hud.synergies.length}<p>{hud.synergies.map((s) => `✦ ${s.name}（${s.note}）`).join('；')}</p>{/if}
 				<p><small>按住画面任意处拖动来开船，武器自动开火；电脑用 WASD 或方向键，空格放大招。</small></p>
 				<div class="g-acts">
 					<button type="button" class="g-btn is-mint" on:click={() => (paused = false)}>继续飞</button>
@@ -408,6 +421,28 @@
 	}
 	.top > * {
 		min-width: 0;
+	}
+	.syn-row {
+		display: flex;
+		flex-wrap: wrap;
+		gap: 4px;
+	}
+	.syn-badge {
+		padding: 1px 7px;
+		border: 2px solid var(--ink);
+		border-radius: 999px;
+		background: color-mix(in srgb, var(--syn, #ffc83d) 40%, #fffdf8);
+		color: var(--ink);
+		font-size: 11px;
+		font-weight: 900;
+	}
+	.syn-badge.is-con {
+		background: #dff3ff;
+	}
+	.syn-tip {
+		display: block;
+		color: #6b21a8;
+		font-weight: 850;
 	}
 	.xp,
 	.life {

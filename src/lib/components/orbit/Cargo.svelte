@@ -28,6 +28,7 @@
 		roomOf,
 		routesOf,
 		sectorOf,
+		SECTORS,
 		sectorsOf,
 		shipOf,
 		ships,
@@ -38,6 +39,15 @@
 		worthOf,
 		type Route
 	} from './cargo-data';
+	import {
+		ALL_GREEN_BONUS,
+		cargoNetworkOf,
+		cargoOrdersOf,
+		claimCargoOrder,
+		optimizePower,
+		SECTOR_LINK_BONUS,
+		type CargoOrder
+	} from './cargo-synergy';
 	import { alloyOf, type Fleet } from './orbit';
 	import Pipes from './Pipes.svelte';
 	import { add, addToday, atLeast, buy, change, coinsOf, earn, num, save, today, write } from './save';
@@ -61,8 +71,11 @@
 	$: used = Object.values(power).reduce((a, b) => a + b, 0);
 	$: energy = energyOf($save);
 	$: sectors = sectorsOf($save, routes);
-	$: worth = Object.fromEntries(routes.map((r) => [r.id, worthOf($save, r, power, sectors)]));
+	$: network = cargoNetworkOf(routes);
+	$: worth = Object.fromEntries(routes.map((r) => [r.id, worthOf($save, r, power, sectors, network.bonusFor(sectorOf(r.slot)))]));
 	$: waiting = Object.fromEntries(routes.map((r) => [r.id, waitingAt($save, r)]));
+	$: orders = cargoOrdersOf($save, network);
+	$: ordersReady = orders.filter((o) => o.done && !o.claimed).length;
 	$: total = Math.round(routes.reduce((sum, r) => sum + waiting[r.id] * worth[r.id], 0));
 	$: one = routes.find((r) => r.id === picked) ?? (state === 'live' ? routes.find((r) => r.on && r.late) : null) ?? [...routes].sort((a, b) => waiting[b.id] * worth[b.id] - waiting[a.id] * worth[a.id])[0] ?? null;
 	$: coins = coinsOf($save);
@@ -154,6 +167,29 @@
 		change((s) => write(s, 'power', powerText({ ...power, [r.id]: to })));
 		play('tap', 1 + to * 0.1);
 	}
+	function autoPower() {
+		const best = optimizePower($save, routes, sectors, network);
+		const nextText = powerText(best);
+		if (nextText === powerText(power)) {
+			tell('当前配电已是最优方案');
+			return play('tap');
+		}
+		change((s) => write(s, 'power', nextText));
+		tell('已按日均收益自动分配全部能源');
+		play('level');
+		buzz(25);
+	}
+	function takeOrder(order: CargoOrder) {
+		let ok = false;
+		change((s) => {
+			ok = claimCargoOrder(s, order);
+		});
+		if (!ok) return play('no');
+		const extra = order.shards ? `、+${order.shards} 碎片` : order.shrimp ? `、+${order.shrimp} 蓝虾饵` : '';
+		tell(`贸易单结算：+${order.coins} 星币${extra}`);
+		play('chest');
+		buzz(30);
+	}
 	const clock = (ms: number) => {
 		if (!ms) return '还没有';
 		const d = new Date(ms);
@@ -173,7 +209,7 @@
 
 <div class="g-roll">
 	<nav class="g-tabs" aria-label="星际物流">
-		<button type="button" aria-pressed={tab === 'map'} on:click={() => (tab = 'map')}>航线图{#if total}<i aria-label="有货可收"></i>{/if}</button>
+		<button type="button" aria-pressed={tab === 'map'} on:click={() => (tab = 'map')}>航线图{#if total || ordersReady}<i aria-label="有货或贸易单可收"></i>{/if}</button>
 		<button type="button" aria-pressed={tab === 'fleet'} on:click={() => (tab = 'fleet')}>星区与能源</button>
 		<button type="button" aria-pressed={tab === 'pipe'} on:click={() => (tab = 'pipe')}>接通航线{#if !today($save, 'pipe')}<i aria-label="今天还没疏通"></i>{/if}</button>
 	</nav>
@@ -212,6 +248,18 @@
 				<section class="g-card">
 					<div class="sum"><div><b>{titleOf(shipped)}</b><small>送出 {shipped.toLocaleString('en-US')} 船 · 每天约 {perDay.toLocaleString('en-US')} 星币</small></div>
 						<button type="button" class="g-btn is-gold is-small" disabled={!total} on:click={() => collect(routes)}>{#if total}<img src={artUrl('icon-coin')} alt="" />全部收货 +{total}{:else}货都收完了{/if}</button></div>
+					<div class="net" data-halo-cargo-network>
+						{#if network.allGreen}
+							<span class="g-tag is-green">全网绿灯 +{Math.round(ALL_GREEN_BONUS * 100)}%</span>
+						{:else if network.brokenCount}
+							<span class="g-tag is-warn">{network.brokenCount} 条故障 · 修好亮全网绿灯</span>
+						{:else}
+							<span class="g-tag">{network.healthySectors} / 3 个星区绿灯</span>
+						{/if}
+						{#each network.linkedSectors as secIdx (secIdx)}
+							<span class="g-tag is-link">{SECTORS[secIdx]}联运 +{Math.round(SECTOR_LINK_BONUS * 100)}%</span>
+						{/each}
+					</div>
 				</section>
 				{#if lost}{#key `${lost.id}${lost.last_run_at}`}<BlackBox job={lost} onDone={helpedOn} />{/key}{/if}
 				{#if one}
@@ -236,12 +284,38 @@
 				{:else}
 					<section class="g-card"><p>正在问定时任务都跑了几次…</p></section>
 				{/if}
+				<section class="g-card orders" data-halo-cargo-orders>
+					<div class="ord-head">
+						<h3>今日贸易单</h3>
+						<small>完成后捎回跨玩法补给</small>
+					</div>
+					{#each orders as ord (ord.key)}
+						<div class="ord-row" class:is-claimed={ord.claimed} data-halo-cargo-order={ord.index}>
+							<div>
+								<b>{ord.title}</b>
+								<small>{ord.note}</small>
+							</div>
+							{#if ord.claimed}
+								<span class="g-tag">已交单</span>
+							{:else if ord.done}
+								<button type="button" class="g-btn is-small is-gold" on:click={() => takeOrder(ord)}>
+									+{ord.coins}{ord.shards ? `·${ord.shards}碎` : ord.shrimp ? `·${ord.shrimp}虾` : ''}
+								</button>
+							{:else}
+								<span class="g-tag">+{ord.coins}</span>
+							{/if}
+						</div>
+					{/each}
+				</section>
 				<small class="foot">{state === 'old' ? '没连上定时任务，按上次看到的算。' : ''}{!routes.length || routes[0].real ? '每颗星球是一个真的定时任务，它每跑一次就送出一船货，你不在的时候也照样攒。' : '现在用的是星港自己的航线，有了定时任务以后，每个任务会变成一颗星球。'}平时只看它跑了几次；哪条没跑成，船会停在半路，点开星球就能当场处理。</small>
 			</aside>
 		{:else if tab === 'fleet'}
 			<section class="g-card">
 				<div class="cap"><img src={artUrl('icon-battery')} alt="" /><div><h3>能源 {used} / {energy}</h3><small>分给哪条线，哪条线的货就更值钱</small></div>
-					<button type="button" class="g-btn is-small" disabled={num($save, 'cargo.cell') >= CELL_MOST || coins < cellCost(num($save, 'cargo.cell'))} on:click={() => spend(cellCost(num($save, 'cargo.cell')), 'cargo.cell')}>{num($save, 'cargo.cell') >= CELL_MOST ? '电池装满了' : `加一块电池（${cellCost(num($save, 'cargo.cell'))} 星币）`}</button></div>
+					<div class="cap-acts">
+						<button type="button" class="g-btn is-small is-mint" data-halo-cargo-optimize disabled={!routes.some((r) => r.on)} on:click={autoPower}>一键最优配电</button>
+						<button type="button" class="g-btn is-small" disabled={num($save, 'cargo.cell') >= CELL_MOST || coins < cellCost(num($save, 'cargo.cell'))} on:click={() => spend(cellCost(num($save, 'cargo.cell')), 'cargo.cell')}>{num($save, 'cargo.cell') >= CELL_MOST ? '电池装满了' : `加一块电池（${cellCost(num($save, 'cargo.cell'))} 星币）`}</button>
+					</div></div>
 				<div class="lines">
 					{#each [...routes].sort((a, b) => (24 / b.hours) * worth[b.id] - (24 / a.hours) * worth[a.id]) as r (r.id)}
 						<div class:is-off={!r.on}>
@@ -542,6 +616,58 @@
 	}
 	.sectors .is-jam {
 		background: #ffe0c2;
+	}
+	.net {
+		display: flex;
+		flex-wrap: wrap;
+		gap: 5px;
+		margin-top: 8px;
+	}
+	.net .is-green {
+		background: #c7f5dc;
+	}
+	.net .is-link {
+		background: #dff0ff;
+	}
+	.net .is-warn {
+		background: #ffe0c8;
+	}
+	.orders {
+		display: grid;
+		gap: 7px;
+	}
+	.ord-head {
+		display: flex;
+		align-items: baseline;
+		justify-content: space-between;
+		gap: 8px;
+	}
+	.ord-row {
+		display: flex;
+		align-items: center;
+		gap: 8px;
+		padding: 6px 8px;
+		border: 2px solid var(--ink);
+		border-radius: 12px;
+		background: #fff9ea;
+	}
+	.ord-row.is-claimed {
+		opacity: 0.6;
+	}
+	.ord-row > div {
+		flex: 1;
+		min-width: 0;
+	}
+	.ord-row b,
+	.ord-row small {
+		display: block;
+		line-height: 1.3;
+	}
+	.cap-acts {
+		display: flex;
+		flex-wrap: wrap;
+		gap: 6px;
+		justify-content: flex-end;
 	}
 	@media (min-width: 640px) {
 		.is-map {

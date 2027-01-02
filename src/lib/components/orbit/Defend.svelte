@@ -7,7 +7,8 @@
 	import { buzz, play } from './sfx';
 	import { chips, COLS, foeName, foeRows, GOLD_FOE, LEVEL_MOST, maps, ROWS, skills, towerOf, towers, traitNames, type ChipId, type TowerId } from './tower-data';
 	import { boardFor, drawRound, type Look } from './tower-draw';
-	import { callWave, canMerge, choose, costOf, extraOffer, merge, place, refund, sell, settle, shift, skill, start, step, type Round, type Setup, type Tower } from './tower-engine';
+	import { callWave, canMerge, choose, costOf, extraOffer, merge, place, refund, rerollOffer, sell, setTarget, settle, shift, skill, start, step, type Round, type Setup, type Tower } from './tower-engine';
+	import { activeTowerSynergies, nextTargetMode, targetModeName, towerSupportOf } from './tower-synergy';
 	import Errand from './Errand.svelte';
 	import { errandsFor, nests, stock, stocked } from './errands';
 	import { offPlays } from './off';
@@ -46,9 +47,12 @@
 		coming: [...new Set(round.queue.map((s) => (s.boss >= 0 ? -1 - s.boss : s.k)))],
 		foes: round.foes.length,
 		offer: round.offer ?? null,
+		rerolls: round.rerolls ?? 0,
+		synergies: activeTowerSynergies(round.towers),
 		chips: chips.filter((c) => round.chips?.[c.id]).map((c) => ({ ...c, n: round.chips?.[c.id] ?? 0 })),
 		costs: Object.fromEntries(towers.map((t) => [t.id, costOf(round, t.id)])) as Record<TowerId, number>
 	});
+	$: activeSupport = towerSupportOf(setup.support);
 	let hud = read();
 
 	function finish() {
@@ -95,6 +99,20 @@
 			extra = !!round.offer;
 		}
 		owed = false;
+		hud = read();
+	}
+	function cycleTarget() {
+		if (!picked) return;
+		const next = nextTargetMode(picked.target);
+		setTarget(picked, next);
+		play('tap', 1.12);
+		say(`集火：${targetModeName(next)}`);
+		look = look;
+		hud = read();
+	}
+	function rerollChips() {
+		if (!rerollOffer(round)) return play('no');
+		play('snap');
 		hud = read();
 	}
 	function hold(id: TowerId) {
@@ -256,6 +274,16 @@
 		<button type="button" class="g-btn is-small" aria-pressed={fast} on:click={() => { fast = !fast; play('tap'); }}>{fast ? '两倍速' : '一倍速'}</button>
 		<button type="button" class="g-round" aria-label="暂停" on:click={() => pause()}><svg viewBox="0 0 20 20" aria-hidden="true"><path d="M7 5v10M13 5v10" /></svg></button>
 	</div>
+	{#if hud.synergies.length || activeSupport}
+		<div class="syn-strip" data-halo-tower-synergies>
+			{#if activeSupport}
+				<span class="syn-pill is-sup" title={activeSupport.note}>真活 · {activeSupport.name}</span>
+			{/if}
+			{#each hud.synergies as s (s.id)}
+				<span class="syn-pill" style:--syn={s.color} title={`${s.need}：${s.note}`}>{s.name}</span>
+			{/each}
+		</div>
+	{/if}
 	<div class="field">
 		<canvas bind:this={canvas} aria-label="防线" on:pointerdown={down} on:pointermove={move} on:pointerup={up} on:pointercancel={() => { press = null; look.drag = null; }} on:pointerleave={() => (look.hover = null)}></canvas>
 		{#if warnLeft > 0 && warn}{#key warn}<div class="shout" role="status">{warn}</div>{/key}{/if}
@@ -269,6 +297,11 @@
 					<b>{k.name} · {picked.lv} 级</b>
 					<small>{picked.lv >= LEVEL_MOST ? `${k.ups.join('，')}。已经满级` : `拖到另一座 ${picked.lv} 级${k.name}上合成，伤害翻倍${picked.lv < 3 ? `；3 级：${k.ups[0]}` : `；5 级：${k.ups[1]}`}`}</small>
 				</div>
+				{#if picked.k !== 'frost'}
+					<button type="button" class="g-btn is-small is-sky" data-halo-tower-target={picked.target ?? 'first'} on:click={cycleTarget}>
+						集火：{targetModeName(picked.target)}
+					</button>
+				{/if}
 				<button type="button" class="g-btn is-small" on:click={() => { if (picked) sell(round, picked); look.picked = null; hud = read(); }}>拆掉 +{refund(picked, round)}</button>
 			</div>
 		{:else}
@@ -323,6 +356,13 @@
 					{/each}
 				</div>
 				<small>这一局一直有效，同一种最多三枚</small>
+				{#if hud.rerolls > 0}
+					<div class="g-acts">
+						<button type="button" class="g-btn is-small is-sky" data-halo-tower-reroll on:click={rerollChips}>
+							<img src={artUrl('icon-mix')} alt="" />换一批芯片（剩 {hud.rerolls}）
+						</button>
+					</div>
+				{/if}
 			</div>
 		</div>
 	{:else if paused}
@@ -331,6 +371,7 @@
 				<h3>{why || '先停一下'}</h3>
 				<p>{maps[round.setup.map].name} · 第 {round.wave} 波 · 核心 {round.core}</p>
 				{#if hud.chips.length}<p class="have">{#each hud.chips as c (c.id)}<span class="g-tag" title={c.note}>{c.name}{c.n > 1 ? ` ×${c.n}` : ''}</span>{/each}</p>{/if}
+				{#if hud.synergies.length}<p class="have">{#each hud.synergies as s (s.id)}<span class="g-tag" title={s.note}>协同 · {s.name}</span>{/each}</p>{/if}
 				<p><small>选炮塔、点空地放下；把两座同种同级的拖到一起就升级。放空格键用技能。离开也没关系，这一局会留着。</small></p>
 				<div class="g-acts">
 					<button type="button" class="g-btn is-mint" on:click={() => (paused = false)}>继续守</button>
@@ -364,6 +405,27 @@
 	}
 	.line .g-money {
 		color: var(--ink);
+	}
+	.syn-strip {
+		display: flex;
+		flex-wrap: wrap;
+		gap: 5px;
+		padding: 4px 10px;
+		background: rgba(27, 16, 64, 0.9);
+		border-top: 1px solid rgba(255, 255, 255, 0.12);
+	}
+	.syn-pill {
+		padding: 1px 8px;
+		border: 2px solid var(--ink);
+		border-radius: 999px;
+		background: color-mix(in srgb, var(--syn, #ffc83d) 36%, #fffdf8);
+		color: var(--ink);
+		font-size: 11px;
+		font-weight: 850;
+		white-space: nowrap;
+	}
+	.syn-pill.is-sup {
+		background: #dff3ff;
 	}
 	.core.is-low {
 		background: #ffb3a8;

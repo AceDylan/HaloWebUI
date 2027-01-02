@@ -5,7 +5,7 @@
 	import { cards, ownedOf } from './alchemy-data';
 	import { artUrl } from './art';
 	import { byDuty, crewBook, dutyNames, dutyWaiting, loadCrew, onDuty, roster, versionOf } from './crew-live';
-	import { fishingTideOf } from './fishing-tide';
+	import { activeTidesOf } from './fishing-tide';
 	import { heroDeeds } from './heroes';
 	import { fixedNow } from './gate-repair';
 	import { faultKey, ROUNDS, gateStars, STAGES, worlds } from './gate-data';
@@ -57,6 +57,7 @@
 	import { wornOf } from './wear';
 	import { hermesBackgroundRuns, user, workActivity } from '$lib/stores';
 	import { pendingTakeoutCount, settleTakeoutsForCrates, takeoutRevision, type TakeoutSettlement } from './takeout-data';
+	import { patPet, PET_PAT_COINS, PET_PAT_KEY, petGreetingOf, workPulsesOf } from './work-pulse';
 
 	export let voyages: RunnerVoyage[];
 	export let fleet: Fleet;
@@ -170,12 +171,13 @@
 	$: income = incomeOf($save, items, fleet, $cityRows);
 	$: waiting = waitingOf($save, income.rate, now);
 	$: pendingTakeouts = ($takeoutRevision, $offPlays.has('takeout') ? 0 : pendingTakeoutCount($save, $hermesBackgroundRuns));
-	$: liveTide = fishingTideOf({
+	$: liveTides = activeTidesOf({
 		runningTasks: $hermesBackgroundRuns.length,
 		runningWork: $workActivity.filter((w) => w.kind !== 'chat').length,
 		today: $todayCounts,
 		crewBook: $crewBook
 	});
+	$: liveTide = liveTides[0] ?? null;
 	$: openFaults = ($crewBook?.calls?.faults ?? []).filter(
 		(fault) => num($save, faultKey(fault.kind, fault.model)) < fault.at && !fixedNow(fault)
 	).length;
@@ -188,6 +190,17 @@
 	$: up = byDuty($roster).filter(onDuty);
 	$: asleep = $roster.filter((one) => one.duty === 'rest').length;
 	$: deedsOfAll = heroDeeds($totals.models, fleet.tasks);
+	$: pet = wornOf($save, 'pet');
+	$: petGiftReady = Boolean(pet) && !today($save, PET_PAT_KEY);
+	let petStep = 0;
+	$: pulses = workPulsesOf({
+		save: $save,
+		todayCounts: $todayCounts,
+		runningTasks: $hermesBackgroundRuns.length,
+		runningWork: $workActivity.filter((w) => w.kind !== 'chat').length,
+		crewBook: $crewBook,
+		onDutyCount: up.length
+	});
 	/** The way into each game, and how far one has come in it. */
 	$: doors = $save && ([
 		{ to: 'voyage', art: 'ship-0', bg: 'space-2', far: count('star.') ? `已通 ${count('star.')} / ${chapters.length} 关` : '割草、升级、打首领' },
@@ -217,7 +230,7 @@
 			to: 'fishing',
 			art: 'fish-bluefin',
 			bg: 'sea-0',
-			far: `${liveTide ? `${liveTide.name} · ` : ''}图鉴 ${species.filter((s) => num($save, `fish.${s.id}`) > 0).length} / ${species.length}`
+			far: `${liveTide ? `${liveTide.name}${liveTides.length > 1 ? ` +${liveTides.length - 1}潮` : ''} · ` : ''}图鉴 ${species.filter((s) => num($save, `fish.${s.id}`) > 0).length} / ${species.length}`
 		},
 		{ to: 'diner', art: 'kit-chef', bg: 'diner', far: pendingTakeouts ? `${pendingTakeouts} 份随行便当待配` : num($save, 'dn.days') ? `开过 ${num($save, 'dn.days')} 晚` : '把鱼做成菜' },
 		{ to: 'cargo', art: 'cargo-freighter', bg: 'space-0', far: num($save, 'cargo.sent') ? `送出 ${num($save, 'cargo.sent')} 船` : '定时任务来发船' },
@@ -239,6 +252,17 @@
 	function talk({ hero, who }: (typeof up)[number]) {
 		say(hero.name, hero.lines[(hero.lines.indexOf(line) + 1) % hero.lines.length]);
 		play('tap', 1 + (who % 6) * 0.1);
+	}
+	function greetPet() {
+		if (!pet) return;
+		let bonus = 0;
+		change((s) => {
+			bonus = patPet(s);
+		});
+		const msg = petGreetingOf(pet, $todayCounts, $hermesBackgroundRuns.length, up.length, petStep++);
+		say(pet.name, bonus ? `${msg}（摸摸彩蛋 +${bonus} 星币）` : msg);
+		play(bonus ? 'coin' : 'tap', 1.15);
+		if (bonus) buzz(25);
 	}
 	function say(name: string, words: string) {
 		talker = name;
@@ -296,6 +320,18 @@
 <section class="hero">
 	<BaseView {items} fixed on:tap={knock} />
 	{#if line}<div class="say" aria-live="polite"><b>{talker}</b>{line}</div>{/if}
+	{#if pet}
+		<button
+			type="button"
+			class="pet-dock"
+			data-halo-port-pet={pet.id}
+			title={petGiftReady ? `摸一摸${pet.name}（今日首次 +${PET_PAT_COINS} 星币）` : `和${pet.name}打招呼`}
+			on:click={greetPet}
+		>
+			<img src={artUrl(pet.art)} alt={pet.name} />
+			{#if petGiftReady}<i aria-label="今日互动星币"></i>{/if}
+		</button>
+	{/if}
 	<div class="till">
 		{#if crates.length}<button type="button" class="g-btn is-small" aria-label={`码头上有 ${crates.length} 个补给箱，去看看`} on:click={() => pier.scrollIntoView({ block: 'center', behavior: calm() ? 'auto' : 'smooth' })}><img src={artUrl('icon-crate')} alt="" />{crates.length}</button>{/if}
 		<button type="button" class="g-btn is-small is-gold" disabled={waiting < 1} on:click={collect}><img src={artUrl('icon-coin')} alt="星币" />{waiting < 1 ? '攒着呢' : `收 ${waiting}`}</button>
@@ -306,6 +342,22 @@
 
 <div class="wrap">
 	{#if waitsShown(waits)}<Waits list={waits} {go} take={takeAll} />{/if}
+	{#if pulses.length}
+		<section class="g-card pulse" aria-label="今日真活联动" data-halo-port-pulse>
+			<div class="pulse-head">
+				<b>今日 HaloWebUI 真活已点亮 {pulses.length} 处星港联动</b>
+				<small>点一下直达对应房间</small>
+			</div>
+			<div class="pulse-row">
+				{#each pulses as item (item.id)}
+					<button type="button" data-halo-port-pulse-item={item.id} title={item.detail} on:click={() => go(item.place)}>
+						<img src={artUrl(item.art)} alt="" />
+						<span><b>{item.label}</b><small>{item.detail}</small></span>
+					</button>
+				{/each}
+			</div>
+		</section>
+	{/if}
 	{#if errands.length}
 		<section class="g-card errands" aria-label="真事卡" data-halo-port-errands>
 			<img src={artUrl('icon-ticket')} alt="" />
@@ -509,6 +561,89 @@
 		bottom: 14px;
 		display: flex;
 		gap: 9px;
+	}
+	.pet-dock {
+		position: absolute;
+		left: 12px;
+		bottom: 12px;
+		display: grid;
+		place-items: center;
+		width: 54px;
+		height: 54px;
+		padding: 4px;
+		border: 3px solid var(--ink);
+		border-radius: 50%;
+		background: var(--paper);
+		box-shadow: 0 4px 0 var(--ink);
+		cursor: pointer;
+	}
+	.pet-dock img {
+		width: 42px;
+		height: 42px;
+		object-fit: contain;
+	}
+	.pet-dock i {
+		position: absolute;
+		top: -3px;
+		right: -3px;
+		width: 14px;
+		height: 14px;
+		border: 2px solid var(--ink);
+		border-radius: 50%;
+		background: var(--gold);
+	}
+	.pulse {
+		display: grid;
+		gap: 8px;
+		background: linear-gradient(120deg, #e7f6ff, #f3eaff);
+	}
+	.pulse-head {
+		display: flex;
+		flex-wrap: wrap;
+		align-items: baseline;
+		justify-content: space-between;
+		gap: 4px 10px;
+	}
+	.pulse-head b {
+		font-size: 14.5px;
+		font-weight: 900;
+	}
+	.pulse-row {
+		display: grid;
+		grid-template-columns: repeat(auto-fit, minmax(min(185px, 100%), 1fr));
+		gap: 7px;
+	}
+	.pulse-row button {
+		display: flex;
+		align-items: center;
+		gap: 7px;
+		padding: 5px 8px;
+		border: 2.5px solid var(--ink);
+		border-radius: 14px;
+		background: var(--paper);
+		color: var(--ink);
+		text-align: left;
+		cursor: pointer;
+	}
+	.pulse-row img {
+		width: 28px;
+		height: 28px;
+		flex: none;
+		object-fit: contain;
+	}
+	.pulse-row span {
+		min-width: 0;
+	}
+	.pulse-row b,
+	.pulse-row small {
+		display: block;
+		overflow: hidden;
+		text-overflow: ellipsis;
+		white-space: nowrap;
+	}
+	.pulse-row b {
+		font-size: 13px;
+		font-weight: 900;
 	}
 	.say {
 		position: absolute;

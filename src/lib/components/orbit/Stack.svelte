@@ -6,6 +6,7 @@
 	import { add, addToday, atLeast, buy, change, coinsOf, earn, save, today } from './save';
 	import { buzz, play } from './sfx';
 	import { isClear, isFree, isFull, mix, putAside, SHELF, stackCoins, starsOf, take, TRAY, trayOf, type Tile } from './stack';
+	import { FAV_MATCH_COINS, isFavoriteFace, pickRefillTool, shouldRefillOnChain, type StackTool } from './stack-perks';
 	import { holdClose } from './ui';
 
 	export let tiles: Tile[];
@@ -16,7 +17,7 @@
 	export let onAgain: () => void;
 	export let onLeave: () => void;
 
-	type Tool = 'undo' | 'mix' | 'hand';
+	type Tool = StackTool;
 	const tools: Record<Tool, { name: string; price: number }> = {
 		undo: { name: '撤回', price: 50 },
 		mix: { name: '洗牌', price: 80 },
@@ -32,6 +33,8 @@
 	let last: Tile | null = null;
 	let chain = 0;
 	let chainAt = 0;
+	let refills = 0;
+	let bonusNote = '';
 	let over = false;
 	let asking = false;
 	let shaken = -1;
@@ -94,9 +97,28 @@
 			const mark = { id: ++marks, x: mid.x + size / 2, y: mid.y };
 			burst = [...burst, mark];
 			later(700, () => (burst = burst.filter((b) => b !== mark)));
+			const fav = isFavoriteFace(faces[three[0].kind]);
+			let refilledName = '';
+			if (shouldRefillOnChain(chain, refills)) {
+				const pickedTool = pickRefillTool(free);
+				free = { ...free, [pickedTool]: free[pickedTool] + 1 };
+				refills++;
+				refilledName = tools[pickedTool].name;
+			}
+			if (fav || refilledName) {
+				const notes = [
+					fav ? `★ 收藏偏爱闪卡 +${FAV_MATCH_COINS} 星币` : '',
+					refilledName ? `${chain} 连消充能：免费「${refilledName}」+1` : ''
+				].filter(Boolean);
+				bonusNote = notes.join(' · ');
+				later(2000, () => {
+					if (bonusNote === notes.join(' · ')) bonusNote = '';
+				});
+			}
 			change((s) => {
 				addToday(s, 'match');
-				if (chain > 1) earn(s, Math.min(5, chain - 1));
+				const extra = (chain > 1 ? Math.min(5, chain - 1) : 0) + (fav ? FAV_MATCH_COINS : 0);
+				if (extra) earn(s, extra);
 			});
 		}
 		if (isClear(tiles)) win();
@@ -177,6 +199,7 @@
 	<div class="bar">
 		<b>{daily ? '今日挑战' : `第 ${level} 关${level % 5 === 0 ? ' · 难关' : ''}`}</b>
 		<span class="g-tag">还有 {remaining} 张</span>
+		{#if bonusNote}<span class="g-tag is-perk" data-halo-stack-perk>{bonusNote}</span>{/if}
 		{#if chain > 1 && burst.length}<span class="g-tag chain">连消 ×{chain}</span>{/if}
 	</div>
 	<div class="stage" bind:this={stage} style:--s={`${size}px`}>
@@ -187,20 +210,23 @@
 			{#each tiles as t (t.id)}
 				{@const p = spot(t)}
 				{@const under = t.at === 'board' && !open.has(t.id)}
+				{@const fav = isFavoriteFace(faces[t.kind])}
 				<button
 					type="button"
 					class="tile"
 					class:is-under={under}
 					class:is-gone={t.at === 'gone'}
+					class:is-fav={fav}
 					class:is-shaken={shaken === t.id}
 					style:transform={`translate(${p.x}px, ${p.y}px)`}
 					style:z-index={t.at === 'board' ? t.z * 20 + t.y : 400 + t.seat}
-					style:--rim={rims[t.kind % rims.length]}
-					aria-label={faces[t.kind]?.name}
+					style:--rim={fav ? '#ffc83d' : rims[t.kind % rims.length]}
+					aria-label={fav ? `${faces[t.kind]?.name}（收藏偏爱闪卡）` : faces[t.kind]?.name}
+					data-halo-stack-fav={fav ? '1' : undefined}
 					disabled={t.at === 'tray' || t.at === 'gone'}
 					on:click={() => tap(t)}
 				>
-					<span><img src={faces[t.kind]?.src} alt="" draggable="false" /></span>
+					<span><img src={faces[t.kind]?.src} alt="" draggable="false" />{#if fav}<i class="fav-star" aria-hidden="true">★</i>{/if}</span>
 				</button>
 			{/each}
 		{/if}
@@ -215,7 +241,7 @@
 			{@const kind = id === 'undo' ? 'undo' : id === 'mix' ? 'mix' : 'hand'}
 			<button type="button" class="g-btn is-small" disabled={over || !can[kind] || (!free[kind] && coins < tool.price)} on:click={() => help(kind)}>
 				<img src={artUrl(`icon-${id}`)} alt="" />{tool.name}
-				<small>{free[kind] ? '免费' : tool.price}</small>
+				<small>{free[kind] > 1 ? `免费 ×${free[kind]}` : free[kind] ? '免费' : tool.price}</small>
 			</button>
 		{/each}
 	</div>
@@ -278,6 +304,9 @@
 		background: var(--gold);
 		font-size: 14px;
 	}
+	.bar .is-perk {
+		background: #fff2b8;
+	}
 	.stage {
 		position: relative;
 		flex: 1;
@@ -314,6 +343,7 @@
 		transition: transform 0.24s cubic-bezier(0.25, 0.9, 0.35, 1), opacity 0.18s 0.2s;
 	}
 	.tile span {
+		position: relative;
 		display: block;
 		height: 100%;
 		padding: calc(var(--s) * 0.045);
@@ -321,6 +351,26 @@
 		border-radius: calc(var(--s) * 0.2);
 		background: var(--rim);
 		box-shadow: 0 calc(var(--s) * 0.075) 0 var(--ink);
+	}
+	.tile.is-fav span {
+		border-color: #7c3aed;
+	}
+	.fav-star {
+		position: absolute;
+		top: -5px;
+		right: -5px;
+		display: grid;
+		place-items: center;
+		width: 18px;
+		height: 18px;
+		border: 2px solid var(--ink);
+		border-radius: 50%;
+		background: var(--gold);
+		color: var(--ink);
+		font-size: 11px;
+		font-style: normal;
+		font-weight: 900;
+		line-height: 1;
 	}
 	.tile:active span {
 		transform: scale(0.94);

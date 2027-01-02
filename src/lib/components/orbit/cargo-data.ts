@@ -143,7 +143,13 @@ export function sectorsOf(s: OrbitSave, routes: Route[]): Sector[] {
 }
 /** What an open lane (the puzzle solved today) adds everywhere. */
 export const CLEAR_BONUS = 0.25;
-export function worthOf(s: OrbitSave, r: Route, power: Record<string, number>, sectors: Sector[]): number {
+export function worthOf(
+	s: OrbitSave,
+	r: Route,
+	power: Record<string, number>,
+	sectors: Sector[],
+	extraBonus = 0
+): number {
 	return (
 		4 *
 		Math.pow(r.hours, 0.85) *
@@ -152,7 +158,8 @@ export function worthOf(s: OrbitSave, r: Route, power: Record<string, number>, s
 		(1 + (power[r.id] ?? 0) * 0.2) *
 		sectors[sectorOf(r.slot)].pace *
 		(1 + (today(s, 'pipe') > 0 ? CLEAR_BONUS : 0)) *
-		(1 + masterBonus(s, 'cargo'))
+		(1 + masterBonus(s, 'cargo')) *
+		(1 + Math.max(0, extraBonus))
 	);
 }
 /** how many runs wait at most: two days of them, more with a bigger warehouse */

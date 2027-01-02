@@ -17,6 +17,17 @@
 		type GalleryResonance
 	} from './alchemy-gallery';
 	import {
+		alchemySchoolOf,
+		enrichedPromptOf,
+		previewPot,
+		SPARK_COINS,
+		SPARK_DUST,
+		SPARK_KEY,
+		SPARK_SCORE_BONUS,
+		workSparkOf,
+		type AlchemySchool
+	} from './alchemy-mastery';
+	import {
 		bookOf,
 		bookText,
 		brew,
@@ -66,7 +77,18 @@
 	let tab: Tab = 'pot';
 	let kind: Kind = 'who';
 	let pot: Partial<Record<Kind, string>> = {};
-	let result: { brew: Brew; coins: number; fresh: string[]; theme: boolean; resonance: GalleryResonance | null } | null = null;
+	let result: {
+		brew: Brew;
+		prompt: string;
+		coins: number;
+		dust: number;
+		fresh: string[];
+		theme: boolean;
+		resonance: GalleryResonance | null;
+		school: AlchemySchool | null;
+		sparked: boolean;
+	} | null = null;
+	let sparkArmed = false;
 	let pulled: Array<{ card: Card; again: boolean }> | null = null;
 	let turned = 0;
 	let boiling = false;
@@ -110,6 +132,9 @@
 	$: themeDone = today($save, 'theme') > 0;
 	$: resonance = galleryResonanceOf(gallery, $todayCounts);
 	$: resonanceDone = today($save, 'alc.res') > 0;
+	$: spark = workSparkOf($todayCounts, today($save, SPARK_KEY) > 0);
+	$: if (!spark.available && sparkArmed) sparkArmed = false;
+	$: preview = previewPot(ids, sparkArmed);
 	$: nearSecret = nearSecretOf(ids, have, $save.own);
 	$: pickerAlbums = (Object.keys(ALBUM_LABELS) as AlbumId[])
 		.map((id) => ({ id, name: ALBUM_LABELS[id], count: gallery.filter((i) => i.album === id).length }))
@@ -173,11 +198,18 @@
 		play('ult');
 		// what went in counts, whatever is done to the slots while it boils
 		const list = ids;
-		setTimeout(() => done(list), 700);
+		const useSpark = sparkArmed && spark.available;
+		sparkArmed = false;
+		setTimeout(() => done(list, useSpark), 700);
 	}
-	function done(list: string[]) {
+	function done(list: string[], useSpark = false) {
 		boiling = false;
-		const b = brew(list);
+		const raw = brew(list);
+		const score = Math.min(100, raw.score + (useSpark ? SPARK_SCORE_BONUS : 0));
+		const stars = score >= 80 ? 5 : score >= 62 ? 4 : score >= 46 ? 3 : score >= 32 ? 2 : 1;
+		const b: Brew = useSpark ? { ...raw, score, stars } : raw;
+		const school = alchemySchoolOf(b);
+		const prompt = enrichedPromptOf(b, school);
 		const fresh = b.found.filter((s) => !$save.own.includes(`secret.${s.id}`));
 		const hit = !themeDone && meets(b, theme);
 		const resHit = !resonanceDone && hitsResonance(b, resonance) ? resonance : null;
@@ -185,23 +217,25 @@
 			((today($save, 'alchemy') < PAID_BREWS ? 15 + b.score : 0) +
 				fresh.length * SECRET_COINS +
 				(hit ? THEME_COINS : 0) +
-				(resHit ? resHit.bonusCoins : 0)) *
+				(resHit ? resHit.bonusCoins : 0) +
+				(school ? school.coins : 0) +
+				(useSpark ? SPARK_COINS : 0)) *
 				(1 + masterBonus($save, 'alchemy'))
 		);
+		const extraDust = (resHit ? resHit.bonusDust : 0) + (school ? school.dust : 0) + (useSpark ? SPARK_DUST : 0);
 		change((s) => {
 			addToday(s, 'alchemy');
 			add(s, 'brew');
 			if (b.stars >= 4) addToday(s, 'finebrew');
 			for (const f of fresh) own(s, `secret.${f.id}`);
 			if (hit) addToday(s, 'theme');
-			if (resHit) {
-				addToday(s, 'alc.res');
-				add(s, 'dust.in', resHit.bonusDust);
-			}
+			if (resHit) addToday(s, 'alc.res');
+			if (useSpark) addToday(s, SPARK_KEY);
+			if (extraDust) add(s, 'dust.in', extraDust);
 			if (coins) earn(s, coins);
 		});
-		result = { brew: b, coins, fresh: fresh.map((f) => f.name), theme: hit, resonance: resHit };
-		play(fresh.length || resHit ? 'win' : 'chest');
+		result = { brew: b, prompt, coins, dust: extraDust, fresh: fresh.map((f) => f.name), theme: hit, resonance: resHit, school, sparked: useSpark };
+		play(fresh.length || resHit || school ? 'win' : 'chest');
 		buzz(40);
 	}
 
@@ -242,12 +276,12 @@
 		play('match');
 	}
 
-	function toStudio(b: Brew) {
+	function toStudio(prompt: string) {
 		if (canReturn) {
 			use({
 				id: '',
 				url: '',
-				prompt: b.prompt,
+				prompt,
 				model: '',
 				size: extractedFrom?.image.size ?? '',
 				createdAt: Date.now()
@@ -255,18 +289,18 @@
 			return;
 		}
 		// the workbench takes what is handed to it when it opens: lying under this window it would not look
-		if (location.pathname.startsWith('/workspace/images')) return void copy(b);
+		if (location.pathname.startsWith('/workspace/images')) return void copy(prompt);
 		let ok = false;
 		try {
-			ok = handOff(sessionStorage, { to: 'studio', text: b.prompt, ownerId: $user?.id });
+			ok = handOff(sessionStorage, { to: 'studio', text: prompt, ownerId: $user?.id });
 		} catch {
 			// Storage can be switched off.
 		}
 		if (ok) void goto(HANDOFF_PATH.studio);
-		else void copy(b);
+		else void copy(prompt);
 	}
-	async function copy(b: Brew) {
-		if (await copyToClipboard(b.prompt)) toast.success('提示词已复制');
+	async function copy(prompt: string) {
+		if (await copyToClipboard(prompt)) toast.success('提示词已复制');
 		else toast.error('复制失败，请手动选中文字');
 	}
 	function keep(b: Brew) {
@@ -275,7 +309,11 @@
 		change((s) => write(s, 'recipes', bookText(rest.length === book.length ? [b.ids, ...rest] : rest, verdicts)));
 		play('tap');
 	}
-	const reopen = (list: string[]) => (result = { brew: brew(list), coins: 0, fresh: [], theme: false, resonance: null });
+	const reopen = (list: string[]) => {
+		const b = brew(list);
+		const school = alchemySchoolOf(b);
+		result = { brew: b, prompt: enrichedPromptOf(b, school), coins: 0, dust: 0, fresh: [], theme: false, resonance: null, school, sparked: false };
+	};
 	const again = (list: string[]) => {
 		pot = Object.fromEntries(list.map((id) => [cardOf(id)!.kind, id]));
 		result = null;
@@ -327,6 +365,28 @@
 					{/each}
 				</div>
 				<img class="cauldron" src={artUrl('icon-cauldron')} alt="" />
+				{#if preview.count > 0}
+					<div class="pot-preview" data-halo-alchemy-preview>
+						{#if preview.ready}
+							<span class="g-tag is-stars">预计 {'★'.repeat(preview.stars)} · {preview.score} 分</span>
+						{:else}
+							<span class="g-tag">已放 {preview.count} 张</span>
+						{/if}
+						{#if preview.school}
+							<span class="g-tag is-school" style:--sch={preview.school.color} data-halo-alchemy-school={preview.school.id}>
+								大师流派 · {preview.school.name} (+{preview.school.coins}币 +{preview.school.dust}粉)
+							</span>
+						{:else if preview.nearSchoolTag}
+							<span class="g-tag">再配 1 张「{preview.nearSchoolTag}」触发大师流派</span>
+						{/if}
+						{#each preview.shared.slice(0, 3) as sh (sh.tag)}
+							<span class="g-tag">{sh.tag} ×{sh.n}</span>
+						{/each}
+						{#if preview.nextStarGap > 0}
+							<small>距 {preview.stars + 1}★ 还差 {preview.nextStarGap} 分</small>
+						{/if}
+					</div>
+				{/if}
 				<div class="acts">
 					<button type="button" class="g-btn is-small" on:click={mix}>随便配一锅</button>
 					{#if pot.who || pot.place}
@@ -334,6 +394,19 @@
 					{/if}
 					{#if gallery.length}
 						<button type="button" class="g-btn is-small is-sky" data-halo-alchemy-from-gallery on:click={() => { showPicker = !showPicker; play('tap'); }}>从我的画拆卡</button>
+					{/if}
+					{#if spark.available}
+						<button
+							type="button"
+							class="g-btn is-small"
+							class:is-gold={sparkArmed}
+							aria-pressed={sparkArmed}
+							data-halo-alchemy-spark
+							title={`今日真活（${spark.source}）凝成的火种：本锅 +${SPARK_SCORE_BONUS} 分、+${SPARK_COINS} 星币、+${SPARK_DUST} 灵感粉`}
+							on:click={() => { sparkArmed = !sparkArmed; play('gem'); }}
+						>
+							{sparkArmed ? '✦ 火种已注入' : `✦ 真活火种（${spark.source}）`}
+						</button>
 					{/if}
 					<button type="button" class="g-btn is-coral" disabled={!ready || boiling} on:click={boil}>{boiling ? '咕嘟咕嘟…' : ready ? '炼成' : `再放 ${Math.max(1, 3 - ids.length)} 张`}</button>
 					{#if ids.length}<button type="button" class="g-btn is-small" on:click={() => { pot = {}; extractedFrom = null; }}>倒掉</button>{/if}
@@ -477,13 +550,16 @@
 				{#each b.found as s}<span class="g-tag is-secret">隐藏组合「{s.name}」{result.fresh.includes(s.name) ? '，第一次发现！' : ''}</span>{/each}
 				{#each b.shared as t}<span class="g-tag">{t.tag} ×{t.n}</span>{/each}
 				{#if result.theme}<span class="g-tag is-secret">完成今天的主题</span>{/if}
-				{#if result.resonance}<span class="g-tag is-secret">图库共鸣「{result.resonance.albumName}」+{result.resonance.bonusDust} 粉</span>{/if}
+				{#if result.school}<span class="g-tag is-secret" data-halo-alchemy-result-school={result.school.id}>大师流派「{result.school.name}」</span>{/if}
+				{#if result.sparked}<span class="g-tag is-secret">真活火种 +{SPARK_SCORE_BONUS} 分</span>{/if}
+				{#if result.resonance}<span class="g-tag is-secret">图库共鸣「{result.resonance.albumName}」</span>{/if}
+				{#if result.dust}<span class="g-tag">灵感粉 +{result.dust}</span>{/if}
 				{#if result.coins}<span class="g-tag"><img src={artUrl('icon-coin')} alt="星币" />+{result.coins}</span>{/if}
 			</div>
-			<p class="prompt">{b.prompt}</p>
+			<p class="prompt">{result.prompt}</p>
 			<div class="g-acts">
-				<button type="button" class="g-btn is-coral" on:click={() => toStudio(b)}>带去生图工作台</button>
-				<button type="button" class="g-btn" on:click={() => copy(b)}>复制提示词</button>
+				<button type="button" class="g-btn is-coral" on:click={() => result && toStudio(result.prompt)}>带去生图工作台</button>
+				<button type="button" class="g-btn" on:click={() => result && copy(result.prompt)}>复制提示词</button>
 				<button type="button" class="g-btn" aria-pressed={saved} on:click={() => keep(b)}>{saved ? '已收进配方本' : '收进配方本'}</button>
 				<button type="button" class="g-btn" on:click={() => (result = null)}>接着炼</button>
 			</div>
@@ -537,6 +613,23 @@
 	}
 	.theme.is-res.is-done {
 		background: #d8f5e5;
+	}
+	.pot-preview {
+		display: flex;
+		flex-wrap: wrap;
+		align-items: center;
+		justify-content: center;
+		gap: 6px;
+		padding: 6px 10px;
+		border: 2.5px solid var(--ink);
+		border-radius: 14px;
+		background: rgba(255, 253, 248, 0.94);
+	}
+	.pot-preview .is-stars {
+		background: var(--gold);
+	}
+	.pot-preview .is-school {
+		background: color-mix(in srgb, var(--sch, #ffc83d) 42%, #fffdf8);
 	}
 	.from-art {
 		display: flex;

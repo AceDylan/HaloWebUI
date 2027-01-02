@@ -1,5 +1,7 @@
 <script lang="ts">
 	// 星际塔防: which map, which pilot, what to research. The round itself is Defend.svelte.
+	import { onMount } from 'svelte';
+	import { hermesBackgroundRuns } from '$lib/stores';
 	import { artUrl } from './art';
 	import { levelOf, steady } from './base-data';
 	import { crewBook, roster } from './crew-live';
@@ -12,8 +14,10 @@
 	import { dayKey, hash } from './rand';
 	import { add, addToday, atLeast, buy, change, earn, keepRound, keptRound, num, prefer, save } from './save';
 	import { play } from './sfx';
+	import { loadToday, todayCounts } from './today';
 	import { maps, power, quickMap, QUICK_WAVES, RESEARCH_MAX, researchCost, researchOf, skills, starKey, tiers, towers, type Mode, type TowerId } from './tower-data';
 	import { NEST_HP, type Round, type Setup } from './tower-engine';
+	import { TOWER_SYNERGIES, unlockedTowerSupports, type TowerSupportId } from './tower-synergy';
 	import type { Place } from './ui';
 
 	export let fleet: Fleet;
@@ -25,7 +29,12 @@
 	let resumed: Round | null = null;
 	let no = 0;
 	let chosen = -1;
+	let pickedSupport: TowerSupportId | '' = '';
 	let tier = Math.max(0, Math.min(tiers.length - 1, Number($save.pref['td.tier'] ?? 0)));
+
+	onMount(() => {
+		void loadToday(30_000);
+	});
 
 	$: all = tiers.map((_, d) => maps.map((_, i) => num($save, starKey(d, i))));
 	$: stars = all[tier];
@@ -40,6 +49,10 @@
 	$: arsenal = towers.filter((t) => cleared >= t.after).map((t) => t.id);
 	$: guard = steady(levelOf($save, 'guard'));
 	$: liveTower = towerLiveOf($roster, $crewBook, $save, pilot, (fault) => fixedNow(fault));
+	$: gatewayCallsToday = Object.values($crewBook?.calls?.today ?? {}).reduce((sum, row) => sum + (row.n ?? 0), 0);
+	$: supports = unlockedTowerSupports($todayCounts, $hermesBackgroundRuns.length, gatewayCallsToday);
+	$: activeSupport =
+		supports.find((s) => s.id === pickedSupport) ?? supports[0] ?? null;
 
 	function begin(mode: Mode) {
 		if (mode === 'campaign' && !ready) return play('no');
@@ -58,7 +71,8 @@
 			waves: mode === 'quick' ? QUICK_WAVES : mode === 'campaign' ? maps[at].waves : 0,
 			energy: 170 + guard * 12 + liveTower.energyBonus,
 			nests: $nests.length,
-			research: Object.fromEntries(towers.map((t) => [t.id, num($save, `tw.${t.id}`)])) as Partial<Record<TowerId, number>>
+			research: Object.fromEntries(towers.map((t) => [t.id, num($save, `tw.${t.id}`)])) as Partial<Record<TowerId, number>>,
+			support: activeSupport?.id
 		};
 		no++;
 		play('ult');
@@ -156,6 +170,27 @@
 						{/if}
 					</section>
 				{/if}
+				{#if supports.length}
+					<section class="g-card supports" data-halo-tower-supports>
+						<div class="cap">
+							<h3>今日真活防线支援</h3>
+							<small>今天在 HaloWebUI 做过的真事会带进塔防（选 1 条带出战）</small>
+						</div>
+						<div class="sup-list" role="group" aria-label="选择真活防线支援">
+							{#each supports as sup (sup.id)}
+								<button
+									type="button"
+									aria-pressed={activeSupport?.id === sup.id}
+									data-halo-tower-support={sup.id}
+									on:click={() => { pickedSupport = sup.id; play('tap'); }}
+								>
+									<img src={artUrl(sup.art)} alt="" />
+									<span><b>{sup.name}</b><small>{sup.note}</small></span>
+								</button>
+							{/each}
+						</div>
+					</section>
+				{/if}
 				<section class="g-card go quick">
 					<img src={artUrl('tower-rocket')} alt="" />
 					<div><h3>快速防守</h3><small>{QUICK_WAVES} 波，两三分钟，等报告的时候刚好</small></div>
@@ -208,6 +243,18 @@
 						{/each}
 					</div>
 					<p><small>两座同级的合成一座，伤害是原来的 {power(2).toFixed(1)} 倍。防御中心升级会让开局能量更多（现在 {170 + guard * 12}）。</small></p>
+				</section>
+				<section class="g-card" data-halo-tower-synergy-guide>
+					<div class="cap"><h3>防线阵型协同</h3><small>场上有对应炮塔组合就会自动激活，点击炮塔还可切换集火目标</small></div>
+					<div class="syn-grid">
+						{#each TOWER_SYNERGIES as s (s.id)}
+							<div class="syn-item" style:--syn={s.color}>
+								<b>{s.name}</b>
+								<span class="g-tag">{s.need}</span>
+								<small>{s.note}</small>
+							</div>
+						{/each}
+					</div>
 				</section>
 			{/if}
 		</div>
@@ -387,6 +434,61 @@
 	}
 	.alert-card {
 		background: #fff2d6;
+	}
+	.supports {
+		background: #eef7ff;
+	}
+	.sup-list {
+		display: grid;
+		grid-template-columns: repeat(auto-fit, minmax(min(210px, 100%), 1fr));
+		gap: 8px;
+	}
+	.sup-list button {
+		display: flex;
+		align-items: center;
+		gap: 8px;
+		padding: 6px 9px;
+		border: 2.5px solid var(--ink);
+		border-radius: 14px;
+		background: var(--paper);
+		color: var(--ink);
+		text-align: left;
+		cursor: pointer;
+	}
+	.sup-list button[aria-pressed='true'] {
+		background: var(--gold);
+		box-shadow: 0 3px 0 var(--ink);
+	}
+	.sup-list img {
+		width: 30px;
+		height: 30px;
+		flex: none;
+		object-fit: contain;
+	}
+	.sup-list b,
+	.sup-list small {
+		display: block;
+		line-height: 1.3;
+	}
+	.syn-grid {
+		display: grid;
+		grid-template-columns: repeat(auto-fit, minmax(min(200px, 100%), 1fr));
+		gap: 8px;
+	}
+	.syn-item {
+		display: grid;
+		gap: 3px;
+		padding: 8px 10px;
+		border: 2.5px solid var(--ink);
+		border-radius: 14px;
+		background: color-mix(in srgb, var(--syn) 14%, var(--paper));
+	}
+	.syn-item b {
+		font-weight: 900;
+	}
+	.syn-item .g-tag {
+		justify-self: start;
+		background: var(--paper);
 	}
 	@media (max-width: 599px) {
 		.pilots button {

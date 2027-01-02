@@ -25,6 +25,14 @@ import {
 	type Spawn,
 	type TowerId
 } from './tower-data';
+import {
+	hasAdjacentKind,
+	hasCrossfire,
+	sortTargets,
+	towerSupportOf,
+	type TargetMode,
+	type TowerSupportId
+} from './tower-synergy';
 
 export interface Setup {
 	mode: Mode;
@@ -42,6 +50,8 @@ export interface Setup {
 	nests?: number;
 	/** turrets there are, so that no chip comes for one there is not */
 	arsenal?: TowerId[];
+	/** optional HaloWebUI real-work support chosen before launching */
+	support?: TowerSupportId;
 }
 export interface Foe {
 	id: number;
@@ -59,6 +69,8 @@ export interface Foe {
 	slowBy: number;
 	stun: number;
 	soft: number;
+	/** spotted by a drone: cannon/rocket deal +18% damage */
+	marked?: number;
 	flash: number;
 	x: number;
 	y: number;
@@ -79,6 +91,8 @@ export interface Tower {
 	/** where it last fired: for the picture */
 	turn: number;
 	kick: number;
+	/** optional target priority mode; defaults to 'first' */
+	target?: TargetMode;
 }
 export interface Shot {
 	kind: 'ball' | 'rocket' | 'drone';
@@ -131,6 +145,8 @@ export interface Round {
 	/** waves behind us, and how many times a chip was offered for them: calling early loses none */
 	held?: number;
 	dealt?: number;
+	/** remaining chip rerolls granted by HaloWebUI real-work support */
+	rerolls?: number;
 }
 
 export const CORE = 20;
@@ -140,6 +156,8 @@ export const BOSS_EVERY = 4;
 const bossEvery = (round: Round) => (round.setup.mode === 'quick' ? BOSS_EVERY : 5);
 
 export function start(setup: Setup): Round {
+	const sup = towerSupportOf(setup.support);
+	const coreMax = CORE + (sup?.core ?? 0);
 	return {
 		setup,
 		state: 'play',
@@ -148,16 +166,16 @@ export function start(setup: Setup): Round {
 		wait: 12,
 		queue: [],
 		since: 0,
-		energy: setup.energy,
-		core: CORE,
-		coreMax: CORE,
+		energy: setup.energy + (sup?.energy ?? 0),
+		core: coreMax,
+		coreMax,
 		foes: [],
 		towers: [],
 		shots: [],
 		burns: [],
 		marks: [],
 		bombs: [],
-		charge: 0,
+		charge: sup?.charge ?? 0,
 		slowAll: 0,
 		rush: 0,
 		kills: 0,
@@ -167,7 +185,8 @@ export function start(setup: Setup): Round {
 		chance: setup.seed % 2147483647 || 1,
 		sounds: [],
 		chips: {},
-		offer: null
+		offer: null,
+		rerolls: sup?.rerolls ?? 0
 	};
 }
 const chipped = (round: Round, id: ChipId) => round.chips?.[id] ?? 0;
@@ -258,6 +277,26 @@ export function choose(round: Round, id: ChipId): boolean {
 	offer(round);
 	return true;
 }
+export function rerollOffer(round: Round): boolean {
+	if (!round.offer || round.state !== 'play' || (round.rerolls ?? 0) <= 0) return false;
+	const prev = new Set(round.offer);
+	const { arsenal } = round.setup;
+	const eligible = chips
+		.filter((c) => chipped(round, c.id) < CHIP_MOST && (!c.needs || !arsenal || arsenal.includes(c.needs)))
+		.map((c) => c.id);
+	const fresh = eligible.filter((id) => !prev.has(id));
+	const pool = fresh.length >= 3 ? [...fresh] : [...eligible];
+	const out: ChipId[] = [];
+	while (out.length < 3 && pool.length) out.push(pool.splice(Math.floor(chance(round) * pool.length), 1)[0]);
+	if (!out.length) return false;
+	round.rerolls = (round.rerolls ?? 0) - 1;
+	round.offer = out;
+	round.sounds.push('tap');
+	return true;
+}
+export function setTarget(tower: Tower, mode: TargetMode) {
+	tower.target = mode;
+}
 export const costOf = (round: Round, k: TowerId) => Math.round(towerOf(k).cost * Math.pow(0.85, chipped(round, 'thrift')));
 export function place(round: Round, k: TowerId, x: number, y: number): Tower | null {
 	const cost = costOf(round, k);
@@ -346,6 +385,7 @@ function spawn(round: Round, s: Spawn, at = 0, small = false) {
 		slowBy: 0,
 		stun: 0,
 		soft: 0,
+		marked: 0,
 		flash: 0,
 		x: spot.x,
 		y: spot.y,
@@ -355,11 +395,27 @@ function spawn(round: Round, s: Spawn, at = 0, small = false) {
 }
 const traitOf = (f: Foe) => (f.boss >= 0 ? undefined : rowOf(f.k).trait);
 
-function wound(round: Round, foe: Foe, hurt: number, how: { pierce?: boolean; quiet?: boolean } = {}) {
+function wound(
+	round: Round,
+	foe: Foe,
+	hurt: number,
+	how: { pierce?: boolean; quiet?: boolean; shatter?: boolean; spotter?: boolean } = {}
+) {
 	if (foe.dead) return;
+	const sup = towerSupportOf(round.setup.support);
 	const armor = how.pierce ? 0 : foe.armor * Math.pow(0.6, chipped(round, 'pierce'));
 	const lucky = !how.quiet && chipped(round, 'crit') && chance(round) < 0.08 * chipped(round, 'crit') ? 3 : 1;
-	const real = Math.max(hurt * 0.15, hurt - armor) * lucky * (foe.boss >= 0 ? 1 + 0.35 * chipped(round, 'boss') : 1) * (foe.soft > 0 ? 1.2 : 1);
+	const shatterMul = how.shatter && (foe.slow > 0 || foe.stun > 0) ? 1.2 : 1;
+	const spotterMul = how.spotter && (foe.marked ?? 0) > 0 ? 1.18 : 1;
+	const vipMul = foe.boss >= 0 || traitOf(foe) === 'gold' ? 1 + (sup?.bossDmg ?? 0) : 1;
+	const real =
+		Math.max(hurt * 0.15, hurt - armor) *
+		lucky *
+		(foe.boss >= 0 ? 1 + 0.35 * chipped(round, 'boss') : 1) *
+		(foe.soft > 0 ? 1.2 : 1) *
+		shatterMul *
+		spotterMul *
+		vipMul;
 	foe.hp -= real;
 	if (!how.quiet) foe.flash = 0.08;
 	if (foe.hp > 0) return;
@@ -378,39 +434,54 @@ function wound(round: Round, foe: Foe, hurt: number, how: { pierce?: boolean; qu
 		round.marks.push({ kind: 'ring', x: foe.x, y: foe.y, r: 1.7, life: 0.4, color: '#ff8a6a' });
 	}
 }
-function blast(round: Round, x: number, y: number, r: number, hurt: number) {
-	for (const f of round.foes) if (Math.hypot(f.x - x, f.y - y) < r + (f.boss >= 0 ? 0.5 : 0.2)) wound(round, f, hurt);
+function blast(
+	round: Round,
+	x: number,
+	y: number,
+	r: number,
+	hurt: number,
+	how: { shatter?: boolean; spotter?: boolean } = {}
+) {
+	for (const f of round.foes) if (Math.hypot(f.x - x, f.y - y) < r + (f.boss >= 0 ? 0.5 : 0.2)) wound(round, f, hurt, how);
 	round.marks.push({ kind: 'ring', x, y, r, life: 0.35, color: '#ffb347' });
 	round.sounds.push('boom');
 }
 
 function fire(round: Round, tower: Tower, dt: number) {
 	const kind = towerOf(tower.k);
+	const sup = towerSupportOf(round.setup.support);
 	const { pilotLevel, research } = round.setup;
+	const hasFrost = round.towers.some((t) => t.k === 'frost');
 	const might = kind.hurt * power(tower.lv) * (1 + researchOf(research[tower.k] ?? 0)) * (1 + pilotLevel * 0.01) * (1 + 0.15 * chipped(round, 'might')) * (round.core < round.coreMax / 2 ? 1 + 0.4 * chipped(round, 'last') : 1);
-	const range = rangeOf(tower.k, tower.lv) + chipped(round, 'reach') / 3;
+	const range = rangeOf(tower.k, tower.lv) + chipped(round, 'reach') / 3 + (sup?.range ?? 0);
 	const cx = tower.x + 0.5;
 	const cy = tower.y + 0.5;
 	const near = round.foes.filter((f) => !f.dead && f.d > 0.3 && Math.hypot(f.x - cx, f.y - cy) <= range);
-	const quick = (round.rush > 0 ? 1.7 : 1) * (1 + 0.12 * chipped(round, 'quick'));
+	const quick =
+		(round.rush > 0 ? 1.7 : 1) *
+		(1 + 0.12 * chipped(round, 'quick')) *
+		(hasCrossfire(round.towers, tower) ? 1.1 : 1);
 	tower.kick = Math.max(0, tower.kick - dt * 5);
 	if (tower.k === 'laser') {
 		let aim = near.find((f) => f.id === tower.aim);
 		if (!aim) {
-			aim = near.sort((a, b) => b.hp - a.hp || b.d - a.d)[0];
+			aim = tower.target
+				? sortTargets(near, tower.target, traitOf)[0]
+				: near.sort((a, b) => b.hp - a.hp || b.d - a.d)[0];
 			tower.aim = aim?.id ?? 0;
 			tower.heat = 0;
 		}
 		if (!aim) return;
-		tower.heat = Math.min(1, tower.heat + dt * (tower.lv >= 3 ? 0.7 : 0.35) * (1 + chipped(round, 'heat')));
+		const overcharge = hasAdjacentKind(round.towers, tower, 'tesla') ? 1.35 : 1;
+		tower.heat = Math.min(1, tower.heat + dt * (tower.lv >= 3 ? 0.7 : 0.35) * (1 + chipped(round, 'heat')) * overcharge);
 		const hurt = might * (1 + 0.2 * chipped(round, 'heat')) * (1 + tower.heat * 2) * dt * quick;
 		// a beam is thousands of small hits: armour takes its share of each second, not of each
 		const eats = 1 - Math.min(0.6, aim.armor / (might + aim.armor * 2));
-		wound(round, aim, hurt * eats, { pierce: true, quiet: true });
+		wound(round, aim, hurt * eats, { pierce: true, quiet: true, shatter: hasFrost });
 		if (tower.lv >= 5) {
 			const next = near.filter((f) => f !== aim && !f.dead).sort((a, b) => Math.hypot(a.x - aim!.x, a.y - aim!.y) - Math.hypot(b.x - aim!.x, b.y - aim!.y))[0];
 			if (next) {
-				wound(round, next, hurt * 0.6, { pierce: true, quiet: true });
+				wound(round, next, hurt * 0.6, { pierce: true, quiet: true, shatter: hasFrost });
 				round.marks.push({ kind: 'beam', x: aim.x, y: aim.y, tx: next.x, ty: next.y, life: 0.02, color: kind.color, w: 2 });
 			}
 		}
@@ -420,20 +491,20 @@ function fire(round: Round, tower: Tower, dt: number) {
 	}
 	tower.cd -= dt * quick;
 	if (tower.cd > 0 || !near.length) return;
-	near.sort((a, b) => b.d - a.d);
-	const first = near[0];
+	const ordered = sortTargets(near, tower.target, traitOf);
+	const first = ordered[0];
 	tower.cd = kind.every;
 	tower.kick = 1;
 	tower.turn = Math.atan2(first.y - cy, first.x - cx);
 	if (tower.k === 'cannon') {
 		for (let i = 0; i < (tower.lv >= 3 ? 2 : 1) + chipped(round, 'shells'); i++) {
-			const aim = near[i] ?? first;
+			const aim = ordered[i] ?? first;
 			const lucky = tower.lv >= 5 && chance(round) < 0.15;
 			round.shots.push({ kind: 'ball', x: cx + (i ? 0.15 : -0.05), y: cy - 0.3, to: aim.id, tx: aim.x, ty: aim.y, hurt: might * (lucky ? 3 : 1), speed: 11, lv: tower.lv });
 		}
 		round.sounds.push('shoot');
 	} else if (tower.k === 'frost') {
-		for (const f of near) {
+		for (const f of ordered) {
 			if (traitOf(f) === 'fly') continue;
 			f.slow = 1.6;
 			f.slowBy = Math.max(f.slow > 0 ? f.slowBy : 0, Math.min(0.68 + chipped(round, 'chill') * 0.04, 0.32 + tower.lv * 0.07 + chipped(round, 'chill') * 0.08)) * (f.boss >= 0 ? 0.6 : 1);
@@ -444,13 +515,15 @@ function fire(round: Round, tower: Tower, dt: number) {
 		round.marks.push({ kind: 'ring', x: cx, y: cy, r: range, life: 0.4, color: '#bfe4ff' });
 	} else if (tower.k === 'drone') {
 		for (let i = 0; i < (tower.lv >= 3 ? 2 : 1) + chipped(round, 'swarm'); i++) {
-			const aim = near[i] ?? first;
+			const aim = ordered[i] ?? first;
 			const hurt = might * (traitOf(aim) === 'fly' ? 2 : 1) * (tower.lv >= 5 ? 1.5 : 1);
 			round.shots.push({ kind: 'drone', x: cx, y: cy - 0.5, to: aim.id, tx: aim.x, ty: aim.y, hurt, speed: 7, lv: tower.lv });
 		}
 	} else if (tower.k === 'rocket') {
-		// where the crowd is, not simply the first
-		const crowd = near.slice(0, 8).map((f) => ({ f, n: near.filter((o) => Math.hypot(o.x - f.x, o.y - f.y) < 1.1).length })).sort((a, b) => b.n - a.n)[0].f;
+		// where the crowd is, or follow player's explicit target priority
+		const crowd = tower.target && tower.target !== 'first'
+			? first
+			: ordered.slice(0, 8).map((f) => ({ f, n: ordered.filter((o) => Math.hypot(o.x - f.x, o.y - f.y) < 1.1).length })).sort((a, b) => b.n - a.n)[0].f;
 		round.shots.push({ kind: 'rocket', x: cx, y: cy - 0.4, to: crowd.id, tx: crowd.x, ty: crowd.y, hurt: might, speed: 5.5, lv: tower.lv });
 		round.sounds.push('shoot');
 	} else {
@@ -461,10 +534,12 @@ function fire(round: Round, tower: Tower, dt: number) {
 		for (let i = 0; at && i < hops; i++) {
 			met.add(at);
 			dots.push([at.x, at.y]);
-			wound(round, at, might * Math.pow(0.88, i), { pierce: true });
+			const superc = hasFrost && (at.slow > 0 || at.stun > 0);
+			wound(round, at, might * Math.pow(0.88, i) * (superc ? 1.18 : 1), { pierce: true });
 			if (tower.lv >= 5 && at.boss < 0) at.stun = Math.max(at.stun, 0.35);
 			const from: Foe = at;
-			at = round.foes.filter((f) => !f.dead && !met.has(f) && Math.hypot(f.x - from.x, f.y - from.y) < 1.9).sort((a, b) => Math.hypot(a.x - from.x, a.y - from.y) - Math.hypot(b.x - from.x, b.y - from.y))[0];
+			const hopDist = superc ? 2.3 : 1.9;
+			at = round.foes.filter((f) => !f.dead && !met.has(f) && Math.hypot(f.x - from.x, f.y - from.y) < hopDist).sort((a, b) => Math.hypot(a.x - from.x, a.y - from.y) - Math.hypot(b.x - from.x, b.y - from.y))[0];
 		}
 		round.marks.push({ kind: 'bolt', dots, life: 0.16 });
 		round.sounds.push('zap');
@@ -492,6 +567,7 @@ export function step(round: Round, dt: number) {
 		f.flash = Math.max(0, f.flash - dt);
 		f.slow = Math.max(0, f.slow - dt);
 		f.soft = Math.max(0, f.soft - dt);
+		if (f.marked) f.marked = Math.max(0, f.marked - dt);
 		if (!f.slow) f.slowBy = 0;
 		if (f.stun > 0) {
 			f.stun -= dt;
@@ -529,10 +605,24 @@ export function step(round: Round, dt: number) {
 		s.speed = 0;
 		if (s.kind === 'rocket') {
 			const r = (s.lv >= 3 ? 1.35 : 1.05) * (1 + 0.3 * chipped(round, 'nova'));
-			blast(round, s.tx, s.ty, r, s.hurt);
+			const hasFrost = round.towers.some((t) => t.k === 'frost');
+			blast(round, s.tx, s.ty, r, s.hurt, { shatter: hasFrost, spotter: true });
 			if (s.lv >= 5) round.burns.push({ x: s.tx, y: s.ty, r, left: 2.5, hurt: s.hurt * 0.22 });
 		} else if (aim) {
-			wound(round, aim, s.hurt);
+			if (s.kind === 'drone') {
+				aim.marked = Math.max(aim.marked ?? 0, 2.5);
+				wound(round, aim, s.hurt);
+			} else {
+				wound(round, aim, s.hurt, { spotter: true });
+				if (round.burns.some((b) => Math.hypot(aim.x - b.x, aim.y - b.y) < b.r)) {
+					for (const other of round.foes) {
+						if (other !== aim && !other.dead && Math.hypot(other.x - aim.x, other.y - aim.y) < 0.85) {
+							wound(round, other, s.hurt * 0.25, { pierce: true, quiet: true });
+						}
+					}
+					round.marks.push({ kind: 'ring', x: aim.x, y: aim.y, r: 0.7, life: 0.22, color: '#ff8a3c' });
+				}
+			}
 			round.sounds.push('hit');
 		}
 	}

@@ -5,15 +5,15 @@
 	import { doneText, doneThings, leaveForJournal, startOfDay, startOfWeek, type DoneThing } from '$lib/utils/day-done';
 	import { artUrl } from './art';
 	import { planets } from './cargo-data';
+	import { dayLogStreakOf, selectDayLogIds, summarizeDayLog, type DayLogPickMode } from './daylog-summary';
 	import { DAYLOG_COINS, takePerk } from './perk';
 	import { dayKey, hash } from './rand';
-	import { addToday, change } from './save';
+	import { addToday, change, save } from './save';
 	import { buzz, play } from './sfx';
 	import { portGo, sheetOpen } from './ui';
 
 	export let owner: string;
 	const dispatch = createEventDispatcher<{ close: void }>();
-	const sunday = new Date().getDay() === 0;
 	let week = false;
 	let things: DoneThing[] | null = null;
 	let lit = new Set<string>();
@@ -48,6 +48,15 @@
 		buzz(12);
 	}
 	$: chosen = (things ?? []).filter((one) => lit.has(one.id));
+	$: summary = summarizeDayLog(chosen);
+	$: streakInfo = dayLogStreakOf($save);
+
+	function quickPick(mode: DayLogPickMode) {
+		if (!things?.length) return;
+		lit = selectDayLogIds(things, mode);
+		play(mode === 'clear' ? 'tap' : 'gem');
+		buzz(12);
+	}
 	function send() {
 		if (!chosen.length) return;
 		if (!leaveForJournal(owner, doneText(chosen, notes, week))) return void (trouble = '没能带过去，这台设备的存储满了');
@@ -70,10 +79,29 @@
 <div class="g-veil" on:keydown={keyed}><div class="g-sheet log" role="dialog" aria-label="今天的航线" data-halo-daylog>
 	<button type="button" class="g-x close" aria-label="关闭" on:click={() => dispatch('close')}>×</button>
 	<h3>{week ? '这周的航线' : '今天的航线'}</h3>
-	<p><small>每颗星是一件真做完的事。点亮值得记的，写进日志草稿。</small></p>
-	{#if sunday}<div class="g-tabs"><button type="button" aria-pressed={!week} on:click={() => load(false)}>今天</button><button type="button" aria-pressed={week} on:click={() => load(true)}>这周</button></div>{/if}
+	<p>
+		<small>每颗星是一件真做完的事。点亮值得记的，写进日志草稿。</small>
+		{#if streakInfo.streak > 0 || streakInfo.days > 0}
+			<span class="streak-tag" data-halo-daylog-streak>{streakInfo.streak > 0 ? `连续 ${streakInfo.streak} 天` : `已归档 ${streakInfo.days} 天`}</span>
+		{/if}
+	</p>
+	<div class="g-tabs" data-halo-daylog-tabs>
+		<button type="button" aria-pressed={!week} data-halo-daylog-scope="day" on:click={() => load(false)}>今天</button>
+		<button type="button" aria-pressed={week} data-halo-daylog-scope="week" on:click={() => load(true)}>这周</button>
+	</div>
 	{#if trouble}<p class="bad" role="alert">{trouble}</p>{/if}
 	{#if things?.length}
+		<div class="quick" data-halo-daylog-quick>
+			<button type="button" class="g-btn is-small" data-halo-daylog-pick="all" on:click={() => quickPick('all')}>全亮</button>
+			<button type="button" class="g-btn is-small is-sky" data-halo-daylog-pick="focus" on:click={() => quickPick('focus')}>挑重点</button>
+			{#if chosen.length}<button type="button" class="g-btn is-small" data-halo-daylog-pick="clear" on:click={() => quickPick('clear')}>清空</button>{/if}
+		</div>
+		{#if summary.count > 0}
+			<div class="sum-strip" data-halo-daylog-summary>
+				<b>已亮 {summary.count} 颗星{#if summary.minutes} · 共 {summary.minutes} 分钟{/if}</b>
+				<small>{summary.byKind.map((k) => `${k.by} ×${k.count}`).join(' · ')}</small>
+			</div>
+		{/if}
 		<ul>
 			{#each things as one (one.id)}
 				<li class:is-lit={lit.has(one.id)}>
@@ -155,6 +183,37 @@
 		color: var(--ink);
 		font: inherit;
 		font-size: 16px;
+	}
+	.streak-tag {
+		display: inline-block;
+		margin-left: 6px;
+		padding: 1px 8px;
+		border: 2px solid var(--ink);
+		border-radius: 999px;
+		background: var(--gold);
+		font-size: 11.5px;
+		font-weight: 850;
+	}
+	.quick {
+		display: flex;
+		flex-wrap: wrap;
+		justify-content: center;
+		gap: 6px;
+		margin-top: 8px;
+	}
+	.sum-strip {
+		display: flex;
+		flex-wrap: wrap;
+		align-items: center;
+		justify-content: space-between;
+		gap: 4px 10px;
+		margin-top: 8px;
+		padding: 6px 10px;
+		border: 2px solid var(--ink);
+		border-radius: 12px;
+		background: #fff6d6;
+		font-size: 12.5px;
+		text-align: left;
 	}
 	.bad {
 		color: #b3261e;

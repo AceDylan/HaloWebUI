@@ -5,16 +5,26 @@
 	import { change, save } from './save';
 	import { buzz, play } from './sfx';
 	import { FLOWER_HEARTS, flowerOf, giveFlower, takeWeek, WEEKS_FROM, weekCoins, weeksWaiting, weekTaken } from './weeks';
+	import {
+		claimSeasonMilestone,
+		seasonMilestonesOf,
+		seasonSummaryOf,
+		takeAllWaitingWeeks,
+		type SeasonMilestone
+	} from './weeks-season';
 
 	/** how many weeks back one can look */
 	const SHOWN = 12;
 	let picked = '';
+	let batchNotice = '';
 	$: list = $weeks.filter((w) => w.total > 0).slice(-SHOWN);
 	$: waiting = weeksWaiting($save, $weeks);
 	// the oldest with a prize first, else the latest
 	$: week = list.find((w) => w.key === picked) ?? list.find((w) => w.key === waiting[0]?.key) ?? list[list.length - 1];
 	$: flower = week ? flowerOf($save, week.key) : -1;
 	$: prized = !!week && week.key >= WEEKS_FROM;
+	$: season = seasonSummaryOf($weeks);
+	$: milestones = seasonMilestonesOf($save, season);
 
 	/** second, first, third: as they stand on the stage */
 	const steps = [1, 0, 2];
@@ -22,7 +32,29 @@
 	function take() {
 		if (!week) return;
 		picked = week.key;
+		batchNotice = '';
 		change((s) => takeWeek(s, week));
+		play('win');
+		buzz(60);
+	}
+	function takeAll() {
+		if (waiting.length < 2) return;
+		let res = { count: 0, coins: 0, candy: 0 };
+		change((s) => {
+			res = takeAllWaitingWeeks(s, $weeks);
+		});
+		if (!res.count) return;
+		batchNotice = `一次领完 ${res.count} 周：+${res.coins} 星币${res.candy ? `，+${res.candy} 星糖` : ''}`;
+		play('win');
+		buzz(70);
+	}
+	function claimMilestone(m: SeasonMilestone) {
+		let ok = false;
+		change((s) => {
+			ok = claimSeasonMilestone(s, m, season);
+		});
+		if (!ok) return;
+		batchNotice = `达成「${m.name}」：+${m.coins} 星币 · +${m.candy} 星糖 · +${m.shards} 碎片`;
 		play('win');
 		buzz(60);
 	}
@@ -75,6 +107,9 @@
 				{:else}
 					<button type="button" class="g-btn is-gold" on:click={take}><img src={artUrl('icon-coin')} alt="" />领奖 {weekCoins(week)}</button>
 				{/if}
+				{#if waiting.length >= 2}
+					<button type="button" class="g-btn is-small is-sky" data-halo-awards-take-all on:click={takeAll}>一键全领（{waiting.length} 周）</button>
+				{/if}
 				{#if flower >= 0}
 					<span class="done"><img src={artUrl('deco-tulip')} alt="" />这周的花给了 {crew[flower].name}，好感 +{FLOWER_HEARTS}</span>
 				{:else}
@@ -84,6 +119,37 @@
 					</span>
 				{/if}
 			</div>
+		{/if}
+		{#if batchNotice}<p class="season-note" role="status">{batchNotice}</p>{/if}
+		{#if season.activeWeeks > 0}
+			<section class="g-card season" data-halo-awards-season>
+				<div class="season-head">
+					<b>赛季总榜 · {season.activeWeeks} 周</b>
+					<small>连勤 {season.activeStreak} 周 · 共 {season.totalTasks} 件 · 破纪录 {season.totalRecords} 次</small>
+				</div>
+				<div class="crowns">
+					{#each [0, 1, 2] as who (who)}
+						<div class="crown-pill" style:--tint={crew[who].tint}>
+							<b>{crew[who].name}</b>
+							<span>{season.crowns[who]} 冠 · {season.byPilot[who]} 件</span>
+						</div>
+					{/each}
+				</div>
+				<div class="ms-row">
+					{#each milestones as row (row.milestone.id)}
+						<div class="ms-chip" class:is-ready={row.done && !row.claimed} class:is-done={row.claimed}>
+							<span><b>{row.milestone.name}</b> <small>{row.have}/{row.milestone.need}</small></span>
+							{#if row.claimed}
+								<em>已领</em>
+							{:else if row.done}
+								<button type="button" class="g-btn is-small is-gold" data-halo-season-claim={row.milestone.id} on:click={() => claimMilestone(row.milestone)}>领 {row.milestone.coins}</button>
+							{:else}
+								<small>{row.milestone.desc}</small>
+							{/if}
+						</div>
+					{/each}
+				</div>
+			</section>
 		{/if}
 		{#if list.length > 1}
 			<nav aria-label="往期">
@@ -301,6 +367,72 @@
 		border: 2px solid var(--ink);
 		border-radius: 50%;
 		background: var(--coral);
+	}
+	.season {
+		display: grid;
+		gap: 8px;
+		background: #fff9e8;
+	}
+	.season-head {
+		display: flex;
+		flex-wrap: wrap;
+		align-items: baseline;
+		justify-content: space-between;
+		gap: 4px 10px;
+	}
+	.season-head b {
+		font-size: 14.5px;
+		font-weight: 900;
+	}
+	.season-note {
+		margin: 0;
+		font-size: 13px;
+		font-weight: 800;
+		color: #0f766e;
+	}
+	.crowns {
+		display: grid;
+		grid-template-columns: repeat(auto-fit, minmax(112px, 1fr));
+		gap: 6px;
+	}
+	.crown-pill {
+		padding: 6px 8px;
+		border: 2px solid var(--ink);
+		border-radius: 11px;
+		background: color-mix(in srgb, var(--tint) 45%, var(--paper));
+		font-size: 12.5px;
+	}
+	.crown-pill b {
+		display: block;
+		font-weight: 900;
+	}
+	.ms-row {
+		display: grid;
+		grid-template-columns: repeat(auto-fit, minmax(150px, 1fr));
+		gap: 6px;
+	}
+	.ms-chip {
+		display: flex;
+		flex-direction: column;
+		gap: 4px;
+		padding: 6px 8px;
+		border: 2px dashed rgba(42, 20, 64, 0.35);
+		border-radius: 11px;
+		background: var(--paper);
+		font-size: 12px;
+	}
+	.ms-chip.is-ready {
+		border-style: solid;
+		border-color: var(--ink);
+		background: #ffe9a8;
+	}
+	.ms-chip.is-done {
+		opacity: 0.72;
+	}
+	.ms-chip em {
+		font-style: normal;
+		font-weight: 800;
+		color: #15803d;
 	}
 	.foot {
 		margin: 0;

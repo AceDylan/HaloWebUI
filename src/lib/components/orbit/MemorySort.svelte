@@ -6,7 +6,18 @@
 	import './play-bar.css';
 	import { deleteMemoryById, setMemoryPinned, updateMemoryById } from '$lib/apis/memories';
 	import { artUrl } from './art';
-	import { agedMemories, agoText, countSorted, HAND, MAX_PINNED, noteStill, type MemoryLike, type MemoryVerdict } from './memory-sort';
+	import {
+		agedMemories,
+		agoText,
+		claimMemoryClearBonus,
+		countSorted,
+		HAND,
+		MAX_PINNED,
+		memoryHealthOf,
+		noteStill,
+		type MemoryLike,
+		type MemoryVerdict
+	} from './memory-sort';
 	import { offPlays } from './off';
 	import { MEMORY_COINS, takePerk } from './perk';
 	import PlayOff from './PlayOff.svelte';
@@ -32,9 +43,19 @@
 		return () => closeSave(owner);
 	});
 	$: aged = ready && $save ? agedMemories(memories) : [];
+	$: health = ready && $save ? memoryHealthOf(memories, aged.length, $save) : null;
 	$: pinned = memories.filter((one) => one.pinned).length + Object.values(verdicts).filter((v) => v === 'pin').length;
 	$: dropping = hand.filter((one) => verdicts[one.id] === 'old');
 	$: judged = Object.keys(verdicts).length;
+	$: unjudged = hand.length - judged;
+
+	function keepRest() {
+		const next = { ...verdicts };
+		for (const one of hand) if (!next[one.id]) next[one.id] = 'keep';
+		verdicts = next;
+		checking = false;
+		buzz(10);
+	}
 
 	function deal() {
 		hand = aged.slice(0, HAND);
@@ -80,21 +101,25 @@
 		}
 		const sorted = done.keep + done.old + done.pin;
 		let coins = 0;
+		let clearBonus = 0;
 		if (sorted) {
 			noteStill(kept);
+			const droppedSet = new Set(hand.filter((one) => verdicts[one.id] === 'old' && !failed.includes(one.id)).map((one) => one.id));
+			const allCleared = failed.length === 0 && agedMemories(memories.filter((one) => !droppedSet.has(one.id))).length === 0;
 			change((s) => {
 				countSorted(s, done.keep, done.old, done.pin);
 				coins = takePerk(s, 'memory', hand.map((one) => one.id).join(), MEMORY_COINS);
+				if (allCleared) clearBonus = claimMemoryClearBonus(s);
 			});
 			setMuted($save.pref.mute === true);
-			play(coins ? 'coin' : 'snap');
+			play(coins || clearBonus ? 'coin' : 'snap');
 		}
 		said = [
 			done.keep && `${done.keep} 条还对`,
 			done.pin && `${done.pin} 条置顶`,
 			done.old && `${done.old} 条删掉了`,
 			failed.length && `${failed.length} 条没办成，还留在手里`
-		].filter(Boolean).join('，') + (coins ? `，+${coins} 星币` : '');
+		].filter(Boolean).join('，') + (coins ? `，+${coins} 星币` : '') + (clearBonus ? `，积压清零额外 +${clearBonus} 星币` : '');
 		hand = hand.filter((one) => failed.includes(one.id));
 		verdicts = Object.fromEntries(Object.entries(verdicts).filter(([id]) => failed.includes(id)));
 		checking = false;
@@ -108,7 +133,14 @@
 		<div class="plb-head">
 			<img class="plb-icon" src={artUrl('icon-chest')} alt="" />
 			<div class="plb-text">
-				<div class="plb-line"><b>记忆盘点</b></div>
+				<div class="plb-line">
+					<b>记忆盘点</b>
+					{#if health}
+						<span class="plb-tag" data-halo-ms-health={health.status}>
+							{health.label} · 新鲜 {health.freshPct}% · 置顶 {health.pinned}/{health.maxPinned}
+						</span>
+					{/if}
+				</div>
 				<small role="status">{said || (hand.length ? '它记着的这几条，现在还对吗？' : `有 ${aged.length} 条很久没动过了，一次看 ${Math.min(HAND, aged.length)} 条`)}</small>
 			</div>
 			{#if !hand.length && aged.length}<button type="button" class="plb-btn is-gold" on:click={deal} data-halo-ms-deal>{said ? '再来一手' : '发一手'}</button>{/if}
@@ -136,6 +168,7 @@
 		{#if hand.length}
 			<div class="plb-row">
 				<button type="button" class="plb-btn is-gold" disabled={!judged || busy} on:click={confirm} data-halo-ms-confirm>{busy ? '正在办…' : checking ? `确定，删掉 ${dropping.length} 条` : `这一手看完了（${judged}/${hand.length}）`}</button>
+				{#if !checking && unjudged > 0}<button type="button" class="plb-btn" disabled={busy} on:click={keepRest} data-halo-ms-keep-rest>其余都还对</button>{/if}
 				{#if checking}<button type="button" class="plb-btn" on:click={() => (checking = false)}>再看看</button>
 				{:else}<button type="button" class="plb-btn is-link" disabled={busy} on:click={() => (hand = [])}>先放着</button>{/if}
 			</div>

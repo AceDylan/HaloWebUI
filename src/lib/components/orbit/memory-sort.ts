@@ -2,7 +2,7 @@
  * first. Nobody but oneself can tell what is still true, so nothing here judges: it only asks. */
 import type { OrbitSave } from '$lib/apis/hermes';
 import { syncedRows } from './synced';
-import { add, addToday } from './save';
+import { add, addToday, earn, num, today } from './save';
 
 export interface MemoryLike {
 	id: string;
@@ -52,4 +52,47 @@ export function countSorted(s: OrbitSave, kept: number, dropped: number, pinned:
 	add(s, 'mem.kept', kept + pinned);
 	add(s, 'mem.old', dropped);
 	addToday(s, 'mem.day', kept + dropped + pinned);
+}
+
+export const MEMORY_CLEAR_KEY = 'mem.clear';
+export const MEMORY_CLEAR_COINS = 50;
+
+export interface MemoryHealth {
+	total: number;
+	pinned: number;
+	maxPinned: number;
+	aged: number;
+	freshPct: number;
+	keptTotal: number;
+	droppedTotal: number;
+	status: 'clean' | 'dusty' | 'backlog';
+	label: string;
+}
+
+export function memoryHealthOf(memories: readonly MemoryLike[], agedCount: number, s: OrbitSave): MemoryHealth {
+	const total = memories.length;
+	const pinned = memories.filter((m) => m.pinned).length;
+	const aged = Math.max(0, Math.min(total, agedCount));
+	const freshPct = total ? Math.round(((total - aged) / total) * 100) : 100;
+	const status: MemoryHealth['status'] = aged === 0 ? 'clean' : aged <= HAND ? 'dusty' : 'backlog';
+	const label = status === 'clean' ? '记忆清爽' : status === 'dusty' ? '轻微积灰' : '待大扫除';
+	return {
+		total,
+		pinned,
+		maxPinned: MAX_PINNED,
+		aged,
+		freshPct,
+		keptTotal: num(s, 'mem.kept'),
+		droppedTotal: num(s, 'mem.old'),
+		status,
+		label
+	};
+}
+
+/** To be called inside `change`. Daily once bonus when all aged memories are cleared in a session. */
+export function claimMemoryClearBonus(s: OrbitSave): number {
+	if (today(s, MEMORY_CLEAR_KEY) > 0) return 0;
+	addToday(s, MEMORY_CLEAR_KEY);
+	earn(s, MEMORY_CLEAR_COINS);
+	return MEMORY_CLEAR_COINS;
 }

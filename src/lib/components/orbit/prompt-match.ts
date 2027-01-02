@@ -11,7 +11,7 @@ import type { OrbitSave } from '$lib/apis/hermes';
 import type { GalleryImage } from '$lib/utils/image-studio-storage';
 import { marked, PMATCH_COINS, takePerk } from './perk';
 import { hash, seeded, shuffle } from './rand';
-import { add } from './save';
+import { add, addToday, earn, num, today } from './save';
 
 export type MatchMode = 'pair' | 'cloze' | 'crop';
 
@@ -249,4 +249,33 @@ export function claimPromptMatchReward(s: OrbitSave, roundId: string, won: boole
 		if (won) add(s, 'pmatch.wins');
 	}
 	return won ? takePerk(s, 'pmatch', roundId, PMATCH_COINS) : 0;
+}
+
+export const PMATCH_STREAK_TARGET = 3;
+export const PMATCH_STREAK_KEY = 'pm.streak3';
+export const PMATCH_STREAK_COINS = 60;
+export const PMATCH_STREAK_SHARDS = 2;
+
+export const bestStreakOf = (s: OrbitSave): number => num(s, 'pm.best');
+export const streakChallengeDone = (s: OrbitSave): boolean => today(s, PMATCH_STREAK_KEY) > 0;
+
+/**
+ * To be called inside `change`. Persists high-water mark of clean win streaks
+ * and pays a daily once 3-streak challenge reward (+60 coins, +2 shards).
+ */
+export function recordMatchStreak(
+	s: OrbitSave,
+	streak: number
+): { newBest: boolean; bonusCoins: number; bonusShards: number } {
+	const curBest = bestStreakOf(s);
+	const newBest = streak > curBest;
+	if (newBest) add(s, 'pm.best', streak - curBest);
+
+	if (streak >= PMATCH_STREAK_TARGET && !streakChallengeDone(s)) {
+		addToday(s, PMATCH_STREAK_KEY);
+		earn(s, PMATCH_STREAK_COINS);
+		add(s, 'shard.in', PMATCH_STREAK_SHARDS);
+		return { newBest, bonusCoins: PMATCH_STREAK_COINS, bonusShards: PMATCH_STREAK_SHARDS };
+	}
+	return { newBest, bonusCoins: 0, bonusShards: 0 };
 }

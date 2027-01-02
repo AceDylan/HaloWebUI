@@ -8,7 +8,7 @@
 	import { formatError } from '$lib/utils/format-error';
 	import { artUrl } from './art';
 	import { foldOf } from './fold';
-	import { drill, dropDrill, ENOUGH, mineMap, noteDrill, QUESTION_MOST, type Vein } from './knowledge-drill';
+	import { drill, dropDrill, ENOUGH, mineGradeOf, mineMap, noteDrill, QUESTION_MOST, suggestDrillQuestions, type Vein } from './knowledge-drill';
 	import { DRILL_COINS, takePerk } from './perk';
 	import { change, closeSave, openSave, save } from './save';
 	import { buzz, play, setMuted } from './sfx';
@@ -33,6 +33,8 @@
 		? { name: '知识库探矿', go: '下钻', yes: '挖到了', no: '挖偏了', none: '都不对，空矿', gaps: '缺料单', never: '从没挖到过' }
 		: { name: '试问一下', go: '找一找', yes: '有用', no: '不相关', none: '都没答上', gaps: '还缺的资料', never: '从没用上过' };
 	$: map = ready && $save ? mineMap(base, files) : { asked: 0, hits: {} as Record<string, number>, empty: [] };
+	$: grade = map.asked ? mineGradeOf(map, files, game) : null;
+	$: suggestions = suggestDrillQuestions(files, map, 3);
 	$: idle = map.asked >= ENOUGH ? files.filter((file) => !map.hits[file.id]) : [];
 	$: best = Math.max(1, ...Object.values(map.hits));
 	$: judged = marks.some((mark) => mark !== null);
@@ -94,6 +96,14 @@
 			<input class="plb-input" type="text" maxlength={QUESTION_MOST} aria-label="要问的" placeholder="比如：保修期里换屏幕要带什么" bind:value={question} />
 			<button type="submit" class="plb-btn is-main" disabled={!question.trim() || busy} data-halo-drill-go>{busy ? '正在找…' : words.go}</button>
 		</form>
+		{#if suggestions.length && !veins}
+			<div class="kd-suggest" data-halo-drill-suggest>
+				<small>{game ? '一键探冷门：' : '推荐试问：'}</small>
+				{#each suggestions as item, idx (item.fileId)}
+					<button type="button" class="plb-btn" disabled={busy} data-halo-drill-chip={idx} title={item.fileName} on:click={() => go(item.question)}>{item.question}</button>
+				{/each}
+			</div>
+		{/if}
 		{#if error}<p class="plb-note" role="alert">{error}</p>{/if}
 		{#if veins && !veins.length}
 			<div class="plb-item"><div class="plb-grow">一段都没找到。</div><button type="button" class="plb-btn" on:click={() => keep(true)}>记进{words.gaps}</button></div>
@@ -115,7 +125,15 @@
 		{#if map.asked}
 			<div class="plb-item">
 				<div class="plb-grow">
-					<b>{game ? '矿图' : '哪些文件用得上'}</b>
+					<div class="plb-line">
+						<b>{game ? '矿图' : '哪些文件用得上'}</b>
+						{#if grade}
+							<span class="plb-tag" data-halo-drill-grade={grade.grade}>
+								{grade.grade} 级 · 命中 {grade.hitRate}% · 覆盖 {grade.fileCoverage}%
+							</span>
+						{/if}
+					</div>
+					{#if grade}<small class="plb-note">{grade.note}</small>{/if}
 					<div class="kd-map">
 						{#each files as file (file.id)}
 							<span class:is-idle={!map.hits[file.id]} style:--on={(map.hits[file.id] ?? 0) / best} title={map.hits[file.id] ? `答上过 ${map.hits[file.id]} 次` : words.never}>{file.name}{#if map.hits[file.id]}<em>{map.hits[file.id]}</em>{/if}</span>
@@ -139,6 +157,23 @@
 
 <style>
 
+	.kd-suggest {
+		display: flex;
+		flex-wrap: wrap;
+		align-items: center;
+		gap: 5px;
+		margin-top: 6px;
+	}
+	.kd-suggest small {
+		font-size: 11.5px;
+		opacity: 0.72;
+	}
+	.kd-suggest button {
+		max-width: 100%;
+		overflow: hidden;
+		text-overflow: ellipsis;
+		white-space: nowrap;
+	}
 	.kd-vein p {
 		margin: 2px 0 0;
 		white-space: pre-wrap;

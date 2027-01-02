@@ -6,8 +6,12 @@
 	import { fallbackToOriginal, imageThumbUrl, type GalleryImage } from '$lib/utils/image-studio-storage';
 	import { artUrl } from './art';
 	import {
+		bestStreakOf,
 		claimPromptMatchReward,
 		dealMatchRound,
+		PMATCH_STREAK_TARGET,
+		recordMatchStreak,
+		streakChallengeDone,
 		usableMatchImages,
 		type MatchMode,
 		type MatchRound
@@ -47,12 +51,15 @@
 	let won = false;
 	let streak = 0;
 	let paid = 0;
+	let streakBonus = { newBest: false, bonusCoins: 0, bonusShards: 0 };
 	let ready = false;
 	let arrivedNotice = false;
 	let wasWaiting = waiting;
 
 	$: usable = usableMatchImages(images);
 	$: canPlay = usable.length >= 3;
+	$: bestStreak = Math.max(streak, bestStreakOf($save));
+	$: goalDone = streakChallengeDone($save);
 	$: {
 		if (wasWaiting && !waiting) arrivedNotice = true;
 		wasWaiting = waiting;
@@ -85,16 +92,19 @@
 		finished = false;
 		won = false;
 		paid = 0;
+		streakBonus = { newBest: false, bonusCoins: 0, bonusShards: 0 };
 	}
 
 	function finish(isWin: boolean) {
 		finished = true;
 		won = isWin;
 		streak = isWin && mistakes === 0 ? streak + 1 : 0;
+		streakBonus = { newBest: false, bonusCoins: 0, bonusShards: 0 };
 		if (round && ready && owner) {
 			const rid = round.id;
 			change((s) => {
 				paid = claimPromptMatchReward(s, rid, isWin);
+				if (isWin && streak > 0) streakBonus = recordMatchStreak(s, streak);
 			});
 		}
 		setMuted($save.pref.mute === true);
@@ -166,6 +176,10 @@
 				<img src={artUrl('icon-album')} alt="" />
 				<b>图词连连看</b>
 				{#if streak > 0}<span class="pm-streak" data-halo-pm-streak={streak}>连胜 ×{streak}</span>{/if}
+				{#if bestStreak > 0}<span class="pm-best" data-halo-pm-best={bestStreak}>最高 ×{bestStreak}</span>{/if}
+				<span class="pm-goal" class:is-done={goalDone} data-halo-pm-challenge>
+					{goalDone ? '今日3连达成 ✓' : `今日3连 ${Math.min(streak, PMATCH_STREAK_TARGET)}/${PMATCH_STREAK_TARGET}`}
+				</span>
 				<small>用你的历史图库玩一局 · 零额度消耗</small>
 			</div>
 			<div class="pm-modes" role="tablist" aria-label="玩法模式">
@@ -286,6 +300,8 @@
 					<b>
 						{won ? (mistakes === 0 ? '全中！眼力真好' : `配对成功（尝试多点了 ${mistakes} 次）`) : '本局结束'}
 						{#if paid}<em>+{paid} 星币</em>{/if}
+						{#if streakBonus.bonusCoins}<em class="is-bonus">3连挑战 +{streakBonus.bonusCoins} 星币 · +{streakBonus.bonusShards} 碎片</em>{/if}
+						{#if streakBonus.newBest && streak >= 2 && !streakBonus.bonusCoins}<em class="is-best">新纪录 ×{streak}</em>{/if}
 					</b>
 					<small>
 						{#if onUse && onAlchemy}可直接复用提示词回工作台，或把作品送进灵感炼金拆卡混搭
@@ -411,6 +427,26 @@
 		color: #2a1440;
 		font-size: 11px;
 		font-weight: 850;
+	}
+	.pm-best,
+	.pm-goal {
+		padding: 1px 7px;
+		border-radius: 999px;
+		background: rgba(120, 130, 160, 0.16);
+		font-size: 11px;
+		font-weight: 750;
+	}
+	.pm-goal.is-done {
+		background: rgba(70, 211, 154, 0.24);
+		color: #0f766e;
+	}
+	.pm-end b em.is-bonus {
+		background: #46d39a;
+		color: #103224;
+	}
+	.pm-end b em.is-best {
+		background: #93c5fd;
+		color: #1e293b;
 	}
 	.pm-modes {
 		display: flex;

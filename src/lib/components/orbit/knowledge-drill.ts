@@ -68,3 +68,67 @@ export function mineMap(base: string, files: ReadonlyArray<{ id: string }>, rows
 }
 /** After how many questions a file that never answered is worth a word. */
 export const ENOUGH = 5;
+
+export interface MineGrade {
+	grade: 'S' | 'A' | 'B' | 'C';
+	fileCoverage: number;
+	hitRate: number;
+	hitFiles: number;
+	totalFiles: number;
+	note: string;
+}
+
+/** Evaluate knowledge base retrieval health from recorded real drill sessions. */
+export function mineGradeOf(map: MineMap, files: ReadonlyArray<{ id: string }>, game = true): MineGrade {
+	const totalFiles = files.length;
+	const hitFiles = files.filter((f) => (map.hits[f.id] ?? 0) > 0).length;
+	const fileCoverage = totalFiles ? Math.round((hitFiles / totalFiles) * 100) : 0;
+	const hitRate = map.asked ? Math.round(((map.asked - map.empty.length) / map.asked) * 100) : 0;
+	const score = Math.round(hitRate * 0.65 + fileCoverage * 0.35);
+	const grade: MineGrade['grade'] = score >= 85 ? 'S' : score >= 65 ? 'A' : score >= 40 ? 'B' : 'C';
+	const note =
+		hitRate < 50
+			? game
+				? '空掘较多，建议照缺料单补齐核心资料'
+				: '未命中问题偏多，建议按缺失清单补充资料'
+			: fileCoverage < 50 && totalFiles >= 3
+				? game
+					? '还有不少沉睡文件没试过，可点推荐问句测一测'
+					: '还有不少文件未测到，可点推荐问题试问一下'
+				: game
+					? '命中稳、覆盖广，这块资料很靠谱'
+					: '命中率与文件覆盖都不错，可直接用于检索';
+	return { grade, fileCoverage, hitRate, hitFiles, totalFiles, note };
+}
+
+const cleanFileTitle = (name: string) =>
+	name
+		.replace(/\.[a-z0-9]{1,6}$/i, '')
+		.replace(/^[\d_.-]{4,}\s*/, '')
+		.replace(/[_-]+/g, ' ')
+		.trim();
+
+/** Zero-LLM suggested probe questions generated from untouched filenames so users can test cold docs in one tap. */
+export function suggestDrillQuestions(
+	files: ReadonlyArray<{ id: string; name: string }>,
+	map: MineMap,
+	limit = 3
+): Array<{ fileId: string; fileName: string; question: string }> {
+	const ordered = [
+		...files.filter((f) => !(map.hits[f.id] ?? 0)),
+		...files.filter((f) => (map.hits[f.id] ?? 0) > 0)
+	];
+	const out: Array<{ fileId: string; fileName: string; question: string }> = [];
+	const seen = new Set<string>();
+	for (const file of ordered) {
+		if (out.length >= limit) break;
+		const title = cleanFileTitle(file.name);
+		if (title.length < 2) continue;
+		const shortTitle = title.length > 18 ? `${title.slice(0, 18)}…` : title;
+		const question = `《${shortTitle}》里有哪些关键要点或注意事项？`;
+		if (seen.has(question)) continue;
+		seen.add(question);
+		out.push({ fileId: file.id, fileName: file.name, question });
+	}
+	return out;
+}

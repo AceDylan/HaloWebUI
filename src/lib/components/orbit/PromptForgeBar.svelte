@@ -13,6 +13,7 @@
 	import { handOff, HANDOFF_PATH } from '$lib/utils/handoff';
 	import { fillChat } from '$lib/utils/prefill';
 	import { artUrl } from './art';
+	import { launch } from './launch';
 	import { offPlays } from './off';
 	import PlayOff from './PlayOff.svelte';
 	import {
@@ -127,6 +128,15 @@
 				</span>
 			{/if}
 			{#if $open}<button type="button" class="plb-btn is-link" data-halo-forge-reroll on:click={reroll}>换三张</button>{/if}
+			<button
+				type="button"
+				class="plb-btn"
+				data-halo-forge-open-alchemy
+				title="进星港灵感炼金把元素混搭成提示词并存进提示词库"
+				on:click={() => void launch('alchemy')}
+			>
+				灵感炼金 ›
+			</button>
 			<FoldButton open={$open} label="配方" toggle={open.toggle} />
 			<PlayOff id="prompt-forge" />
 		</header>

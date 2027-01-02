@@ -5,17 +5,26 @@
 	import { goto } from '$app/navigation';
 	import { toast } from 'svelte-sonner';
 	import { forgetAutoCorrection, listAutoCorrections, type AutoCorrection } from '$lib/apis/auto';
+	import {
+		getImageDefaultModel,
+		setImageDefaultModel,
+		type ImageDefaultModelCandidate,
+		type ImageDefaultModelState
+	} from '$lib/apis/image-default-model';
 	import { getImageTaste, type ImageTaste } from '$lib/apis/image-studio';
 	import {
 		config,
 		models,
 		modelsStatus,
+		settings,
 		showChatHistory,
 		showTaskInbox,
 		user
 	} from '$lib/stores';
+	import { resolveModelSelectionId } from '$lib/utils/model-identity';
 	import { knownModels, libraryDestinations, teamsDestination, toolboxDestinations } from '$lib/utils/destinations';
 	import { formatError } from '$lib/utils/format-error';
+	import { saveUserSettingsPatch } from '$lib/utils/user-settings';
 	import { artUrl } from './art';
 	import { towerModeLabel, towerProfileOf } from './auto-tower';
 	import { FAVOURITE, nameOfModel, tasteList, type TasteOf } from './blind';
@@ -23,8 +32,10 @@
 	import { MUTABLE, offPlays, setOff } from './off';
 	import { leftToday } from './perk';
 	import { plays } from './plays';
+	import { dispatchFromPort, matchTasteChatModel, matchTasteImageModel } from './port-ops';
 	import { reviewStatsOf } from './review-score';
 	import { num, save } from './save';
+	import { play } from './sfx';
 	import { collectedSpecialties, TAKEOUT_SPECIALTIES } from './takeout-data';
 	import { commanderPersonaOf, dailyPlayPicksOf } from './taste-profile';
 
@@ -38,17 +49,121 @@
 	];
 	let themes: ImageTaste[] = [];
 	$: known = themes.map((t) => ({ ...t, by: nameOfModel($save, t.model) })).filter((t) => t.by);
+	let imageDefaults: ImageDefaultModelState | null = null;
+	let savingChatKey = '';
+	let chatDefaultNote = '';
+	let undoChatModels: string[] | null = null;
+	let savingImgKey = '';
+	let imgDefaultNote = '';
+	let undoImgModel: string | null | undefined = undefined;
+	$: currentChatDefault = resolveModelSelectionId($models as never, ($settings?.models ?? [])[0] ?? '');
+	$: currentImageDefault = imageDefaults ? (imageDefaults.model ?? imageDefaults.default_id ?? '') : '';
+	const matchChat = (row: { key: string; name: string }, list: unknown) =>
+		matchTasteChatModel(row, list as Parameters<typeof matchTasteChatModel>[1]);
 
 	onMount(() => {
 		getImageTaste(localStorage.token).then(
 			(found) => (themes = found.themes),
 			() => undefined // the boards say enough
 		);
+		getImageDefaultModel(localStorage.token).then(
+			(found) => (imageDefaults = found),
+			() => undefined
+		);
 		listAutoCorrections(localStorage.token).then(
 			(found) => (learned = found),
 			() => undefined // what it learned is only not shown
 		);
 	});
+
+	async function adoptChatDefault(rowKey: string, target: { id: string; name: string }) {
+		if (savingChatKey) return;
+		savingChatKey = rowKey;
+		const before = $settings;
+		const prev = Array.isArray(before?.models) ? [...before.models] : [];
+		try {
+			await saveUserSettingsPatch(localStorage.token, { models: [target.id] });
+			settings.set({ ...before, models: [target.id] });
+			undoChatModels = prev;
+			chatDefaultNote = `已将「${target.name}」设为默认对话模型`;
+			play('gem');
+			toast.success(chatDefaultNote);
+		} catch (error) {
+			play('no');
+			toast.error(formatError(error, '没换成默认对话模型，请稍后再试'));
+		} finally {
+			savingChatKey = '';
+		}
+	}
+
+	async function undoChatDefault() {
+		if (savingChatKey || undoChatModels === null) return;
+		savingChatKey = '__undo__';
+		const before = $settings;
+		const prev = undoChatModels;
+		try {
+			await saveUserSettingsPatch(localStorage.token, { models: prev });
+			settings.set({ ...before, models: prev });
+			undoChatModels = null;
+			chatDefaultNote = '已恢复原来的默认对话模型';
+			play('snap');
+		} catch (error) {
+			play('no');
+			toast.error(formatError(error, '没能撤回默认模型'));
+		} finally {
+			savingChatKey = '';
+		}
+	}
+
+	function chatWithTasteModel(modelId: string) {
+		play('tap');
+		void dispatchFromPort(
+			{ to: 'chat', models: [modelId], ownerId: $user?.id },
+			{
+				go: (href) => {
+					leave();
+					void goto(href);
+				}
+			}
+		);
+	}
+
+	async function adoptImageDefault(rowKey: string, candidate: ImageDefaultModelCandidate) {
+		if (savingImgKey) return;
+		savingImgKey = rowKey;
+		const prev = imageDefaults?.model ?? null;
+		try {
+			const next = await setImageDefaultModel(localStorage.token, candidate.id);
+			imageDefaults = next;
+			undoImgModel = prev;
+			imgDefaultNote = `已将「${candidate.name}」设为默认生图模型`;
+			play('gem');
+			toast.success(imgDefaultNote);
+		} catch (error) {
+			play('no');
+			toast.error(formatError(error, '没换成默认生图模型，请稍后再试'));
+		} finally {
+			savingImgKey = '';
+		}
+	}
+
+	async function undoImageDefault() {
+		if (savingImgKey || undoImgModel === undefined) return;
+		savingImgKey = '__undo__';
+		const prev = undoImgModel;
+		try {
+			const next = await setImageDefaultModel(localStorage.token, prev);
+			imageDefaults = next;
+			undoImgModel = undefined;
+			imgDefaultNote = '已恢复原来的默认生图模型';
+			play('snap');
+		} catch (error) {
+			play('no');
+			toast.error(formatError(error, '没能撤回默认生图模型'));
+		} finally {
+			savingImgKey = '';
+		}
+	}
 	/** what 自动分流 goes by: the requests one moved to another mode */
 	let learned: AutoCorrection[] = [];
 	async function forget(one: AutoCorrection) {
@@ -139,13 +254,72 @@
 					{#if rows.length}
 						<ol>
 							{#each rows as row (row.key)}
+								{@const chatModel = board.of === 'd' ? matchChat(row, $models) : null}
+								{@const imgModel = board.of === 'i' && imageDefaults ? matchTasteImageModel(row, imageDefaults.candidates ?? []) : null}
 								<li>
 									<b>{row.name}</b>
 									<small>{row.shown} 次里挑中 {row.won} 次</small>
 									<span class="g-bar"><i style:width={`${Math.round((row.won / row.shown) * 100)}%`}></i></span>
+									{#if chatModel}
+										<span class="taste-acts">
+											{#if chatModel.id === currentChatDefault}
+												<span class="g-tag" data-halo-taste-chat-current={row.key}>当前默认</span>
+											{:else}
+												<button
+													type="button"
+													class="taste-act is-mint"
+													disabled={!!savingChatKey}
+													data-halo-taste-chat-default={row.key}
+													on:click={() => void adoptChatDefault(row.key, chatModel)}
+												>
+													{savingChatKey === row.key ? '切换中…' : '设为默认对话'}
+												</button>
+											{/if}
+											<button
+												type="button"
+												class="taste-act is-sky"
+												data-halo-taste-chat-go={row.key}
+												on:click={() => chatWithTasteModel(chatModel.id)}
+											>
+												开聊 ›
+											</button>
+										</span>
+									{:else if imgModel}
+										<span class="taste-acts">
+											{#if imgModel.id === currentImageDefault}
+												<span class="g-tag" data-halo-taste-img-current={row.key}>当前默认</span>
+											{:else}
+												<button
+													type="button"
+													class="taste-act is-mint"
+													disabled={!!savingImgKey}
+													data-halo-taste-img-default={row.key}
+													on:click={() => void adoptImageDefault(row.key, imgModel)}
+												>
+													{savingImgKey === row.key ? '切换中…' : '设为默认生图'}
+												</button>
+											{/if}
+										</span>
+									{/if}
 								</li>
 							{/each}
 						</ol>
+						{#if board.of === 'd' && chatDefaultNote}
+							<p class="taste-note" role="status" data-halo-taste-chat-note>
+								{chatDefaultNote}
+								{#if undoChatModels !== null}
+									<button type="button" class="hush" disabled={!!savingChatKey} data-halo-taste-chat-undo on:click={() => void undoChatDefault()}>撤回</button>
+								{/if}
+							</p>
+						{/if}
+						{#if board.of === 'i' && imgDefaultNote}
+							<p class="taste-note" role="status" data-halo-taste-img-note>
+								{imgDefaultNote}
+								{#if undoImgModel !== undefined}
+									<button type="button" class="hush" disabled={!!savingImgKey} data-halo-taste-img-undo on:click={() => void undoImageDefault()}>撤回</button>
+								{/if}
+							</p>
+						{/if}
 						{#if rows[0].shown < FAVOURITE.shown}<p>出场满 {FAVOURITE.shown} 次以后才说得准。</p>{/if}
 						{#if board.of === 'i' && known.length}<p>{known.map((t) => `画「${t.name}」多半挑 ${t.by}`).join('，')}。</p>{/if}
 					{:else}
@@ -496,6 +670,44 @@
 	}
 	ol .g-bar {
 		flex: 0 0 100%;
+	}
+	.taste-acts {
+		display: flex;
+		flex: 0 0 100%;
+		flex-wrap: wrap;
+		align-items: center;
+		gap: 6px;
+		margin-top: 3px;
+	}
+	.taste-act {
+		min-height: 28px;
+		padding: 0 9px;
+		border: 2px solid var(--ink);
+		border-radius: 999px;
+		background: var(--paper);
+		color: var(--ink);
+		font-size: 11.5px;
+		font-weight: 800;
+		cursor: pointer;
+	}
+	.taste-act.is-mint {
+		background: #c8f3df;
+	}
+	.taste-act.is-sky {
+		background: #cfe8ff;
+	}
+	.taste-act:disabled {
+		opacity: 0.5;
+		cursor: default;
+	}
+	.taste-note {
+		display: flex;
+		flex-wrap: wrap;
+		align-items: center;
+		gap: 6px;
+		color: #1e6b43;
+		font-size: 12px;
+		font-weight: 750;
 	}
 	p {
 		margin: 6px 0 2px;

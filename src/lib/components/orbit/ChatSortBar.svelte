@@ -7,6 +7,7 @@
 	import './play-bar.css';
 	import { toast } from 'svelte-sonner';
 	import { artUrl } from './art';
+	import { launch } from './launch';
 	import { offPlays } from './off';
 	import PlayOff from './PlayOff.svelte';
 	import {
@@ -180,6 +181,15 @@
 					on:click={() => (open = !open)}
 				>
 					{open ? '收起' : '开始分拣'}
+				</button>
+				<button
+					type="button"
+					class="plb-btn"
+					data-halo-sort-open-port
+					title="进星港大厅看看今日任务、补给箱或打开指挥台"
+					on:click={() => void launch('port')}
+				>
+					星港大厅 ›
 				</button>
 			</div>
 			<PlayOff id="chat-sort" />

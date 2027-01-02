@@ -51,7 +51,40 @@ const retrievalApi = vi.hoisted(() => ({
 	queryCollection: vi.fn(async () => ({ documents: [[]], metadatas: [[]] }))
 }));
 const autoApi = vi.hoisted(() => ({
-	correctAutoRoute: vi.fn()
+	correctAutoRoute: vi.fn(),
+	listAutoCorrections: vi.fn(async () => []),
+	forgetAutoCorrection: vi.fn(async () => true)
+}));
+const chatsApi = vi.hoisted(() => ({
+	getChatList: vi.fn(async () => []),
+	getChatListBySearchText: vi.fn(async () => []),
+	getPinnedChatList: vi.fn(async () => []),
+	toggleChatPinnedStatusById: vi.fn(async () => ({ ok: true })),
+	archiveChatById: vi.fn(async () => ({ ok: true }))
+}));
+const bookmarksApi = vi.hoisted(() => ({
+	getBookmarks: vi.fn(async () => []),
+	searchBookmarks: vi.fn(async () => []),
+	getBookmarkContent: vi.fn(async () => ({ chat_id: 'c1', message_id: 'm1', content: '完整收藏正文' })),
+	removeBookmark: vi.fn(async () => true)
+}));
+const imgDefaultApi = vi.hoisted(() => ({
+	getImageDefaultModel: vi.fn(async () => ({
+		model: null,
+		name: null,
+		available: true,
+		default_id: 'img-gpt',
+		candidates: [],
+		hermes_wanted: { engine: 'gpt-image', google_model: '', same_model: true }
+	})),
+	setImageDefaultModel: vi.fn(async (_t: string, model: string | null) => ({
+		model,
+		name: model,
+		available: true,
+		default_id: 'img-gpt',
+		candidates: [],
+		hermes_wanted: { engine: 'gpt-image', google_model: '', same_model: true }
+	}))
 }));
 const memApi = vi.hoisted(() => ({
 	addNewMemory: vi.fn(),
@@ -83,7 +116,8 @@ const studioApi = vi.hoisted(() => ({
 	setGalleryFavorite: vi.fn(async () => true),
 	setGalleryAlbum: vi.fn(async () => true),
 	getGalleryAlbums: vi.fn(async () => ({ albums: [], unsorted: 0 })),
-	getKeptCompares: vi.fn(async () => ({ rows: [] }))
+	getKeptCompares: vi.fn(async () => ({ rows: [] })),
+	getImageTaste: vi.fn(async () => ({ themes: [] }))
 }));
 const userSettings = vi.hoisted(() => ({
 	saveUserSettingsPatch: vi.fn(async () => ({}))
@@ -107,6 +141,9 @@ vi.mock('$lib/apis/links', () => linksApi);
 vi.mock('$lib/apis/knowledge', () => knowledgeApi);
 vi.mock('$lib/apis/retrieval', () => retrievalApi);
 vi.mock('$lib/apis/auto', () => autoApi);
+vi.mock('$lib/apis/chats', () => chatsApi);
+vi.mock('$lib/apis/bookmarks', () => bookmarksApi);
+vi.mock('$lib/apis/image-default-model', () => imgDefaultApi);
 vi.mock('$lib/apis/memories', () => memApi);
 vi.mock('$lib/apis/prompts', () => promptsApi);
 vi.mock('$lib/apis/prompts/use', () => promptsUseApi);
@@ -219,6 +256,40 @@ beforeEach(async () => {
 		total: 1
 	});
 	studioApi.setGalleryAlbum.mockReset().mockResolvedValue(true);
+	studioApi.setGalleryFavorite.mockReset().mockResolvedValue(true);
+	studioApi.getImageTaste.mockReset().mockResolvedValue({ themes: [] });
+	chatsApi.getChatList.mockReset().mockResolvedValue([]);
+	chatsApi.getChatListBySearchText.mockReset().mockResolvedValue([]);
+	chatsApi.getPinnedChatList.mockReset().mockResolvedValue([]);
+	chatsApi.toggleChatPinnedStatusById.mockReset().mockResolvedValue({ ok: true });
+	chatsApi.archiveChatById.mockReset().mockResolvedValue({ ok: true });
+	bookmarksApi.getBookmarks.mockReset().mockResolvedValue([]);
+	bookmarksApi.searchBookmarks.mockReset().mockResolvedValue([]);
+	bookmarksApi.getBookmarkContent.mockReset().mockResolvedValue({
+		chat_id: 'c-bm',
+		message_id: 'm-bm',
+		content: '收藏的完整正文内容'
+	});
+	bookmarksApi.removeBookmark.mockReset().mockResolvedValue(true);
+	imgDefaultApi.getImageDefaultModel.mockReset().mockResolvedValue({
+		model: null,
+		name: null,
+		available: true,
+		default_id: 'img-gpt',
+		candidates: [],
+		hermes_wanted: { engine: 'gpt-image', google_model: '', same_model: true }
+	});
+	imgDefaultApi.setImageDefaultModel.mockReset().mockImplementation(async (_t: string, model: string | null) => ({
+		model,
+		name: model,
+		available: true,
+		default_id: 'img-gpt',
+		candidates: [
+			{ id: 'img-gpt', name: 'GPT Image', connection: 'c1', provider: 'openai' },
+			{ id: 'img-banana', name: 'Nano Banana', connection: 'c2', provider: 'google' }
+		],
+		hermes_wanted: { engine: 'gpt-image', google_model: '', same_model: true }
+	}));
 	userSettings.saveUserSettingsPatch.mockReset().mockResolvedValue({});
 	nav.goto.mockReset();
 	launchMod.launch.mockReset();
@@ -988,6 +1059,437 @@ describe('星港真功能操控与反向直达 mount tests', () => {
 			},
 			'[data-halo-inspect-open-gate]',
 			'gate'
+		);
+	});
+
+	it('PortOpsSheet lookup searches and operates real Chats (pin/archive+undo/open) and Bookmarks (feed/2-step remove)', async () => {
+		chatsApi.getChatList.mockResolvedValue([
+			{ id: 'c-1', title: '星港需求对齐', updated_at: now - 30 }
+		]);
+		chatsApi.getChatListBySearchText.mockResolvedValue([
+			{ id: 'c-2', title: '部署排障记录', updated_at: now - 60 }
+		]);
+		bookmarksApi.getBookmarks.mockResolvedValue([
+			{
+				id: 'bm-1',
+				chat_id: 'c-bm',
+				message_id: 'm-bm',
+				role: 'assistant',
+				excerpt: '检查 /health/ready 再切换流量',
+				created_at: now - 100,
+				chat_title: '发布守则',
+				chat_archived: false
+			}
+		]);
+
+		const onClose = vi.fn();
+		const onOpen = vi.fn();
+		const { default: PortOpsSheet } = await import('./PortOpsSheet.svelte');
+		app = new PortOpsSheet({ target: document.body, props: { onClose, onOpen } });
+		await waitFor(() => q('[data-halo-ops-tab="lookup"]'));
+
+		// 1. Chats lookup: list -> pin -> archive & undo -> search -> open
+		q<HTMLButtonElement>('[data-halo-ops-tab="lookup"]').click();
+		await sleep();
+		q<HTMLButtonElement>('[data-halo-ops-src="chats"]').click();
+		await waitFor(() => q('[data-halo-ops-chat-hit="c-1"]'));
+
+		q<HTMLButtonElement>('[data-halo-ops-chat-pin="c-1"]').click();
+		await waitFor(() => q('[data-halo-ops-chat-pin="c-1"]')?.textContent?.includes('取消置顶'));
+		expect(chatsApi.toggleChatPinnedStatusById).toHaveBeenCalledWith('tok', 'c-1');
+
+		q<HTMLButtonElement>('[data-halo-ops-chat-archive="c-1"]').click();
+		await waitFor(() => q('[data-halo-ops-chat-undo]'));
+		expect(chatsApi.archiveChatById).toHaveBeenCalledWith('tok', 'c-1');
+
+		q<HTMLButtonElement>('[data-halo-ops-chat-undo]').click();
+		await waitFor(() => chatsApi.archiveChatById.mock.calls.length === 2);
+		expect(chatsApi.archiveChatById).toHaveBeenLastCalledWith('tok', 'c-1');
+
+		const searchInput = q<HTMLInputElement>('[data-halo-ops-lookup-input]');
+		searchInput.value = '部署';
+		searchInput.dispatchEvent(new Event('input'));
+		await sleep();
+		q<HTMLButtonElement>('[data-halo-ops-lookup-go]').click();
+		await waitFor(() => q('[data-halo-ops-chat-hit="c-2"]'));
+		expect(chatsApi.getChatListBySearchText).toHaveBeenCalledWith('tok', '部署', 1);
+
+		q<HTMLButtonElement>('[data-halo-ops-chat-open="c-2"]').click();
+		expect(onClose).toHaveBeenCalled();
+		expect(onOpen).toHaveBeenCalledWith('/c/c-2');
+
+		// 2. Bookmarks lookup: clear query to list all, feed full content to dispatch, then two-step remove
+		searchInput.value = '';
+		searchInput.dispatchEvent(new Event('input'));
+		await sleep();
+		q<HTMLButtonElement>('[data-halo-ops-src="bookmarks"]').click();
+		await waitFor(() => q('[data-halo-ops-bm-hit="bm-1"]'));
+
+		q<HTMLButtonElement>('[data-halo-ops-bm-del="bm-1"]').click();
+		await waitFor(() => q('[data-halo-ops-bm-del="bm-1"]')?.textContent?.includes('确定移出'));
+		expect(bookmarksApi.removeBookmark).not.toHaveBeenCalled();
+
+		q<HTMLButtonElement>('[data-halo-ops-bm-feed="bm-1"]').click();
+		await waitFor(() => q('[data-halo-ops-pane="dispatch"]'));
+		expect(q<HTMLTextAreaElement>('[data-halo-ops-input]').value).toBe('收藏的完整正文内容');
+
+		// Re-open bookmarks and complete two-step removal
+		q<HTMLButtonElement>('[data-halo-ops-tab="lookup"]').click();
+		await waitFor(() => q('[data-halo-ops-bm-del="bm-1"]'));
+		q<HTMLButtonElement>('[data-halo-ops-bm-del="bm-1"]').click();
+		await waitFor(() => q('[data-halo-ops-bm-del="bm-1"]')?.textContent?.includes('确定移出'));
+		q<HTMLButtonElement>('[data-halo-ops-bm-del="bm-1"]').click();
+		await waitFor(() => !q('[data-halo-ops-bm-hit="bm-1"]'));
+		expect(bookmarksApi.removeBookmark).toHaveBeenCalledWith('tok', 'bm-1');
+	});
+
+	it('Taste adopts blind-test chat & image winners as real defaults (with undo) and starts chat', async () => {
+		const { keepPick, shortOf } = await import('./blind');
+		const saveMod = await import('./save');
+		const s = baseSave();
+		keepPick(s, 'd', 'r-d1', ['gpt-5', 'claude-sonnet'], 'gpt-5', new Map([['gpt-5', 'GPT-5'], ['claude-sonnet', 'Claude Sonnet']]));
+		keepPick(s, 'i', 'r-i1', ['img-banana', 'img-gpt'], 'img-banana', new Map([['img-banana', 'Nano Banana'], ['img-gpt', 'GPT Image']]));
+		saveMod.save.set(s);
+
+		imgDefaultApi.getImageDefaultModel.mockResolvedValue({
+			model: 'img-gpt',
+			name: 'GPT Image',
+			available: true,
+			default_id: 'img-gpt',
+			candidates: [
+				{ id: 'img-gpt', name: 'GPT Image', connection: 'c1', provider: 'openai' },
+				{ id: 'img-banana', name: 'Nano Banana', connection: 'c2', provider: 'google' }
+			],
+			hermes_wanted: { engine: 'gpt-image', google_model: '', same_model: true }
+		});
+
+		const leave = vi.fn();
+		const { default: Taste } = await import('./Taste.svelte');
+		app = new Taste({ target: document.body, props: { leave } });
+
+		const gptKey = shortOf('gpt-5');
+		const bananaKey = shortOf('img-banana');
+		await waitFor(() => q(`[data-halo-taste-chat-default="${gptKey}"]`) && q(`[data-halo-taste-img-default="${bananaKey}"]`));
+
+		// Adopt chat default + undo
+		q<HTMLButtonElement>(`[data-halo-taste-chat-default="${gptKey}"]`).click();
+		await waitFor(() => q('[data-halo-taste-chat-undo]'));
+		expect(userSettings.saveUserSettingsPatch).toHaveBeenCalledWith('tok', { models: ['gpt-5'] });
+
+		q<HTMLButtonElement>('[data-halo-taste-chat-undo]').click();
+		await waitFor(() => userSettings.saveUserSettingsPatch.mock.calls.length === 2);
+		expect(userSettings.saveUserSettingsPatch).toHaveBeenLastCalledWith('tok', { models: ['claude-sonnet'] });
+
+		// Adopt image default + undo
+		q<HTMLButtonElement>(`[data-halo-taste-img-default="${bananaKey}"]`).click();
+		await waitFor(() => q('[data-halo-taste-img-undo]'));
+		expect(imgDefaultApi.setImageDefaultModel).toHaveBeenCalledWith('tok', 'img-banana');
+
+		q<HTMLButtonElement>('[data-halo-taste-img-undo]').click();
+		await waitFor(() => imgDefaultApi.setImageDefaultModel.mock.calls.length === 2);
+		expect(imgDefaultApi.setImageDefaultModel).toHaveBeenLastCalledWith('tok', 'img-gpt');
+
+		// Start new chat with blind-test chat winner
+		q<HTMLButtonElement>(`[data-halo-taste-chat-go="${gptKey}"]`).click();
+		await sleep();
+		expect(leave).toHaveBeenCalled();
+		expect(nav.goto).toHaveBeenCalledWith('/?models=gpt-5');
+	});
+
+	it('Treasure manages selected gallery image in place; Awards saves weekly note; FeatWall jumps to real work or port room', async () => {
+		const { portGo } = await import('./ui');
+		const go = vi.fn();
+		portGo.set(go);
+
+		// 1. Treasure picked wall image ops
+		const sampleImg = {
+			id: 'pic-7',
+			url: '/api/v1/files/pic-7/content',
+			title: '星港日出',
+			prompt: '金色星港日出与停泊飞船',
+			model: 'img-banana',
+			size: '1024x1024',
+			createdAt: Date.now(),
+			favorite: false
+		};
+		const { default: Treasure } = await import('./Treasure.svelte');
+		app = new Treasure({
+			target: document.body,
+			props: { images: [sampleImg], use: vi.fn(), canReturn: false }
+		});
+		await waitFor(() => q('[data-halo-treasure-picked-ops="pic-7"]'));
+
+		q<HTMLButtonElement>('[data-halo-treasure-fav="pic-7"]').click();
+		await waitFor(() => q('[data-halo-treasure-fav="pic-7"]')?.textContent?.includes('已收藏'));
+		expect(studioApi.setGalleryFavorite).toHaveBeenCalledWith('tok', 'pic-7', true);
+
+		q<HTMLButtonElement>('[data-halo-treasure-album-btn]').click();
+		await waitFor(() => q('[data-halo-treasure-set-album="land"]'));
+		q<HTMLButtonElement>('[data-halo-treasure-set-album="land"]').click();
+		await waitFor(() => studioApi.setGalleryAlbum.mock.calls.length === 1);
+		expect(studioApi.setGalleryAlbum).toHaveBeenCalledWith('tok', 'pic-7', 'land');
+
+		q<HTMLButtonElement>('[data-halo-treasure-redraw="pic-7"]').click();
+		await sleep();
+		expect(go).toHaveBeenCalledWith('/workspace/images?tab=workbench');
+		expect(takeHandoff(sessionStorage, 'studio', { ownerId: 'u-ops' })?.text).toBe('金色星港日出与停泊飞船');
+
+		// 2. Awards weekly note export
+		app.$destroy();
+		document.body.innerHTML = '';
+		const voyagesMod = await import('./voyages');
+		voyagesMod.voyages.set([
+			{
+				id: 'v1',
+				agent: 'officlaude',
+				at: new Date('2026-12-23T10:00:00+08:00').getTime() / 1000,
+				minutes: 15,
+				work: 12,
+				title: '完成任务'
+			} as any
+		]);
+		const { default: Awards } = await import('./Awards.svelte');
+		app = new Awards({ target: document.body });
+		await waitFor(() => q('[data-halo-awards-save-note]'));
+		q<HTMLButtonElement>('[data-halo-awards-save-note]').click();
+		await waitFor(() => q('[data-halo-awards-saved="n-101"]'));
+		expect(notesApi.createNewNote).toHaveBeenCalledTimes(1);
+		expect(notesApi.createNewNote.mock.calls[0][1].content).toContain('每周航线战报');
+		voyagesMod.voyages.set([]);
+
+		// 3. FeatWall real page + 星港 room jumps
+		app.$destroy();
+		document.body.innerHTML = '';
+		go.mockReset();
+		const goPlace = vi.fn();
+		const { featRows } = await import('./feats');
+		const rows = featRows(
+			{
+				deeds: { tasks: [0, 0, 0], trio: 0, day: 0, row: 0, week: 0, longest: 0, work: 0, total: 0, first: 0 } as any,
+				totals: { pictures: 5 },
+				save: baseSave(),
+				stamps: 0,
+				portLevel: 1
+			},
+			true
+		);
+		const { default: FeatWall } = await import('./FeatWall.svelte');
+		app = new FeatWall({ target: document.body, props: { rows, go: goPlace } });
+		await sleep();
+
+		const paintBtn = Array.from(document.querySelectorAll('.feat')).find((b) =>
+			b.textContent?.includes('小画家')
+		) as HTMLButtonElement;
+		paintBtn.click();
+		await waitFor(() => q('[data-halo-feat-go-real="paint"]'));
+		q<HTMLButtonElement>('[data-halo-feat-go-real="paint"]').click();
+		expect(go).toHaveBeenCalledWith('/workspace/images?tab=workbench');
+
+		const portBtn = Array.from(document.querySelectorAll('.feat')).find((b) =>
+			b.textContent?.includes('灯塔看守')
+		) as HTMLButtonElement;
+		portBtn.click();
+		await waitFor(() => q('[data-halo-feat-go-port="port"]'));
+		q<HTMLButtonElement>('[data-halo-feat-go-port="port"]').click();
+		expect(goPlace).toHaveBeenCalledWith('base');
+
+		portGo.set(null);
+	});
+
+	it('remaining 12 workspace play bars expose direct jumps into their matching 星港 rooms', async () => {
+		const checkBar = async (mount: () => Promise<any>, selector: string, expectedPlace: string) => {
+			launchMod.launch.mockReset();
+			app = await mount();
+			await waitFor(() => q(selector));
+			q<HTMLButtonElement>(selector).click();
+			expect(launchMod.launch).toHaveBeenCalledWith(expectedPlace);
+			app.$destroy();
+			app = null;
+			document.body.innerHTML = '';
+		};
+
+		await checkBar(
+			async () => {
+				const { default: ChatSortBar } = await import('./ChatSortBar.svelte');
+				return new ChatSortBar({
+					target: document.body,
+					props: {
+						owner: '',
+						chats: [{ id: 'c1', title: '未归类对话', folder_id: null }] as any,
+						folders: [{ id: 'f1', name: '工程' }] as any,
+						onMoveFolder: vi.fn(async () => {})
+					}
+				});
+			},
+			'[data-halo-sort-open-port]',
+			'port'
+		);
+
+		await checkBar(
+			async () => {
+				const { default: InboxSweepBar } = await import('./InboxSweepBar.svelte');
+				return new InboxSweepBar({
+					target: document.body,
+					props: { owner: '', counts: { attention: 1, running: 0, unread: 1, total: 2 } as any }
+				});
+			},
+			'[data-halo-sweep-open-cargo]',
+			'cargo'
+		);
+
+		await checkBar(
+			async () => {
+				const { default: MemoryVaultBar } = await import('./MemoryVaultBar.svelte');
+				return new MemoryVaultBar({ target: document.body, props: { owner: '', ratio: 0.65 } });
+			},
+			'[data-halo-vault-open-crew]',
+			'crew'
+		);
+
+		await checkBar(
+			async () => {
+				const { default: FaultDoctorBar } = await import('./FaultDoctorBar.svelte');
+				return new FaultDoctorBar({
+					target: document.body,
+					props: { owner: '', errorText: '429 rate limit exceeded', messageId: 'm1' }
+				});
+			},
+			'[data-halo-fault-open-gate]',
+			'gate'
+		);
+
+		await checkBar(
+			async () => {
+				const { default: WebSearchScoutBar } = await import('./WebSearchScoutBar.svelte');
+				return new WebSearchScoutBar({
+					target: document.body,
+					props: { owner: '', query: 'svelte', urls: ['https://svelte.dev/docs'] }
+				});
+			},
+			'[data-halo-ws-open-taste]',
+			'taste'
+		);
+
+		await checkBar(
+			async () => {
+				const { default: ChatBlindBar } = await import('./ChatBlindBar.svelte');
+				return new ChatBlindBar({
+					target: document.body,
+					props: {
+						owner: '',
+						rowId: 'cb-1',
+						pickedId: 'm1',
+						items: [
+							{ id: 'm1', model: 'gpt-5', label: 'GPT-5' },
+							{ id: 'm2', model: 'claude-sonnet', label: 'Claude' }
+						]
+					}
+				});
+			},
+			'[data-halo-chat-blind-open-taste]',
+			'taste'
+		);
+
+		await checkBar(
+			async () => {
+				const { default: PromptForgeBar } = await import('./PromptForgeBar.svelte');
+				return new PromptForgeBar({
+					target: document.body,
+					props: { owner: '', messageId: 'im-1', prompt: '星空灯塔', live: true }
+				});
+			},
+			'[data-halo-forge-open-alchemy]',
+			'alchemy'
+		);
+
+		await checkBar(
+			async () => {
+				const { default: PrepPolishBar } = await import('./PrepPolishBar.svelte');
+				return new PrepPolishBar({
+					target: document.body,
+					props: { owner: '', running: true, steps: [{ label: '构思', done: false }] as any }
+				});
+			},
+			'[data-halo-pp-open-alchemy]',
+			'alchemy'
+		);
+
+		await checkBar(
+			async () => {
+				const { default: VideoClapper } = await import('./VideoClapper.svelte');
+				return new VideoClapper({
+					target: document.body,
+					props: {
+						owner: '',
+						live: true,
+						task: { chatId: 'vc-1', state: 'running', title: '航拍星港' } as any
+					}
+				});
+			},
+			'[data-halo-clapper-open-treasure]',
+			'treasure'
+		);
+
+		await checkBar(
+			async () => {
+				const { default: RadioDeckBar } = await import('./RadioDeckBar.svelte');
+				return new RadioDeckBar({
+					target: document.body,
+					props: {
+						owner: '',
+						status: 'ended',
+						active: false,
+						lines: [
+							{ id: 1, role: 'user', text: '今天把部署脚本顺一遍，确保没有遗漏项' },
+							{ id: 2, role: 'assistant', text: '好的，已经核对了快照与回滚路径，并列出确认清单' },
+							{ id: 3, role: 'user', text: '顺便把收件箱和星港联动的改动一并记下来' },
+							{ id: 4, role: 'assistant', text: '明白，已整理待办和关键文件路径供你复核' },
+							{ id: 5, role: 'user', text: '很好，待会我按这份清单逐项复盘一下' }
+						]
+					}
+				});
+			},
+			'[data-halo-rd-open-port]',
+			'port'
+		);
+
+		await checkBar(
+			async () => {
+				const { default: VoyageLogBar } = await import('./VoyageLogBar.svelte');
+				return new VoyageLogBar({
+					target: document.body,
+					props: {
+						owner: '',
+						chatId: 'vl-1',
+						rows: Array.from({ length: 8 }, (_, i) => ({
+							id: `r-${i}`,
+							role: i % 2 === 0 ? 'user' : 'assistant',
+							text: `第 ${i + 1} 段较长的航线讨论记录内容，包含技术细节与检查步骤`.repeat(3)
+						})) as any
+					}
+				});
+			},
+			'[data-halo-vl-open-voyage]',
+			'voyage'
+		);
+
+		await checkBar(
+			async () => {
+				const { default: ToolChainBar } = await import('./ToolChainBar.svelte');
+				return new ToolChainBar({
+					target: document.body,
+					props: {
+						owner: '',
+						groupId: 'tc-1',
+						calls: [
+							{ name: 'read_file', status: 'done' },
+							{ name: 'run_command', status: 'done' }
+						] as any
+					}
+				});
+			},
+			'[data-halo-tl-open-crew]',
+			'crew'
 		);
 	});
 });

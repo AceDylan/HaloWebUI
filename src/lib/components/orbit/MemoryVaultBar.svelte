@@ -5,6 +5,7 @@
 	import { onMount } from 'svelte';
 	import './play-bar.css';
 	import { artUrl } from './art';
+	import { launch } from './launch';
 	import { offPlays } from './off';
 	import PlayOff from './PlayOff.svelte';
 	import { vaultStatsOf, vaultStatusOf } from './memory-vault';
@@ -46,6 +47,15 @@
 				<span class="plb-note">累计安全换舱 {stats.handoffs} 次</span>
 			{/if}
 		</div>
+		<button
+			type="button"
+			class="plb-btn"
+			data-halo-vault-open-crew
+			title="进星港调度塔看伙伴负载或切换默认对话模型"
+			on:click={() => void launch('crew')}
+		>
+			调度塔 ›
+		</button>
 		<PlayOff id="memory-vault" />
 	</div>
 {/if}

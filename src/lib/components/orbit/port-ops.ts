@@ -4,15 +4,18 @@
  * - 让 HaloWebUI 各个真功能页在等待或操作时一键直达最对应的星港房间
  */
 import type { HermesJob, TaskInboxItem } from '$lib/apis/hermes';
+import type { ImageDefaultModelCandidate } from '$lib/apis/image-default-model';
 import { getModelRequestId } from '$lib/utils/chat-model-request';
 import { handOff, HANDOFF_PATH, takeHandoff, type HandoffTarget } from '$lib/utils/handoff';
 import { copyToClipboard } from '$lib/utils';
+import { shortOf } from './blind';
 import type { Lot } from './city-data';
 import { cronFailed } from './errands';
 import type { LotId } from './ground';
 import { heroFor, type HeroId } from './heroes';
 import type { Module } from './styles';
 import type { Place } from './ui';
+import type { Week } from './weeks';
 
 export interface ModulePortLink {
 	place: Place;
@@ -353,3 +356,149 @@ export function probeModelAliasFor(
 	if (first) return first;
 	return (opts.fallbackModelId ?? '').trim();
 }
+
+// ---- Batch 3: blind-taste model adoption, chat/bookmark lookup, weekly award note, feat jump ----
+
+const normKey = (s: string) => s.toLowerCase().replace(/[\s_\-·/]+/g, '');
+
+/** Match a `我的眼光` chat blind-test row (`of === 'd'`) to a visible HaloWebUI chat model. */
+export function matchTasteChatModel(
+	row: { key: string; name: string },
+	models: readonly ModelCandidate[]
+): { id: string; name: string } | null {
+	const visible = models.filter((m) => m?.id && !m.info?.meta?.hidden);
+	if (!visible.length) return null;
+	const targetNorm = normKey(row.name || '');
+	const pick =
+		visible.find((m) => {
+			const reqId = getModelRequestId(m as Parameters<typeof getModelRequestId>[0]) || m.id;
+			return shortOf(m.id) === row.key || shortOf(reqId) === row.key;
+		}) ??
+		(targetNorm
+			? visible.find((m) => normKey(m.name ?? '') === targetNorm || normKey(m.id) === targetNorm)
+			: undefined);
+	if (!pick) return null;
+	const reqId = getModelRequestId(pick as Parameters<typeof getModelRequestId>[0]) || pick.id;
+	return { id: reqId, name: String(pick.name || pick.id) };
+}
+
+/** Match a `我的眼光` image blind-test row (`of === 'i'`) to a real Image Studio default-model candidate. */
+export function matchTasteImageModel(
+	row: { key: string; name: string },
+	candidates: readonly ImageDefaultModelCandidate[]
+): ImageDefaultModelCandidate | null {
+	if (!candidates.length) return null;
+	const targetNorm = normKey(row.name || '');
+	return (
+		candidates.find((c) => shortOf(c.id) === row.key || shortOf(c.name) === row.key) ??
+		(targetNorm
+			? candidates.find((c) => normKey(c.name) === targetNorm || normKey(c.id) === targetNorm)
+			: undefined) ??
+		null
+	);
+}
+
+export interface ChatBrief {
+	id: string;
+	title: string;
+	updated_at: number;
+	pinned?: boolean;
+}
+
+/** Normalize `/chats/` or `/chats/search` payloads into compact records for PortOpsSheet. */
+export function normalizeChatHits(
+	raw: unknown,
+	pinnedIds: ReadonlySet<string> = new Set(),
+	limit = 10
+): ChatBrief[] {
+	if (!Array.isArray(raw)) return [];
+	const out: ChatBrief[] = [];
+	const seen = new Set<string>();
+	for (const row of raw) {
+		if (!row || typeof row !== 'object') continue;
+		const r = row as Record<string, unknown>;
+		const id = String(r.id ?? '').trim();
+		if (!id || seen.has(id)) continue;
+		seen.add(id);
+		out.push({
+			id,
+			title: String(r.title ?? '').trim() || '未命名对话',
+			updated_at: Number(r.updated_at ?? r.created_at ?? 0) || 0,
+			pinned: Boolean(r.pinned) || pinnedIds.has(id)
+		});
+		if (out.length >= limit) break;
+	}
+	return out;
+}
+
+/** Build a clean Markdown weekly summary note from `Awards.svelte` week stats. */
+export function buildWeeklyAwardNote(
+	week: Pick<Week, 'key' | 'dates' | 'total' | 'by' | 'hours' | 'order' | 'awards' | 'records' | 'change'>,
+	crewNames: readonly string[]
+): { title: string; content: string } {
+	const title = `${week.key} 每周航线战报（${week.dates}）`;
+	const delta =
+		week.change === null
+			? ''
+			: week.change > 0
+				? `（较前一周 +${week.change} 件）`
+				: week.change < 0
+					? `（较前一周 ${week.change} 件）`
+					: '（与前一周持平）';
+	const lines = [
+		`# ${week.dates} 每周航线战报`,
+		'',
+		`- 总完成任务：**${week.total} 件**${delta}`,
+		`- 累计飞行时长：**${week.hours} 小时**`,
+		''
+	];
+	if (week.records.length) {
+		lines.push('## 本周破纪录', ...week.records.map((r) => `- ${r}`), '');
+	}
+	lines.push('## 伙伴颁奖榜');
+	for (const who of week.order) {
+		const name = crewNames[who] || `伙伴 ${who + 1}`;
+		const award = week.awards[who];
+		const count = week.by[who] ?? 0;
+		lines.push(
+			`- **${name}**（${count} 件）：${award ? `${award.name} — ${award.text}` : '出勤记录'}`
+		);
+	}
+	return { title, content: lines.join('\n') };
+}
+
+export interface FeatAction {
+	label: string;
+	href?: string;
+	place?: Place;
+}
+
+const FEAT_ACTIONS: Record<string, FeatAction> = {
+	chat: { label: '去新对话 ›', href: '/' },
+	days: { label: '去对话页 ›', href: '/' },
+	paint: { label: '去生图工作台 ›', href: '/workspace/images?tab=workbench' },
+	album: { label: '去图库集画册 ›', href: '/workspace/images?tab=gallery' },
+	ask: { label: '去精答提问 ›', href: '/answer' },
+	debate: { label: '去讨论台 ›', href: '/discuss' },
+	team: { label: '去协作台 ›', href: '/teams' },
+	file: { label: '去知识库传资料 ›', href: '/workspace/knowledge' },
+	film: { label: '去视频工作台 ›', href: '/workspace/video' },
+	auto: { label: '去自动分流 ›', href: '/auto' },
+	blind: { label: '去我的眼光 ›', place: 'taste' },
+	hunt: { label: '去视频工作台 ›', href: '/workspace/video' },
+	check: { label: '去精答 ›', href: '/answer' },
+	card: { label: '去讨论台 ›', href: '/discuss' },
+	bet: { label: '去协作台 ›', href: '/teams' },
+	errand: { label: '去星港大厅 ›', place: 'port' },
+	stamps: { label: '去集邮册 ›', place: 'stamps' },
+	podium: { label: '去每周颁奖 ›', place: 'awards' },
+	port: { label: '去星港建设 ›', place: 'base' },
+	angler: { label: '去星海垂钓 ›', place: 'fishing' },
+	captain: { label: '去舰长手册 ›', place: 'mastery' },
+	claude: { label: '去调度塔 ›', place: 'crew' },
+	codex: { label: '去调度塔 ›', place: 'crew' },
+	agy: { label: '去调度塔 ›', place: 'crew' }
+};
+
+/** Resolve a real HaloWebUI route or 星港 room that advances a given 成就墙 medal. */
+export const featActionFor = (featId: string): FeatAction | null => FEAT_ACTIONS[featId] ?? null;

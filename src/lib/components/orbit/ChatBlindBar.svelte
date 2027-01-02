@@ -3,6 +3,7 @@
 	// wins in blind tests (merged into 我的眼光's 「回答，你常挑」), and an optional one-tap switch.
 	import { onMount } from 'svelte';
 	import { artUrl } from './art';
+	import { launch } from './launch';
 	import { blindWinSummaryOf, keepPick, type BlindChoiceItem } from './blind';
 	import { BLIND_COINS, perkWorth, takePerk } from './perk';
 	import { add, change, closeSave, openSave, save } from './save';
@@ -89,6 +90,15 @@
 				</button>
 			{/if}
 		{/if}
+		<button
+			type="button"
+			class="taste-btn"
+			data-halo-chat-blind-open-taste
+			title="进星港我的眼光看完整盲测榜，并可一键设默认模型"
+			on:click={() => void launch('taste')}
+		>
+			我的眼光 ›
+		</button>
 	</div>
 {/if}
 
@@ -174,6 +184,20 @@
 		color: #2a1440;
 		font-size: 12.5px;
 		font-weight: 700;
+	}
+	.taste-btn {
+		flex: none;
+		min-height: 34px;
+		padding: 0 10px;
+		border-radius: 10px;
+		background: rgba(120, 110, 150, 0.14);
+		color: inherit;
+		font-size: 12px;
+		font-weight: 700;
+		cursor: pointer;
+	}
+	.taste-btn:hover {
+		background: rgba(120, 110, 150, 0.24);
 	}
 	.done-chip {
 		flex: none;

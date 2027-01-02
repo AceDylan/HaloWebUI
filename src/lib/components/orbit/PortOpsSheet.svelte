@@ -7,6 +7,20 @@
 	// 5) inspect & clear real Task Inbox items in place (mark read / hide / two-step stop)
 	import { onDestroy, onMount } from 'svelte';
 	import {
+		getBookmarkContent,
+		getBookmarks,
+		removeBookmark,
+		searchBookmarks,
+		type MessageBookmark
+	} from '$lib/apis/bookmarks';
+	import {
+		archiveChatById,
+		getChatList,
+		getChatListBySearchText,
+		getPinnedChatList,
+		toggleChatPinnedStatusById
+	} from '$lib/apis/chats';
+	import {
 		actOnTaskInboxItem,
 		getTaskInbox,
 		markHermesChatRead,
@@ -32,9 +46,11 @@
 		extractFirstUrl,
 		filterMemoryMatches,
 		inboxItemStoppable,
+		normalizeChatHits,
 		normalizeKnowledgeList,
 		OPS_TARGETS,
 		RUNNER_CHOICES,
+		type ChatBrief,
 		type KnowledgeBaseBrief,
 		type MemoryItemLike,
 		type OpsTargetId,
@@ -79,8 +95,8 @@
 	let memError = '';
 	let savedMem: { id: string; content: string; pinned: boolean; undone?: boolean } | null = null;
 
-	// ---- tab 4: lookup (Notes / Memories / Knowledge) ----
-	type LookupSource = 'notes' | 'memories' | 'knowledge';
+	// ---- tab 4: lookup (Notes / Memories / Knowledge / Chats / Bookmarks) ----
+	type LookupSource = 'notes' | 'memories' | 'knowledge' | 'chats' | 'bookmarks';
 	let lookupSource: LookupSource = 'notes';
 	let lookupQuery = '';
 	let lookupBusy = false;
@@ -94,6 +110,15 @@
 	let selectedKbId = '';
 	let kbHits: Vein[] = [];
 	let kbSearched = false;
+	let chatHits: ChatBrief[] = [];
+	let chatsLoaded = false;
+	let pinnedChatIds = new Set<string>();
+	let chatActionId = '';
+	let archivedChatUndo: { id: string; title: string } | null = null;
+	let bookmarkHits: MessageBookmark[] = [];
+	let bookmarksLoaded = false;
+	let bmActionId = '';
+	let armedBmDelete = '';
 	let armedMemDelete = '';
 	let memActionId = '';
 	$: memHits = filterMemoryMatches(allMemories, lookupQuery, 8);
@@ -312,12 +337,18 @@
 			} finally {
 				if (alive) lookupBusy = false;
 			}
+		} else if (source === 'chats' && !chatsLoaded) {
+			await runLookup();
+		} else if (source === 'bookmarks' && !bookmarksLoaded) {
+			await runLookup();
 		}
 	}
 
 	function pickLookupSource(source: LookupSource) {
 		lookupSource = source;
 		armedMemDelete = '';
+		armedBmDelete = '';
+		archivedChatUndo = null;
 		lookupError = '';
 		lookupNotice = '';
 		play('tap');
@@ -349,6 +380,46 @@
 			}
 			return;
 		}
+		if (lookupSource === 'chats') {
+			lookupBusy = true;
+			try {
+				const [rows, pinned] = await Promise.all([
+					q
+						? getChatListBySearchText(localStorage.token, q, 1)
+						: getChatList(localStorage.token, 1, { includeFolders: true, kind: null }),
+					chatsLoaded ? Promise.resolve(null) : getPinnedChatList(localStorage.token).catch(() => [])
+				]);
+				if (alive) {
+					if (Array.isArray(pinned)) {
+						pinnedChatIds = new Set(pinned.map((c: { id?: string }) => String(c?.id ?? '')).filter(Boolean));
+					}
+					chatHits = normalizeChatHits(rows, pinnedChatIds, 10);
+					chatsLoaded = true;
+				}
+			} catch (error) {
+				if (alive) lookupError = formatError(error, '没读到历史对话');
+			} finally {
+				if (alive) lookupBusy = false;
+			}
+			return;
+		}
+		if (lookupSource === 'bookmarks') {
+			lookupBusy = true;
+			try {
+				const rows = q
+					? await searchBookmarks(localStorage.token, q, 10)
+					: await getBookmarks(localStorage.token);
+				if (alive) {
+					bookmarkHits = Array.isArray(rows) ? rows.slice(0, 10) : [];
+					bookmarksLoaded = true;
+				}
+			} catch (error) {
+				if (alive) lookupError = formatError(error, '没读到消息收藏');
+			} finally {
+				if (alive) lookupBusy = false;
+			}
+			return;
+		}
 		lookupBusy = true;
 		try {
 			if (q) {
@@ -362,6 +433,119 @@
 			if (alive) lookupError = formatError(error, '没读到工作区笔记');
 		} finally {
 			if (alive) lookupBusy = false;
+		}
+	}
+
+	async function togglePinChat(chat: ChatBrief) {
+		if (chatActionId) return;
+		chatActionId = chat.id;
+		lookupError = '';
+		try {
+			await toggleChatPinnedStatusById(localStorage.token, chat.id);
+			const nextPinned = !chat.pinned;
+			if (nextPinned) pinnedChatIds.add(chat.id);
+			else pinnedChatIds.delete(chat.id);
+			chatHits = chatHits.map((c) => (c.id === chat.id ? { ...c, pinned: nextPinned } : c));
+			lookupNotice = nextPinned ? `已置顶对话「${chat.title.slice(0, 20)}」` : '已取消置顶';
+			play('snap');
+		} catch (error) {
+			lookupError = formatError(error, '置顶操作失败');
+			play('no');
+		} finally {
+			chatActionId = '';
+		}
+	}
+
+	async function archiveChat(chat: ChatBrief) {
+		if (chatActionId) return;
+		chatActionId = chat.id;
+		lookupError = '';
+		try {
+			await archiveChatById(localStorage.token, chat.id);
+			chatHits = chatHits.filter((c) => c.id !== chat.id);
+			archivedChatUndo = { id: chat.id, title: chat.title };
+			lookupNotice = `已归档「${chat.title.slice(0, 20)}」`;
+			play('snap');
+		} catch (error) {
+			lookupError = formatError(error, '归档失败');
+			play('no');
+		} finally {
+			chatActionId = '';
+		}
+	}
+
+	async function undoArchiveChat() {
+		if (!archivedChatUndo || chatActionId) return;
+		const targetChat = archivedChatUndo;
+		chatActionId = targetChat.id;
+		lookupError = '';
+		try {
+			await archiveChatById(localStorage.token, targetChat.id);
+			archivedChatUndo = null;
+			lookupNotice = `已取消归档「${targetChat.title.slice(0, 20)}」`;
+			play('snap');
+			await runLookup();
+		} catch (error) {
+			lookupError = formatError(error, '没能撤回顾档');
+			play('no');
+		} finally {
+			chatActionId = '';
+		}
+	}
+
+	async function bookmarkTextOf(bm: MessageBookmark): Promise<string> {
+		try {
+			const res = await getBookmarkContent(localStorage.token, bm.id);
+			const full = String(res?.content ?? '').trim();
+			if (full) return full;
+		} catch {
+			// Fall back to excerpt if full content endpoint fails.
+		}
+		return (bm.excerpt || bm.chat_title || '').trim();
+	}
+
+	async function copyBookmark(bm: MessageBookmark) {
+		if (bmActionId) return;
+		bmActionId = bm.id;
+		try {
+			const text = await bookmarkTextOf(bm);
+			await copySnippet(text);
+		} finally {
+			bmActionId = '';
+		}
+	}
+
+	async function feedBookmark(bm: MessageBookmark) {
+		if (bmActionId) return;
+		bmActionId = bm.id;
+		try {
+			const text = await bookmarkTextOf(bm);
+			feedToDispatch(text, bm.chat_title || '消息收藏');
+		} finally {
+			bmActionId = '';
+		}
+	}
+
+	async function removeBookmarkItem(bm: MessageBookmark) {
+		if (bmActionId) return;
+		if (armedBmDelete !== bm.id) {
+			armedBmDelete = bm.id;
+			play('tap');
+			return;
+		}
+		armedBmDelete = '';
+		bmActionId = bm.id;
+		lookupError = '';
+		try {
+			await removeBookmark(localStorage.token, bm.id);
+			bookmarkHits = bookmarkHits.filter((b) => b.id !== bm.id);
+			lookupNotice = '已移出消息收藏';
+			play('snap');
+		} catch (error) {
+			lookupError = formatError(error, '移出收藏失败');
+			play('no');
+		} finally {
+			bmActionId = '';
 		}
 	}
 
@@ -776,6 +960,8 @@
 					<button type="button" aria-pressed={lookupSource === 'notes'} data-halo-ops-src="notes" on:click={() => pickLookupSource('notes')}>工作区笔记</button>
 					<button type="button" aria-pressed={lookupSource === 'memories'} data-halo-ops-src="memories" on:click={() => pickLookupSource('memories')}>AI 记忆</button>
 					<button type="button" aria-pressed={lookupSource === 'knowledge'} data-halo-ops-src="knowledge" on:click={() => pickLookupSource('knowledge')}>知识库检索</button>
+					<button type="button" aria-pressed={lookupSource === 'chats'} data-halo-ops-src="chats" on:click={() => pickLookupSource('chats')}>历史对话</button>
+					<button type="button" aria-pressed={lookupSource === 'bookmarks'} data-halo-ops-src="bookmarks" on:click={() => pickLookupSource('bookmarks')}>消息收藏</button>
 				</div>
 
 				{#if lookupSource === 'knowledge'}
@@ -797,7 +983,11 @@
 							? '搜笔记标题或内容（留空看最近）…'
 							: lookupSource === 'memories'
 								? '按关键词筛 AI 记忆…'
-								: '输入问题直接检索知识库段落（不耗对话额度）…'}
+								: lookupSource === 'chats'
+									? '搜对话标题或聊天内容（留空看最近）…'
+									: lookupSource === 'bookmarks'
+										? '搜收藏的消息内容（留空看全部）…'
+										: '输入问题直接检索知识库段落（不耗对话额度）…'}
 						aria-label="搜索关键词"
 						data-halo-ops-lookup-input
 						bind:value={lookupQuery}
@@ -816,10 +1006,19 @@
 				</form>
 
 				{#if lookupError}<p class="bad" role="alert">{lookupError}</p>{/if}
-				{#if lookupNotice}<p class="ok" role="status">{lookupNotice}</p>{/if}
+				{#if lookupNotice}
+					<p class="ok" role="status">
+						{lookupNotice}
+						{#if archivedChatUndo}
+							<button type="button" class="link-btn" disabled={!!chatActionId} data-halo-ops-chat-undo on:click={() => void undoArchiveChat()}>
+								撤回顾档
+							</button>
+						{/if}
+					</p>
+				{/if}
 
 				<div class="list-box" data-halo-ops-lookup-list>
-					{#if lookupBusy && !noteHits.length && !memHits.length && !kbHits.length}
+					{#if lookupBusy && !noteHits.length && !memHits.length && !kbHits.length && !chatHits.length && !bookmarkHits.length}
 						<small class="muted">正在翻找资料…</small>
 					{:else if lookupSource === 'notes'}
 						{#if noteHits.length}
@@ -875,6 +1074,98 @@
 							{/each}
 						{:else}
 							<small class="muted">{lookupQuery.trim() ? '没找到包含这个词的记忆。' : '还没有记录 AI 记忆。'}</small>
+						{/if}
+					{:else if lookupSource === 'chats'}
+						{#if chatHits.length}
+							{#each chatHits as chat (chat.id)}
+								<article class="hit-card" data-halo-ops-chat-hit={chat.id}>
+									<b>{chat.pinned ? '📌 ' : ''}{chat.title}</b>
+									<div class="hit-acts">
+										<button
+											type="button"
+											class="mini-btn is-mint"
+											data-halo-ops-chat-open={chat.id}
+											on:click={() => {
+												onClose();
+												onOpen(`/c/${encodeURIComponent(chat.id)}`);
+											}}
+										>
+											打开对话 ›
+										</button>
+										<button
+											type="button"
+											class="mini-btn"
+											disabled={chatActionId === chat.id}
+											data-halo-ops-chat-pin={chat.id}
+											on:click={() => void togglePinChat(chat)}
+										>
+											{chat.pinned ? '取消置顶' : '置顶'}
+										</button>
+										<button
+											type="button"
+											class="mini-btn"
+											disabled={chatActionId === chat.id}
+											data-halo-ops-chat-archive={chat.id}
+											on:click={() => void archiveChat(chat)}
+										>
+											归档
+										</button>
+									</div>
+								</article>
+							{/each}
+						{:else}
+							<small class="muted">{lookupQuery.trim() ? '没搜到匹配的对话。' : '最近还没有对话记录。'}</small>
+						{/if}
+					{:else if lookupSource === 'bookmarks'}
+						{#if bookmarkHits.length}
+							{#each bookmarkHits as bm (bm.id)}
+								<article class="hit-card" data-halo-ops-bm-hit={bm.id}>
+									<b>{bm.chat_title || '收藏片段'}</b>
+									{#if bm.excerpt}<p>{bm.excerpt.slice(0, 150)}{bm.excerpt.length > 150 ? '…' : ''}</p>{/if}
+									<div class="hit-acts">
+										<button
+											type="button"
+											class="mini-btn"
+											disabled={bmActionId === bm.id}
+											data-halo-ops-bm-feed={bm.id}
+											on:click={() => void feedBookmark(bm)}
+										>
+											带去发指令
+										</button>
+										<button
+											type="button"
+											class="mini-btn"
+											disabled={bmActionId === bm.id}
+											data-halo-ops-bm-copy={bm.id}
+											on:click={() => void copyBookmark(bm)}
+										>
+											复制
+										</button>
+										<button
+											type="button"
+											class="mini-btn is-mint"
+											data-halo-ops-bm-open={bm.id}
+											on:click={() => {
+												onClose();
+												onOpen(`/c/${encodeURIComponent(bm.chat_id)}?message=${encodeURIComponent(bm.message_id)}`);
+											}}
+										>
+											跳原对话 ›
+										</button>
+										<button
+											type="button"
+											class="mini-btn is-danger"
+											disabled={bmActionId === bm.id}
+											data-halo-ops-bm-del={bm.id}
+											on:click={() => void removeBookmarkItem(bm)}
+										>
+											{armedBmDelete === bm.id ? '确定移出' : '移出收藏'}
+										</button>
+									</div>
+								</article>
+							{/each}
+						{:else}
+							<small class="muted">{lookupQuery.trim() ? '没找到匹配的收藏。' : '还没有收藏消息，在对话里点收藏即可出现在这里。'}</small>
 						{/if}
 					{:else}
 						{#if kbHits.length}

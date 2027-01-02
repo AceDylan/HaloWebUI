@@ -286,7 +286,7 @@
 				type="button"
 				class="g-round is-ops"
 				aria-label="星港指挥台：直接操作 HaloWebUI"
-				title="星港指挥台：发指令 / 记笔记 / 记记忆"
+				title="星港指挥台：发指令 / 记笔记 / 记记忆 / 查资料 / 收件箱"
 				data-halo-port-ops-btn
 				on:click={openOps}
 			>

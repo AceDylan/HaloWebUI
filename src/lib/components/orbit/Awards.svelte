@@ -1,9 +1,14 @@
 <script lang="ts">
+	import { createNewNote } from '$lib/apis/notes';
+	import { copyToClipboard } from '$lib/utils';
+	import { formatError } from '$lib/utils/format-error';
 	import { artUrl } from './art';
 	import { crew } from './orbit';
+	import { buildWeeklyAwardNote } from './port-ops';
 	import { weeks } from './records';
 	import { change, save } from './save';
 	import { buzz, play } from './sfx';
+	import { portGo } from './ui';
 	import { FLOWER_HEARTS, flowerOf, giveFlower, takeWeek, WEEKS_FROM, weekCoins, weeksWaiting, weekTaken } from './weeks';
 	import {
 		claimSeasonMilestone,
@@ -18,10 +23,19 @@
 	const SHOWN = 12;
 	let picked = '';
 	let batchNotice = '';
+	let noteBusy = false;
+	let noteError = '';
+	let savedNote: { id: string; title: string; weekKey: string } | null = null;
+	let copiedWeek = '';
+	let lastWeekKey = '';
 	$: list = $weeks.filter((w) => w.total > 0).slice(-SHOWN);
 	$: waiting = weeksWaiting($save, $weeks);
 	// the oldest with a prize first, else the latest
 	$: week = list.find((w) => w.key === picked) ?? list.find((w) => w.key === waiting[0]?.key) ?? list[list.length - 1];
+	$: if ((week?.key ?? '') !== lastWeekKey) {
+		lastWeekKey = week?.key ?? '';
+		noteError = '';
+	}
 	$: flower = week ? flowerOf($save, week.key) : -1;
 	$: prized = !!week && week.key >= WEEKS_FROM;
 	$: season = seasonSummaryOf($weeks);
@@ -66,6 +80,45 @@
 		change((s) => giveFlower(s, week.key, who));
 		play('bell');
 	}
+	async function saveWeekNote() {
+		if (!week || noteBusy) return;
+		noteBusy = true;
+		noteError = '';
+		const doc = buildWeeklyAwardNote(
+			week,
+			crew.map((c) => c.name)
+		);
+		try {
+			const created = await createNewNote(localStorage.token, {
+				title: doc.title,
+				content: doc.content,
+				meta: { journal: false },
+				access_control: {}
+			});
+			if (!created?.id) throw new Error('未收到笔记保存回执');
+			savedNote = { id: created.id, title: created.title || doc.title, weekKey: week.key };
+			play('win');
+			buzz(24);
+		} catch (error) {
+			noteError = formatError(error, '没存成周报笔记，请稍后再试');
+			play('no');
+		} finally {
+			noteBusy = false;
+		}
+	}
+	async function copyWeekNote() {
+		if (!week) return;
+		const doc = buildWeeklyAwardNote(
+			week,
+			crew.map((c) => c.name)
+		);
+		if (await copyToClipboard(doc.content)) {
+			copiedWeek = week.key;
+			play('snap');
+		} else {
+			noteError = '复制失败，请稍后重试';
+		}
+	}
 </script>
 
 {#if week}
@@ -101,6 +154,40 @@
 					<small>{award.text}</small>
 				</section>
 			{/each}
+		</div>
+		<div class="week-export" data-halo-awards-export>
+			<button
+				type="button"
+				class="g-btn is-small is-mint"
+				disabled={noteBusy}
+				data-halo-awards-save-note
+				on:click={() => void saveWeekNote()}
+			>
+				{noteBusy ? '正在保存…' : '存成周报笔记'}
+			</button>
+			<button
+				type="button"
+				class="g-btn is-small"
+				data-halo-awards-copy
+				on:click={() => void copyWeekNote()}
+			>
+				{copiedWeek === week.key ? '已复制战报' : '复制周报'}
+			</button>
+			{#if savedNote?.weekKey === week.key}
+				<span class="export-ok" role="status" data-halo-awards-saved={savedNote.id}>
+					✓ 已存进工作区笔记
+					{#if $portGo}
+						<button
+							type="button"
+							class="export-link"
+							on:click={() => savedNote && $portGo?.(`/workspace/notes?item=${encodeURIComponent(savedNote.id)}`)}
+						>
+							去笔记页看看 ›
+						</button>
+					{/if}
+				</span>
+			{/if}
+			{#if noteError}<span class="export-err" role="alert">{noteError}</span>{/if}
 		</div>
 		{#if prized}
 			<div class="acts">
@@ -308,6 +395,32 @@
 		display: block;
 		font-size: 16px;
 		font-weight: 900;
+	}
+	.week-export {
+		display: flex;
+		flex-wrap: wrap;
+		align-items: center;
+		gap: 8px;
+	}
+	.export-ok {
+		color: #1e6b43;
+		font-size: 12.5px;
+		font-weight: 750;
+	}
+	.export-err {
+		color: #b42318;
+		font-size: 12.5px;
+		font-weight: 750;
+	}
+	.export-link {
+		margin-left: 6px;
+		padding: 0 2px;
+		border: 0;
+		background: none;
+		color: #2a1440;
+		font-weight: 850;
+		text-decoration: underline;
+		cursor: pointer;
 	}
 	.awards span {
 		font-weight: 800;

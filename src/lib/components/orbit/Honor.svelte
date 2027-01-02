@@ -55,7 +55,7 @@
 		{:else if place === 'awards' && crew}
 			<Awards />
 		{:else}
-			<FeatWall {rows} />
+			<FeatWall {rows} {go} />
 		{/if}
 	</div>
 {/if}

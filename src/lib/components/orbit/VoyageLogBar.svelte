@@ -8,6 +8,7 @@
 	import FoldButton from './FoldButton.svelte';
 	import { foldOf } from './fold';
 	import { artUrl } from './art';
+	import { launch } from './launch';
 	import { offPlays } from './off';
 	import PlayOff from './PlayOff.svelte';
 	import { change, closeSave, openSave, save } from './save';
@@ -96,6 +97,15 @@
 					提问 {summary.userCount} · 回复 {summary.assistantCount}{#if summary.reportCount} · 报告 {summary.reportCount}{/if} · 收藏 {summary.keptCount} · 约 {summary.totalChars >= 1000 ? `${(summary.totalChars / 1000).toFixed(1)}k` : summary.totalChars} 字
 				</small>
 			</div>
+			<button
+				type="button"
+				class="plb-btn"
+				data-halo-vl-open-voyage
+				title="进星港星际远征查看对话航程与探索奖励"
+				on:click={() => void launch('voyage')}
+			>
+				星际远征 ›
+			</button>
 			<FoldButton open={$open} label="航点" toggle={open.toggle} />
 			<PlayOff id="voyage-log" />
 		</header>

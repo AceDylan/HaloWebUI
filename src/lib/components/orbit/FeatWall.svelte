@@ -2,10 +2,13 @@
 	import { artUrl } from './art';
 	import { almostFeatsOf, artOf, coinsFor, takeFeats, tierOf, TIERS, waitingCoins, type FeatRow } from './feats';
 	import MedalView from './MedalView.svelte';
+	import { featActionFor } from './port-ops';
 	import { change } from './save';
 	import { buzz, play } from './sfx';
+	import { portGo, type Place } from './ui';
 
 	export let rows: FeatRow[];
+	export let go: ((place: Place) => void) | null = null;
 
 	let open = '';
 	$: row = rows.find((r) => r.feat.id === open);
@@ -82,6 +85,7 @@
 
 {#if row}
 	{@const r = row}
+	{@const featAction = featActionFor(r.feat.id)}
 	<!-- svelte-ignore a11y-click-events-have-key-events a11y-no-static-element-interactions -->
 	<div class="g-veil" on:click={(e) => e.target === e.currentTarget && (open = '')}>
 		<div class="g-sheet" role="dialog" aria-label={r.won || !r.feat.secret ? r.feat.name : '还没揭开的成就'}>
@@ -104,6 +108,33 @@
 			{/if}
 			<div class="g-acts">
 				{#if r.waiting.length}<button type="button" class="g-btn is-gold" on:click={() => claim([r])}><img src={artUrl('icon-coin')} alt="" />领 {waitingCoins([r])}</button>{/if}
+				{#if featAction?.href && $portGo}
+					<button
+						type="button"
+						class="g-btn is-sky"
+						data-halo-feat-go-real={r.feat.id}
+						on:click={() => {
+							const href = featAction.href;
+							open = '';
+							if (href) $portGo?.(href);
+						}}
+					>
+						{featAction.label}
+					</button>
+				{:else if featAction?.place && go}
+					<button
+						type="button"
+						class="g-btn is-sky"
+						data-halo-feat-go-port={r.feat.id}
+						on:click={() => {
+							const place = featAction.place;
+							open = '';
+							if (place) go?.(place);
+						}}
+					>
+						{featAction.label}
+					</button>
+				{/if}
 				<button type="button" class="g-btn" on:click={() => (open = '')}>好</button>
 			</div>
 		</div>

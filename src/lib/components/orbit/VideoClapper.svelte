@@ -6,6 +6,7 @@
 	import './play-bar.css';
 	import { filmNote } from '$lib/utils/prefill';
 	import { artUrl } from './art';
+	import { launch } from './launch';
 	import { offPlays } from './off';
 	import PlayOff from './PlayOff.svelte';
 	import { closeSave, openSave, save } from './save';
@@ -91,6 +92,15 @@
 				</div>
 				<small>{stage.slateNote}</small>
 			</div>
+			<button
+				type="button"
+				class="plb-btn"
+				data-halo-clapper-open-treasure
+				title="等片间隙去星港图库寻宝玩一局或整理画作"
+				on:click={() => void launch('treasure')}
+			>
+				图库寻宝 ›
+			</button>
 			<PlayOff id="hunt" />
 		</header>
 

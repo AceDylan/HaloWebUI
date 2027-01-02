@@ -5,6 +5,7 @@
 	import { onMount } from 'svelte';
 	import './play-bar.css';
 	import { artUrl } from './art';
+	import { launch } from './launch';
 	import { offPlays } from './off';
 	import PlayOff from './PlayOff.svelte';
 	import {
@@ -98,6 +99,15 @@
 					✓ 已评{#if paid}<em>+{paid} 星币</em>{/if}
 				</span>
 			{/if}
+			<button
+				type="button"
+				class="plb-btn"
+				data-halo-pp-open-alchemy
+				title="进星港灵感炼金自由混搭提示词配方"
+				on:click={() => void launch('alchemy')}
+			>
+				灵感炼金 ›
+			</button>
 			<PlayOff id="prep-polish" />
 		</header>
 

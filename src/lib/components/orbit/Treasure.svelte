@@ -1,6 +1,7 @@
 <script lang="ts">
 	import { onMount } from 'svelte';
-	import type { AlbumId } from '$lib/apis/image-studio';
+	import { setGalleryAlbum, setGalleryFavorite, type AlbumId } from '$lib/apis/image-studio';
+	import { formatError } from '$lib/utils/format-error';
 	import type { GalleryImage } from '$lib/utils/image-studio-storage';
 	import { fallbackToOriginal, imageThumbUrl } from '$lib/utils/image-studio-storage';
 	import { ALBUM_LABELS } from './album-data';
@@ -10,6 +11,7 @@
 	import KeepOneSweep from './KeepOneSweep.svelte';
 	import { outIds, putOut, rivalOf, SWEEP_AT } from './keep-one';
 	import { allPictures, distinctPrompts, facesFor, type Face } from './pictures';
+	import { dispatchFromPort } from './port-ops';
 	import Reveal from './Reveal.svelte';
 	import { dayKey, hash, seeded, shuffle } from './rand';
 	import { num, save, today } from './save';
@@ -17,7 +19,7 @@
 	import { deal, levelOf, type Tile } from './stack';
 	import Stack from './Stack.svelte';
 	import PromptMatch from './PromptMatch.svelte';
-	import { clockText } from './ui';
+	import { clockText, portGo } from './ui';
 	import { user } from '$lib/stores';
 
 	export let images: GalleryImage[];
@@ -41,6 +43,81 @@
 	let picked: GalleryImage | null = null;
 	let count = 12;
 	let puzzle: GalleryImage | null = null;
+	let pickedBusy = false;
+	let pickedNote = '';
+	let pickedError = '';
+	let pickingAlbum = false;
+	let lastPickedId = '';
+	const ALL_ALBUMS = Object.entries(ALBUM_LABELS) as Array<[AlbumId, string]>;
+	$: if ((picked?.id ?? '') !== lastPickedId) {
+		lastPickedId = picked?.id ?? '';
+		pickedNote = '';
+		pickedError = '';
+		pickingAlbum = false;
+	}
+
+	function patchImage(id: string, patch: Partial<GalleryImage>) {
+		all = all.map((img) => (img.id === id ? { ...img, ...patch } : img));
+		pool = pool.map((img) => (img.id === id ? { ...img, ...patch } : img));
+		wall = wall.map((img) => (img.id === id ? { ...img, ...patch } : img));
+		if (picked?.id === id) picked = { ...picked, ...patch };
+	}
+
+	async function togglePickedFav() {
+		if (!picked || pickedBusy) return;
+		pickedBusy = true;
+		pickedError = '';
+		const id = picked.id;
+		const next = !picked.favorite;
+		try {
+			await setGalleryFavorite(localStorage.token, id, next);
+			patchImage(id, { favorite: next });
+			pickedNote = next ? '已收藏到真图库' : '已取消收藏';
+			play('snap');
+		} catch (error) {
+			pickedError = formatError(error, '收藏状态没改成功');
+			play('no');
+		} finally {
+			pickedBusy = false;
+		}
+	}
+
+	async function setPickedAlbum(albumId: AlbumId) {
+		if (!picked || pickedBusy) return;
+		pickedBusy = true;
+		pickedError = '';
+		const id = picked.id;
+		try {
+			await setGalleryAlbum(localStorage.token, id, albumId);
+			patchImage(id, { album: albumId });
+			pickingAlbum = false;
+			pickedNote = `已归入「${ALBUM_LABELS[albumId]}」画册`;
+			play('snap');
+		} catch (error) {
+			pickedError = formatError(error, '归册失败，请重试');
+			play('no');
+		} finally {
+			pickedBusy = false;
+		}
+	}
+
+	function redrawPicked() {
+		if (!picked) return;
+		play('tap');
+		if (canReturn) {
+			use(picked);
+			return;
+		}
+		void dispatchFromPort(
+			{ to: 'studio', text: picked.prompt || picked.title || '', ownerId: $user?.id },
+			{
+				go: $portGo,
+				onCopied: () => {
+					pickedNote = '已复制提示词并切到生图工作台';
+				}
+			}
+		);
+	}
 
 	$: level = num($save, 'stack.level') + 1;
 	$: dailyDone = today($save, 'stack.daily') > 0;
@@ -182,6 +259,73 @@
 						</button>
 					{/each}
 				</div>
+				{#if picked}
+					<div class="picked-ops" data-halo-treasure-picked-ops={picked.id}>
+						<div class="picked-meta">
+							<b>{picked.title || picked.prompt?.slice(0, 40) || '当前选中作品'}</b>
+							{#if picked.album && ALBUM_LABELS[picked.album]}
+								<span class="g-tag">{ALBUM_LABELS[picked.album]}</span>
+							{/if}
+						</div>
+						<div class="picked-btns">
+							<button
+								type="button"
+								class="g-btn is-small"
+								class:is-gold={!!picked.favorite}
+								disabled={pickedBusy}
+								data-halo-treasure-fav={picked.id}
+								on:click={() => void togglePickedFav()}
+							>
+								{picked.favorite ? '★ 已收藏' : '☆ 收藏'}
+							</button>
+							<button
+								type="button"
+								class="g-btn is-small"
+								disabled={pickedBusy}
+								aria-expanded={pickingAlbum}
+								data-halo-treasure-album-btn
+								on:click={() => { pickingAlbum = !pickingAlbum; play('tap'); }}
+							>
+								{picked.album && ALBUM_LABELS[picked.album] ? `画册：${ALBUM_LABELS[picked.album]}` : '归入画册'}
+							</button>
+							<button
+								type="button"
+								class="g-btn is-small is-sky"
+								data-halo-treasure-redraw={picked.id}
+								on:click={redrawPicked}
+							>
+								带去生图重画 ›
+							</button>
+							{#if $portGo}
+								<button
+									type="button"
+									class="g-btn is-small"
+									data-halo-treasure-gallery
+									on:click={() => $portGo?.('/workspace/images?tab=gallery')}
+								>
+									进图库 ›
+								</button>
+							{/if}
+						</div>
+						{#if pickingAlbum}
+							<div class="albums picked-albums" role="group" aria-label="选择目标画册">
+								{#each ALL_ALBUMS as [aid, aname] (aid)}
+									<button
+										type="button"
+										aria-pressed={picked.album === aid}
+										disabled={pickedBusy}
+										data-halo-treasure-set-album={aid}
+										on:click={() => void setPickedAlbum(aid)}
+									>
+										{aname}
+									</button>
+								{/each}
+							</div>
+						{/if}
+						{#if pickedNote}<small class="picked-ok" role="status">{pickedNote}</small>{/if}
+						{#if pickedError}<small class="picked-err" role="alert">{pickedError}</small>{/if}
+					</div>
+				{/if}
 				<div class="cuts">
 					{#each cuts as c}
 						<button type="button" class="g-btn is-small" class:is-sky={count === c.id} aria-pressed={count === c.id} on:click={() => (count = c.id)}>
@@ -346,6 +490,45 @@
 		width: 100%;
 		height: 100%;
 		object-fit: cover;
+	}
+	.picked-ops {
+		display: grid;
+		gap: 7px;
+		margin-top: 10px;
+		padding: 9px 10px;
+		border: 2px dashed rgba(42, 20, 64, 0.24);
+		border-radius: 14px;
+		background: rgba(255, 250, 236, 0.75);
+	}
+	.picked-meta {
+		display: flex;
+		flex-wrap: wrap;
+		align-items: center;
+		gap: 6px;
+		font-size: 12.5px;
+	}
+	.picked-meta b {
+		flex: 1 1 140px;
+		min-width: 0;
+		overflow: hidden;
+		text-overflow: ellipsis;
+		white-space: nowrap;
+	}
+	.picked-btns {
+		display: flex;
+		flex-wrap: wrap;
+		gap: 6px;
+	}
+	.picked-albums {
+		margin: 0;
+	}
+	.picked-ok {
+		color: #1e6b43;
+		font-weight: 750;
+	}
+	.picked-err {
+		color: #b42318;
+		font-weight: 750;
 	}
 	.cuts {
 		display: flex;

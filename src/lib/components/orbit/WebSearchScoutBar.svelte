@@ -6,6 +6,7 @@
 	import './play-bar.css';
 	import { fillChat } from '$lib/utils/prefill';
 	import { artUrl } from './art';
+	import { launch } from './launch';
 	import { offPlays } from './off';
 	import PlayOff from './PlayOff.svelte';
 	import { change, closeSave, openSave, save } from './save';
@@ -135,6 +136,15 @@
 					完成质检
 				</button>
 			{/if}
+			<button
+				type="button"
+				class="plb-btn"
+				data-halo-ws-open-taste
+				title="进星港我的眼光看情报官与信源统计"
+				on:click={() => void launch('taste')}
+			>
+				我的眼光 ›
+			</button>
 			<PlayOff id="web-scout" />
 		</header>
 

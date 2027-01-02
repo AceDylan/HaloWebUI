@@ -14,6 +14,7 @@
 	import { copyToClipboard } from '$lib/utils/clipboard';
 	import { formatError } from '$lib/utils/format-error';
 	import { artUrl } from './art';
+	import { launch } from './launch';
 	import { handToHermes } from './hand';
 	import { offPlays } from './off';
 	import PlayOff from './PlayOff.svelte';
@@ -200,6 +201,15 @@
 				{:else if paid}
 					<span class="plb-done" role="status" data-halo-rd-done>✓ 理好了<em>+{paid} 星币</em></span>
 				{/if}
+				<button
+					type="button"
+					class="plb-btn"
+					data-halo-rd-open-port
+					title="进星港大厅看看今日进度或打开指挥台"
+					on:click={() => void launch('port')}
+				>
+					星港大厅 ›
+				</button>
 			{:else}
 				<div class="rd-bars" aria-label={`信号强度 ${bars}/5`} data-halo-rd-bars={bars}>
 					{#each [1, 2, 3, 4, 5] as n (n)}

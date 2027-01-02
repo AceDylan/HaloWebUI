@@ -7,6 +7,7 @@
 	import './play-bar.css';
 	import { fillChat } from '$lib/utils/prefill';
 	import { artUrl } from './art';
+	import { launch } from './launch';
 	import { offPlays } from './off';
 	import PlayOff from './PlayOff.svelte';
 	import { change, closeSave, openSave, save } from './save';
@@ -79,6 +80,15 @@
 					✓ 已带去排查{#if paid}<em>+{paid} 星币</em>{/if}
 				</span>
 			{/if}
+			<button
+				type="button"
+				class="plb-btn"
+				data-halo-tl-open-crew
+				title="进星港调度塔看各模型与伙伴近期表现"
+				on:click={() => void launch('crew')}
+			>
+				调度塔 ›
+			</button>
 			<PlayOff id="tool-chain" />
 		</header>
 

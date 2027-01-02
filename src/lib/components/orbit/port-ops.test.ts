@@ -1,14 +1,17 @@
 import { describe, expect, it, vi } from 'vitest';
 import type { HermesJob } from '$lib/apis/hermes';
 import { HANDOFF_KEY, takeHandoff } from '$lib/utils/handoff';
+import { shortOf } from './blind';
 import { lots } from './city-data';
 import {
 	buildingRealAction,
 	buildOpsDispatch,
+	buildWeeklyAwardNote,
 	cargoControlState,
 	defaultNoteTitle,
 	dispatchFromPort,
 	extractFirstUrl,
+	featActionFor,
 	filterMemoryMatches,
 	HERO_RUNNER_CMD,
 	heroRealPage,
@@ -16,6 +19,9 @@ import {
 	LOT_PORT_PLACE,
 	lotDispatchPrompt,
 	matchHeroModel,
+	matchTasteChatModel,
+	matchTasteImageModel,
+	normalizeChatHits,
 	normalizeKnowledgeList,
 	OPS_TARGETS,
 	portPlaceForModule,
@@ -198,5 +204,73 @@ describe('port-ops pure helpers', () => {
 		expect(probeModelAliasFor({ lastModel: '', names: ['claude-sonnet'], fallbackModelId: 'c1' })).toBe('claude-sonnet');
 		expect(probeModelAliasFor({ lastModel: null, names: [], fallbackModelId: 'deepseek-chat' })).toBe('deepseek-chat');
 		expect(probeModelAliasFor({})).toBe('');
+	});
+
+	it('matches blind-test taste winners to real chat and image models', () => {
+		const chatModels = [
+			{ id: 'hidden-m', name: 'Hidden', info: { meta: { hidden: true } } },
+			{ id: 'gpt-5', name: 'GPT-5' },
+			{ id: 'claude-sonnet', name: 'Claude Sonnet' }
+		];
+		expect(matchTasteChatModel({ key: shortOf('gpt-5'), name: '任意名' }, chatModels)).toEqual({
+			id: 'gpt-5',
+			name: 'GPT-5'
+		});
+		expect(matchTasteChatModel({ key: 'nomatch', name: 'Claude-Sonnet' }, chatModels)).toEqual({
+			id: 'claude-sonnet',
+			name: 'Claude Sonnet'
+		});
+		expect(matchTasteChatModel({ key: shortOf('hidden-m'), name: 'Hidden' }, chatModels)).toBeNull();
+
+		const imgCandidates = [
+			{ id: 'img-gpt', name: 'GPT Image', connection: 'c1', provider: 'openai' },
+			{ id: 'img-banana', name: 'Nano Banana', connection: 'c2', provider: 'google' }
+		];
+		expect(matchTasteImageModel({ key: shortOf('img-banana'), name: '香蕉' }, imgCandidates)?.id).toBe('img-banana');
+		expect(matchTasteImageModel({ key: 'other', name: 'GPT Image' }, imgCandidates)?.id).toBe('img-gpt');
+		expect(matchTasteImageModel({ key: 'missing', name: '无此模型' }, imgCandidates)).toBeNull();
+	});
+
+	it('normalizes chat search hits, builds weekly award notes, and maps feat actions', () => {
+		const chats = normalizeChatHits(
+			[
+				{ id: 'c1', title: '架构讨论', updated_at: 200 },
+				{ id: 'c1', title: '重复项', updated_at: 100 },
+				{ id: 'c2', title: '', updated_at: 150 }
+			],
+			new Set(['c1']),
+			5
+		);
+		expect(chats).toEqual([
+			{ id: 'c1', title: '架构讨论', updated_at: 200, pinned: true },
+			{ id: 'c2', title: '未命名对话', updated_at: 150, pinned: false }
+		]);
+
+		const note = buildWeeklyAwardNote(
+			{
+				key: '2026-12-28',
+				dates: '12.28 – 1.3',
+				total: 18,
+				by: [10, 5, 3],
+				hours: 9,
+				order: [0, 1, 2],
+				awards: [
+					{ id: 'steady', name: '全勤奖', text: '7 天都在出勤' },
+					{ id: 'deep', name: '深挖奖', text: '一趟做了 80 个动作' },
+					{ id: 'quick', name: '快手奖', text: '一般 5 分钟就交活' }
+				],
+				records: ['单周新高 18 件'],
+				change: 4
+			},
+			['Claude', 'Codex', 'AGY']
+		);
+		expect(note.title).toContain('2026-12-28');
+		expect(note.content).toContain('**18 件**（较前一周 +4 件）');
+		expect(note.content).toContain('单周新高 18 件');
+		expect(note.content).toContain('**Claude**（10 件）：全勤奖');
+
+		expect(featActionFor('paint')).toEqual({ label: '去生图工作台 ›', href: '/workspace/images?tab=workbench' });
+		expect(featActionFor('port')).toEqual({ label: '去星港建设 ›', place: 'base' });
+		expect(featActionFor('nonexistent')).toBeNull();
 	});
 });

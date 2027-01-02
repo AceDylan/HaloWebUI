@@ -5,6 +5,7 @@
 	import { onMount } from 'svelte';
 	import './play-bar.css';
 	import { artUrl } from './art';
+	import { launch } from './launch';
 	import { offPlays } from './off';
 	import PlayOff from './PlayOff.svelte';
 	import {
@@ -74,6 +75,15 @@
 			</div>
 			<small>{diag.summary} {diag.actionHint}</small>
 		</div>
+		<button
+			type="button"
+			class="plb-btn"
+			data-halo-fault-open-gate
+			title="进星港星门讨伐查看近期网关故障与线路修复"
+			on:click={() => void launch('gate')}
+		>
+			星门讨伐 ›
+		</button>
 		<PlayOff id="fault-doctor" />
 	</div>
 {/if}

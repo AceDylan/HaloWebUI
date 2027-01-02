@@ -5,6 +5,7 @@
 	import { onMount, tick } from 'svelte';
 	import './play-bar.css';
 	import { artUrl } from './art';
+	import { launch } from './launch';
 	import { offPlays } from './off';
 	import PlayOff from './PlayOff.svelte';
 	import {
@@ -95,6 +96,15 @@
 					去清下一件 →
 				</button>
 			{/if}
+			<button
+				type="button"
+				class="plb-btn"
+				data-halo-sweep-open-cargo
+				title="进星港星际物流巡检定时任务与航线状态"
+				on:click={() => void launch('cargo')}
+			>
+				星际物流 ›
+			</button>
 		</div>
 		<PlayOff id="inbox-sweep" />
 	</div>

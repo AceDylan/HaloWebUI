@@ -359,6 +359,28 @@ describe('星际远征', () => {
 		q('[aria-label="关闭游戏"]').click();
 		expect(closed).toBe(1);
 	});
+	it('keeps a flight when one leaves to approve a command, and brings it back', async () => {
+		const stores = await open('voyage');
+		await press('起飞');
+		stores.hermesActiveRuns.set([
+			{ chat_id: 'c-ask', message_id: 'm1', run_id: 'hr-1', started_at: Math.floor(now) - 30, steers: 0, title: '清理磁盘', awaiting_approval: true, approval: { request_id: 'rq', command: 'rm x' } }
+		] as any);
+		await sleep(30);
+		await press('去审批');
+		expect(nav.goto).toHaveBeenCalled();
+		// not closed: it waits, paused, under a button over the page one went to
+		expect(closed).toBe(0);
+		expect(q('[data-halo-port-aside]').textContent).toContain('回到星际远征');
+		const ui = await import('./ui');
+		const { get } = await import('svelte/store');
+		expect(get(ui.resting)).toBe(true);
+		get(ui.backToRound)?.();
+		await sleep(20);
+		expect(q('[data-halo-port-aside]')).toBeFalsy();
+		expect(get(ui.resting)).toBe(false);
+		await press('继续飞');
+		stores.hermesActiveRuns.set([]);
+	});
 });
 
 describe('星海垂钓', () => {

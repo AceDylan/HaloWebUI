@@ -5,6 +5,8 @@
 	import { onMount } from 'svelte';
 	import './play-bar.css';
 	import { artUrl } from './art';
+	import { offPlays } from './off';
+	import PlayOff from './PlayOff.svelte';
 	import { vaultStatsOf, vaultStatusOf } from './memory-vault';
 	import { closeSave, openSave, save } from './save';
 
@@ -26,7 +28,7 @@
 	$: stats = vaultStatsOf($save);
 </script>
 
-{#if ready}
+{#if ready && !$offPlays.has('memory-vault')}
 	<div
 		class="plb is-row not-prose halo-own-size"
 		data-level={status.level}
@@ -44,5 +46,6 @@
 				<span class="plb-note">累计安全换舱 {stats.handoffs} 次</span>
 			{/if}
 		</div>
+		<PlayOff id="memory-vault" />
 	</div>
 {/if}

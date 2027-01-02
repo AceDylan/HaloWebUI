@@ -192,7 +192,7 @@ export const plays: PlayOf[] = [
 		kind: 'inspect',
 		name: '验船安检',
 		icon: 'icon-shield',
-		when: '协作台看代码变更时，风险高的文件排在前面，逐个放行或标疑，标疑的合成一张返工单。',
+		when: '协作台看代码变更时，风险高的文件排在前面，逐个放行或标疑，标疑的合成一张返工单交给负责人。',
 		page: 'teams',
 		href: '/teams',
 		told: (s) =>
@@ -215,12 +215,12 @@ export const plays: PlayOf[] = [
 		kind: 'quote',
 		name: '金句捕手',
 		icon: 'icon-star',
-		when: '讨论进行时押最多 3 条会写进结论的发言，结论出来自动对答案。',
+		when: '讨论进行时押最多 3 条会写进结论的发言，结论出来看有没有相近的说法。',
 		page: 'discuss',
 		href: '/discuss',
 		told: (s) =>
 			times(s, 'quote')
-				? `验真 ${times(s, 'quote')} 场，押过 ${num(s, 'quote.picks')} 条（采纳 ${num(s, 'quote.hits')} 条）`
+				? `验真 ${times(s, 'quote')} 场，押过 ${num(s, 'quote.picks')} 条（对上 ${num(s, 'quote.hits')} 条）`
 				: ''
 	},
 	{
@@ -281,7 +281,7 @@ export const plays: PlayOf[] = [
 		kind: 'sweep',
 		name: '舰桥清舱值班',
 		icon: 'icon-crate',
-		when: '任务收件箱里待处理和没看的都清完，每天能领一次。',
+		when: '任务收件箱里有事等你时，把待处理和没看的都清完，每天能领一次。',
 		page: 'chat',
 		href: '',
 		open: 'inbox',
@@ -335,7 +335,7 @@ export const plays: PlayOf[] = [
 		kind: 'verify',
 		name: '选句证物官',
 		icon: 'icon-glass',
-		when: '选中一句话核实完，盖个章记下真假，要改的一键复制成追问。',
+		when: '选中一句话核实完，盖个章记下真假，要改的一键填进输入框。',
 		page: 'chat',
 		href: '',
 		told: (s) =>
@@ -413,12 +413,12 @@ export const plays: PlayOf[] = [
 		kind: 'chain',
 		name: '机舱工具连招仪',
 		icon: 'icon-bolt',
-		when: '展开一串工具调用时，看成功了几步，出错的一键复制去排查。',
+		when: '展开一串工具调用时，看成功了几步，出错的一键填进输入框让它补做。',
 		page: 'chat',
 		href: '',
 		told: (s) =>
 			times(s, 'chain')
-				? `签收 ${times(s, 'chain')} 轮工具链，累计核对 ${num(s, 'chain.steps')} 步操作`
+				? `带去排查过 ${times(s, 'chain')} 轮出错的工具链`
 				: ''
 	},
 	{
@@ -453,12 +453,12 @@ export const plays: PlayOf[] = [
 		kind: 'license',
 		name: '星舰驾驶执照月报',
 		icon: 'feat-voyage',
-		when: '在设置的「我的用量」里，看近 30 天用量换来的执照等级，每月领一次。',
+		when: '在设置的「我的用量」里，看近 30 天用量换来的执照等级。',
 		page: 'chat',
 		href: '/settings/account',
 		told: (s) =>
-			times(s, 'license')
-				? `签注过 ${times(s, 'license')} 个月执照（最高 Lv.${num(s, 'license.max_lv') || 1}）`
+			num(s, 'license.max_lv')
+				? `看过 ${s.own.filter((id) => id.startsWith('lic.')).length || 1} 个月的执照（最高 Lv.${num(s, 'license.max_lv')}）`
 				: ''
 	},
 	{

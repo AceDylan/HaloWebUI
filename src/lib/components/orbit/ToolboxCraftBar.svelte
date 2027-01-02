@@ -8,6 +8,8 @@
 	import { foldOf } from './fold';
 	import { findTool, TOOLS } from '$lib/utils/toolbox/tools';
 	import { artUrl } from './art';
+	import { offPlays } from './off';
+	import PlayOff from './PlayOff.svelte';
 	import { dayKey } from './rand';
 	import { change, closeSave, openSave, save } from './save';
 	import { buzz, play, setMuted } from './sfx';
@@ -74,7 +76,7 @@
 	}
 </script>
 
-{#if ready}
+{#if ready && !$offPlays.has('toolbox-craft')}
 	<section class="plb not-prose halo-own-size" aria-label="星港维修工坊" data-halo-toolbox-craft={currentTool?.key ?? 'index'}>
 		<header class="plb-head">
 			<img class="plb-icon" src={artUrl('bld-forge-0')} alt="" />
@@ -89,6 +91,7 @@
 			</div>
 
 			<FoldButton open={$open} label="图鉴" toggle={open.toggle} />
+			<PlayOff id="toolbox-craft" />
 		</header>
 
 		{#if $open}

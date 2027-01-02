@@ -8,6 +8,8 @@
 	import { toast } from 'svelte-sonner';
 	import { copyToClipboard } from '$lib/utils/clipboard';
 	import { artUrl } from './art';
+	import { offPlays } from './off';
+	import PlayOff from './PlayOff.svelte';
 	import {
 		buildScoutCardCopy,
 		buildScoutFollowup,
@@ -93,7 +95,7 @@
 	}
 </script>
 
-{#if ready && (running || (done && points.length > 0))}
+{#if ready && (running || (done && points.length > 0)) && !$offPlays.has('digest-scout')}
 	<section class="plb not-prose halo-own-size" aria-label="情报拆包" data-halo-digest-scout={job.id}>
 		<header class="plb-head">
 			<img class="plb-icon" src={artUrl(sourceInfo.icon)} alt="" />
@@ -110,6 +112,7 @@
 					收进档案
 				</button>
 			{/if}
+			<PlayOff id="digest-scout" />
 		</header>
 
 		{#if running}

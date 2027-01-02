@@ -9,6 +9,7 @@
 import type { OrbitSave } from '$lib/apis/hermes';
 import { INSPECT_COINS, marked, takePerk } from './perk';
 import { add, num } from './save';
+import { syncedRows } from './synced';
 
 export type FileRiskLevel = 'high' | 'medium' | 'low';
 export type InspectVerdict = 'pending' | 'pass' | 'flag';
@@ -145,27 +146,7 @@ interface StoredTeamInspect {
 	updatedAt: number;
 }
 
-function readAll(): Record<string, StoredTeamInspect> {
-	try {
-		const raw = localStorage.getItem(STORAGE_KEY);
-		if (!raw) return {};
-		const parsed = JSON.parse(raw);
-		return parsed && typeof parsed === 'object' ? parsed : {};
-	} catch {
-		return {};
-	}
-}
-
-function writeAll(all: Record<string, StoredTeamInspect>) {
-	try {
-		const kept = Object.entries(all)
-			.sort((a, b) => (b[1]?.updatedAt ?? 0) - (a[1]?.updatedAt ?? 0))
-			.slice(0, MAX_TEAMS);
-		localStorage.setItem(STORAGE_KEY, JSON.stringify(Object.fromEntries(kept)));
-	} catch {
-		// storage unavailable
-	}
-}
+const { read: readAll, write: writeAll } = syncedRows<StoredTeamInspect>('play.inspect', STORAGE_KEY, MAX_TEAMS, (row) => row.updatedAt);
 
 export function loadInspectMarks(teamId: string): Record<string, InspectMark> {
 	if (!teamId) return {};

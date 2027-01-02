@@ -1,12 +1,14 @@
 <script lang="ts">
 	// 机舱工具连招仪 (ToolCallGroup.svelte):
 	// Rendered inside expanded multi-step tool call groups: shows action category breakdown,
-	// copies a troubleshooting prompt for any failed/interrupted steps, and rewards signing off.
+	// and puts a troubleshooting prompt for the failed/interrupted ones into the message box. Only
+	// that is worth coins: a chain that went well needs nothing from anybody.
 	import { onMount } from 'svelte';
 	import './play-bar.css';
-	import { toast } from 'svelte-sonner';
-	import { copyToClipboard } from '$lib/utils/clipboard';
+	import { fillChat } from '$lib/utils/prefill';
 	import { artUrl } from './art';
+	import { offPlays } from './off';
+	import PlayOff from './PlayOff.svelte';
 	import { change, closeSave, openSave, save } from './save';
 	import { buzz, play, setMuted } from './sfx';
 	import {
@@ -42,8 +44,11 @@
 		(k) => summary.counts[k] > 0
 	);
 
-	function signoff() {
-		if (!owner || summary.running > 0 || summary.total < 2 || rewarded) return;
+	function askRetry() {
+		const text = buildToolRetryPrompt(summary.issues);
+		if (!text) return;
+		fillChat(text);
+		if (!owner || summary.running > 0 || rewarded) return;
 		let earned = 0;
 		change((s) => {
 			earned = claimToolChainReward(s, runKey, summary.total, summary.issues.length);
@@ -54,15 +59,9 @@
 		buzz(16);
 	}
 
-	async function copyRetry() {
-		const text = buildToolRetryPrompt(summary.issues);
-		if (!text) return;
-		if (await copyToClipboard(text)) toast.success('已复制异常步骤排查单');
-		else toast.error('复制失败');
-	}
 </script>
 
-{#if ready && summary.total >= 2}
+{#if ready && summary.total >= 2 && !$offPlays.has('tool-chain')}
 	<section
 		class="plb not-prose halo-own-size"
 		aria-label="机舱工具连招仪"
@@ -77,13 +76,10 @@
 			</div>
 			{#if rewarded}
 				<span class="plb-done" role="status" data-halo-tl-done>
-					✓ 已签收{#if paid}<em>+{paid} 星币</em>{/if}
+					✓ 已带去排查{#if paid}<em>+{paid} 星币</em>{/if}
 				</span>
-			{:else if owner && summary.running === 0}
-				<button type="button" class="plb-btn is-gold" data-halo-tl-claim on:click={signoff}>
-					签收机舱日志
-				</button>
 			{/if}
+			<PlayOff id="tool-chain" />
 		</header>
 
 		<div class="plb-row" aria-label="工具动作构成">
@@ -93,8 +89,8 @@
 				</span>
 			{/each}
 			{#if summary.issues.length > 0}
-				<button type="button" class="plb-btn" data-halo-tl-copy on:click={copyRetry}>
-					复制异常步骤排查单（{summary.issues.length}）
+				<button type="button" class="plb-btn" data-halo-tl-copy on:click={askRetry}>
+					让它补做出错的 {summary.issues.length} 步
 				</button>
 			{/if}
 		</div>

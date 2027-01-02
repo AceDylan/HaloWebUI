@@ -7,6 +7,8 @@
 	import { toast } from 'svelte-sonner';
 	import { copyToClipboard } from '$lib/utils';
 	import { artUrl } from './art';
+	import { offPlays } from './off';
+	import PlayOff from './PlayOff.svelte';
 	import {
 		analyzeCronFleet,
 		buildCronTriagePrompt,
@@ -58,7 +60,7 @@
 	}
 </script>
 
-{#if ready && jobs.length > 0}
+{#if ready && jobs.length > 0 && !$offPlays.has('cron-fleet')}
 	<section
 		class="plb not-prose halo-own-size"
 		data-tone={fleet.statusTone}

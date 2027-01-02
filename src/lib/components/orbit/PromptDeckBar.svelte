@@ -7,6 +7,8 @@
 	import { toast } from 'svelte-sonner';
 	import { copyToClipboard } from '$lib/utils/clipboard';
 	import { artUrl } from './art';
+	import { offPlays } from './off';
+	import PlayOff from './PlayOff.svelte';
 	import {
 		analyzePromptDeck,
 		claimDeckReward,
@@ -24,7 +26,6 @@
 
 	let ready = false;
 	let drawn: DrawnPromptCard | null = null;
-	let drawSeed = 0.19;
 	let paid = 0;
 
 	onMount(() => {
@@ -41,8 +42,7 @@
 	$: rewarded = drawKey ? deckRewarded($save, drawKey) : false;
 
 	function drawOne() {
-		drawSeed = (drawSeed + 0.41) % 1;
-		drawn = drawPromptCard(prompts, drawn?.id || '', drawSeed);
+		drawn = drawPromptCard(prompts, drawn?.id || '');
 		paid = 0;
 		setMuted($save.pref.mute === true);
 		play('tap');
@@ -71,7 +71,7 @@
 	}
 </script>
 
-{#if ready}
+{#if ready && !$offPlays.has('prompt-deck')}
 	<section class="plb not-prose halo-own-size" aria-label="指令卡组工坊" data-halo-prompt-deck>
 		<header class="plb-head">
 			<img class="plb-icon" src={artUrl('icon-pack')} alt="" />
@@ -85,6 +85,7 @@
 			<button type="button" class="plb-btn" data-halo-pd-draw on:click={drawOne}>
 				{drawn ? '再抽一卡' : '手气抽一卡'}
 			</button>
+			<PlayOff id="prompt-deck" />
 		</header>
 
 		{#if drawn}

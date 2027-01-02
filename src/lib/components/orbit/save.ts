@@ -54,6 +54,9 @@ let dirty = false;
 /** how old the server's answer may be before money is handed out by it */
 const STALE_MS = 20_000;
 
+/** whether somebody has it open: what is changed while nobody has goes nowhere */
+export const saveOpen = () => !!owner && holders > 0;
+
 const localKey = () => `port.v1.${owner}`;
 
 function keep(next: OrbitSave) {

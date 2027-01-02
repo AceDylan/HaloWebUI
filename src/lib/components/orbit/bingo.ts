@@ -10,6 +10,7 @@
 import type { OrbitSave } from '$lib/apis/hermes';
 import { BINGO_COINS, marked, takePerk } from './perk';
 import { add } from './save';
+import { syncedRows } from './synced';
 
 export type BingoVerdict = 'pending' | 'pass' | 'check' | 'fail' | 'unclear';
 
@@ -293,19 +294,18 @@ export function buildBingoCards(opts: {
 	return base;
 }
 
+const { read: readStates, write: writeStates } = syncedRows<BingoState>('play.bingo', STATE_KEY, 30, (row) => row.updatedAt);
+
 export function loadBingoState(runId: string): BingoState | null {
 	if (!runId) return null;
-	return readJson<Record<string, BingoState>>(STATE_KEY, {})[runId] ?? null;
+	return readStates()[runId] ?? null;
 }
 
 export function saveBingoState(runId: string, cards: BingoCard[]) {
 	if (!runId) return;
-	const map = readJson<Record<string, BingoState>>(STATE_KEY, {});
+	const map = readStates();
 	map[runId] = { runId, cards, updatedAt: Date.now() };
-	const kept = Object.entries(map)
-		.sort((a, b) => (b[1]?.updatedAt ?? 0) - (a[1]?.updatedAt ?? 0))
-		.slice(0, 30);
-	writeJson(STATE_KEY, Object.fromEntries(kept));
+	writeStates(map);
 }
 
 export function summarizeBingo(cards: readonly BingoCard[]) {

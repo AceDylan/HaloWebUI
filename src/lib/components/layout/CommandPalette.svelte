@@ -42,6 +42,8 @@
 	} from '$lib/utils/command-palette';
 	import { knownModels, paletteDestinations } from '$lib/utils/destinations';
 	import { snippetParts } from '$lib/utils/search-snippet';
+	import { launch } from '$lib/components/orbit/launch';
+	import { playOn } from '$lib/components/orbit/on';
 	import SidebarModeIcon from './Sidebar/SidebarModeIcon.svelte';
 
 	/**
@@ -295,7 +297,8 @@
 		hits,
 		remoteSessions,
 		models: ($models ?? []) as any[],
-		bookmarks: $bookmarksState === 'some'
+		bookmarks: $bookmarksState === 'some',
+		port: $playOn
 	}).concat(workspaceHits.videos ?? [], workspaceHits.notes ?? [], workspaceHits.bookmarks ?? [],
 		workspaceHits.work ?? [], workspaceHits.files ?? [], workspaceHits.images ?? [], workspaceHits.teams ?? [])
 		.filter(item => !scope || item.section === scope);
@@ -336,6 +339,7 @@
 		if (item.open === 'bookmarks') return showBookmarks.set(true);
 		if (item.open === 'history') return showChatHistory.set(true);
 		if (item.open === 'archived') return showArchivedChats.set(true);
+		if (item.open === 'port') return void launch(item.place ?? 'port');
 		if (item.messageId && item.chatId) {
 			pendingMessageReveal.set({ chatId: item.chatId, messageId: item.messageId });
 		}

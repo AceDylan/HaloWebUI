@@ -5,6 +5,8 @@
 	import { onMount } from 'svelte';
 	import './play-bar.css';
 	import { artUrl } from './art';
+	import { offPlays } from './off';
+	import PlayOff from './PlayOff.svelte';
 	import {
 		evaluateTowerGuess,
 		isTowerMode,
@@ -36,9 +38,10 @@
 	let settledHere = false;
 	let loadedId = '';
 
-	function hydrate(id: string) {
-		if (!id || id === loadedId) return;
-		loadedId = id;
+	// once more when the save is there: what was guessed on another device comes with it
+	function hydrate(id: string, all = ready) {
+		if (!id || `${id}|${all}` === loadedId) return;
+		loadedId = `${id}|${all}`;
 		const entry = loadTowerEntry(id);
 		guess = entry?.guess ?? null;
 		verdict = entry?.verdict ?? null;
@@ -56,7 +59,7 @@
 		return () => closeSave(owner);
 	});
 
-	$: hydrate(routeId);
+	$: hydrate(routeId, ready);
 	$: pending = status === 'queued' || status === 'routing';
 	$: dispatched = status === 'dispatched' && isTowerMode(mode);
 	$: actualMode = isTowerMode(mode) ? mode : null;
@@ -102,7 +105,7 @@
 	}
 </script>
 
-{#if ready && routeId && (pending || dispatched)}
+{#if ready && routeId && (pending || dispatched) && !$offPlays.has('auto-tower')}
 	<div class="plb is-row not-prose halo-own-size {compact ? 'is-compact' : ''}" data-halo-auto-tower={routeId}>
 		<img class="plb-icon" src={artUrl('icon-map')} alt="" />
 

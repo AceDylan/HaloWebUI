@@ -11,6 +11,7 @@ import { mark, marked } from './perk';
 import { hash, pick, seeded } from './rand';
 import { add, addToday, earn, num } from './save';
 import { modules, type Module } from './voyage-data';
+import { syncedRows } from './synced';
 
 export type EncounterKind = 'derelict' | 'merchant' | 'asteroid' | 'signal' | 'chef';
 export type ExpeditionBranch = 'bold' | 'safe';
@@ -111,29 +112,7 @@ interface StoredRunOutcomes {
 	updatedAt: number;
 }
 
-function readSession(): Record<string, StoredRunOutcomes> {
-	try {
-		const raw = sessionStorage.getItem(SESSION_KEY);
-		if (!raw) return {};
-		const parsed = JSON.parse(raw);
-		return parsed && typeof parsed === 'object' && !Array.isArray(parsed)
-			? (parsed as Record<string, StoredRunOutcomes>)
-			: {};
-	} catch {
-		return {};
-	}
-}
-
-function writeSession(map: Record<string, StoredRunOutcomes>) {
-	try {
-		const entries = Object.entries(map)
-			.sort((a, b) => (b[1]?.updatedAt ?? 0) - (a[1]?.updatedAt ?? 0))
-			.slice(0, 12);
-		sessionStorage.setItem(SESSION_KEY, JSON.stringify(Object.fromEntries(entries)));
-	} catch {
-		// Ignore storage restrictions.
-	}
-}
+const { read: readSession, write: writeSession } = syncedRows<StoredRunOutcomes>('play.trips', SESSION_KEY, 12, (row) => row.updatedAt);
 
 export function loadExpeditionOutcomes(runId: string): Record<string, ExpeditionOutcome> {
 	return runId ? { ...(readSession()[runId]?.outcomes ?? {}) } : {};

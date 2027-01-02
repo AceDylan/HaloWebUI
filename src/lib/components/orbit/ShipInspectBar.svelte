@@ -7,6 +7,8 @@
 	import { toast } from 'svelte-sonner';
 	import { copyToClipboard } from '$lib/utils';
 	import { artUrl } from './art';
+	import { offPlays } from './off';
+	import PlayOff from './PlayOff.svelte';
 	import { change, closeSave, openSave, save } from './save';
 	import { buzz, play, setMuted } from './sfx';
 	import {
@@ -29,6 +31,8 @@
 	export let files: ChangeFileLike[] = [];
 	export let owner = '';
 	export let onInspectFile: ((path: string) => void) | undefined = undefined;
+	/** where the list of what one doubts goes: to the lead of the team, never sent by itself */
+	export let onRework: ((text: string) => void) | undefined = undefined;
 
 	let ready = false;
 	let expanded = false;
@@ -37,9 +41,10 @@
 	let loadedTeam = '';
 	let paid = 0;
 
-	function hydrate(id: string) {
-		if (!id || id === loadedTeam) return;
-		loadedTeam = id;
+	// once more when the save is there: what was marked on another device comes with it
+	function hydrate(id: string, all = ready) {
+		if (!id || `${id}|${all}` === loadedTeam) return;
+		loadedTeam = `${id}|${all}`;
 		marks = loadInspectMarks(id);
 		paid = 0;
 	}
@@ -54,7 +59,7 @@
 		return () => closeSave(owner);
 	});
 
-	$: hydrate(teamId);
+	$: hydrate(teamId, ready);
 	$: items = buildInspectItems(files, marks);
 	$: summary = inspectSummaryOf(items);
 	$: rewarded = inspectRewarded($save, teamId);
@@ -98,14 +103,15 @@
 		buzz(24);
 	}
 
-	async function copyRework() {
+	async function sendRework() {
 		if (!reworkText) return;
+		if (onRework) return onRework(reworkText);
 		if (await copyToClipboard(reworkText)) toast.success('已复制标疑返工清单');
 		else toast.error('复制失败，请手动选中');
 	}
 </script>
 
-{#if ready && files.length > 0}
+{#if ready && files.length > 0 && !$offPlays.has('ship-inspect')}
 	<section class="plb not-prose halo-own-size" aria-label="验船安检清单" data-halo-ship-inspect={teamId}>
 		<header class="plb-head">
 			<img class="plb-icon" src={artUrl('icon-shield')} alt="" />
@@ -147,6 +153,7 @@
 					{expanded ? '收起清单' : '逐舱安检'}
 				</button>
 			</div>
+			<PlayOff id="ship-inspect" />
 		</header>
 
 		{#if expanded}
@@ -206,8 +213,8 @@
 					</button>
 				{/if}
 				{#if reworkText}
-					<button type="button" class="plb-btn" data-halo-inspect-copy on:click={copyRework}>
-						复制 {summary.flagged} 项返工清单
+					<button type="button" class="plb-btn" data-halo-inspect-copy on:click={sendRework}>
+						{onRework ? `交给负责人返工（${summary.flagged} 项）` : `复制 ${summary.flagged} 项返工清单`}
 					</button>
 				{/if}
 			</footer>

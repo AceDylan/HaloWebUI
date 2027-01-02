@@ -39,6 +39,7 @@
 	import ConclusionView from './ConclusionView.svelte';
 	import WorkRunRecap from './WorkRunRecap.svelte';
 	import { workRunRecap } from './work-run-recap';
+	import { leadNote } from '$lib/utils/prefill';
 	import ChangesView from './ChangesView.svelte';
 	import Inspector from './Inspector.svelte';
 	import LeadDesk from './LeadDesk.svelte';
@@ -140,6 +141,12 @@
 	let acceptOpen: boolean | null = null; // null: open by itself while a held release waits for you
 	// a finished team's 对负责人说 is one line until asked for
 	let deskOpen = false;
+	$: if ($leadNote?.id === teamId) deskOpen = true;
+	/** what one doubts in the changes goes to the lead as a list, in the box under the log */
+	const toLead = (text: string) => {
+		leadNote.set({ id: teamId, text });
+		view = split ? 'track' : 'log';
+	};
 	const VIEWS: { id: 'track' | 'log' | 'conclusion' | 'changes'; label: string; icon: string }[] = [
 		{ id: 'track', label: '进度', icon: 'M5 2v12M5 4.5h6.5M5 8h6.5M5 11.5h4M3.5 2h3' },
 		{ id: 'log', label: '记录', icon: 'M3 3.5h10M3 6.5h10M3 9.5h7M3 12.5h5' },
@@ -1528,7 +1535,7 @@
 					</div>
 				{:else if view === 'changes'}
 					<div class="mx-auto w-full max-w-4xl">
-						<ChangesView {teamId} {phase} strategy={workStrategy} />
+						<ChangesView {teamId} {phase} strategy={workStrategy} onRework={toLead} />
 					</div>
 				{/if}
 

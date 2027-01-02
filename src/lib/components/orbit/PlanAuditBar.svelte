@@ -6,6 +6,8 @@
 	import { onMount } from 'svelte';
 	import './play-bar.css';
 	import { artUrl } from './art';
+	import { offPlays } from './off';
+	import PlayOff from './PlayOff.svelte';
 	import {
 		auditRewarded,
 		auditTeamPlan,
@@ -67,7 +69,7 @@
 	}
 </script>
 
-{#if ready && auditInput.tasks.length > 0}
+{#if ready && auditInput.tasks.length > 0 && !$offPlays.has('plan-audit')}
 	<section
 		class="plb not-prose halo-own-size"
 		data-tone={report.tone}
@@ -111,6 +113,7 @@
 					</button>
 				{/if}
 			</div>
+			<PlayOff id="plan-audit" />
 		</header>
 
 		{#if expanded && report.findings.length > 0}

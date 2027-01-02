@@ -4,6 +4,11 @@ import { writable } from 'svelte/store';
  * the window and × then call it (it pauses) instead of closing. */
 export const holdClose = writable<(() => void) | null>(null);
 
+/** The window of 星港 is put aside with a round under way (one went to approve a command or read a
+ * report): games neither draw, listen to keys nor sound, until `backToRound` shows it again. */
+export const resting = writable(false);
+export const backToRound = writable<(() => void) | null>(null);
+
 /** One more each time a real task ends: a game that runs by the clock pauses. */
 export const taskNews = writable(0);
 

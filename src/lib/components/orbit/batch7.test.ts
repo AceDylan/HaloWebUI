@@ -71,11 +71,11 @@ describe('batch 7: web-scout (联网信源雷达)', () => {
 		expect(analysis.items).toHaveLength(3);
 		expect(analysis.uniqueHosts).toBe(3);
 		expect(analysis.counts.official).toBe(1);
-		expect(analysis.grade).toBe('A');
+		expect(analysis.note).toContain('官方站');
 
 		const empty = analyzeSearchSources(['grok://internal', '']);
 		expect(empty.items).toHaveLength(0);
-		expect(empty.grade).toBe('C');
+		expect(empty.note).toBe('');
 
 		const prompt = buildSourceFollowup('SQLite WAL', analysis.items, {
 			'https://docs.python.org/3/': 'trust',

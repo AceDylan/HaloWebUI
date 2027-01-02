@@ -7,6 +7,8 @@
 	import { toast } from 'svelte-sonner';
 	import { copyToClipboard } from '$lib/utils/clipboard';
 	import { artUrl } from './art';
+	import { offPlays } from './off';
+	import PlayOff from './PlayOff.svelte';
 	import {
 		buildRadioSummary,
 		claimRadioReward,
@@ -69,7 +71,7 @@
 	}
 </script>
 
-{#if ready}
+{#if ready && !$offPlays.has('radio-deck')}
 	<section
 		class="plb not-prose halo-own-size"
 		aria-label="星际无线电对讲舱"
@@ -89,6 +91,7 @@
 					<span class="rd-bar {n <= bars ? 'is-lit' : ''}" style:height={`${6 + n * 3}px`}></span>
 				{/each}
 			</div>
+			<PlayOff id="radio-deck" />
 		</div>
 
 		{#if canWrap}

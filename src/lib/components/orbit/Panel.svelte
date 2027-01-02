@@ -1,14 +1,14 @@
 <script lang="ts">
-	import { createEventDispatcher, onDestroy, onMount, type ComponentType } from 'svelte';
+	import { createEventDispatcher, onDestroy, onMount, tick, type ComponentType } from 'svelte';
 	import { goto } from '$app/navigation';
 	import { user } from '$lib/stores';
 	import type { GalleryImage } from '$lib/utils/image-studio-storage';
 	import { artUrl } from './art';
 	import { loadCrew } from './crew-live';
 	import { alloyOf, fleetOf, type Mission } from './orbit';
-	import { change, closeSave, coinsOf, openSave, prefer, save, saveSynced } from './save';
+	import { change, closeSave, coinsOf, freshSave, openSave, prefer, save, saveSynced } from './save';
 	import { closeSound, play, setMuted } from './sfx';
-	import { holdClose, placeNames, type Place } from './ui';
+	import { backToRound, holdClose, placeNames, resting, type Place } from './ui';
 	import { startMission } from './today';
 	import { loadVoyages, recallVoyages, voyages, voyagesOffline } from './voyages';
 	import TaskStrip from './TaskStrip.svelte';
@@ -51,11 +51,13 @@
 
 	let box: HTMLDialogElement;
 	let ready = false;
+	/** put aside with a round under way: paused, behind a button that brings it back */
+	let parked = false;
 	const admin = $user?.role === 'admin';
 	// what was known last time, so that levels and alloy do not start from nothing
 	if (admin) recallVoyages(owner);
 
-	$: if (box && owner !== ($user?.id ?? '')) box.close();
+	$: if (box && owner !== ($user?.id ?? '')) end();
 	$: fleet = fleetOf(admin ? $voyages : []);
 	$: coins = coinsOf($save);
 	$: alloy = alloyOf(fleet, $save);
@@ -76,6 +78,8 @@
 	});
 	onDestroy(() => {
 		holdClose.set(null);
+		resting.set(false);
+		backToRound.set(null);
 		closeSave(owner);
 		closeSound();
 	});
@@ -89,11 +93,33 @@
 		play('tap');
 		place = to;
 	}
-	function openChat(target: string) {
-		holdClose.set(null);
+	/** Off to a page. A round under way is not lost: it pauses, and the window waits for one's return. */
+	async function openChat(target: string) {
+		if ($holdClose) {
+			$holdClose();
+			// a game that had nothing to keep just left
+			await tick();
+			parked = !!$holdClose;
+			resting.set(parked);
+			backToRound.set(parked ? back : null);
+		}
 		box.close();
 		if (!target) return;
 		void goto(target.startsWith('/') ? target : `/c/${target}`);
+	}
+	function back() {
+		if (!parked) return;
+		parked = false;
+		resting.set(false);
+		backToRound.set(null);
+		box.showModal();
+		void freshSave();
+		news();
+	}
+	function end() {
+		if (!parked) return box.close();
+		parked = false;
+		dispatch('close');
 	}
 	function leaveTo(mission: Mission) {
 		box.close();
@@ -116,7 +142,7 @@
 		e.preventDefault();
 		$holdClose();
 	}}
-	on:close={() => dispatch('close')}
+	on:close={() => parked || dispatch('close')}
 >
 	<div class="shell">
 		<header class:is-tight={place === 'gate' || place === 'crew'}>
@@ -194,8 +220,59 @@
 		</main>
 	</div>
 </dialog>
+{#if parked}
+	<div class="aside" data-halo-port-aside>
+		<button type="button" on:click={back}><img src={artUrl('icon-ticket')} alt="" />回到{placeNames[place]}<small>这一局停着</small></button>
+		<button type="button" class="drop" aria-label="不玩了，结束这一局" title="不玩了" on:click={end}>×</button>
+	</div>
+{/if}
 
 <style>
+	/* lies over the page one went to, above its message box */
+	.aside {
+		position: fixed;
+		right: max(12px, env(safe-area-inset-right));
+		bottom: calc(168px + env(safe-area-inset-bottom));
+		z-index: 45;
+		display: flex;
+		overflow: hidden;
+		border: 2px solid #2a1440;
+		border-radius: 999px;
+		background: #fff1d9;
+		box-shadow: 0 3px 0 rgba(42, 20, 64, 0.4);
+		color: #2a1440;
+		font-size: 13px;
+		font-weight: 800;
+	}
+	.aside button {
+		display: flex;
+		align-items: center;
+		gap: 6px;
+		min-height: 40px;
+		padding: 0 6px 0 8px;
+		border: 0;
+		background: none;
+		color: inherit;
+		font: inherit;
+		cursor: pointer;
+	}
+	.aside img {
+		width: 24px;
+		height: 24px;
+	}
+	.aside small {
+		color: #6f5a85;
+		font-size: 11px;
+		font-weight: 600;
+	}
+	.aside .drop {
+		padding: 0 13px 0 7px;
+		font-size: 18px;
+	}
+	.aside button:focus-visible {
+		outline: 3px solid #2f7bff;
+		outline-offset: -3px;
+	}
 	dialog {
 		--ink: #2a1440;
 		--soft: #6f5a85;

@@ -9,7 +9,7 @@
 	import { buzz, play } from './sfx';
 	import { BENCH, bondBonus, bondLevel, BOND_STEPS, COLS, jobs, LEVEL_MAX, LIVES, members, pals, rankOf, ranks, REROLL, ROUNDS, ROWS, runes, XP_COST, xpFor, type RuneId } from './squad-data';
 	import { advance, at, bondsOf, dismiss, enemiesOf, fill, goOn, hire, newGame, onBoard, payOf, put, reroll, roomOf, startFight, stepFight, study, takeRune, worth, type Bond, type Fight, type Fighter, type Game, type Unit } from './squad-engine';
-	import { holdClose, taskNews } from './ui';
+	import { holdClose, resting, taskNews } from './ui';
 	import { foeName } from './tower-data';
 	import { bosses } from './voyage-data';
 
@@ -392,7 +392,7 @@
 			frame = requestAnimationFrame(loop);
 			const real = Math.min(0.05, (now - last) / 1000);
 			last = now;
-			if (!g || !canvas) return;
+			if (!g || !canvas || $resting) return;
 			if (fight && !paused) {
 				if (!fight.over) for (let i = 0; i < (fast ? 2 : 1); i++) stepFight(fight, real);
 				else if ((endIn -= real) <= 0) conclude();

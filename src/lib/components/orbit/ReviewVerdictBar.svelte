@@ -4,6 +4,8 @@
 	import { onMount } from 'svelte';
 	import './play-bar.css';
 	import { artUrl } from './art';
+	import { offPlays } from './off';
+	import PlayOff from './PlayOff.svelte';
 	import { crew } from './orbit';
 	import {
 		recordReviewVerdict,
@@ -55,7 +57,7 @@
 	}
 </script>
 
-{#if ready}
+{#if ready && !$offPlays.has('xrev')}
 	<div class="plb is-row not-prose halo-own-size" data-halo-review-verdict={runId}>
 		<img class="plb-icon" src={artUrl(`face-${info.reviewerWho}`)} alt="" />
 		{#if rated}
@@ -88,6 +90,7 @@
 				</div>
 			</div>
 		{/if}
+		<PlayOff id="xrev" />
 	</div>
 {/if}
 

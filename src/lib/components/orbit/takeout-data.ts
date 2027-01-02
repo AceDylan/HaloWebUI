@@ -12,6 +12,7 @@ import { crew, pilotOf } from './orbit';
 import { mark, marked } from './perk';
 import { dayKey, hash, seeded } from './rand';
 import { add, addToday, buy, earn, num, own, today } from './save';
+import { syncedRows } from './synced';
 
 export type TakeoutRoute = 'safe' | 'risky';
 export type TakeoutPrepMode = 'larder' | 'kitchen';
@@ -97,29 +98,7 @@ export interface TakeoutSettlement {
 const STORAGE_KEY = 'halo.orbit.takeout.v1';
 const MAX_STORED = 24;
 
-function readPackedMap(): Record<string, PackedTakeout> {
-	try {
-		const raw = localStorage.getItem(STORAGE_KEY);
-		if (!raw) return {};
-		const parsed = JSON.parse(raw);
-		return parsed && typeof parsed === 'object' && !Array.isArray(parsed)
-			? (parsed as Record<string, PackedTakeout>)
-			: {};
-	} catch {
-		return {};
-	}
-}
-
-function writePackedMap(map: Record<string, PackedTakeout>) {
-	try {
-		const kept = Object.entries(map)
-			.sort((a, b) => (b[1]?.packedAt ?? 0) - (a[1]?.packedAt ?? 0))
-			.slice(0, MAX_STORED);
-		localStorage.setItem(STORAGE_KEY, JSON.stringify(Object.fromEntries(kept)));
-	} catch {
-		// Private mode or storage quota full.
-	}
-}
+const { read: readPackedMap, write: writePackedMap } = syncedRows<PackedTakeout>('play.takeout', STORAGE_KEY, MAX_STORED, (row) => row.packedAt);
 
 export function getPackedTakeout(orderId: string): PackedTakeout | null {
 	return orderId ? (readPackedMap()[orderId] ?? null) : null;

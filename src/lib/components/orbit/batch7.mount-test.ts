@@ -83,6 +83,14 @@ afterEach(() => {
 });
 
 const q = <T extends Element = HTMLElement>(sel: string) => document.querySelector(sel) as unknown as T;
+/** what was put into the message box of the chat */
+let filled: string[] = [];
+const onFill = (e: Event) => filled.push((e as CustomEvent).detail.prompt);
+beforeEach(() => {
+	filled = [];
+	window.addEventListener('chat:set-input', onFill);
+});
+afterEach(() => window.removeEventListener('chat:set-input', onFill));
 
 describe('batch 7 mount tests', () => {
 	it('WebSearchScoutBar grades sources, marks trust/doubt, copies followup, and claims coins', async () => {
@@ -95,7 +103,7 @@ describe('batch 7 mount tests', () => {
 			}
 		});
 		await sleep();
-		expect(q('[data-halo-web-scout]')?.getAttribute('data-halo-web-scout')).toBe('A');
+		expect(q('[data-halo-web-scout]')?.textContent).toContain('1 条来自官方站');
 
 		q<HTMLButtonElement>('[data-halo-ws-toggle]').click();
 		await sleep(15);
@@ -105,8 +113,8 @@ describe('batch 7 mount tests', () => {
 
 		q<HTMLButtonElement>('[data-halo-ws-copy]').click();
 		await sleep(20);
-		expect(clipboard.copyToClipboard).toHaveBeenCalledTimes(1);
-		expect(clipboard.copyToClipboard.mock.calls[0][0]).toContain('svelte.dev');
+		expect(filled).toHaveLength(1);
+		expect(filled[0]).toContain('svelte.dev');
 		expect(q('[data-halo-ws-done]')?.textContent).toContain('+30 星币');
 	});
 
@@ -140,8 +148,8 @@ describe('batch 7 mount tests', () => {
 
 		q<HTMLButtonElement>('[data-halo-sv-copy]').click();
 		await sleep(15);
-		expect(clipboard.copyToClipboard).toHaveBeenCalledTimes(1);
-		expect(clipboard.copyToClipboard.mock.calls[0][0]).toContain('HTTP/3 基于 TCP');
+		expect(filled).toHaveLength(1);
+		expect(filled[0]).toContain('HTTP/3 基于 TCP');
 	});
 
 	it('stays folded to one row until asked for, and remembers it', async () => {
@@ -151,10 +159,10 @@ describe('batch 7 mount tests', () => {
 			props: { files: [{ id: 'f1', name: 'a.png', mime: 'image/png', size: 3_500_000, generated: true, favorite: false, created: 200 }], totalCount: 1, totalBytes: 3_500_000, owner: 'batch7-u' }
 		});
 		await sleep();
-		expect(q('[data-halo-ca-claim]')).toBeFalsy();
+		expect(q('[data-halo-cargo-audit] .plb-note')).toBeFalsy();
 		q<HTMLButtonElement>('[data-halo-play-fold]').click();
 		await sleep(15);
-		expect(q('[data-halo-ca-claim]')).toBeTruthy();
+		expect(q('[data-halo-cargo-audit] .plb-note')).toBeTruthy();
 		expect(localStorage.getItem('halo.play.open.cargo-audit-bar')).toBe('1');
 	});
 
@@ -179,13 +187,13 @@ describe('batch 7 mount tests', () => {
 		expect(q('[data-halo-cargo-audit]')?.textContent).toContain('有盘点线索');
 
 		q<HTMLButtonElement>('[data-halo-ca-large]').click();
-		q<HTMLButtonElement>('[data-halo-ca-star]').click();
 		await sleep(15);
 		expect(onSelectFiles).toHaveBeenCalledTimes(1);
-		expect(onStarFiles).toHaveBeenCalledWith(['f1']);
-
-		q<HTMLButtonElement>('[data-halo-ca-claim]').click();
+		// looking is not tidying
+		expect(q('[data-halo-ca-done]')).toBeFalsy();
+		q<HTMLButtonElement>('[data-halo-ca-star]').click();
 		await sleep(15);
+		expect(onStarFiles).toHaveBeenCalledWith(['f1']);
 		expect(q('[data-halo-ca-done]')?.textContent).toContain('+35 星币');
 	});
 
@@ -246,8 +254,11 @@ describe('batch 7 mount tests', () => {
 		q<HTMLButtonElement>('[data-halo-md-mvp="主程"]').click();
 		q<HTMLButtonElement>('[data-halo-md-copy]').click();
 		await sleep(15);
-		expect(clipboard.copyToClipboard).toHaveBeenCalledTimes(1);
-		expect(clipboard.copyToClipboard.mock.calls[0][0]).toContain('补充边界用例');
+		expect(nav.goto).toHaveBeenCalledWith('/teams/team-99');
+		const { leadNote, takeNote } = await import('$lib/utils/prefill');
+		expect(takeNote(leadNote, 'another')).toBe('');
+		expect(takeNote(leadNote, 'team-99')).toContain('补充边界用例');
+		expect(takeNote(leadNote, 'team-99')).toBe('');
 
 		q<HTMLButtonElement>('[data-halo-md-claim]').click();
 		await sleep(15);
@@ -274,13 +285,11 @@ describe('batch 7 mount tests', () => {
 		await sleep();
 		q<HTMLButtonElement>('[data-halo-vl-wp="report"]').click();
 		expect(onJump).toHaveBeenCalledWith('r1');
+		await sleep(15);
+		expect(q('[data-halo-vl-done]')?.textContent).toContain('+30 星币');
 
 		q<HTMLButtonElement>('[data-halo-vl-excerpt]').click();
 		expect(onStartExcerpt).toHaveBeenCalledTimes(1);
-
-		q<HTMLButtonElement>('[data-halo-vl-claim]').click();
-		await sleep(15);
-		expect(q('[data-halo-vl-done]')?.textContent).toContain('+30 星币');
 	});
 
 	it('Taste renders all 6 batch 7 ops stats and play cards', async () => {

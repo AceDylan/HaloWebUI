@@ -9,6 +9,7 @@
 import type { OrbitSave } from '$lib/apis/hermes';
 import { marked, QUOTE_COINS, takePerk } from './perk';
 import { add, num } from './save';
+import { syncedRows } from './synced';
 
 export const MAX_CAUGHT_QUOTES = 3;
 
@@ -152,27 +153,7 @@ interface StoredAskQuotes {
 	updatedAt: number;
 }
 
-function readStore(): Record<string, StoredAskQuotes> {
-	try {
-		const raw = localStorage.getItem(STORAGE_KEY);
-		if (!raw) return {};
-		const parsed = JSON.parse(raw);
-		return parsed && typeof parsed === 'object' ? parsed : {};
-	} catch {
-		return {};
-	}
-}
-
-function writeStore(map: Record<string, StoredAskQuotes>) {
-	try {
-		const kept = Object.entries(map)
-			.sort((a, b) => (b[1]?.updatedAt ?? 0) - (a[1]?.updatedAt ?? 0))
-			.slice(0, MAX_ASKS);
-		localStorage.setItem(STORAGE_KEY, JSON.stringify(Object.fromEntries(kept)));
-	} catch {
-		// storage unavailable
-	}
-}
+const { read: readStore, write: writeStore } = syncedRows<StoredAskQuotes>('play.quotes', STORAGE_KEY, MAX_ASKS, (row) => row.updatedAt);
 
 export function loadCaughtQuotes(askId: string): CaughtQuote[] {
 	if (!askId) return [];

@@ -7,7 +7,7 @@
 	import { masterBonus } from './mastery';
 	import { add, addToday, atMost, change, earn, save } from './save';
 	import { buzz, play } from './sfx';
-	import { clockText, holdClose } from './ui';
+	import { clockText, holdClose, resting } from './ui';
 
 	export let image: GalleryImage;
 	export let count: number;
@@ -224,7 +224,8 @@
 		let frame = 0;
 		const loop = (now: number) => {
 			frame = requestAnimationFrame(loop);
-			if (!ctx || !img) return;
+			// put aside, the canvas has no size: what lies on the table stays as it was
+			if (!ctx || !img || $resting) return;
 			const size = fitCanvas(canvas);
 			if (Math.abs(size.w - area.w) > 1 || Math.abs(size.h - area.h) > 1) layout(size.w, size.h);
 			if (!dirty) return;

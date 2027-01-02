@@ -5,6 +5,8 @@
 	import { onMount } from 'svelte';
 	import './play-bar.css';
 	import { artUrl } from './art';
+	import { offPlays } from './off';
+	import PlayOff from './PlayOff.svelte';
 	import {
 		analyzeArchivePage,
 		archiveDigRewarded,
@@ -23,7 +25,6 @@
 	let ready = false;
 	let relic: ArchivedChatLike | null = null;
 	let paid = 0;
-	let drawSeed = 0.27;
 
 	onMount(() => {
 		if (!owner) {
@@ -42,8 +43,7 @@
 
 	function dig() {
 		if (!chats.length) return;
-		drawSeed = (drawSeed + 0.37) % 1;
-		relic = pickRelicChat(chats, relic?.id || '', drawSeed);
+		relic = pickRelicChat(chats, relic?.id || '');
 		paid = 0;
 		setMuted($save.pref.mute === true);
 		play('tap');
@@ -74,7 +74,7 @@
 	}
 </script>
 
-{#if ready && chats.length > 0}
+{#if ready && chats.length > 0 && !$offPlays.has('archive-dig')}
 	<section class="plb not-prose halo-own-size" aria-label="尘封星库考古台" data-halo-archive-dig>
 		<header class="plb-head">
 			<img class="plb-icon" src={artUrl('icon-chest')} alt="" />
@@ -86,6 +86,7 @@
 			<button type="button" class="plb-btn" data-halo-ad-dig on:click={dig}>
 				{relic ? '再挖一条' : '盲挖旧记忆'}
 			</button>
+			<PlayOff id="archive-dig" />
 		</header>
 
 		{#if relic}
@@ -114,10 +115,6 @@
 						<span class="plb-done" role="status" data-halo-ad-done>
 							✓ 已考古{#if paid}<em>+{paid} 星币</em>{/if}
 						</span>
-					{:else if owner}
-						<button type="button" class="plb-btn is-gold" data-halo-ad-claim on:click={() => claim(false)}>
-							考古打卡
-						</button>
 					{/if}
 				</div>
 			</div>

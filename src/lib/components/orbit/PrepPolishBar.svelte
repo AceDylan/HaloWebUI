@@ -5,6 +5,8 @@
 	import { onMount } from 'svelte';
 	import './play-bar.css';
 	import { artUrl } from './art';
+	import { offPlays } from './off';
+	import PlayOff from './PlayOff.svelte';
 	import {
 		analyzePrepOutcome,
 		analyzePrepProgress,
@@ -72,7 +74,7 @@
 	}
 </script>
 
-{#if ready && (running || result)}
+{#if ready && (running || result) && !$offPlays.has('prep-polish')}
 	<section
 		class="plb not-prose halo-own-size"
 		aria-label="剧本与配方打磨台"
@@ -96,6 +98,7 @@
 					✓ 已评{#if paid}<em>+{paid} 星币</em>{/if}
 				</span>
 			{/if}
+			<PlayOff id="prep-polish" />
 		</header>
 
 		{#if running}

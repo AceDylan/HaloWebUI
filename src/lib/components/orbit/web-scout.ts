@@ -1,8 +1,8 @@
 /**
  * 联网信源雷达 (WebSearchScout — Batch 7):
  * Classifies regular chat web-search URLs into credibility tiers (official/docs, code/tech,
- * media/wiki, general web), computes a transparent source diversity score, and lets the user
- * mark trusted or questionable links to copy a targeted verification prompt and claim daily coins.
+ * media/wiki, general web), says what they consist of, and lets the user mark trusted or
+ * questionable links to ask back about them and claim daily coins.
  */
 import type { OrbitSave } from '$lib/apis/hermes';
 import { marked, SOURCE_COINS, takePerk } from './perk';
@@ -16,23 +16,21 @@ export interface ClassifiedSource {
 	host: string;
 	tier: SourceTier;
 	tierLabel: string;
-	weight: number;
 }
 
 export interface SearchSourceAnalysis {
 	items: ClassifiedSource[];
 	uniqueHosts: number;
 	counts: Record<SourceTier, number>;
-	qualityScore: number;
-	grade: 'A' | 'B' | 'C';
-	gradeLabel: string;
+	/** what kind of sites they are. Not how good: nobody read them. */
+	note: string;
 }
 
-export const TIER_META: Record<SourceTier, { label: string; short: string; weight: number }> = {
-	official: { label: '官方 / 权威一手', short: '一手源', weight: 95 },
-	code: { label: '代码 / 技术社区', short: '技术源', weight: 80 },
-	media: { label: '媒体 / 百科讨论', short: '资讯源', weight: 66 },
-	web: { label: '综合网页站点', short: '综合源', weight: 52 }
+export const TIER_META: Record<SourceTier, { label: string; short: string }> = {
+	official: { label: '官方 / 权威一手', short: '官方站' },
+	code: { label: '代码 / 技术社区', short: '技术社区' },
+	media: { label: '媒体 / 百科讨论', short: '媒体百科' },
+	web: { label: '综合网页站点', short: '其它网站' }
 };
 
 const OFFICIAL_HOSTS = new Set([
@@ -157,8 +155,7 @@ export function classifySourceUrl(rawUrl: string): ClassifiedSource | null {
 		url: trimmed,
 		host,
 		tier,
-		tierLabel: TIER_META[tier].label,
-		weight: TIER_META[tier].weight
+		tierLabel: TIER_META[tier].label
 	};
 }
 
@@ -176,30 +173,14 @@ export function analyzeSearchSources(urls: readonly string[]): SearchSourceAnaly
 	}
 
 	const uniqueHosts = new Set(items.map((i) => i.host)).size;
-	if (!items.length) {
-		return {
-			items: [],
-			uniqueHosts: 0,
-			counts,
-			qualityScore: 0,
-			grade: 'C',
-			gradeLabel: '暂无可评级网页信源'
-		};
-	}
-
-	const avgWeight = items.reduce((sum, i) => sum + i.weight, 0) / items.length;
-	const diversityBonus = Math.min(10, Math.max(0, uniqueHosts - 1) * 3);
-	const officialBonus = counts.official > 0 ? 5 : 0;
-	const qualityScore = Math.min(100, Math.round(avgWeight + diversityBonus + officialBonus));
-	const grade: 'A' | 'B' | 'C' = qualityScore >= 80 ? 'A' : qualityScore >= 64 ? 'B' : 'C';
-	const gradeLabel =
-		grade === 'A'
-			? '一手信源扎实'
-			: grade === 'B'
-				? '多源可交叉参考'
-				: '二手站点偏多，建议核实';
-
-	return { items, uniqueHosts, counts, qualityScore, grade, gradeLabel };
+	const note = !items.length
+		? ''
+		: counts.official
+			? `其中 ${counts.official} 条来自官方站`
+			: uniqueHosts === 1
+				? '都来自同一个网站，最好再找一处对照'
+				: '没有官方站，关键的话最好再核实';
+	return { items, uniqueHosts, counts, note };
 }
 
 export function sourceRunKey(query: string, urls: readonly string[]): string {

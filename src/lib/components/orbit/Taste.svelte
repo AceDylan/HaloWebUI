@@ -18,6 +18,7 @@
 	import { towerProfileOf } from './auto-tower';
 	import { FAVOURITE, nameOfModel, tasteList, type TasteOf } from './blind';
 	import { INTEL_TAGS, intelProfileOf } from './intel-officer';
+	import { MUTABLE, offPlays, setOff } from './off';
 	import { leftToday } from './perk';
 	import { plays } from './plays';
 	import { reviewStatsOf } from './review-score';
@@ -45,8 +46,9 @@
 	$: list = knownModels($models as Parameters<typeof knownModels>[0], $modelsStatus);
 	$: pages = new Set(['chat', ...libraryDestinations($config, $user, list).map((d) => d.key), ...(teamsDestination($config, $user, list) ? ['teams'] : [])]);
 	$: open = plays.filter((play) => pages.has(play.page));
-	$: played = open.filter((play) => play.told($save));
-	$: unmet = open.filter((play) => !play.told($save));
+	$: away = plays.filter((play) => $offPlays.has(play.id));
+	$: played = open.filter((play) => play.told($save) && !$offPlays.has(play.id));
+	$: unmet = open.filter((play) => !play.told($save) && !$offPlays.has(play.id));
 	$: reviewBoard = reviewStatsOf($save);
 	$: intelProfile = intelProfileOf($save);
 	$: favIntelMeta = intelProfile.favoriteTag ? INTEL_TAGS.find((t) => t.key === intelProfile.favoriteTag) : null;
@@ -156,6 +158,21 @@
 			</section>
 		</div>
 
+		{#if away.length}
+			<section class="g-card" aria-label="关掉的玩法" data-halo-taste-off>
+				<h3>你关掉的</h3>
+				<ul class="plays">
+					{#each away as play (play.id)}
+						<li class="play">
+							<img src={artUrl(play.icon)} alt="" />
+							<div><b>{play.name}</b><small>{play.when}</small></div>
+							<button type="button" class="g-btn is-small is-mint" aria-label={`打开${play.name}`} on:click={() => setOff(play.id, false)}>打开</button>
+						</li>
+					{/each}
+				</ul>
+			</section>
+		{/if}
+
 		{#if played.length}
 			<section class="g-card" aria-label="干活时玩过的" data-halo-taste-played>
 				<h3>干活时玩过的</h3>
@@ -170,9 +187,14 @@
 								<small>{play.when}</small>
 								{#if left !== Infinity}<small class="left">{left ? `今天还有 ${left} 次有星币` : '今天的星币领完了，照样能玩'}</small>{/if}
 							</div>
-							{#if play.href || play.open}
-								<button type="button" class="g-btn is-small" aria-label={`去${play.name}的地方`} on:click={() => go(play)}>去看看</button>
-							{/if}
+							<span class="does">
+								{#if play.href || play.open}
+									<button type="button" class="g-btn is-small" aria-label={`去${play.name}的地方`} on:click={() => go(play)}>去看看</button>
+								{/if}
+								{#if MUTABLE.has(play.id)}
+									<button type="button" class="hush" aria-label={`以后别出${play.name}`} on:click={() => setOff(play.id, true)}>别出这个</button>
+								{/if}
+							</span>
 						</li>
 					{/each}
 				</ul>
@@ -192,9 +214,14 @@
 								<small>{play.when}</small>
 								{#if left !== Infinity}<small class="left">{left ? `今天还有 ${left} 次有星币` : '今天的星币领完了，照样能玩'}</small>{/if}
 							</div>
-							{#if play.href || play.open}
-								<button type="button" class="g-btn is-small" aria-label={`去${play.name}的地方`} on:click={() => go(play)}>去看看</button>
-							{/if}
+							<span class="does">
+								{#if play.href || play.open}
+									<button type="button" class="g-btn is-small" aria-label={`去${play.name}的地方`} on:click={() => go(play)}>去看看</button>
+								{/if}
+								{#if MUTABLE.has(play.id)}
+									<button type="button" class="hush" aria-label={`以后别出${play.name}`} on:click={() => setOff(play.id, true)}>别出这个</button>
+								{/if}
+							</span>
 						</li>
 					{/each}
 				</ul>
@@ -204,6 +231,21 @@
 </div>
 
 <style>
+	.does {
+		display: grid;
+		flex: none;
+		justify-items: center;
+		gap: 4px;
+	}
+	.hush {
+		padding: 2px 6px;
+		border: 0;
+		background: none;
+		color: var(--soft);
+		font-size: 11.5px;
+		text-decoration: underline;
+		cursor: pointer;
+	}
 	.wrap {
 		display: grid;
 		gap: 14px;

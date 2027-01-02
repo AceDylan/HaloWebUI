@@ -13,7 +13,7 @@
 		type WatchItem,
 		type WatchNotice
 	} from './task-watch';
-	import { taskNews } from './ui';
+	import { resting, taskNews } from './ui';
 
 	/** Accepts either a bare chatId or an in-app href ("/answer/...", "/teams/...", "/c/..."). */
 	export let onOpen: (target: string) => void;
@@ -63,8 +63,11 @@
 		const added = fresh.filter((n) => !existing.has(n.key));
 		if (!added.length) return;
 		notices = [...notices, ...added];
-		play(added.some((n) => n.urgent) ? 'snap' : 'win');
-		buzz(added.some((n) => n.urgent) ? [45, 35, 45] : [60, 60, 60]);
+		// put aside: the page one is on tells it itself
+		if (!$resting) {
+			play(added.some((n) => n.urgent) ? 'snap' : 'win');
+			buzz(added.some((n) => n.urgent) ? [45, 35, 45] : [60, 60, 60]);
+		}
 		taskNews.update((n) => n + 1);
 		if (added.some((n) => n.kind === 'runner')) onFinished();
 	}

@@ -3,6 +3,7 @@
 
 import { chatHref } from './chat-kind';
 import type { Destination } from './destinations';
+import { placeNames, type Place } from '$lib/components/orbit/ui';
 import { TOOLS, toolHref } from './toolbox/tools';
 
 export type PaletteItem = {
@@ -12,7 +13,9 @@ export type PaletteItem = {
 	hint?: string;
 	href?: string;
 	/** a store to flip instead of a page (任务收件箱, 收藏, 已归档) */
-	open?: 'inbox' | 'bookmarks' | 'history' | 'archived';
+	open?: 'inbox' | 'bookmarks' | 'history' | 'archived' | 'port';
+	/** which place of 星港 (orbit/ui.ts) `open: 'port'` leads to */
+	place?: Place;
 	kind?: string | null;
 	/** a chat imported from a Hermes session: 'telegram' | 'qqbot' | 'cli' */
 	origin?: string | null;
@@ -69,7 +72,8 @@ export const paletteItems = ({
 	chatLimit = MAX_CHATS,
 	remoteSessions = null,
 	models,
-	bookmarks = true
+	bookmarks = true,
+	port = false
 }: {
 	query: string;
 	destinations: Destination[];
@@ -84,6 +88,8 @@ export const paletteItems = ({
 	models: PaletteModel[];
 	/** whether anything is kept under 收藏 (it is listed only then, as in the avatar menu) */
 	bookmarks?: boolean;
+	/** 游戏点缀 is on: 星港, and each of its places once something is typed */
+	port?: boolean;
 }): PaletteItem[] => {
 	const q = fold(query);
 	const places: (PaletteItem & { keywords?: string })[] = [
@@ -125,6 +131,17 @@ export const paletteItems = ({
 						keywords: 'bookmarks'
 					}
 				]
+			: []),
+		...(port
+			? (q ? (Object.keys(placeNames) as Place[]) : (['port'] as Place[])).map((place) => ({
+					id: `port:${place}`,
+					section: '跳转' as const,
+					label: placeNames[place],
+					hint: place === 'port' ? '玩一会儿，顺手办几件事' : '在星港里',
+					open: 'port' as const,
+					place,
+					keywords: `star port xinggang youxi 星港 游戏 ${place}`
+				}))
 			: []),
 		{ id: 'go:history', section: '跳转', label: '对话历史', open: 'history', keywords: 'history quanbuduihua lishi' },
 		{ id: 'go:archived', section: '跳转', label: '已归档的对话', open: 'archived', keywords: 'archived' },

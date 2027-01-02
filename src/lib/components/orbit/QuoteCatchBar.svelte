@@ -6,6 +6,8 @@
 	import { onMount } from 'svelte';
 	import './play-bar.css';
 	import { artUrl } from './art';
+	import { offPlays } from './off';
+	import PlayOff from './PlayOff.svelte';
 	import {
 		buildUnadoptedFollowup,
 		claimQuoteReward,
@@ -55,7 +57,7 @@
 	}
 </script>
 
-{#if ready && quotes.length > 0}
+{#if ready && quotes.length > 0 && !$offPlays.has('quote-catch')}
 	<section class="plb not-prose halo-own-size" aria-label="金句捕手" data-halo-quote-catch={askId}>
 		<header class="plb-head">
 			<img class="plb-icon" src={artUrl('icon-star')} alt="" />
@@ -63,7 +65,7 @@
 				<b>金句捕手</b>
 				{#if concluded}
 					<span class="plb-note" data-halo-quote-result>
-						押了 {quotes.length} 条，主持人采纳 <b>{hits}</b> 条
+						押了 {quotes.length} 条，<b>{hits}</b> 条在结论里有相近的说法
 					</span>
 				{:else}
 					<span class="plb-note">已押 {quotes.length}/{MAX_CAUGHT_QUOTES} 条观点，等结论出炉自动验真</span>
@@ -81,6 +83,7 @@
 					</button>
 				{/if}
 			{/if}
+			<PlayOff id="quote-catch" />
 		</header>
 
 		<ul class="plb-list">
@@ -91,7 +94,7 @@
 						<span class="plb-grow">{q.seatLabel} · 第 {q.round} 轮</span>
 						{#if match}
 							<span class="plb-tag {match.adopted ? 'is-good' : 'is-miss'}">
-								{match.adopted ? '已采纳进结论' : '结论未提及'}
+								{match.adopted ? '结论里有相近的说法' : '结论里没找到'}
 							</span>
 						{:else if onRemove}
 							<button
@@ -104,7 +107,7 @@
 					</div>
 					<p class="qc-snip">「{q.snippet}」</p>
 					{#if match?.adopted && match.matchedTerms.length}
-						<small class="plb-note">命中关键词：{match.matchedTerms.join(' · ')}</small>
+						<small class="plb-note">按这几个词对上的：{match.matchedTerms.join(' · ')}</small>
 					{/if}
 				</li>
 			{/each}
@@ -118,7 +121,7 @@
 					data-halo-quote-followup
 					on:click={() => onFollowup?.(missedPrompt)}
 				>
-					把未采纳观点填入追问框 →
+					拿没找到的去追问 →
 				</button>
 			</footer>
 		{/if}

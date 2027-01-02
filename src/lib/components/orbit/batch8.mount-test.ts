@@ -133,14 +133,36 @@ describe('batch 8 mount tests', () => {
 		await sleep();
 		expect(q('[data-halo-tool-chain]')?.getAttribute('data-halo-tool-chain')).toBe('warn');
 
+		const filled: string[] = [];
+		const onFill = (e: Event) => filled.push((e as CustomEvent).detail.prompt);
+		window.addEventListener('chat:set-input', onFill);
 		q<HTMLButtonElement>('[data-halo-tl-copy]').click();
+		window.removeEventListener('chat:set-input', onFill);
 		await sleep(15);
-		expect(clipboard.copyToClipboard).toHaveBeenCalledTimes(1);
-		expect(clipboard.copyToClipboard.mock.calls[0][0]).toContain('pytest');
-
-		q<HTMLButtonElement>('[data-halo-tl-claim]').click();
-		await sleep(15);
+		expect(filled).toHaveLength(1);
+		expect(filled[0]).toContain('pytest');
 		expect(q('[data-halo-tl-done]')?.textContent).toContain('+25 星币');
+	});
+
+	it('asks nothing and pays nothing for a chain that went well, and stays away once told to', async () => {
+		const calls = [
+			{ name: 'terminal', state: 'done', preview: 'git status' },
+			{ name: 'read_file', state: 'done', preview: 'main.py' }
+		];
+		app = new ToolChainBar({ target: document.body, props: { groupId: 'tg-2', calls, owner: 'batch8-u' } });
+		await sleep();
+		expect(q('[data-halo-tool-chain="ok"]')).toBeTruthy();
+		expect(q('[data-halo-tool-chain] .is-gold')).toBeFalsy();
+		q<HTMLButtonElement>('[data-halo-play-off="tool-chain"]').click();
+		await sleep(15);
+		expect(q('[data-halo-tool-chain]')).toBeFalsy();
+		app.$destroy();
+		app = new Taste({ target: document.body, props: { leave: vi.fn() } });
+		await sleep();
+		expect(q('[data-halo-taste-off]')?.textContent).toContain('机舱工具连招仪');
+		q<HTMLButtonElement>('[data-halo-taste-off] button').click();
+		await sleep(15);
+		expect(q('[data-halo-taste-off]')).toBeFalsy();
 	});
 
 	it('ArchiveDigBar unearths an archived chat and invokes explicit restore callback', async () => {
@@ -220,9 +242,9 @@ describe('batch 8 mount tests', () => {
 		expect(clipboard.copyToClipboard).toHaveBeenCalledTimes(1);
 		expect(clipboard.copyToClipboard.mock.calls[0][0]).toContain('深空机长');
 
-		q<HTMLButtonElement>('[data-halo-pl-claim]').click();
-		await sleep(15);
-		expect(q('[data-halo-pl-done]')?.textContent).toContain('+50 星币');
+		expect(q('[data-halo-pilot-license] .is-gold')).toBeFalsy();
+		const { get } = await import('svelte/store');
+		expect(get(saveMod.save).n['license.max_lv']).toBe(3);
 	});
 
 	it('PromptDeckBar draws a prompt card, copies content, and claims coins', async () => {

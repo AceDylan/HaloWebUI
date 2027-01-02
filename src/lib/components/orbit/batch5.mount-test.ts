@@ -248,7 +248,8 @@ describe('VideoClapper mount', () => {
 
 		(target.querySelector('[data-halo-clapper-copy]') as HTMLButtonElement).click();
 		await sleep();
-		expect(clipboard.copyToClipboard).toHaveBeenCalled();
+		const { filmNote, takeNote } = await import('$lib/utils/prefill');
+		expect(takeNote(filmNote, 'v-b5')).toBeTruthy();
 
 		(target.querySelector('[data-halo-clapper-claim]') as HTMLButtonElement).click();
 		await sleep();

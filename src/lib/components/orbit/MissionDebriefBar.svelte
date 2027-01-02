@@ -4,9 +4,11 @@
 	// session MVP, copy a next-round follow-up checklist for unmet items, and claim debrief coins.
 	import { onMount } from 'svelte';
 	import './play-bar.css';
-	import { toast } from 'svelte-sonner';
-	import { copyToClipboard } from '$lib/utils/clipboard';
+	import { goto } from '$app/navigation';
+	import { leadNote } from '$lib/utils/prefill';
 	import { artUrl } from './art';
+	import { offPlays } from './off';
+	import PlayOff from './PlayOff.svelte';
 	import {
 		buildDebriefFollowup,
 		claimDebriefReward,
@@ -61,15 +63,16 @@
 		buzz(20);
 	}
 
-	async function copyFollowups() {
+	/** to the lead of this team, in the box of 对负责人说 */
+	function sendFollowups() {
 		const text = buildDebriefFollowup(input.title || '', result.followups);
 		if (!text) return;
-		if (await copyToClipboard(text)) toast.success('已复制下轮跟进清单');
-		else toast.error('复制失败');
+		leadNote.set({ id: input.teamId, text });
+		void goto(`/teams/${input.teamId}`);
 	}
 </script>
 
-{#if ready && input?.teamId}
+{#if ready && input?.teamId && !$offPlays.has('mission-debrief')}
 	<section
 		class="plb not-prose halo-own-size mb-4"
 		aria-label="远征结案授勋台"
@@ -91,6 +94,7 @@
 					签收结案授勋
 				</button>
 			{/if}
+			<PlayOff id="mission-debrief" />
 		</header>
 
 		{#if result.badges.length}
@@ -121,8 +125,8 @@
 		{#if result.followups.length}
 			<footer class="plb-row">
 				<span class="plb-note">还有 {result.followups.length} 项未完全通过</span>
-				<button type="button" class="plb-btn" data-halo-md-copy on:click={copyFollowups}>
-					复制下轮跟进清单
+				<button type="button" class="plb-btn" data-halo-md-copy on:click={sendFollowups}>
+					交给负责人补齐
 				</button>
 			</footer>
 		{/if}

@@ -17,7 +17,7 @@
 		showSidebar,
 		user
 	} from '$lib/stores';
-	import { Bookmark as BookmarkIcon, Medal, MessageSquareWarning } from 'lucide-svelte';
+	import { Bookmark as BookmarkIcon, Medal, MessageSquareWarning, Rocket } from 'lucide-svelte';
 	import { fade } from 'svelte/transition';
 	import Tooltip from '$lib/components/common/Tooltip.svelte';
 	import { userSignOut } from '$lib/apis/auths';
@@ -166,6 +166,22 @@
 			{/if}
 
 			{#if $playOn}
+				<button
+					class="flex rounded-md py-2 px-3 w-full hover:bg-gray-50 dark:hover:bg-gray-800 transition"
+					data-halo-user-menu-item="port"
+					on:click={() => {
+						show = false;
+						if ($mobile) {
+							showSidebar.set(false);
+						}
+						void launch('port');
+					}}
+				>
+					<div class=" self-center mr-3">
+						<Rocket class="size-5" strokeWidth={1.5} />
+					</div>
+					<div class=" self-center truncate">星港</div>
+				</button>
 				<button
 					class="flex rounded-md py-2 px-3 w-full hover:bg-gray-50 dark:hover:bg-gray-800 transition"
 					data-halo-user-menu-item="feats"

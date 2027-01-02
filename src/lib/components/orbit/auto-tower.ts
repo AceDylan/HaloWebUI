@@ -9,6 +9,7 @@
 import type { OrbitSave } from '$lib/apis/hermes';
 import { mark, marked, takePerk, TOWER_COINS } from './perk';
 import { add, num } from './save';
+import { syncedRows } from './synced';
 
 export type AutoTowerMode = 'hermes' | 'answer' | 'discuss' | 'team';
 export type AutoTowerVerdict = 'fit' | 'miss';
@@ -54,27 +55,7 @@ export const isTowerMode = (v: unknown): v is AutoTowerMode =>
 export const towerModeLabel = (mode: string | null | undefined): string =>
 	TOWER_MODES.find((m) => m.key === mode)?.label ?? (mode || '工作台');
 
-function readStore(): Record<string, TowerStoredEntry> {
-	try {
-		const raw = localStorage.getItem(STORAGE_KEY);
-		if (!raw) return {};
-		const parsed = JSON.parse(raw);
-		return parsed && typeof parsed === 'object' ? parsed : {};
-	} catch {
-		return {};
-	}
-}
-
-function writeStore(map: Record<string, TowerStoredEntry>) {
-	try {
-		const entries = Object.entries(map)
-			.sort((a, b) => (b[1]?.updatedAt ?? 0) - (a[1]?.updatedAt ?? 0))
-			.slice(0, MAX_ENTRIES);
-		localStorage.setItem(STORAGE_KEY, JSON.stringify(Object.fromEntries(entries)));
-	} catch {
-		// private mode / storage full
-	}
-}
+const { read: readStore, write: writeStore } = syncedRows<TowerStoredEntry>('play.tower', STORAGE_KEY, MAX_ENTRIES, (row) => row.updatedAt);
 
 export function loadTowerEntry(routeId: string): TowerStoredEntry | null {
 	if (!routeId) return null;

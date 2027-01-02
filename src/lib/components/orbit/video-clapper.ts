@@ -10,6 +10,7 @@ import type { OrbitSave } from '$lib/apis/hermes';
 import { CLAPPER_COINS, marked, takePerk } from './perk';
 import { pilotOf } from './pilots';
 import { add, num } from './save';
+import { syncedRows } from './synced';
 
 export type CheckVerdict = 'pending' | 'ok' | 'fix';
 
@@ -104,27 +105,7 @@ interface StoredClapper {
 	updatedAt: number;
 }
 
-function readStore(): Record<string, StoredClapper> {
-	try {
-		const raw = localStorage.getItem(STORAGE_KEY);
-		if (!raw) return {};
-		const parsed = JSON.parse(raw);
-		return parsed && typeof parsed === 'object' ? parsed : {};
-	} catch {
-		return {};
-	}
-}
-
-function writeStore(map: Record<string, StoredClapper>) {
-	try {
-		const kept = Object.entries(map)
-			.sort((a, b) => (b[1]?.updatedAt ?? 0) - (a[1]?.updatedAt ?? 0))
-			.slice(0, MAX_TASKS);
-		localStorage.setItem(STORAGE_KEY, JSON.stringify(Object.fromEntries(kept)));
-	} catch {
-		// storage unavailable
-	}
-}
+const { read: readStore, write: writeStore } = syncedRows<StoredClapper>('play.clapper', STORAGE_KEY, MAX_TASKS, (row) => row.updatedAt);
 
 export function loadClapperChecks(key: string): DirectorCheck[] {
 	if (!key) return [];

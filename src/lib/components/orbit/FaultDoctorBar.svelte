@@ -5,6 +5,8 @@
 	import { onMount } from 'svelte';
 	import './play-bar.css';
 	import { artUrl } from './art';
+	import { offPlays } from './off';
+	import PlayOff from './PlayOff.svelte';
 	import {
 		claimMedicReward,
 		diagnoseHermesError,
@@ -48,7 +50,7 @@
 	}
 </script>
 
-{#if ready}
+{#if ready && !$offPlays.has('fault-doctor')}
 	<div
 		class="plb is-row not-prose halo-own-size"
 		data-fault-kind={diag.kind}
@@ -72,5 +74,6 @@
 			</div>
 			<small>{diag.summary} {diag.actionHint}</small>
 		</div>
+		<PlayOff id="fault-doctor" />
 	</div>
 {/if}

@@ -399,7 +399,7 @@
 		<div class="flex flex-wrap items-center justify-between gap-x-2 gap-y-1 px-5 pt-4 pb-2 dark:text-gray-200">
 			<div class="whitespace-nowrap text-base font-semibold text-gray-900 dark:text-gray-100">任务收件箱</div>
 			<div class="ml-auto flex items-center sm:gap-1.5">
-				{#if $user?.role === 'admin'}
+				{#if $user?.role === 'admin' || $playOn}
 					<button
 						type="button"
 						class="inline-flex items-center gap-1 rounded-full border border-sky-500/25 bg-sky-500/10 px-2.5 py-1 text-xs font-medium text-sky-700 transition hover:bg-sky-500/20 dark:border-sky-400/25 dark:bg-sky-400/10 dark:text-sky-300 dark:hover:bg-sky-400/20"

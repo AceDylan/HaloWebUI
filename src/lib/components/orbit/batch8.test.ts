@@ -32,11 +32,10 @@ import {
 } from './radio-deck';
 import {
 	buildLicenseCardCopy,
-	claimLicenseReward,
 	evaluatePilotLicense,
-	licenseRewarded,
 	licenseStatsOf,
-	monthKeyOf
+	monthKeyOf,
+	stampLicense
 } from './pilot-license';
 import {
 	analyzePromptDeck,
@@ -49,7 +48,7 @@ import {
 	CHAIN_COINS,
 	DECK_COINS,
 	DIGCHAT_COINS,
-	LICENSE_COINS,
+
 	PREP_COINS,
 	RADIO_COINS
 } from './perk';
@@ -174,7 +173,7 @@ describe('batch 8: radio-deck (星际无线电对讲舱)', () => {
 });
 
 describe('batch 8: pilot-license (星舰驾驶执照月报)', () => {
-	it('grades 30-day usage into rank levels and enforces strictly once-per-month payout', () => {
+	it('grades 30-day usage into rank levels and stamps each month once, without coins', () => {
 		const ev = evaluatePilotLicense({
 			messageCount: 250,
 			totalTokens: 2_500_000,
@@ -197,13 +196,11 @@ describe('batch 8: pilot-license (星舰驾驶执照月报)', () => {
 		expect(card).toContain('2.5M tokens');
 
 		const s = freshSave();
-		expect(licenseRewarded(s, mk)).toBe(false);
-		expect(claimLicenseReward(s, mk, 3)).toBe(LICENSE_COINS);
-		expect(licenseRewarded(s, mk)).toBe(true);
-		// Even if day window expires later, own keeps `lic.2027-01` so same month never double-pays
-		s.day = {};
-		expect(claimLicenseReward(s, mk, 3)).toBe(0);
+		stampLicense(s, mk, 3);
+		stampLicense(s, mk, 2);
 		expect(licenseStatsOf(s)).toEqual({ months: 1, maxLevel: 3 });
+		// looked at, not worked for
+		expect(s.n['coin.in'] ?? 0).toBe(freshSave().n['coin.in'] ?? 0);
 	});
 });
 

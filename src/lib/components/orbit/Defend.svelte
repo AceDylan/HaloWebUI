@@ -9,7 +9,7 @@
 	import { boardFor, drawRound, type Look } from './tower-draw';
 	import { callWave, canMerge, choose, costOf, merge, place, refund, sell, settle, shift, skill, start, step, type Round, type Setup, type Tower } from './tower-engine';
 	import { bosses } from './voyage-data';
-	import { holdClose, taskNews } from './ui';
+	import { holdClose, resting, taskNews } from './ui';
 
 	export let setup: Setup;
 	export let bonus = 0;
@@ -154,7 +154,7 @@
 		look = look;
 	}
 	function onKey(e: KeyboardEvent) {
-		if (result) return;
+		if (result || $resting) return;
 		if (e.code === 'KeyP') paused ? (paused = false) : pause();
 		else if (/^Digit[1-6]$/.test(e.code)) {
 			const one = towers[Number(e.code.slice(5)) - 1];
@@ -175,6 +175,7 @@
 			frame = requestAnimationFrame(loop);
 			const real = Math.min(0.1, (now - last) / 1000);
 			last = now;
+			if ($resting) return;
 			if (!paused && !result) {
 				rest += real * (fast ? 2 : 1);
 				for (let i = 0; rest >= 1 / 60 && i < 8; i++) {
@@ -221,7 +222,7 @@
 	$: picked = look.picked && round.towers.includes(look.picked) ? look.picked : null;
 </script>
 
-<svelte:window on:keydown={onKey} on:blur={() => pause()} />
+<svelte:window on:keydown={onKey} on:blur={() => paused || pause()} />
 
 <div class="defend">
 	<div class="line">

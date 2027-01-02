@@ -13,6 +13,7 @@
 	} from './chat-composer-state';
 	import StopConfirmNotice from './StopConfirmNotice.svelte';
 	import { formatError } from '$lib/utils/format-error';
+	import { joined } from '$lib/utils/prefill';
 	import { PaneGroup, Pane, PaneResizer } from 'paneforge';
 
 	import { getContext, onDestroy, onMount, setContext, tick } from 'svelte';
@@ -3238,13 +3239,13 @@
 	};
 
 	// `before`: the text goes in front of what is typed already (a runner command), not over it.
-	const onSetInputHandler = async (event: CustomEvent<{ prompt: string; before?: boolean }>) => {
+	const onSetInputHandler = async (event: CustomEvent<{ prompt: string; before?: boolean; append?: boolean }>) => {
 		const text = event?.detail?.prompt ?? '';
 		if (!text) {
 			return;
 		}
 
-		prompt = event.detail.before ? withRunCommand(text, prompt) : text;
+		prompt = event.detail.before ? withRunCommand(text, prompt) : event.detail.append ? joined(prompt, text) : text;
 		await tick();
 
 		const chatInput = document.getElementById('chat-input');

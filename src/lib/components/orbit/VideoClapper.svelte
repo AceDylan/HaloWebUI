@@ -5,9 +5,10 @@
 	// (copying flagged issues into a crisp revision brief — never auto-sends).
 	import { onMount } from 'svelte';
 	import './play-bar.css';
-	import { toast } from 'svelte-sonner';
-	import { copyToClipboard } from '$lib/utils';
+	import { filmNote } from '$lib/utils/prefill';
 	import { artUrl } from './art';
+	import { offPlays } from './off';
+	import PlayOff from './PlayOff.svelte';
 	import { change, closeSave, openSave, save } from './save';
 	import { buzz, play, setMuted } from './sfx';
 	import {
@@ -41,9 +42,10 @@
 	$: stage = clapperStageOf(task);
 	$: isDone = task.state === 'done';
 
-	function hydrate(k: string) {
-		if (!k || k === loadedKey) return;
-		loadedKey = k;
+	// once more when the save is there: what was written on another device comes with it
+	function hydrate(k: string, all = ready) {
+		if (!k || `${k}|${all}` === loadedKey) return;
+		loadedKey = `${k}|${all}`;
 		checks = loadClapperChecks(k);
 		paid = 0;
 	}
@@ -58,7 +60,7 @@
 		return () => closeSave(owner);
 	});
 
-	$: hydrate(key);
+	$: hydrate(key, ready);
 	$: rewarded = clapperRewarded($save, key);
 	$: allJudged = checks.length > 0 && checks.every((c) => c.verdict !== 'pending');
 	$: revisionText = buildClapperRevision(task.title || '', checks);
@@ -102,14 +104,13 @@
 		buzz(20);
 	}
 
-	async function copyRevision() {
-		if (!revisionText) return;
-		if (await copyToClipboard(revisionText)) toast.success('已复制验片返工意见，可贴进「再改一版」');
-		else toast.error('复制失败，请手动选中');
+	/** into 再改一版 of this film's card, next to it on the page */
+	function sendRevision() {
+		if (revisionText) filmNote.set({ id: task.chatId, text: revisionText });
 	}
 </script>
 
-{#if ready && shouldShow}
+{#if ready && shouldShow && !$offPlays.has('video-clapper')}
 	<section class="plb not-prose halo-own-size" aria-label="片场场记板" data-halo-video-clapper={key}>
 		<header class="plb-head">
 			<img class="plb-icon" src={stage.pilotIdx >= 0 ? artUrl(`pilot-${stage.pilotIdx}`) : artUrl('feat-film')} alt="" />
@@ -129,6 +130,7 @@
 					杀青打卡
 				</button>
 			{/if}
+			<PlayOff id="video-clapper" />
 		</header>
 
 		{#if live}
@@ -197,8 +199,8 @@
 			</ul>
 			{#if revisionText}
 				<div class="plb-row">
-					<button type="button" class="plb-btn" data-halo-clapper-copy on:click={copyRevision}>
-						复制返工意见（贴进「再改一版」）
+					<button type="button" class="plb-btn" data-halo-clapper-copy on:click={sendRevision}>
+						填进「再改一版」
 					</button>
 				</div>
 			{/if}

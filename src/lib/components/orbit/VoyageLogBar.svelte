@@ -1,13 +1,15 @@
 <script lang="ts">
 	// 航线黑匣子 (ConversationDirectory.svelte):
 	// Summarizes the active conversation branch and surfaces up to 3 high-signal waypoints
-	// (latest report, densest code block reply, longest deep reply) for 1-tap navigation and
-	// daily-capped logbook archiving rewards.
+	// (latest report, densest code block reply, longest deep reply) for 1-tap navigation. Going to
+	// one of them, or starting an excerpt, is what the logbook's daily-capped coins are for.
 	import { onMount } from 'svelte';
 	import './play-bar.css';
 	import FoldButton from './FoldButton.svelte';
 	import { foldOf } from './fold';
 	import { artUrl } from './art';
+	import { offPlays } from './off';
+	import PlayOff from './PlayOff.svelte';
 	import { change, closeSave, openSave, save } from './save';
 	import { buzz, play, setMuted } from './sfx';
 	import {
@@ -47,6 +49,7 @@
 		jumped += 1;
 		setMuted($save.pref.mute === true);
 		play('tap');
+		archive();
 		onJump?.(id);
 	}
 
@@ -54,23 +57,24 @@
 		excerpted = true;
 		setMuted($save.pref.mute === true);
 		play('tap');
+		archive();
 		onStartExcerpt?.();
 	}
 
-	function claim() {
+	function archive() {
 		if (!owner || !summary.eligible || rewarded) return;
 		let earned = 0;
 		change((s) => {
-			earned = claimLogbookReward(s, chatKey, Math.max(1, jumped || summary.waypoints.length), excerpted);
+			earned = claimLogbookReward(s, chatKey, Math.max(1, jumped), excerpted);
 		});
 		paid = earned;
-		setMuted($save.pref.mute === true);
-		play(earned ? 'coin' : 'gem');
+		if (!earned) return;
+		play('coin');
 		buzz(16);
 	}
 </script>
 
-{#if ready && summary.eligible}
+{#if ready && summary.eligible && !$offPlays.has('voyage-log')}
 	<section class="plb not-prose halo-own-size" aria-label="航线黑匣子" data-halo-voyage-log>
 		<header class="plb-head">
 			<img class="plb-icon" src={artUrl('icon-book')} alt="" />
@@ -81,6 +85,7 @@
 				</small>
 			</div>
 			<FoldButton open={$open} label="航点" toggle={open.toggle} />
+			<PlayOff id="voyage-log" />
 		</header>
 
 		{#if $open}
@@ -111,10 +116,6 @@
 				<span class="plb-done" role="status" data-halo-vl-done>
 					✓ 已归档{#if paid}<em>+{paid} 星币</em>{/if}
 				</span>
-			{:else if owner && (jumped > 0 || excerpted || summary.waypoints.length > 0)}
-				<button type="button" class="plb-btn is-gold" data-halo-vl-claim on:click={claim}>
-					黑匣子归档
-				</button>
 			{/if}
 		</div>
 		{/if}

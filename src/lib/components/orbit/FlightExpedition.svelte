@@ -29,7 +29,8 @@
 	$: who = pilotOf(agent);
 	$: nodes = expeditionNodesOf(runId, step);
 	$: shipStats = playerShipReport($save);
-	$: if (runId) localOutcomes = loadExpeditionOutcomes(runId);
+	// read again whenever the save changes: what happened on another device comes with it
+	$: if (runId) localOutcomes = (void $save, loadExpeditionOutcomes(runId));
 
 	$: unresolved = nodes.filter((n) => !isNodeResolved($save, n.id));
 	$: activeNode = (() => {

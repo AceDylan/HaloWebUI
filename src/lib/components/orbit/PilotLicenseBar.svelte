@@ -1,7 +1,8 @@
 <script lang="ts">
 	// 星舰驾驶执照月报 (MyUsageCard.svelte — #388):
 	// Converts real 30-day usage into a pilot license rank, flagship model badge, light-year
-	// token distance, 1-click copyable monthly card, and strictly once-per-month stamp coins.
+	// token distance and a 1-click copyable monthly card. The month is stamped when one looks at it;
+	// it brings no coins, since there is nothing to do for it.
 	import { onMount } from 'svelte';
 	import './play-bar.css';
 	import FoldButton from './FoldButton.svelte';
@@ -9,16 +10,17 @@
 	import { toast } from 'svelte-sonner';
 	import { copyToClipboard } from '$lib/utils/clipboard';
 	import { artUrl } from './art';
+	import { offPlays } from './off';
+	import PlayOff from './PlayOff.svelte';
 	import {
 		buildLicenseCardCopy,
-		claimLicenseReward,
+
 		evaluatePilotLicense,
-		licenseRewarded,
 		monthKeyOf,
+		stampLicense,
 		type UsageModelRow
 	} from './pilot-license';
 	import { change, closeSave, openSave, save } from './save';
-	import { buzz, play, setMuted } from './sfx';
 
 	const open = foldOf('pilot-license-bar');
 
@@ -29,7 +31,6 @@
 	export let owner = '';
 
 	let ready = false;
-	let paid = 0;
 
 	onMount(() => {
 		if (!owner) {
@@ -41,20 +42,10 @@
 	});
 
 	$: monthKey = monthKeyOf();
+	$: months = licenseStatsOf($save).months;
 	$: license = evaluatePilotLicense({ messageCount, totalTokens, models, resolveName });
-	$: rewarded = licenseRewarded($save, monthKey);
-
-	function stampMonth() {
-		if (!owner || messageCount <= 0 || rewarded) return;
-		let earned = 0;
-		change((s) => {
-			earned = claimLicenseReward(s, monthKey, license.level);
-		});
-		paid = earned;
-		setMuted($save.pref.mute === true);
-		play(earned ? 'level' : 'gem');
-		buzz(20);
-	}
+	$: if (ready && owner && messageCount > 0 && !$save.own.includes(`lic.${monthKey}`))
+		change((s) => stampLicense(s, monthKey, license.level));
 
 	async function copyCard() {
 		const text = buildLicenseCardCopy(license, monthKey, messageCount, totalTokens);
@@ -63,7 +54,7 @@
 	}
 </script>
 
-{#if ready && messageCount > 0}
+{#if ready && messageCount > 0 && !$offPlays.has('pilot-license')}
 	<section
 		class="plb not-prose halo-own-size"
 		aria-label="星舰驾驶执照月报"
@@ -77,6 +68,7 @@
 				<small>主力座驾：{license.flagshipName}（{license.flagshipPct}%）· 等效航程 {license.lightYears} 光年</small>
 			</div>
 			<FoldButton open={$open} label="执照" toggle={open.toggle} />
+			<PlayOff id="pilot-license" />
 		</header>
 
 		{#if $open}
@@ -91,15 +83,7 @@
 			<button type="button" class="plb-btn" data-halo-pl-copy on:click={copyCard}>
 				复制月度航行卡
 			</button>
-			{#if rewarded}
-				<span class="plb-done" role="status" data-halo-pl-done>
-					✓ 本月已签注{#if paid}<em>+{paid} 星币</em>{/if}
-				</span>
-			{:else if owner}
-				<button type="button" class="plb-btn is-gold" data-halo-pl-claim on:click={stampMonth}>
-					月度执照签注
-				</button>
-			{/if}
+			{#if months > 1}<span class="plb-note">记过 {months} 个月</span>{/if}
 		</div>
 		{/if}
 	</section>

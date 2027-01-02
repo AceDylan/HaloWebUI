@@ -1,8 +1,9 @@
 <script lang="ts">
-	import { createEventDispatcher } from 'svelte';
+	import { createEventDispatcher, tick } from 'svelte';
 	import { toast } from 'svelte-sonner';
 
 	import { adjustTeam, decideTeamChange, type TeamChangeRequest } from '$lib/apis/teams';
+	import { joined, leadNote, takeNote } from '$lib/utils/prefill';
 	import TeamAvatar from './TeamAvatar.svelte';
 	import { runnerLabel } from './model';
 
@@ -38,6 +39,16 @@
 		input.style.height = 'auto';
 		input.style.height = `${Math.min(input.scrollHeight, 160)}px`;
 	};
+
+	// a rework list from the changes or the conclusion: one reads it here and sends it
+	$: if ($leadNote?.id === teamId) {
+		text = joined(text, takeNote(leadNote, teamId)).slice(0, 2000);
+		void tick().then(() => {
+			grow();
+			input?.scrollIntoView?.({ block: 'center' });
+			input?.focus();
+		});
+	}
 
 	const send = async () => {
 		const body = text.trim();

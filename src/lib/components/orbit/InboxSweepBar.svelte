@@ -5,14 +5,17 @@
 	import { onMount } from 'svelte';
 	import './play-bar.css';
 	import { artUrl } from './art';
+	import { offPlays } from './off';
+	import PlayOff from './PlayOff.svelte';
 	import {
 		analyzeInboxSweep,
 		claimSweepReward,
+		SWEEP_SEEN,
 		sweepClaimedToday,
 		sweepStatsOf,
 		type InboxSweepCounts
 	} from './inbox-sweep';
-	import { change, closeSave, openSave, save } from './save';
+	import { addToday, change, closeSave, openSave, save, today } from './save';
 	import { buzz, play, setMuted } from './sfx';
 
 	export let counts: InboxSweepCounts;
@@ -39,10 +42,13 @@
 	$: sweep = analyzeInboxSweep(counts, Math.max(0, initialPending));
 	$: cleared = Math.max(0, initialPending - currentPending);
 	$: claimed = sweepClaimedToday($save);
+	// an inbox that was empty all day is no work done: something has to have waited in it
+	$: waited = today($save, SWEEP_SEEN) > 0;
+	$: if (ready && owner && currentPending > 0 && !waited) change((s) => addToday(s, SWEEP_SEEN));
 	$: stats = sweepStatsOf($save);
 
 	function claim() {
-		if (!sweep.isZero || claimed || !owner) return;
+		if (!sweep.isZero || !waited || claimed || !owner) return;
 		let earned = 0;
 		change((s) => {
 			earned = claimSweepReward(s, cleared);
@@ -54,7 +60,7 @@
 	}
 </script>
 
-{#if ready}
+{#if ready && !$offPlays.has('inbox-sweep')}
 	<div
 		class="plb is-row isw not-prose halo-own-size"
 		data-tone={sweep.tone}
@@ -74,7 +80,7 @@
 					<span class="plb-done" role="status" data-halo-sweep-done>
 						✓ 今日已清舱{#if paid}<em>+{paid} 星币</em>{:else if stats.days > 0}<small>（累计 {stats.days} 天）</small>{/if}
 					</span>
-				{:else if owner}
+				{:else if owner && waited}
 					<button type="button" class="plb-btn is-gold" data-halo-sweep-claim on:click={claim}>
 						领清舱奖
 					</button>
@@ -85,6 +91,7 @@
 				</button>
 			{/if}
 		</div>
+		<PlayOff id="inbox-sweep" />
 	</div>
 {/if}
 

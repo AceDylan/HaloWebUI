@@ -7,6 +7,7 @@
 	import { toast } from 'svelte-sonner';
 	import { fillChat } from '$lib/utils/prefill';
 	import { artUrl } from './art';
+	import { launch } from './launch';
 	import { offPlays } from './off';
 	import PlayOff from './PlayOff.svelte';
 	import { change, closeSave, openSave, save } from './save';
@@ -117,6 +118,15 @@
 			{#if rewarded}
 				<span class="plb-done" role="status" data-halo-sv-done>✓ 已盖章{#if paid}<em>+{paid} 星币</em>{/if}</span>
 			{/if}
+			<button
+				type="button"
+				class="plb-btn"
+				data-halo-sv-open-taste
+				title="进星港我的眼光看你的复核与核查足迹"
+				on:click={() => void launch('taste')}
+			>
+				我的眼光 ›
+			</button>
 			<PlayOff id="selection-verify" />
 		</div>
 	</section>

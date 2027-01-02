@@ -10,6 +10,7 @@
 	import { putChanges, shareNotes } from '$lib/utils/video-notes-sync';
 	import { findingLine, noteTime, type VideoReviewNote } from '$lib/utils/video-review-notes';
 	import { artUrl } from './art';
+	import { launch } from './launch';
 	import { huntSummaryOf, topHuntHabitsOf } from './hunt-grade';
 	import { marked, perkWorth, takePerk } from './perk';
 	import { add, change, closeSave, openSave, save } from './save';
@@ -306,6 +307,15 @@
 		<div class="send">
 			<button type="button" class="main" disabled={sending || !(picks.length + own.length)} on:click={send} data-halo-hunt-send>{sending ? '发送中…' : `按选中的 ${picks.length + own.length} 处再改一版`}</button>
 			<button type="button" class="quiet" on:click={() => dispatch('close')}>先不改</button>
+			<button
+				type="button"
+				class="quiet"
+				data-halo-hunt-open-taste
+				title="进星港我的眼光看你的审片偏好与战绩"
+				on:click={() => void launch('taste')}
+			>
+				我的眼光 ›
+			</button>
 		</div>
 	{/if}
 </section>

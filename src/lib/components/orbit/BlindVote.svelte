@@ -5,6 +5,7 @@
 	import type { DiscussAsk, DiscussPickNote } from '$lib/apis/discussions';
 	import { answersOf, lettersOf } from '$lib/components/discuss/blind-table';
 	import { artUrl } from './art';
+	import { launch } from './launch';
 	import { blindWinSummaryOf, keepPick } from './blind';
 	import { BLIND_COINS, perkWorth, recent, takePerk } from './perk';
 	import { change, closeSave, openSave, save } from './save';
@@ -60,6 +61,15 @@
 			<small>{letters}{taste?.won ? ` · 你挑中它 ${taste.won} 次，它一共出场 ${taste.shown} 次` : ''}</small>
 		</div>
 		{#if paid}<span class="coins"><img src={artUrl('icon-coin')} alt="星币" />+{paid}</span>{/if}
+		<button
+			type="button"
+			class="taste-btn"
+			data-halo-vote-open-taste
+			title="进星港我的眼光看回答常胜榜并一键设默认模型"
+			on:click={() => void launch('taste')}
+		>
+			我的眼光 ›
+		</button>
 	</div>
 {/if}
 
@@ -133,5 +143,19 @@
 	.coins img {
 		width: 22px;
 		height: 22px;
+	}
+	.taste-btn {
+		flex: none;
+		min-height: 32px;
+		padding: 0 10px;
+		border-radius: 10px;
+		background: rgba(120, 110, 150, 0.14);
+		color: inherit;
+		font-size: 12px;
+		font-weight: 700;
+		cursor: pointer;
+	}
+	.taste-btn:hover {
+		background: rgba(120, 110, 150, 0.24);
 	}
 </style>

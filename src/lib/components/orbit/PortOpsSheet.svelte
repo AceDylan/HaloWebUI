@@ -30,8 +30,14 @@
 	import { startLinkDigest, type LinkDigestJob } from '$lib/apis/links';
 	import { addNewMemory, deleteMemoryById, getMemories, setMemoryPinned } from '$lib/apis/memories';
 	import { createNewNote, getNotes, searchNotes, type NoteRecord } from '$lib/apis/notes';
-	import { getPromptList, type PromptRecord } from '$lib/apis/prompts';
+	import {
+		createNewPrompt,
+		deletePromptById,
+		getPromptList,
+		type PromptRecord
+	} from '$lib/apis/prompts';
 	import { queryCollection } from '$lib/apis/retrieval';
+	import { approveTeam, cancelTeam, listTeams } from '$lib/apis/teams';
 	import { config, models, user } from '$lib/stores';
 	import { copyToClipboard } from '$lib/utils';
 	import { formatError } from '$lib/utils/format-error';
@@ -45,11 +51,15 @@
 		dispatchFromPort,
 		extractFirstUrl,
 		filterMemoryMatches,
+		filterPromptMatches,
 		inboxItemStoppable,
+		normalizeActiveTeams,
 		normalizeChatHits,
 		normalizeKnowledgeList,
 		OPS_TARGETS,
+		promptSaveSpec,
 		RUNNER_CHOICES,
+		type ActiveTeamBrief,
 		type ChatBrief,
 		type KnowledgeBaseBrief,
 		type MemoryItemLike,
@@ -79,6 +89,8 @@
 	let dispatchHint = '';
 	let digestBusy = false;
 	let digestJob: LinkDigestJob | null = null;
+	let savingPrompt = false;
+	let savedPrompt: { id: string; name: string; undone?: boolean } | null = null;
 	$: detectedUrl = extractFirstUrl(promptText);
 
 	// ---- tab 2: quick note ----
@@ -95,8 +107,8 @@
 	let memError = '';
 	let savedMem: { id: string; content: string; pinned: boolean; undone?: boolean } | null = null;
 
-	// ---- tab 4: lookup (Notes / Memories / Knowledge / Chats / Bookmarks) ----
-	type LookupSource = 'notes' | 'memories' | 'knowledge' | 'chats' | 'bookmarks';
+	// ---- tab 4: lookup (Notes / Memories / Knowledge / Chats / Bookmarks / Prompts) ----
+	type LookupSource = 'notes' | 'memories' | 'knowledge' | 'chats' | 'bookmarks' | 'prompts';
 	let lookupSource: LookupSource = 'notes';
 	let lookupQuery = '';
 	let lookupBusy = false;
@@ -119,11 +131,16 @@
 	let bookmarksLoaded = false;
 	let bmActionId = '';
 	let armedBmDelete = '';
+	let allPrompts: PromptRecord[] = [];
+	let allPromptsLoaded = false;
+	let promptActionId = '';
+	let armedPromptDelete = '';
 	let armedMemDelete = '';
 	let memActionId = '';
 	$: memHits = filterMemoryMatches(allMemories, lookupQuery, 8);
+	$: promptHits = filterPromptMatches(allPrompts, lookupQuery, 10);
 
-	// ---- tab 5: in-port task inbox ----
+	// ---- tab 5: in-port task inbox + active Teams approval/cancel ----
 	let inboxLoading = false;
 	let inboxLoaded = false;
 	let inboxError = '';
@@ -132,6 +149,10 @@
 	let inboxBusyId = '';
 	let armedStopInboxId = '';
 	let inboxStopTimer: ReturnType<typeof setTimeout> | null = null;
+	let activeTeams: ActiveTeamBrief[] = [];
+	let teamBusyId = '';
+	let armedTeamApproveId = '';
+	let armedTeamCancelId = '';
 	$: unreadChatItems = inboxItems.filter((it) => it.unread && it.chat_id);
 
 	const keepKeys = (event: KeyboardEvent) => {
@@ -146,7 +167,10 @@
 			getPromptList(token, { page: 1 })
 				.then((res) => {
 					if (!alive) return;
-					prompts = (res?.items ?? []).filter((p) => p?.content?.trim()).slice(0, 8);
+					const valid = (res?.items ?? []).filter((p) => p?.content?.trim());
+					allPrompts = valid;
+					allPromptsLoaded = true;
+					prompts = valid.slice(0, 8);
 					promptsLoaded = true;
 				})
 				.catch(() => {
@@ -226,6 +250,54 @@
 			play('no');
 		} finally {
 			digestBusy = false;
+		}
+	}
+
+	async function saveDispatchPrompt() {
+		const spec = promptSaveSpec(promptText);
+		if (!spec || savingPrompt) return;
+		savingPrompt = true;
+		dispatchError = '';
+		dispatchHint = '';
+		try {
+			const created = (await createNewPrompt(localStorage.token, {
+				name: spec.name,
+				command: spec.command,
+				content: spec.content
+			})) as PromptRecord | null;
+			const id = String(created?.id ?? '');
+			const record: PromptRecord = created?.id
+				? created
+				: { id, name: spec.name, command: spec.command, content: spec.content };
+			allPrompts = [record, ...allPrompts];
+			prompts = [record, ...prompts].slice(0, 8);
+			savedPrompt = { id, name: record.name || spec.name };
+			play('win');
+			buzz(20);
+		} catch (error) {
+			dispatchError = formatError(error, '没存进提示词库，已保留当前输入');
+			play('no');
+		} finally {
+			savingPrompt = false;
+		}
+	}
+
+	async function undoSavedPrompt() {
+		if (!savedPrompt?.id || savedPrompt.undone || savingPrompt) return;
+		savingPrompt = true;
+		dispatchError = '';
+		const id = savedPrompt.id;
+		try {
+			await deletePromptById(localStorage.token, id);
+			allPrompts = allPrompts.filter((p) => p.id !== id);
+			prompts = prompts.filter((p) => p.id !== id);
+			savedPrompt = { ...savedPrompt, undone: true };
+			play('snap');
+		} catch (error) {
+			dispatchError = formatError(error, '没能撤回提示词');
+			play('no');
+		} finally {
+			savingPrompt = false;
 		}
 	}
 
@@ -341,6 +413,19 @@
 			await runLookup();
 		} else if (source === 'bookmarks' && !bookmarksLoaded) {
 			await runLookup();
+		} else if (source === 'prompts' && !allPromptsLoaded) {
+			lookupBusy = true;
+			try {
+				const res = await getPromptList(localStorage.token, { page: 1 });
+				if (alive) {
+					allPrompts = (res?.items ?? []).filter((p) => p?.content?.trim());
+					allPromptsLoaded = true;
+				}
+			} catch (error) {
+				if (alive) lookupError = formatError(error, '没读到提示词库');
+			} finally {
+				if (alive) lookupBusy = false;
+			}
 		}
 	}
 
@@ -348,6 +433,7 @@
 		lookupSource = source;
 		armedMemDelete = '';
 		armedBmDelete = '';
+		armedPromptDelete = '';
 		archivedChatUndo = null;
 		lookupError = '';
 		lookupNotice = '';
@@ -362,6 +448,10 @@
 		const q = lookupQuery.trim();
 		if (lookupSource === 'memories') {
 			if (!memoriesLoaded) await ensureLookupLoaded('memories');
+			return;
+		}
+		if (lookupSource === 'prompts') {
+			if (!allPromptsLoaded) await ensureLookupLoaded('prompts');
 			return;
 		}
 		if (lookupSource === 'knowledge') {
@@ -549,6 +639,31 @@
 		}
 	}
 
+	async function removePromptItem(item: PromptRecord) {
+		const id = String(item.id ?? '');
+		if (!id || promptActionId) return;
+		if (armedPromptDelete !== id) {
+			armedPromptDelete = id;
+			play('tap');
+			return;
+		}
+		armedPromptDelete = '';
+		promptActionId = id;
+		lookupError = '';
+		try {
+			await deletePromptById(localStorage.token, id);
+			allPrompts = allPrompts.filter((p) => p.id !== id);
+			prompts = prompts.filter((p) => p.id !== id);
+			lookupNotice = '已从提示词库删除';
+			play('snap');
+		} catch (error) {
+			lookupError = formatError(error, '删除提示词失败');
+			play('no');
+		} finally {
+			promptActionId = '';
+		}
+	}
+
 	async function copySnippet(text: string) {
 		if (await copyToClipboard(text)) {
 			lookupNotice = '已复制到剪贴板';
@@ -613,18 +728,71 @@
 		inboxLoading = true;
 		inboxError = '';
 		try {
-			const res = await getTaskInbox(localStorage.token, 7);
+			const [res, teamPage] = await Promise.all([
+				getTaskInbox(localStorage.token, 7),
+				admin ? listTeams(localStorage.token, { scope: 'current', limit: 6 }).catch(() => null) : Promise.resolve(null)
+			]);
 			if (!alive) return;
 			inboxItems = [
 				...(res.attention ?? []),
 				...(res.running ?? []),
 				...(res.ended ?? []).slice(0, 10)
 			];
+			if (admin) activeTeams = normalizeActiveTeams(teamPage, 5);
 			inboxLoaded = true;
 		} catch (error) {
 			if (alive) inboxError = formatError(error, '没读到任务收件箱');
 		} finally {
 			if (alive) inboxLoading = false;
+		}
+	}
+
+	async function approveActiveTeam(team: ActiveTeamBrief) {
+		if (teamBusyId) return;
+		if (armedTeamApproveId !== team.id) {
+			armedTeamApproveId = team.id;
+			armedTeamCancelId = '';
+			play('tap');
+			return;
+		}
+		armedTeamApproveId = '';
+		teamBusyId = team.id;
+		inboxError = '';
+		try {
+			await approveTeam(localStorage.token, team.id);
+			inboxNotice = `已批准协作方案「${team.title.slice(0, 22)}」，团队开始干活`;
+			play('win');
+			buzz(24);
+			await loadInbox();
+		} catch (error) {
+			inboxError = formatError(error, '批准方案失败，请进协作台查看');
+			play('no');
+		} finally {
+			teamBusyId = '';
+		}
+	}
+
+	async function cancelActiveTeam(team: ActiveTeamBrief) {
+		if (teamBusyId) return;
+		if (armedTeamCancelId !== team.id) {
+			armedTeamCancelId = team.id;
+			armedTeamApproveId = '';
+			play('tap');
+			return;
+		}
+		armedTeamCancelId = '';
+		teamBusyId = team.id;
+		inboxError = '';
+		try {
+			await cancelTeam(localStorage.token, team.id);
+			activeTeams = activeTeams.filter((t) => t.id !== team.id);
+			inboxNotice = `已取消协作「${team.title.slice(0, 22)}」`;
+			play('snap');
+		} catch (error) {
+			inboxError = formatError(error, '取消协作失败');
+			play('no');
+		} finally {
+			teamBusyId = '';
 		}
 	}
 
@@ -836,6 +1004,21 @@
 					</div>
 				{/if}
 
+				{#if savedPrompt}
+					<div class="ok-box" role="status" data-halo-ops-prompt-saved={savedPrompt.id || 'ok'}>
+						{#if savedPrompt.undone}
+							<span>已撤回刚存的提示词。</span>
+						{:else}
+							<span>✓ 已存进提示词库「{savedPrompt.name}」</span>
+							{#if savedPrompt.id}
+								<button type="button" class="link-btn" disabled={savingPrompt} data-halo-ops-prompt-undo on:click={() => void undoSavedPrompt()}>
+									撤回删除
+								</button>
+							{/if}
+						{/if}
+					</div>
+				{/if}
+
 				{#if dispatchHint}<p class="ok" role="status">{dispatchHint}</p>{/if}
 				{#if dispatchError}<p class="bad" role="alert">{dispatchError}</p>{/if}
 
@@ -848,6 +1031,15 @@
 						on:click={() => void sendDispatch()}
 					>
 						带去{currentTarget.label}（预填不自动发）
+					</button>
+					<button
+						type="button"
+						class="g-btn is-small is-mint"
+						data-halo-ops-save-prompt
+						disabled={savingPrompt || !promptText.trim()}
+						on:click={() => void saveDispatchPrompt()}
+					>
+						{savingPrompt ? '保存中…' : '存为提示词'}
 					</button>
 					<button type="button" class="g-btn is-small" on:click={onClose}>回星港</button>
 				</div>
@@ -962,6 +1154,7 @@
 					<button type="button" aria-pressed={lookupSource === 'knowledge'} data-halo-ops-src="knowledge" on:click={() => pickLookupSource('knowledge')}>知识库检索</button>
 					<button type="button" aria-pressed={lookupSource === 'chats'} data-halo-ops-src="chats" on:click={() => pickLookupSource('chats')}>历史对话</button>
 					<button type="button" aria-pressed={lookupSource === 'bookmarks'} data-halo-ops-src="bookmarks" on:click={() => pickLookupSource('bookmarks')}>消息收藏</button>
+					<button type="button" aria-pressed={lookupSource === 'prompts'} data-halo-ops-src="prompts" on:click={() => pickLookupSource('prompts')}>提示词库</button>
 				</div>
 
 				{#if lookupSource === 'knowledge'}
@@ -987,12 +1180,14 @@
 									? '搜对话标题或聊天内容（留空看最近）…'
 									: lookupSource === 'bookmarks'
 										? '搜收藏的消息内容（留空看全部）…'
-										: '输入问题直接检索知识库段落（不耗对话额度）…'}
+										: lookupSource === 'prompts'
+											? '按名称、命令或正文筛提示词…'
+											: '输入问题直接检索知识库段落（不耗对话额度）…'}
 						aria-label="搜索关键词"
 						data-halo-ops-lookup-input
 						bind:value={lookupQuery}
 					/>
-					{#if lookupSource !== 'memories'}
+					{#if lookupSource !== 'memories' && lookupSource !== 'prompts'}
 						<button
 							type="button"
 							class="g-btn is-small is-gold"
@@ -1018,7 +1213,7 @@
 				{/if}
 
 				<div class="list-box" data-halo-ops-lookup-list>
-					{#if lookupBusy && !noteHits.length && !memHits.length && !kbHits.length && !chatHits.length && !bookmarkHits.length}
+					{#if lookupBusy && !noteHits.length && !memHits.length && !kbHits.length && !chatHits.length && !bookmarkHits.length && !promptHits.length}
 						<small class="muted">正在翻找资料…</small>
 					{:else if lookupSource === 'notes'}
 						{#if noteHits.length}
@@ -1167,6 +1362,32 @@
 						{:else}
 							<small class="muted">{lookupQuery.trim() ? '没找到匹配的收藏。' : '还没有收藏消息，在对话里点收藏即可出现在这里。'}</small>
 						{/if}
+					{:else if lookupSource === 'prompts'}
+						{#if promptHits.length}
+							{#each promptHits as item (item.id || item.command || item.name)}
+								<article class="hit-card" data-halo-ops-prompt-hit={item.id || item.name}>
+									<b>{item.name || item.title || '未命名提示词'}{#if item.command} <small>/{item.command}</small>{/if}</b>
+									<p>{String(item.content || '').slice(0, 150)}{String(item.content || '').length > 150 ? '…' : ''}</p>
+									<div class="hit-acts">
+										<button type="button" class="mini-btn is-mint" data-halo-ops-prompt-use={item.id || item.name} on:click={() => feedToDispatch(String(item.content || ''), item.name || '提示词')}>填入发指令</button>
+										<button type="button" class="mini-btn" on:click={() => void copySnippet(String(item.content || ''))}>复制</button>
+										{#if item.id}
+											<button
+												type="button"
+												class="mini-btn is-danger"
+												disabled={promptActionId === item.id}
+												data-halo-ops-prompt-del={item.id}
+												on:click={() => void removePromptItem(item)}
+											>
+												{armedPromptDelete === item.id ? '确定删除' : '删除'}
+											</button>
+										{/if}
+									</div>
+								</article>
+							{/each}
+						{:else}
+							<small class="muted">{lookupQuery.trim() ? '没找到匹配的提示词。' : '还没有保存提示词，可在「发指令」写好后直接点「存为提示词」。'}</small>
+						{/if}
 					{:else}
 						{#if kbHits.length}
 							{#each kbHits as vein, i (`${vein.file}-${i}`)}
@@ -1211,6 +1432,60 @@
 
 				{#if inboxError}<p class="bad" role="alert">{inboxError}</p>{/if}
 				{#if inboxNotice}<p class="ok" role="status">{inboxNotice}</p>{/if}
+
+				{#if activeTeams.length}
+					<div class="teams-box" data-halo-ops-teams>
+						<small class="teams-head">协作台实时队列（待批准 / 进行中）</small>
+						{#each activeTeams as team (team.id)}
+							<article class="hit-card" class:is-unread={team.approvable} data-halo-ops-team={team.id}>
+								<div class="inbox-title">
+									<span class="badge {team.approvable ? 'is-attention' : 'is-running'}">{team.statusLabel}</span>
+									<b>{team.title}</b>
+								</div>
+								{#if team.project || team.taskCount > 0}
+									<p>
+										{#if team.project}{team.project}{/if}{#if team.project && team.taskCount > 0} · {/if}{#if team.taskCount > 0}任务 {team.doneCount}/{team.taskCount}{/if}
+									</p>
+								{/if}
+								<div class="hit-acts">
+									{#if team.approvable}
+										<button
+											type="button"
+											class="mini-btn is-mint"
+											disabled={teamBusyId === team.id}
+											data-halo-ops-team-approve={team.id}
+											on:click={() => void approveActiveTeam(team)}
+										>
+											{armedTeamApproveId === team.id ? '确认批准开跑' : '批准开跑'}
+										</button>
+									{/if}
+									{#if team.cancellable}
+										<button
+											type="button"
+											class="mini-btn is-danger"
+											disabled={teamBusyId === team.id}
+											data-halo-ops-team-cancel={team.id}
+											on:click={() => void cancelActiveTeam(team)}
+										>
+											{armedTeamCancelId === team.id ? '确认取消' : '取消'}
+										</button>
+									{/if}
+									<button
+										type="button"
+										class="mini-btn"
+										data-halo-ops-team-open={team.id}
+										on:click={() => {
+											onClose();
+											onOpen(`/teams/${encodeURIComponent(team.id)}`);
+										}}
+									>
+										{team.approvable ? '看完整方案 ›' : '进协作台 ›'}
+									</button>
+								</div>
+							</article>
+						{/each}
+					</div>
+				{/if}
 
 				<div class="list-box" data-halo-ops-inbox-list>
 					{#if inboxLoading && !inboxLoaded}
@@ -1288,6 +1563,19 @@
 <style>
 	.ops-veil {
 		z-index: 34;
+	}
+	.teams-box {
+		display: grid;
+		gap: 6px;
+		padding: 7px 8px;
+		border: 2px dashed rgba(42, 20, 64, 0.25);
+		border-radius: 13px;
+		background: rgba(255, 245, 214, 0.55);
+	}
+	.teams-head {
+		color: #6b3f00;
+		font-size: 11.5px;
+		font-weight: 850;
 	}
 	.ops-sheet {
 		width: min(560px, 100%);

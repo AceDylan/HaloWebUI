@@ -3,8 +3,10 @@
  * - 让游戏内每个房间/伙伴/项目大楼都能操作真实 HaloWebUI 功能（绝不擅自自动发送扣费请求）
  * - 让 HaloWebUI 各个真功能页在等待或操作时一键直达最对应的星港房间
  */
-import type { HermesJob, TaskInboxItem } from '$lib/apis/hermes';
+import type { HermesJob, RunnerVoyage, TaskInboxItem } from '$lib/apis/hermes';
 import type { ImageDefaultModelCandidate } from '$lib/apis/image-default-model';
+import type { PromptRecord } from '$lib/apis/prompts';
+import type { Team, TeamPage } from '$lib/apis/teams';
 import { getModelRequestId } from '$lib/utils/chat-model-request';
 import { handOff, HANDOFF_PATH, takeHandoff, type HandoffTarget } from '$lib/utils/handoff';
 import { copyToClipboard } from '$lib/utils';
@@ -13,6 +15,7 @@ import type { Lot } from './city-data';
 import { cronFailed } from './errands';
 import type { LotId } from './ground';
 import { heroFor, type HeroId } from './heroes';
+import { pilotOf } from './pilots';
 import type { Module } from './styles';
 import type { Place } from './ui';
 import type { Week } from './weeks';
@@ -502,3 +505,108 @@ const FEAT_ACTIONS: Record<string, FeatAction> = {
 
 /** Resolve a real HaloWebUI route or 星港 room that advances a given 成就墙 medal. */
 export const featActionFor = (featId: string): FeatAction | null => FEAT_ACTIONS[featId] ?? null;
+
+// ---- Batch 4: pilot runner commands, recent voyages, prompt saving/filtering, active teams ----
+
+/** Runner slash command indexed by the 3 星港 crew pilots (`0=Claude`, `1=Codex`, `2=AGY`). */
+export const PILOT_RUNNER_CMD: readonly [string, string, string] = [
+	'/officlaude ',
+	'/codex ',
+	'/agy '
+];
+
+/** Latest real runner voyages for one crew pilot that have a human-readable title or project. */
+export function pilotRecentVoyages(
+	list: readonly RunnerVoyage[],
+	pilotIdx: number,
+	limit = 2
+): RunnerVoyage[] {
+	return [...list]
+		.filter(
+			(v) =>
+				pilotOf(v.agent) === pilotIdx &&
+				Boolean((v.title ?? '').trim() || (v.project ?? '').trim())
+		)
+		.sort((a, b) => (b.at ?? 0) - (a.at ?? 0))
+		.slice(0, limit);
+}
+
+/** Build a safe name + unique command slug when saving dispatch text as a real Workspace Prompt. */
+export function promptSaveSpec(
+	rawText: string,
+	customName = '',
+	now = Date.now()
+): { name: string; command: string; content: string } | null {
+	const content = rawText.trim();
+	if (!content) return null;
+	const firstLine = content
+		.split(/\r?\n/)[0]
+		.replace(/^\/[a-z0-9_-]+\s+/i, '')
+		.trim();
+	const name = (customName.trim() || firstLine || '星港指令').slice(0, 32);
+	const command = `port-${(now % 1_000_000).toString(36)}`;
+	return { name, command, content };
+}
+
+/** Filter real Workspace Prompts locally for `PortOpsSheet` lookup. */
+export function filterPromptMatches<T extends PromptRecord>(
+	list: readonly T[],
+	query: string,
+	limit = 10
+): T[] {
+	const q = query.trim().toLowerCase();
+	return list
+		.filter((p) => {
+			if (!p || !(p.content ?? '').trim()) return false;
+			if (!q) return true;
+			const hay = `${p.name ?? ''} ${p.title ?? ''} ${p.command ?? ''} ${p.content ?? ''}`.toLowerCase();
+			return hay.includes(q);
+		})
+		.slice(0, limit);
+}
+
+export interface ActiveTeamBrief {
+	id: string;
+	title: string;
+	project: string;
+	status: Team['status'];
+	statusLabel: string;
+	taskCount: number;
+	doneCount: number;
+	approvable: boolean;
+	cancellable: boolean;
+}
+
+const TEAM_STATUS_LABEL: Record<string, string> = {
+	plan_ready: '待你批准方案',
+	planning: '规划中',
+	starting: '启动中',
+	running: '协作执行中'
+};
+
+/** Extract actionable current Teams for in-port inbox approval/cancellation (plan_ready first). */
+export function normalizeActiveTeams(
+	page: Pick<TeamPage, 'teams'> | null | undefined,
+	limit = 5
+): ActiveTeamBrief[] {
+	const rows = Array.isArray(page?.teams) ? page.teams : [];
+	return rows
+		.filter((t) => t?.id && ['plan_ready', 'planning', 'starting', 'running'].includes(t.status))
+		.sort((a, b) => {
+			const pa = a.status === 'plan_ready' ? 0 : 1;
+			const pb = b.status === 'plan_ready' ? 0 : 1;
+			return pa - pb || (b.updated_at ?? 0) - (a.updated_at ?? 0);
+		})
+		.slice(0, limit)
+		.map((t) => ({
+			id: t.id,
+			title: (t.title || t.goal || '未命名协作').trim().slice(0, 60),
+			project: (t.plan?.project?.name ?? '').trim(),
+			status: t.status,
+			statusLabel: TEAM_STATUS_LABEL[t.status] ?? t.status,
+			taskCount: Number(t.task_count ?? t.plan?.tasks?.length ?? 0),
+			doneCount: Number(t.progress?.done ?? 0),
+			approvable: t.status === 'plan_ready',
+			cancellable: ['plan_ready', 'planning', 'starting', 'running'].includes(t.status)
+		}));
+}

@@ -1,15 +1,18 @@
 <script lang="ts">
 	import { onMount } from 'svelte';
-	import { hermesBackgroundRuns } from '$lib/stores';
+	import { config, hermesBackgroundRuns, models, user } from '$lib/stores';
+	import { hermesModelSelection } from '$lib/utils/hermes';
 	import { artUrl } from './art';
 	import { crewBook, roster } from './crew-live';
 	import { voyageLiveOf } from './live-boosts';
 	import { crew, flightBonus, pilotLevel, type Fleet } from './orbit';
+	import { dispatchFromPort, PILOT_RUNNER_CMD, pilotRecentVoyages } from './port-ops';
 	import { dayKey, hash, seeded, shuffle } from './rand';
 	import { add, addToday, atLeast, buy, change, earn, num, prefer, save, today } from './save';
 	import { play } from './sfx';
 	import { loadToday, todayCounts } from './today';
-	import { clockText } from './ui';
+	import { clockText, portGo } from './ui';
+	import { loadVoyages, voyages } from './voyages';
 	import Fly from './Fly.svelte';
 	import {
 		bossArt,
@@ -46,9 +49,23 @@
 	let flightNo = 0;
 	let pickedContract: VoyageContractId | '' = '';
 
+	const admin = $user?.role === 'admin';
 	onMount(() => {
 		void loadToday(30_000);
+		if (admin) void loadVoyages(30_000);
 	});
+
+	$: recentTrips = admin ? pilotRecentVoyages($voyages, pilot, 2) : [];
+
+	function dispatchVoyage(text: string) {
+		if (!admin || !$portGo) return;
+		const hm = hermesModelSelection($models as never, $config?.hermes_agent_model_ids);
+		play('tap');
+		void dispatchFromPort(
+			{ to: 'chat', text, models: hm ? [hm] : [], ownerId: $user?.id },
+			{ go: $portGo }
+		);
+	}
 
 	const day = dayKey();
 	const twist: MutatorId[] = shuffle(mutators, seeded(hash(`twist.${day}`))).slice(0, 2).map((m) => m.id);
@@ -176,6 +193,30 @@
 					<small data-halo-voyage-live>
 						等级来自 {crew[pilot].name} 真做完的 {fleet.tasks[pilot]} 件任务，伤害 +{Math.round(levels[pilot] * 1.5)}%{#if bonus > 0}；出勤、停机坪和远征等级让星币 +{Math.round(bonus * 100)}%{/if}{#if liveVoyage.reason}；{liveVoyage.reason}{/if}
 					</small>
+					{#if admin && $portGo}
+						<div class="brief-ops" data-halo-voyage-ops>
+							<button
+								type="button"
+								class="g-btn is-small is-sky"
+								data-halo-voyage-dispatch={pilot}
+								on:click={() => dispatchVoyage(PILOT_RUNNER_CMD[pilot])}
+							>
+								派 {crew[pilot].name} 跑真任务 ›
+							</button>
+							{#each recentTrips as trip (trip.id)}
+								{@const label = (trip.title || trip.project || '近期远征').slice(0, 18)}
+								<button
+									type="button"
+									class="g-btn is-small"
+									data-halo-voyage-followup={trip.id}
+									title={`预填跟进指令：${trip.title || trip.project}`}
+									on:click={() => dispatchVoyage(`${PILOT_RUNNER_CMD[pilot]}继续跟进「${trip.title || trip.project}」：`)}
+								>
+									续派：{label} ›
+								</button>
+							{/each}
+						</div>
+					{/if}
 				</section>
 
 				{#if contracts.length}
@@ -610,6 +651,12 @@
 		width: 24px;
 		height: 24px;
 		object-fit: contain;
+	}
+	.brief-ops {
+		display: flex;
+		flex-wrap: wrap;
+		gap: 6px;
+		margin-top: 8px;
 	}
 	@media (max-width: 420px) {
 		.path {

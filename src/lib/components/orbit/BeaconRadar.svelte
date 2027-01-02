@@ -3,6 +3,7 @@
 	// sub-question, or fetched web source lights up a planet beacon that can be tapped to preview.
 	// Respects Fold6 touch rules: state transitions only, zero infinite per-frame SVG animations.
 	import { artUrl } from './art';
+	import { launch } from './launch';
 	import {
 		beaconRadarStats,
 		filterBeacons,
@@ -85,6 +86,15 @@
 			{:else if litCount}
 				<small>点星点预览</small>
 			{/if}
+			<button
+				type="button"
+				class="tool-chip radar-port"
+				data-halo-beacon-open-taste
+				title="进星港我的眼光看情报官与信源档案"
+				on:click={() => void launch('taste')}
+			>
+				我的眼光 ›
+			</button>
 		</div>
 		{#if showTools}
 			<div class="tools" data-halo-beacon-tools>

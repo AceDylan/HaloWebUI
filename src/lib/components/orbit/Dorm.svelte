@@ -1,5 +1,7 @@
 <script lang="ts">
 	// The crew's room: furniture to put in, and a small present a day for each of the three.
+	import { config, models, user } from '$lib/stores';
+	import { hermesModelSelection } from '$lib/utils/hermes';
 	import { artUrl } from './art';
 	import { furniture, HEARTS, heartsOf, levelOf, secrets, sweetOf } from './base-data';
 	import { crewOf, dutyNames, roster } from './crew-live';
@@ -15,10 +17,25 @@
 	} from './dorm-synergy';
 	import { heroes } from './heroes';
 	import { crew } from './orbit';
+	import { dispatchFromPort, PILOT_RUNNER_CMD } from './port-ops';
 	import { add, addToday, buy, change, earn, num, own, save, stockOf, today } from './save';
 	import { buzz, play } from './sfx';
+	import { portGo } from './ui';
 
 	export let onClose: () => void;
+
+	const admin = $user?.role === 'admin';
+	function dispatchPilot(who: number) {
+		const cmd = PILOT_RUNNER_CMD[who];
+		if (!cmd || !$portGo) return;
+		const hm = hermesModelSelection($models as never, $config?.hermes_agent_model_ids);
+		play('tap');
+		onClose();
+		void dispatchFromPort(
+			{ to: 'chat', text: cmd, models: hm ? [hm] : [], ownerId: $user?.id },
+			{ go: $portGo }
+		);
+	}
 
 	const PRESENT_COINS = 40;
 	const MOST = HEARTS.length - 1;
@@ -140,6 +157,17 @@
 						{#if today($save, `gift.${i}`)}<span class="done">今天送过</span>{:else}
 							<button type="button" class="g-btn is-small" aria-label={`送 ${c.name} 一份点心，${PRESENT_COINS} 星币`} on:click={() => give(i, false)}><img src={artUrl('icon-coin')} alt="" />{PRESENT_COINS}</button>
 							<button type="button" class="g-btn is-small is-gold" disabled={!candy} aria-label={`送 ${c.name} 一颗星糖`} on:click={() => give(i, true)}><img src={artUrl('icon-candy')} alt="" />1</button>
+						{/if}
+						{#if admin && $portGo}
+							<button
+								type="button"
+								class="g-btn is-small is-sky"
+								data-halo-dorm-dispatch={i}
+								title={`给 ${c.name} 预填后台任务指令（不自动发）`}
+								on:click={() => dispatchPilot(i)}
+							>
+								派活 ›
+							</button>
 						{/if}
 					</div>
 				</div>

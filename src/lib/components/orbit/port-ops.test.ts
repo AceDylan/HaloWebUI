@@ -13,6 +13,7 @@ import {
 	extractFirstUrl,
 	featActionFor,
 	filterMemoryMatches,
+	filterPromptMatches,
 	HERO_RUNNER_CMD,
 	heroRealPage,
 	inboxItemStoppable,
@@ -21,11 +22,15 @@ import {
 	matchHeroModel,
 	matchTasteChatModel,
 	matchTasteImageModel,
+	normalizeActiveTeams,
 	normalizeChatHits,
 	normalizeKnowledgeList,
 	OPS_TARGETS,
+	PILOT_RUNNER_CMD,
+	pilotRecentVoyages,
 	portPlaceForModule,
-	probeModelAliasFor
+	probeModelAliasFor,
+	promptSaveSpec
 } from './port-ops';
 
 function makeStorage() {
@@ -272,5 +277,50 @@ describe('port-ops pure helpers', () => {
 		expect(featActionFor('paint')).toEqual({ label: '去生图工作台 ›', href: '/workspace/images?tab=workbench' });
 		expect(featActionFor('port')).toEqual({ label: '去星港建设 ›', place: 'base' });
 		expect(featActionFor('nonexistent')).toBeNull();
+	});
+
+	it('builds pilot commands, recent pilot voyages, prompt specs, and active team summaries', () => {
+		expect(PILOT_RUNNER_CMD).toEqual(['/officlaude ', '/codex ', '/agy ']);
+		const trips = pilotRecentVoyages(
+			[
+				{ id: 'v1', agent: 'officlaude', at: 100, title: '旧任务' },
+				{ id: 'v2', agent: 'codex', at: 300, title: 'Codex 任务' },
+				{ id: 'v3', agent: 'officlaude', at: 400, title: '最新修复' },
+				{ id: 'v4', agent: 'officlaude', at: 500 }
+			],
+			0,
+			2
+		);
+		expect(trips.map((v) => v.id)).toEqual(['v3', 'v1']);
+
+		const spec = promptSaveSpec('/codex 检查所有路由边界条件\n输出清单', '', 123456);
+		expect(spec).toEqual({
+			name: '检查所有路由边界条件',
+			command: 'port-2n9c',
+			content: '/codex 检查所有路由边界条件\n输出清单'
+		});
+		expect(promptSaveSpec('   ')).toBeNull();
+
+		const prompts = filterPromptMatches(
+			[
+				{ id: 'p1', name: '代码体检', command: 'review', content: '查边界条件' },
+				{ id: 'p2', name: '部署核对', command: 'ship', content: '查健康接口' },
+				{ id: 'p3', name: '空提示', command: 'empty', content: '   ' }
+			],
+			'review'
+		);
+		expect(prompts.map((p) => p.id)).toEqual(['p1']);
+
+		const active = normalizeActiveTeams({
+			teams: [
+				{ id: 't-done', title: '已完成', goal: '', status: 'cancelled', task_count: 2 } as never,
+				{ id: 't-run', title: '执行中任务', goal: '', status: 'running', updated_at: 300, task_count: 4, progress: { done: 2, running: 1, attention: 0 } } as never,
+				{ id: 't-wait', title: '待审方案', goal: '', status: 'plan_ready', updated_at: 200, task_count: 3, plan: { project: { name: 'HaloWebUI' } } } as never
+			]
+		});
+		expect(active.map((t) => ({ id: t.id, approvable: t.approvable, project: t.project, done: t.doneCount }))).toEqual([
+			{ id: 't-wait', approvable: true, project: 'HaloWebUI', done: 0 },
+			{ id: 't-run', approvable: false, project: '', done: 2 }
+		]);
 	});
 });

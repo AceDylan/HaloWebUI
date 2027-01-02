@@ -1,14 +1,30 @@
 <script lang="ts">
+	import { config, models, user } from '$lib/stores';
+	import { hermesModelSelection } from '$lib/utils/hermes';
 	import { artUrl } from './art';
 	import { crew } from './orbit';
 	import PilotFace from './PilotFace.svelte';
+	import { dispatchFromPort, PILOT_RUNNER_CMD } from './port-ops';
 	import { book } from './records';
 	import { change, save } from './save';
 	import { buzz, play } from './sfx';
 	import { EDGES, PAGE_COINS, pageFull, pageOf, SIZE_NOTES, SIZES, special, specials, STAMP_KINDS, stampsWaiting, takeStamps, type Stamp } from './stamps';
 	import { claimStampSet, stampSetsOf, type StampSet } from './stamp-sets';
 	import StampView from './StampView.svelte';
+	import { portGo } from './ui';
 	import { wornOf } from './wear';
+
+	const admin = $user?.role === 'admin';
+	function dispatchPilot(who: number) {
+		const cmd = PILOT_RUNNER_CMD[who];
+		if (!cmd || !$portGo) return;
+		const hm = hermesModelSelection($models as never, $config?.hermes_agent_model_ids);
+		play('tap');
+		void dispatchFromPort(
+			{ to: 'chat', text: cmd, models: hm ? [hm] : [], ownerId: $user?.id },
+			{ go: $portGo }
+		);
+	}
 
 	let picked: Stamp | null = null;
 	$: pay = stampsWaiting($save, $book);
@@ -78,6 +94,17 @@
 				<h3>{c.name}</h3>
 				<span class="g-tag">{page.filter((one) => $book.has(one.id)).length} / {page.length}</span>
 				<small>{pageFull($book, who) ? '集满了' : `集满得 ${PAGE_COINS} 星币和两颗星糖`}</small>
+				{#if admin && $portGo}
+					<button
+						type="button"
+						class="g-btn is-small is-sky"
+						data-halo-stamp-dispatch={who}
+						title={`派 ${c.name} 出勤一件真任务（预填不自动发）`}
+						on:click={() => dispatchPilot(who)}
+					>
+						派它出勤 ›
+					</button>
+				{/if}
 			</div>
 			<div class="sheet">
 				{#each page as stamp (stamp.id)}

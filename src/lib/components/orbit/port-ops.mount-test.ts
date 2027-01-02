@@ -86,6 +86,11 @@ const imgDefaultApi = vi.hoisted(() => ({
 		hermes_wanted: { engine: 'gpt-image', google_model: '', same_model: true }
 	}))
 }));
+const teamsApi = vi.hoisted(() => ({
+	listTeams: vi.fn(async () => ({ teams: [], next: null, total: 0, counts: null })),
+	approveTeam: vi.fn(async () => ({ ok: true })),
+	cancelTeam: vi.fn(async () => ({ ok: true }))
+}));
 const memApi = vi.hoisted(() => ({
 	addNewMemory: vi.fn(),
 	deleteMemoryById: vi.fn(),
@@ -144,6 +149,7 @@ vi.mock('$lib/apis/auto', () => autoApi);
 vi.mock('$lib/apis/chats', () => chatsApi);
 vi.mock('$lib/apis/bookmarks', () => bookmarksApi);
 vi.mock('$lib/apis/image-default-model', () => imgDefaultApi);
+vi.mock('$lib/apis/teams', () => teamsApi);
 vi.mock('$lib/apis/memories', () => memApi);
 vi.mock('$lib/apis/prompts', () => promptsApi);
 vi.mock('$lib/apis/prompts/use', () => promptsUseApi);
@@ -251,10 +257,14 @@ beforeEach(async () => {
 	memApi.deleteMemoryById.mockReset().mockResolvedValue(true);
 	memApi.setMemoryPinned.mockReset().mockResolvedValue(true);
 	promptsApi.createNewPrompt.mockReset().mockResolvedValue({ id: 'p-303' });
+	promptsApi.deletePromptById.mockReset().mockResolvedValue(true);
 	promptsApi.getPromptList.mockReset().mockResolvedValue({
 		items: [{ id: 'p1', name: '代码体检', command: '/review', content: '请检查这段代码的边界条件' }],
 		total: 1
 	});
+	teamsApi.listTeams.mockReset().mockResolvedValue({ teams: [], next: null, total: 0, counts: null });
+	teamsApi.approveTeam.mockReset().mockResolvedValue({ ok: true });
+	teamsApi.cancelTeam.mockReset().mockResolvedValue({ ok: true });
 	studioApi.setGalleryAlbum.mockReset().mockResolvedValue(true);
 	studioApi.setGalleryFavorite.mockReset().mockResolvedValue(true);
 	studioApi.getImageTaste.mockReset().mockResolvedValue({ themes: [] });
@@ -1491,5 +1501,296 @@ describe('星港真功能操控与反向直达 mount tests', () => {
 			'[data-halo-tl-open-crew]',
 			'crew'
 		);
+	});
+
+	it('PortOpsSheet saves/deletes prompts in place and approves/cancels active Teams with two-step confirm', async () => {
+		teamsApi.listTeams.mockResolvedValue({
+			teams: [
+				{
+					id: 'tm-wait',
+					title: '星港联调方案',
+					goal: '优化交互',
+					status: 'plan_ready',
+					updated_at: now - 20,
+					task_count: 3,
+					plan: { project: { name: 'HaloWebUI' } }
+				},
+				{
+					id: 'tm-run',
+					title: '文档巡检团队',
+					goal: '巡检',
+					status: 'running',
+					updated_at: now - 10,
+					task_count: 2,
+					progress: { done: 1, running: 1, attention: 0 }
+				}
+			] as any,
+			next: null,
+			total: 2,
+			counts: null
+		});
+
+		const onClose = vi.fn();
+		const onOpen = vi.fn();
+		const { default: PortOpsSheet } = await import('./PortOpsSheet.svelte');
+		app = new PortOpsSheet({ target: document.body, props: { onClose, onOpen } });
+		await waitFor(() => q('[data-halo-ops-prompt="p1"]'));
+
+		// 1. Save dispatch text as prompt & undo
+		const input = q<HTMLTextAreaElement>('[data-halo-ops-input]');
+		input.value = '帮我做一次发布前检查清单';
+		input.dispatchEvent(new Event('input'));
+		await sleep();
+		q<HTMLButtonElement>('[data-halo-ops-save-prompt]').click();
+		await waitFor(() => q('[data-halo-ops-prompt-undo]'));
+		expect(promptsApi.createNewPrompt).toHaveBeenCalledTimes(1);
+		expect(promptsApi.createNewPrompt.mock.calls[0][1].content).toBe('帮我做一次发布前检查清单');
+
+		q<HTMLButtonElement>('[data-halo-ops-prompt-undo]').click();
+		await waitFor(() => promptsApi.deletePromptById.mock.calls.length === 1);
+		expect(promptsApi.deletePromptById).toHaveBeenCalledWith('tok', 'p-303');
+
+		// 2. Lookup -> Prompts tab: fill & two-step delete
+		q<HTMLButtonElement>('[data-halo-ops-tab="lookup"]').click();
+		await sleep();
+		q<HTMLButtonElement>('[data-halo-ops-src="prompts"]').click();
+		await waitFor(() => q('[data-halo-ops-prompt-hit="p1"]'));
+
+		q<HTMLButtonElement>('[data-halo-ops-prompt-del="p1"]').click();
+		await waitFor(() => q('[data-halo-ops-prompt-del="p1"]')?.textContent?.includes('确定删除'));
+		expect(promptsApi.deletePromptById).toHaveBeenCalledTimes(1);
+		q<HTMLButtonElement>('[data-halo-ops-prompt-del="p1"]').click();
+		await waitFor(() => !q('[data-halo-ops-prompt-hit="p1"]'));
+		expect(promptsApi.deletePromptById).toHaveBeenLastCalledWith('tok', 'p1');
+
+		// 3. Inbox -> Active Teams two-step approve & two-step cancel
+		q<HTMLButtonElement>('[data-halo-ops-tab="inbox"]').click();
+		await waitFor(() => q('[data-halo-ops-team-approve="tm-wait"]'));
+
+		q<HTMLButtonElement>('[data-halo-ops-team-approve="tm-wait"]').click();
+		await waitFor(() => q('[data-halo-ops-team-approve="tm-wait"]')?.textContent?.includes('确认批准'));
+		expect(teamsApi.approveTeam).not.toHaveBeenCalled();
+		q<HTMLButtonElement>('[data-halo-ops-team-approve="tm-wait"]').click();
+		await waitFor(() => teamsApi.listTeams.mock.calls.length >= 2);
+		await sleep();
+		expect(teamsApi.approveTeam).toHaveBeenCalledWith('tok', 'tm-wait');
+
+		await waitFor(() => q('[data-halo-ops-team-cancel="tm-run"]'));
+		q<HTMLButtonElement>('[data-halo-ops-team-cancel="tm-run"]').click();
+		await waitFor(() => q('[data-halo-ops-team-cancel="tm-run"]')?.textContent?.includes('确认取消'));
+		expect(teamsApi.cancelTeam).not.toHaveBeenCalled();
+		q<HTMLButtonElement>('[data-halo-ops-team-cancel="tm-run"]').click();
+		await waitFor(() => !q('[data-halo-ops-team="tm-run"]'));
+		expect(teamsApi.cancelTeam).toHaveBeenCalledWith('tok', 'tm-run');
+	});
+
+	it('Dorm, StampBook, and Voyage dispatch pilot runner commands and Tower reruns failed cron nests in place', async () => {
+		const { portGo } = await import('./ui');
+		const { nests } = await import('./errands');
+		const voyagesMod = await import('./voyages');
+		const go = vi.fn();
+		portGo.set(go);
+
+		// 1. Dorm dispatch
+		const onClose = vi.fn();
+		const { default: Dorm } = await import('./Dorm.svelte');
+		app = new Dorm({ target: document.body, props: { onClose } });
+		await waitFor(() => q('[data-halo-dorm-dispatch="1"]'));
+		q<HTMLButtonElement>('[data-halo-dorm-dispatch="1"]').click();
+		await sleep();
+		expect(onClose).toHaveBeenCalled();
+		expect(go).toHaveBeenCalledWith('/?models=hermes-agent');
+		expect(takeHandoff(sessionStorage, 'chat', { ownerId: 'u-ops' })?.text).toBe('/codex');
+
+		// 2. StampBook dispatch
+		app.$destroy();
+		document.body.innerHTML = '';
+		go.mockReset();
+		const { default: StampBook } = await import('./StampBook.svelte');
+		app = new StampBook({ target: document.body });
+		await waitFor(() => q('[data-halo-stamp-dispatch="2"]'));
+		q<HTMLButtonElement>('[data-halo-stamp-dispatch="2"]').click();
+		await sleep();
+		expect(go).toHaveBeenCalledWith('/?models=hermes-agent');
+		expect(takeHandoff(sessionStorage, 'chat', { ownerId: 'u-ops' })?.text).toBe('/agy');
+
+		// 3. Voyage follow-up dispatch from recent real voyage
+		app.$destroy();
+		document.body.innerHTML = '';
+		go.mockReset();
+		voyagesMod.voyages.set([
+			{ id: 'v-9', agent: 'officlaude', at: now - 300, title: '重构路由缓存' } as any
+		]);
+		const { default: Voyage } = await import('./Voyage.svelte');
+		app = new Voyage({
+			target: document.body,
+			props: { fleet: { tasks: [5, 2, 1], total: 8, today: [1, 0, 0], rank: 0, alloy: 6 }, alloy: 6 }
+		});
+		await waitFor(() => q('[data-halo-voyage-followup="v-9"]'));
+		q<HTMLButtonElement>('[data-halo-voyage-followup="v-9"]').click();
+		await sleep();
+		expect(go).toHaveBeenCalledWith('/?models=hermes-agent');
+		expect(takeHandoff(sessionStorage, 'chat', { ownerId: 'u-ops' })?.text).toContain('重构路由缓存');
+		voyagesMod.voyages.set([]);
+
+		// 4. Tower two-step nest rerun
+		app.$destroy();
+		document.body.innerHTML = '';
+		nests.set([{ id: 'job-nest-1', name: '夜班巡检' }]);
+		const { default: Tower } = await import('./Tower.svelte');
+		app = new Tower({
+			target: document.body,
+			props: { fleet: { tasks: [5, 2, 1], total: 8, today: [1, 0, 0], rank: 0, alloy: 6 }, go: vi.fn() }
+		});
+		await waitFor(() => q('[data-halo-tower-rerun="job-nest-1"]'));
+		q<HTMLButtonElement>('[data-halo-tower-rerun="job-nest-1"]').click();
+		await waitFor(() => q('[data-halo-tower-rerun="job-nest-1"]')?.textContent?.includes('确认重跑'));
+		expect(hermesApi.hermesJobAction).not.toHaveBeenCalled();
+		q<HTMLButtonElement>('[data-halo-tower-rerun="job-nest-1"]').click();
+		await waitFor(() => q('[data-halo-tower-nest-ok]'));
+		expect(hermesApi.hermesJobAction).toHaveBeenCalledWith('tok', 'job-nest-1', 'run');
+
+		nests.set([]);
+		portGo.set(null);
+	});
+
+	it('final 7 external workspace play bars expose direct jumps into 星港 我的眼光', async () => {
+		const checkBar = async (mount: () => Promise<any>, selector: string) => {
+			launchMod.launch.mockReset();
+			app = await mount();
+			await waitFor(() => q(selector));
+			q<HTMLButtonElement>(selector).click();
+			expect(launchMod.launch).toHaveBeenCalledWith('taste');
+			app.$destroy();
+			app = null;
+			document.body.innerHTML = '';
+		};
+
+		await checkBar(async () => {
+			const { default: BeaconRadar } = await import('./BeaconRadar.svelte');
+			return new BeaconRadar({
+				target: document.body,
+				props: { beacons: [{ id: 'b1', label: '官网', state: 'lit', planetIdx: 0, url: 'https://example.com' }] as any }
+			});
+		}, '[data-halo-beacon-open-taste]');
+
+		await checkBar(async () => {
+			const { default: BlindPick } = await import('./BlindPick.svelte');
+			return new BlindPick({
+				target: document.body,
+				props: {
+					owner: 'u-ops',
+					row: 'bp-1',
+					end: 0,
+					settled: true,
+					shown: [
+						{ slot: 0, value: 'img-banana', label: 'Nano Banana' },
+						{ slot: 1, value: 'img-gpt', label: 'GPT Image' }
+					]
+				}
+			});
+		}, '[data-halo-blind-open-taste]');
+
+		await checkBar(async () => {
+			const { default: BlindVote } = await import('./BlindVote.svelte');
+			return new BlindVote({
+				target: document.body,
+				props: {
+					owner: 'u-ops',
+					note: { pick: 's1', at: Date.now() } as any,
+					ask: {
+						id: 'ask-1',
+						seats: [
+							{ id: 's1', model: 'gpt-5', label: 'GPT-5' },
+							{ id: 's2', model: 'claude-sonnet', label: 'Claude' }
+						],
+						turns: [{ seat: 's1', kind: 'answer' }, { seat: 's2', kind: 'answer' }]
+					} as any
+				}
+			});
+		}, '[data-halo-vote-open-taste]');
+
+		await checkBar(async () => {
+			const { default: DebateSide } = await import('./DebateSide.svelte');
+			return new DebateSide({
+				target: document.body,
+				props: {
+					owner: 'u-ops',
+					chatId: 'c1',
+					note: { before: 'pro', after: 'pro', at: Date.now() } as any,
+					ask: {
+						id: 'd-1',
+						mode: 'debate',
+						endedAt: Date.now(),
+						seats: [
+							{ id: 's1', label: '正方', role: '正方' },
+							{ id: 's2', label: '反方', role: '反方' }
+						],
+						conclusion: { status: 'done', winner: 'pro' }
+					} as any
+				}
+			});
+		}, '[data-halo-side-open-taste]');
+
+		await checkBar(async () => {
+			const { default: IntelOfficer } = await import('./IntelOfficer.svelte');
+			return new IntelOfficer({
+				target: document.body,
+				props: {
+					runKey: 'io-1',
+					chatId: 'c1',
+					owner: '',
+					picks: [{ url: 'https://example.com', title: '官方文档', tag: 'official' }],
+					sources: [{ url: 'https://example.com', title: '官方文档' }],
+					answerContent: '见 [1]。'
+				}
+			});
+		}, '[data-halo-intel-open-taste]');
+
+		await checkBar(async () => {
+			const { default: SelectionVerifyBar } = await import('./SelectionVerifyBar.svelte');
+			return new SelectionVerifyBar({
+				target: document.body,
+				props: {
+					threadId: 'sv-1',
+					quote: '原句',
+					replyText: '核实无误。',
+					isVerify: true,
+					done: true,
+					busy: false,
+					owner: ''
+				}
+			});
+		}, '[data-halo-sv-open-taste]');
+
+		// VideoHunt answer screen
+		launchMod.launch.mockReset();
+		const fakePlayer = Object.assign(document.createElement('video'), {
+			currentTime: 5,
+			duration: 10,
+			paused: true,
+			seeking: false,
+			play: vi.fn(async () => {}),
+			pause: vi.fn()
+		});
+		const { default: VideoHunt } = await import('./VideoHunt.svelte');
+		app = new VideoHunt({
+			target: document.body,
+			props: {
+				owner: 'u-ops',
+				player: fakePlayer as any,
+				video: { fileId: 'vf-1', width: 1280, height: 720 } as any,
+				task: {
+					chatId: 'vt-1',
+					round: 1,
+					review: { findings: [{ at: 2, text: '字幕闪了一下', sure: true }] }
+				} as any
+			}
+		});
+		await sleep();
+		fakePlayer.dispatchEvent(new Event('ended'));
+		await waitFor(() => q('[data-halo-hunt-open-taste]'));
+		q<HTMLButtonElement>('[data-halo-hunt-open-taste]').click();
+		expect(launchMod.launch).toHaveBeenCalledWith('taste');
 	});
 });

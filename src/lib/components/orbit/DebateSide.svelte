@@ -5,6 +5,7 @@
 	import { toast } from 'svelte-sonner';
 	import { keepDiscussionSide, type DiscussAsk, type DiscussSideNote } from '$lib/apis/discussions';
 	import { artUrl } from './art';
+	import { launch } from './launch';
 	import { WINNER } from '$lib/components/discuss/model';
 	import { agreeWithJudgeOf, debateStanceStatsOf, SIDES, sideStep, sideWords, type Side } from './debate';
 	import { marked, recent, SIDE_COINS, takePerk } from './perk';
@@ -108,6 +109,17 @@
 			</div>
 		{/if}
 		{#if paid}<span class="coins"><img src={artUrl('icon-coin')} alt="星币" />+{paid}</span>{/if}
+		{#if step === 'done'}
+			<button
+				type="button"
+				class="taste-btn"
+				data-halo-side-open-taste
+				title="进星港我的眼光看你的辩论风格与判断档案"
+				on:click={() => void launch('taste')}
+			>
+				我的眼光 ›
+			</button>
+		{/if}
 	</section>
 {/if}
 
@@ -163,6 +175,20 @@
 		font-size: 13px;
 		font-weight: 650;
 		touch-action: manipulation;
+	}
+	.taste-btn {
+		flex: none;
+		min-height: 34px;
+		padding: 0 10px;
+		border-radius: 10px;
+		background: rgba(120, 110, 150, 0.14);
+		color: inherit;
+		font-size: 12px;
+		font-weight: 700;
+		cursor: pointer;
+	}
+	.taste-btn:hover {
+		background: rgba(120, 110, 150, 0.24);
 	}
 	.go button[aria-pressed='true'] {
 		background: #ffc83d;

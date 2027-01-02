@@ -5,6 +5,7 @@
 	import { toast } from 'svelte-sonner';
 	import { getImageDefaultModelBrief, setImageDefaultModel } from '$lib/apis/image-default-model';
 	import { artUrl } from './art';
+	import { launch } from './launch';
 	import { blindWinSummaryOf, favourite, keepPick, type BlindEnd } from './blind';
 	import { BLIND_COINS, perkWorth, takePerk } from './perk';
 	import { change, closeSave, openSave, save } from './save';
@@ -86,6 +87,15 @@
 			{/if}
 		</div>
 		{#if paid}<span class="coins"><img src={artUrl('icon-coin')} alt="星币" />+{paid}</span>{/if}
+		<button
+			type="button"
+			class="taste-btn"
+			data-halo-blind-open-taste
+			title="进星港我的眼光看画画常胜榜并可随时换默认模型"
+			on:click={() => void launch('taste')}
+		>
+			我的眼光 ›
+		</button>
 		{#if offer}
 			<div class="offer">
 				<p>你多半挑它，设为默认出图模型？默认对所有题材都生效{admin ? '，Hermes 里的配图和封面也会跟着换' : ''}。</p>
@@ -162,6 +172,20 @@
 		font-size: 13.5px;
 		font-weight: 700;
 		font-variant-numeric: tabular-nums;
+	}
+	.taste-btn {
+		flex: none;
+		min-height: 32px;
+		padding: 0 10px;
+		border-radius: 10px;
+		background: rgba(120, 110, 150, 0.14);
+		color: inherit;
+		font-size: 12px;
+		font-weight: 700;
+		cursor: pointer;
+	}
+	.taste-btn:hover {
+		background: rgba(120, 110, 150, 0.24);
 	}
 	.coins img {
 		width: 22px;

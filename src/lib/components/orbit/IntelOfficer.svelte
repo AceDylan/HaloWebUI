@@ -6,6 +6,7 @@
 	import './play-bar.css';
 	import { putInChat } from '$lib/components/answer/to-chat';
 	import { artUrl } from './art';
+	import { launch } from './launch';
 	import { offPlays } from './off';
 	import PlayOff from './PlayOff.svelte';
 	import {
@@ -83,6 +84,15 @@
 					{#if result.multiSourceClaims} · {result.multiSourceClaims} 处结论获多源交叉印证{/if}
 				</small>
 			</div>
+			<button
+				type="button"
+				class="plb-btn"
+				data-halo-intel-open-taste
+				title="进星港我的眼光看情报官累计引用命中率"
+				on:click={() => void launch('taste')}
+			>
+				我的眼光 ›
+			</button>
 			<PlayOff id="intel" />
 		</header>
 

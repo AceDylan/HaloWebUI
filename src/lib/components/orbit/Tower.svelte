@@ -1,7 +1,9 @@
 <script lang="ts">
 	// 星际塔防: which map, which pilot, what to research. The round itself is Defend.svelte.
 	import { onMount } from 'svelte';
-	import { hermesBackgroundRuns } from '$lib/stores';
+	import { hermesJobAction } from '$lib/apis/hermes';
+	import { hermesBackgroundRuns, user } from '$lib/stores';
+	import { formatError } from '$lib/utils/format-error';
 	import { artUrl } from './art';
 	import { levelOf, steady } from './base-data';
 	import { crewBook, roster } from './crew-live';
@@ -31,6 +33,36 @@
 	let chosen = -1;
 	let pickedSupport: TowerSupportId | '' = '';
 	let tier = Math.max(0, Math.min(tiers.length - 1, Number($save.pref['td.tier'] ?? 0)));
+
+	const admin = $user?.role === 'admin';
+	let armedNestId = '';
+	let rerunningNestId = '';
+	let nestNotice = '';
+	let nestError = '';
+
+	async function rerunNest(nest: { id: string; name: string }) {
+		if (!admin || rerunningNestId) return;
+		if (armedNestId !== nest.id) {
+			armedNestId = nest.id;
+			nestError = '';
+			play('tap');
+			return;
+		}
+		armedNestId = '';
+		rerunningNestId = nest.id;
+		nestError = '';
+		try {
+			await hermesJobAction(localStorage.token, nest.id, 'run');
+			nests.update((list) => list.filter((one) => one.id !== nest.id));
+			nestNotice = `已重新发船「${nest.name}」，跑通后虫群加成解除`;
+			play('win');
+		} catch (error) {
+			nestError = formatError(error, '重跑失败，请去星际物流检查');
+			play('no');
+		} finally {
+			rerunningNestId = '';
+		}
+	}
 
 	onMount(() => {
 		void loadToday(30_000);
@@ -135,11 +167,38 @@
 						<button type="button" class="g-btn is-mint" on:click={resume}>接着守</button>
 					</section>
 				{/if}
-				{#if $nests.length}
-					<section class="g-card go" data-halo-tower-nests={$nests.length}>
+				{#if $nests.length || nestNotice}
+					<section class="g-card go nest-card" data-halo-tower-nests={$nests.length}>
 						<img src={artUrl('foe-0')} alt="" />
-						<div><h3>{$nests.length} 个虫巢</h3><small>上次没跑成的定时任务：{$nests.map((one) => one.name).join('、')}。虫群因此壮了 {Math.round($nests.length * NEST_HP * 100)}%，跑成了才会消失。</small></div>
-						<button type="button" class="g-btn is-sky" on:click={() => go('cargo')}>去修</button>
+						<div class="nest-body">
+							{#if $nests.length}
+								<h3>{$nests.length} 个虫巢</h3>
+								<small>上次没跑成的定时任务：{$nests.map((one) => one.name).join('、')}。虫群因此壮了 {Math.round($nests.length * NEST_HP * 100)}%，跑成了才会消失。</small>
+								{#if admin}
+									<div class="nest-ops">
+										{#each $nests as one (one.id)}
+											<button
+												type="button"
+												class="g-btn is-small"
+												class:is-coral={armedNestId === one.id}
+												disabled={rerunningNestId === one.id}
+												data-halo-tower-rerun={one.id}
+												on:click={() => void rerunNest(one)}
+											>
+												{rerunningNestId === one.id
+													? '重跑中…'
+													: armedNestId === one.id
+														? `确认重跑「${one.name.slice(0, 12)}」`
+														: `原地重跑「${one.name.slice(0, 12)}」`}
+											</button>
+										{/each}
+									</div>
+								{/if}
+							{/if}
+							{#if nestNotice}<small class="nest-ok" role="status" data-halo-tower-nest-ok>{nestNotice}</small>{/if}
+							{#if nestError}<small class="nest-err" role="alert">{nestError}</small>{/if}
+						</div>
+						<button type="button" class="g-btn is-sky" on:click={() => go('cargo')}>去星际物流 ›</button>
 					</section>
 				{/if}
 				<section class="g-card">
@@ -489,6 +548,23 @@
 	.syn-item .g-tag {
 		justify-self: start;
 		background: var(--paper);
+	}
+	.nest-body {
+		display: grid;
+		gap: 6px;
+	}
+	.nest-ops {
+		display: flex;
+		flex-wrap: wrap;
+		gap: 6px;
+	}
+	.nest-ok {
+		color: #1e6b43;
+		font-weight: 750;
+	}
+	.nest-err {
+		color: #b42318;
+		font-weight: 750;
 	}
 	@media (max-width: 599px) {
 		.pilots button {

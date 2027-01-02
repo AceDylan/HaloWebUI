@@ -12,6 +12,8 @@
 	import {
 		claimSortReward,
 		SORT_ROUND_GOAL,
+		sortQueueInsights,
+		sortRankOf,
 		sortRewarded,
 		suggestFolderForChat,
 		unfiledChatsOf,
@@ -50,6 +52,9 @@
 	$: unfiled = unfiledChatsOf(chats, skipped);
 	$: current = unfiled[0] ?? null;
 	$: hint = current ? suggestFolderForChat(current, folders) : null;
+	$: hintedFolder = hint ? folders.find((f) => f.id === hint.folderId) ?? null : null;
+	$: insights = sortQueueInsights(unfiled, folders);
+	$: rank = sortRankOf($save);
 	$: goal = Math.min(SORT_ROUND_GOAL, Math.max(1, unfiled.length + movedInRound));
 	$: canClaim = movedInRound >= Math.min(SORT_ROUND_GOAL, goal) || (movedInRound > 0 && unfiled.length === 0);
 	const keyOf = (n: number) => `sort-${dayKey()}-r${n}`;
@@ -107,6 +112,13 @@
 		play('tap');
 	}
 
+	function restoreSkipped() {
+		if (!skipped.size || busy) return;
+		skipped = new Set();
+		setMuted($save.pref.mute === true);
+		play('tap');
+	}
+
 	function settle() {
 		if (!canClaim || rewarded || !owner) return;
 		let earned = 0;
@@ -138,6 +150,9 @@
 					<span class="plb-tag" data-halo-sort-unfiled>当前页 {unfiled.length} 条未归类</span>
 					{#if streak >= 2}
 						<span class="plb-tag" data-halo-sort-combo>连击 x{streak}</span>
+					{/if}
+					{#if rank.rounds > 0}
+						<span class="plb-chip" data-halo-sort-rank>{rank.title}{#if rank.bestStreak >= 2} · 最高 x{rank.bestStreak}{/if}</span>
 					{/if}
 				</div>
 				<div class="plb-meter" aria-hidden="true">
@@ -171,6 +186,11 @@
 		</header>
 
 		{#if open}
+			{#if insights.hintedCount > 0}
+				<div class="plb-note" data-halo-sort-insights>
+					智能识别：当前队列有 {insights.hintedCount}/{insights.totalUnfiled} 条已有推荐目录
+				</div>
+			{/if}
 			{#if current}
 				<div class="plb-item" data-halo-sort-card={current.id}>
 					<div class="plb-line">
@@ -181,6 +201,19 @@
 							</span>
 						{/if}
 					</div>
+					{#if hintedFolder}
+						<div class="plb-row">
+							<button
+								type="button"
+								class="plb-btn is-main"
+								disabled={busy}
+								data-halo-sort-accept
+								on:click={() => hintedFolder && assign(hintedFolder)}
+							>
+								✓ 按推荐放进「{hintedFolder.name}」
+							</button>
+						</div>
+					{/if}
 					<div class="plb-row" role="group" aria-label="选择目标文件夹">
 						{#each folders as folder (folder.id)}
 							{@const rec = hint?.folderId === folder.id}
@@ -191,7 +224,7 @@
 								data-halo-sort-folder={folder.id}
 								on:click={() => assign(folder)}
 							>
-								{rec ? '' : ''}{folder.name}
+								{folder.name}
 							</button>
 						{/each}
 					</div>
@@ -205,11 +238,16 @@
 						<button type="button" class="plb-btn is-link" disabled={busy} data-halo-sort-skip on:click={skipCurrent}>
 							跳过这张 →
 						</button>
+						{#if skipped.size > 0}
+							<button type="button" class="plb-btn is-link" disabled={busy} data-halo-sort-restore on:click={restoreSkipped}>
+								看回跳过（{skipped.size}）
+							</button>
+						{/if}
 					</div>
 				</div>
 			{:else}
 				<div class="plb-note" role="status">
-					当前页未归类对话已全部分拣完成！{#if lastMoved}<button type="button" class="plb-btn is-link" on:click={undoLast}>↩ 撤回上一张</button>{/if}
+					当前页未归类对话已全部分拣完成！{#if lastMoved}<button type="button" class="plb-btn is-link" on:click={undoLast}>↩ 撤回上一张</button>{/if}{#if skipped.size > 0}<button type="button" class="plb-btn is-link" data-halo-sort-restore on:click={restoreSkipped}>看回跳过（{skipped.size}）</button>{/if}
 				</div>
 			{/if}
 		{/if}

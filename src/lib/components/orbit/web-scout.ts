@@ -240,3 +240,28 @@ export function sourceStatsOf(s: OrbitSave) {
 		doubted: num(s, 'source.doubted')
 	};
 }
+
+export type SourceFilter = 'all' | SourceTier;
+
+export function filterSearchSources(
+	items: readonly ClassifiedSource[],
+	filter: SourceFilter
+): ClassifiedSource[] {
+	if (filter === 'all') return [...items];
+	return items.filter((item) => item.tier === filter);
+}
+
+export interface SourceRank {
+	runs: number;
+	trusted: number;
+	doubted: number;
+	tier: number;
+	title: string;
+}
+
+export function sourceRankOf(s: OrbitSave): SourceRank {
+	const { runs, trusted, doubted } = sourceStatsOf(s);
+	const tier = runs >= 8 ? 3 : runs >= 3 ? 2 : runs >= 1 ? 1 : 0;
+	const titles = ['信源观测员', '情报核查员', '资深质检官', '首席真相雷达'];
+	return { runs, trusted, doubted, tier, title: titles[tier] };
+}

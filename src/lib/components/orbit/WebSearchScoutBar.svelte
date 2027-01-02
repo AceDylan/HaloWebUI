@@ -14,10 +14,13 @@
 		analyzeSearchSources,
 		buildSourceFollowup,
 		claimSourceScoutReward,
+		filterSearchSources,
+		sourceRankOf,
 		sourceRunKey,
 		sourceScoutRewarded,
 		TIER_META,
 		type ScoutVerdict,
+		type SourceFilter,
 		type SourceTier
 	} from './web-scout';
 
@@ -27,6 +30,7 @@
 
 	let ready = false;
 	let expanded = false;
+	let filter: SourceFilter = 'all';
 	let verdicts: Record<string, ScoutVerdict> = {};
 	let lastKey = '';
 	let paid = 0;
@@ -41,12 +45,21 @@
 	});
 
 	$: analysis = analyzeSearchSources(urls);
+	$: rank = sourceRankOf($save);
 	$: runKey = sourceRunKey(query, urls);
 	$: if (runKey !== lastKey) {
 		lastKey = runKey;
 		verdicts = {};
+		filter = 'all';
 		paid = 0;
 	}
+	$: activeFilter = (
+		filter !== 'all' && analysis.counts[filter] === 0 ? 'all' : filter
+	) as SourceFilter;
+	$: visibleItems = filterSearchSources(analysis.items, activeFilter);
+	$: unmarkedOfficial = analysis.items.filter(
+		(i) => i.tier === 'official' && verdicts[i.url] !== 'trust'
+	);
 	$: rewarded = sourceScoutRewarded($save, runKey);
 	$: trustedCount = Object.values(verdicts).filter((v) => v === 'trust').length;
 	$: doubtedCount = Object.values(verdicts).filter((v) => v === 'doubt').length;
@@ -64,6 +77,16 @@
 		}
 		setMuted($save.pref.mute === true);
 		play('tap');
+	}
+
+	function trustAllOfficial() {
+		if (!unmarkedOfficial.length) return;
+		const next = { ...verdicts };
+		for (const item of unmarkedOfficial) next[item.url] = 'trust';
+		verdicts = next;
+		setMuted($save.pref.mute === true);
+		play('tap');
+		buzz(12);
 	}
 
 	function claim() {
@@ -95,7 +118,12 @@
 		<header class="plb-head">
 			<img class="plb-icon" src={artUrl('cargo-beacon')} alt="" />
 			<div class="plb-text">
-				<b>信源雷达 · {analysis.uniqueHosts} 个网站</b>
+				<div class="plb-line">
+					<b>信源雷达 · {analysis.uniqueHosts} 个网站</b>
+					{#if rank.runs > 0}
+						<span class="plb-chip" data-halo-ws-rank>{rank.title} · {rank.runs} 次</span>
+					{/if}
+				</div>
 				<small>{analysis.items.length} 条链接，{analysis.note}</small>
 			</div>
 			{#if rewarded}
@@ -113,9 +141,22 @@
 		<div class="plb-row" aria-label="信源构成">
 			{#each TIER_ORDER as tier (tier)}
 				{#if analysis.counts[tier] > 0}
-					<span class="plb-chip" data-tier={tier}>
-						{TIER_META[tier].short} {analysis.counts[tier]}
-					</span>
+					{#if expanded && analysis.items.length >= 2}
+						<button
+							type="button"
+							class="plb-pick {activeFilter === tier ? 'is-on' : ''}"
+							aria-pressed={activeFilter === tier}
+							data-tier={tier}
+							data-halo-ws-filter={tier}
+							on:click={() => (filter = activeFilter === tier ? 'all' : tier)}
+						>
+							{TIER_META[tier].short} {analysis.counts[tier]}
+						</button>
+					{:else}
+						<span class="plb-chip" data-tier={tier}>
+							{TIER_META[tier].short} {analysis.counts[tier]}
+						</span>
+					{/if}
 				{/if}
 			{/each}
 			<button
@@ -130,8 +171,20 @@
 		</div>
 
 		{#if expanded}
+			{#if unmarkedOfficial.length > 0}
+				<div class="plb-row">
+					<button
+						type="button"
+						class="plb-btn"
+						data-halo-ws-trust-official
+						on:click={trustAllOfficial}
+					>
+						官方站一键标采信（{unmarkedOfficial.length}）
+					</button>
+				</div>
+			{/if}
 			<ul class="plb-list" aria-label="来源质检列表">
-				{#each analysis.items.slice(0, 8) as item (item.url)}
+				{#each visibleItems.slice(0, 8) as item (item.url)}
 					{@const v = verdicts[item.url]}
 					<li class="plb-item" data-tier={item.tier}>
 						<div class="plb-line">

@@ -156,3 +156,57 @@ export function logbookStatsOf(s: OrbitSave) {
 		excerpts: num(s, 'logbook.excerpts')
 	};
 }
+
+export interface VoyageProfile {
+	minutes: number;
+	paceLabel: string;
+	codeHeavy: boolean;
+}
+
+/** Estimate reading duration and classify the shape of a conversation branch. */
+export function voyageReadingProfile(summary: VoyageLogSummary): VoyageProfile {
+	const minutes = Math.max(1, Math.round(summary.totalChars / 420));
+	const codeHeavy = summary.waypoints.some((w) => w.kind === 'code');
+	const paceLabel =
+		summary.reportCount > 0
+			? '报告归档航程'
+			: summary.totalChars >= 6000
+				? '长篇深度航程'
+				: codeHeavy
+					? '代码实战航程'
+					: '轻快对谈航程';
+	return { minutes, paceLabel, codeHeavy };
+}
+
+/** Latest bookmarked (`kept === true`) turns for 1-tap navigation. */
+export function keptWaypointsOf(
+	rows: readonly VoyageRowLike[],
+	limit = 3
+): Array<{ id: string; preview: string }> {
+	const out: Array<{ id: string; preview: string }> = [];
+	const list = Array.isArray(rows) ? rows : [];
+	for (let i = list.length - 1; i >= 0 && out.length < limit; i--) {
+		const row = list[i];
+		if (!row?.kept || !row.id) continue;
+		out.push({
+			id: row.id,
+			preview: compactPreview(row.preview || row.report || row.text, 24)
+		});
+	}
+	return out;
+}
+
+export interface LogbookRank {
+	runs: number;
+	jumps: number;
+	excerpts: number;
+	tier: number;
+	title: string;
+}
+
+export function logbookRankOf(s: OrbitSave): LogbookRank {
+	const { runs, jumps, excerpts } = logbookStatsOf(s);
+	const tier = runs >= 8 ? 3 : runs >= 3 ? 2 : runs >= 1 ? 1 : 0;
+	const titles = ['见习记录员', '航线领航员', '黑匣子档案官', '星图总编'];
+	return { runs, jumps, excerpts, tier, title: titles[tier] };
+}

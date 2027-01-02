@@ -211,3 +211,43 @@ export function cargoStatsOf(s: OrbitSave) {
 		touched: num(s, 'cargo.touched')
 	};
 }
+
+/** Estimate bytes reclaimable by keeping one copy of each exact name+size duplicate group. */
+export function cargoRedundantBytes(files: readonly CargoFileLike[]): number {
+	const groups = new Map<string, { count: number; size: number }>();
+	for (const f of files ?? []) {
+		const name = (f.name || '').trim().toLowerCase();
+		const size = typeof f.size === 'number' && Number.isFinite(f.size) && f.size > 0 ? f.size : 0;
+		if (!name || !size) continue;
+		const key = `${name}|${size}`;
+		const cur = groups.get(key);
+		if (cur) cur.count += 1;
+		else groups.set(key, { count: 1, size });
+	}
+	let total = 0;
+	for (const g of groups.values()) {
+		if (g.count >= 2) total += (g.count - 1) * g.size;
+	}
+	return total;
+}
+
+export function filesOfCargoCategory(
+	files: readonly CargoFileLike[],
+	category: CargoCategory
+): CargoFileLike[] {
+	return (files ?? []).filter((f) => classifyCargoFile(f) === category);
+}
+
+export interface CargoRank {
+	days: number;
+	touched: number;
+	tier: number;
+	title: string;
+}
+
+export function cargoRankOf(s: OrbitSave): CargoRank {
+	const { days, touched } = cargoStatsOf(s);
+	const tier = days >= 8 ? 3 : days >= 3 ? 2 : days >= 1 ? 1 : 0;
+	const titles = ['新晋舱管', '整舱值班员', '资深理货官', '星港大舱长'];
+	return { days, touched, tier, title: titles[tier] };
+}

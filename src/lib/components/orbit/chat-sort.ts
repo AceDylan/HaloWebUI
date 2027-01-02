@@ -147,3 +147,47 @@ export function sortStatsOf(s: OrbitSave) {
 		bestStreak: num(s, 'sort.best')
 	};
 }
+
+export interface SortQueueInsights {
+	totalUnfiled: number;
+	hintedCount: number;
+	folderCounts: Array<{ folderId: string; folderName: string; count: number }>;
+}
+
+/** Summarise how many unfiled chats already match an existing folder hint. */
+export function sortQueueInsights(
+	unfiled: readonly SortChatLike[],
+	folders: readonly SortFolderLike[]
+): SortQueueInsights {
+	const counts = new Map<string, { folderId: string; folderName: string; count: number }>();
+	let hintedCount = 0;
+	const folderList = [...folders];
+	for (const chat of unfiled ?? []) {
+		const hint = suggestFolderForChat(chat, folderList);
+		if (!hint) continue;
+		hintedCount += 1;
+		const row = counts.get(hint.folderId);
+		if (row) row.count += 1;
+		else counts.set(hint.folderId, { folderId: hint.folderId, folderName: hint.folderName, count: 1 });
+	}
+	return {
+		totalUnfiled: unfiled?.length ?? 0,
+		hintedCount,
+		folderCounts: [...counts.values()].sort((a, b) => b.count - a.count)
+	};
+}
+
+export interface SortRank {
+	rounds: number;
+	moved: number;
+	bestStreak: number;
+	tier: number;
+	title: string;
+}
+
+export function sortRankOf(s: OrbitSave): SortRank {
+	const { rounds, moved, bestStreak } = sortStatsOf(s);
+	const tier = rounds >= 8 ? 3 : rounds >= 3 ? 2 : rounds >= 1 ? 1 : 0;
+	const titles = ['见习分拣员', '快闪理线员', '航道归档师', '星港总调度'];
+	return { rounds, moved, bestStreak, tier, title: titles[tier] };
+}

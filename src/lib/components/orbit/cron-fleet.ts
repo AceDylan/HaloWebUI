@@ -145,3 +145,63 @@ export function buildCronTriagePrompt(alerts: CronRouteBadge[]): string {
 	});
 	return `请帮我排查以下 ${alerts.length} 个最近运行出错的 Hermes 定时任务，先只读查日志定位根因并给出修复建议：\n${lines.join('\n')}`;
 }
+
+export interface NextLaunchInfo {
+	id: string;
+	name: string;
+	atMs: number;
+	inMinutes: number;
+	label: string;
+}
+
+/** Find the earliest upcoming scheduled run across active jobs. */
+export function nextCronLaunch(
+	jobs: readonly CronJobLike[],
+	nowMs = Date.now()
+): NextLaunchInfo | null {
+	let best: { id: string; name: string; atMs: number } | null = null;
+	for (const job of jobs ?? []) {
+		if (!isJobActive(job) || !job.next_run_at) continue;
+		const atMs = Date.parse(job.next_run_at);
+		if (!Number.isFinite(atMs) || atMs < nowMs - 60_000) continue;
+		if (!best || atMs < best.atMs) {
+			best = {
+				id: job.id,
+				name: (job.name || job.id || '未命名定时任务').trim(),
+				atMs
+			};
+		}
+	}
+	if (!best) return null;
+	const diffMin = Math.max(0, Math.round((best.atMs - nowMs) / 60_000));
+	let label: string;
+	if (diffMin < 1) {
+		label = '即将起飞';
+	} else if (diffMin < 60) {
+		label = `${diffMin} 分钟后`;
+	} else if (diffMin < 1440) {
+		const h = Math.floor(diffMin / 60);
+		const m = diffMin % 60;
+		label = m > 0 ? `${h} 小时 ${m} 分后` : `${h} 小时后`;
+	} else {
+		label = `${Math.round(diffMin / 1440)} 天后`;
+	}
+	return { ...best, inMinutes: diffMin, label };
+}
+
+export interface CronTierCounts {
+	star: number;
+	gold: number;
+	silver: number;
+	bronze: number;
+}
+
+/** Count healthy route reliability tiers across the fleet. */
+export function cronTierCounts(fleet: CronFleetSummary): CronTierCounts {
+	const out: CronTierCounts = { star: 0, gold: 0, silver: 0, bronze: 0 };
+	for (const route of Object.values(fleet.routes)) {
+		if (route.failing) continue;
+		out[route.tier] += 1;
+	}
+	return out;
+}

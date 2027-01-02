@@ -15,7 +15,10 @@
 	import {
 		analyzeVoyageRows,
 		claimLogbookReward,
+		keptWaypointsOf,
+		logbookRankOf,
 		logbookRewarded,
+		voyageReadingProfile,
 		type VoyageRowLike
 	} from './voyage-log';
 
@@ -42,6 +45,9 @@
 	});
 
 	$: summary = analyzeVoyageRows(rows);
+	$: profile = voyageReadingProfile(summary);
+	$: keptPoints = keptWaypointsOf(rows);
+	$: rank = logbookRankOf($save);
 	$: chatKey = chatId || `branch-${summary.total}-${summary.totalChars}`;
 	$: rewarded = logbookRewarded($save, chatKey);
 
@@ -79,7 +85,13 @@
 		<header class="plb-head">
 			<img class="plb-icon" src={artUrl('icon-book')} alt="" />
 			<div class="plb-text">
-				<b>航线黑匣子</b>
+				<div class="plb-line">
+					<b>航线黑匣子</b>
+					<span class="plb-tag" data-halo-vl-pace>{profile.paceLabel} · 约 {profile.minutes} 分钟</span>
+					{#if rank.runs > 0}
+						<span class="plb-chip" data-halo-vl-rank>{rank.title}</span>
+					{/if}
+				</div>
 				<small>
 					提问 {summary.userCount} · 回复 {summary.assistantCount}{#if summary.reportCount} · 报告 {summary.reportCount}{/if} · 收藏 {summary.keptCount} · 约 {summary.totalChars >= 1000 ? `${(summary.totalChars / 1000).toFixed(1)}k` : summary.totalChars} 字
 				</small>
@@ -101,6 +113,23 @@
 					>
 						<b>{wp.badge}</b>
 						<span>{wp.preview}</span>
+					</button>
+				{/each}
+			</div>
+		{/if}
+
+		{#if keptPoints.length}
+			<div class="plb-row" data-halo-vl-kept-list>
+				<span class="plb-note">★ 收藏直达：</span>
+				{#each keptPoints as kp (kp.id)}
+					<button
+						type="button"
+						class="plb-pick"
+						data-halo-vl-kept={kp.id}
+						title={kp.preview}
+						on:click={() => jumpTo(kp.id)}
+					>
+						★ {kp.preview}
 					</button>
 				{/each}
 			</div>

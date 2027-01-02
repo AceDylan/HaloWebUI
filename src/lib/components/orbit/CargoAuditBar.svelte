@@ -12,7 +12,10 @@
 	import {
 		auditCargoFiles,
 		cargoAuditRewarded,
+		cargoRankOf,
+		cargoRedundantBytes,
 		claimCargoAuditReward,
+		filesOfCargoCategory,
 		formatCargoBytes,
 		type CargoFileLike
 	} from './cargo-audit';
@@ -44,6 +47,8 @@
 	});
 
 	$: report = auditCargoFiles(files, totalCount, totalBytes);
+	$: redundantBytes = cargoRedundantBytes(files);
+	$: rank = cargoRankOf($save);
 	$: todayKey = dayKey();
 	$: rewarded = cargoAuditRewarded($save, todayKey);
 
@@ -75,8 +80,13 @@
 		<header class="plb-head">
 			<img class="plb-icon" src={artUrl('bld-cargo-0')} alt="" />
 			<div class="plb-text">
-				<b>星港货舱盘点</b>
-				<span class="plb-tag">{report.statusBadge}</span>
+				<div class="plb-line">
+					<b>星港货舱盘点</b>
+					<span class="plb-tag">{report.statusBadge}</span>
+					{#if rank.days > 0}
+						<span class="plb-chip" data-halo-ca-rank>{rank.title} · {rank.days} 天</span>
+					{/if}
+				</div>
 				<small>
 					已载 {report.loadedCount} / {report.totalCount} 份 · {formatCargoBytes(report.knownBytes)} · AI 生成 {report.generatedCount} · 上传 {report.uploadedCount} · ★ {report.favoriteCount}{#if filtered}（当前为筛选视图）{/if}
 				</small>
@@ -99,10 +109,28 @@
 			</div>
 			<div class="plb-row">
 				{#each report.slices as slice (slice.key)}
-					<span class="plb-chip" data-cat={slice.key}>
-						{slice.label} {slice.count}（{slice.pct}%）
-					</span>
+					{#if onSelectFiles}
+						<button
+							type="button"
+							class="plb-pick"
+							data-cat={slice.key}
+							data-halo-ca-cat={slice.key}
+							title={`一键选中全部${slice.label}（${slice.count} 份）`}
+							on:click={() => pickGroup(filesOfCargoCategory(files, slice.key))}
+						>
+							{slice.label} {slice.count}（{slice.pct}%）
+						</button>
+					{:else}
+						<span class="plb-chip" data-cat={slice.key}>
+							{slice.label} {slice.count}（{slice.pct}%）
+						</span>
+					{/if}
 				{/each}
+				{#if redundantBytes > 0}
+					<span class="plb-chip is-warn" data-halo-ca-redundant>
+						重复可省约 {formatCargoBytes(redundantBytes)}
+					</span>
+				{/if}
 			</div>
 		{/if}
 

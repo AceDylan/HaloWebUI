@@ -11,7 +11,13 @@
 	import { artUrl } from './art';
 	import { offPlays } from './off';
 	import PlayOff from './PlayOff.svelte';
-	import { analyzeCronFleet, buildCronTriagePrompt, type CronJobLike } from './cron-fleet';
+	import {
+		analyzeCronFleet,
+		buildCronTriagePrompt,
+		cronTierCounts,
+		nextCronLaunch,
+		type CronJobLike
+	} from './cron-fleet';
 	import { countSettled, cronErrandKey, cronOptions, settleCron, type ErrandDone, type ErrandOption } from './errands';
 	import { rescueText, rescuing, settleRescues } from './rescue';
 	import { closeSave, openSave, save } from './save';
@@ -24,6 +30,7 @@
 	export let onChanged: (() => void) | undefined = undefined;
 
 	let ready = false;
+	let showAllAlerts = false;
 	let busy = '';
 	let sure = '';
 	let sureText = '';
@@ -40,6 +47,9 @@
 	});
 
 	$: fleet = analyzeCronFleet(jobs);
+	$: nextLaunch = nextCronLaunch(jobs);
+	$: tiers = cronTierCounts(fleet);
+	$: visibleAlerts = showAllAlerts ? fleet.alerts : fleet.alerts.slice(0, 3);
 	$: triagePrompt = buildCronTriagePrompt(fleet.alerts);
 	$: if (ready && owner) void hear(jobs);
 	/** the ships sent off again: home, or not */
@@ -119,6 +129,16 @@
 					<span class="plb-note">
 						{fleet.statusText} · 一共跑过 {fleet.totalRuns} 次
 					</span>
+					{#if nextLaunch}
+						<span class="plb-chip" data-halo-cron-next>
+							下一班：{nextLaunch.label} · {nextLaunch.name}
+						</span>
+					{/if}
+					{#if tiers.star > 0 || tiers.gold > 0 || fleet.paused > 0}
+						<span class="plb-chip" data-halo-cron-tiers>
+							{#if tiers.star > 0}星耀 {tiers.star}{/if}{#if tiers.star > 0 && tiers.gold > 0} · {/if}{#if tiers.gold > 0}黄金 {tiers.gold}{/if}{#if (tiers.star > 0 || tiers.gold > 0) && fleet.paused > 0} · {/if}{#if fleet.paused > 0}暂停 {fleet.paused}{/if}
+						</span>
+					{/if}
 				</div>
 				{#if said}<small role="status" data-halo-cron-said>{said}{#if undo}<button type="button" class="plb-btn is-link" on:click={takeBack}>撤销</button>{/if}</small>{/if}
 			</div>
@@ -139,7 +159,7 @@
 			<div class="plb-item" role="status" data-halo-cron-alerts>
 				<div class="plb-grow">
 					<b>{fleet.alerts.length} 条航线没跑成：</b>
-					{#each fleet.alerts.slice(0, 3) as a (a.id)}
+					{#each visibleAlerts as a (a.id)}
 						<div class="cf-alert">
 							<span>{a.name}{#if a.errorText}（{a.errorText.slice(0, 48)}{a.errorText.length > 48 ? '…' : ''}）{/if}</span>
 							{#if rescuing(a.id)}<small>又发了一船，等它到港</small>{/if}
@@ -153,6 +173,16 @@
 							{#if sure.startsWith(`${a.id}:`)}<small class="cf-sure" role="status">{sureText}<button type="button" class="plb-btn is-link" on:click={() => (sure = '')}>再想想</button></small>{/if}
 						</div>
 					{/each}
+					{#if fleet.alerts.length > 3}
+						<button
+							type="button"
+							class="plb-btn is-link"
+							data-halo-cron-more
+							on:click={() => (showAllAlerts = !showAllAlerts)}
+						>
+							{showAllAlerts ? '收起到前 3 条' : `展开全部 ${fleet.alerts.length} 条报错`}
+						</button>
+					{/if}
 				</div>
 				<div class="plb-row">
 					<button type="button" class="plb-btn" data-halo-cron-copy on:click={copyTriage}>

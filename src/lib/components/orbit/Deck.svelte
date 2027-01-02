@@ -11,6 +11,7 @@
 	import { bank, dailyOf, heatOpen, setOut, type Result, type Run } from './deck-engine';
 	import { crewOf, dutyNames, onDuty, roster, weekOf } from './crew-live';
 	import { heroes, heroOf } from './heroes';
+	import { deckLiveOf } from './live-boosts';
 	import { dayKey } from './rand';
 	import { add, change, earn, keepRound, keptRound, num, own, prefer, save, stockOf } from './save';
 	import { buzz, play } from './sfx';
@@ -41,6 +42,7 @@
 	$: heat = Math.min(most, Number($save.pref[`dk.heat${who}`] ?? most));
 	$: mate = mateOf(String($save.pref['dk.mate'] ?? 'halo')) ?? mates[0];
 	$: withMate = mateLevel($save, mate) ? mate : mates[0];
+	$: liveDeck = deckLiveOf($roster, who, withMate.id);
 	$: line = mates.map((m) => ({ m, one: crewOf(m.id, $roster) })).map(({ m, one }) => ({ m, duty: one.duty, did: onDuty(one) ? weekOf(one) + 1 : one.duty === 'rest' ? -1 : 0 })).sort((a, b) => b.did - a.did);
 	$: day = dayKey();
 	$: daily = dailyOf(day);
@@ -61,7 +63,16 @@
 		sure = null;
 		if (kept) settleRun(kept);
 		result = null;
-		run = setOut($save, { hero: who, mate: withMate.id, heat, mode, day, seed: Math.floor(Math.random() * 4294967296) });
+		run = setOut($save, {
+			hero: who,
+			mate: withMate.id,
+			heat,
+			mode,
+			day,
+			seed: Math.floor(Math.random() * 4294967296),
+			liveHp: liveDeck.heroHp,
+			liveGold: liveDeck.mateGold
+		});
 		kept = null;
 		keep();
 		play('level');
@@ -172,7 +183,7 @@
 							<b>{h.name} <span class="g-tag">Lv.{lv[i].level}</span></b>
 							<span class="g-bar"><i style:width={`${(lv[i].into / lv[i].need) * 100}%`} style:background={h.color}></i></span>
 							<small>{heroNotes[i]}</small>
-							<small>生命 {LIVES[i] + heroLife(lv[i].level)} · 通关 {num($save, `dk.won.${i}`)} 次</small>
+							<small>生命 {LIVES[i] + heroLife(lv[i].level)}{who === i && liveDeck.heroHp ? `（+${liveDeck.heroHp} 在岗）` : ''} · 通关 {num($save, `dk.won.${i}`)} 次</small>
 						</button>
 					{/each}
 				</div>
@@ -186,9 +197,12 @@
 						</div>
 						<small>{heat ? `${heats.slice(Math.max(0, heat - 3), heat).join('；')}${heat > 3 ? `；以及前 ${heat - 3} 条` : ''}。奖励 +${heat * 12}%` : most ? '奖励照常。' : '通关一次，就打开危险 1，一共 20 级。'}</small>
 					</section>
-					<section class="g-card mate">
+					<section class="g-card mate" data-halo-deck-live-mate>
 						<img src={artUrl(`hface-${withMate.id}`)} alt="" />
-						<div><b>同行：{heroOf(withMate.id).name} <span class="g-tag">{mateLevel($save, withMate)} 级</span></b><small>{withMate.about(mateLevel($save, withMate))}</small></div>
+						<div>
+							<b>同行：{heroOf(withMate.id).name} <span class="g-tag">{mateLevel($save, withMate)} 级</span></b>
+							<small>{withMate.about(mateLevel($save, withMate))}{#if liveDeck.mateReason} · <b>{liveDeck.mateReason}</b>{/if}</small>
+						</div>
 						<button type="button" class="g-btn is-small" on:click={() => (tab = 'mates')}>换人</button>
 					</section>
 				</div>
@@ -235,9 +249,10 @@
 					{#each line as { m, duty } (m.id)}
 						{@const level = mateLevel($save, m)}
 						{@const h = heroOf(m.id)}
+						{@const mateLive = deckLiveOf($roster, who, m.id)}
 						<div class="g-card relic" class:is-pick={level && withMate.id === m.id} style:--tint={h.tint}>
 							<img src={artUrl(`hero-${m.id}-0`)} alt="" class:is-shade={!level} />
-							<div><b>{h.name} <span class="g-tag">{level ? `${level} 级` : h.role}</span> <span class="g-tag" class:is-up={duty === 'busy' || duty === 'duty'}>{dutyNames[duty]}</span></b><small>{m.about(Math.max(1, level))}{level && level < MATE_MAX ? ` → ${m.about(level + 1)}` : ''}</small>
+							<div><b>{h.name} <span class="g-tag">{level ? `${level} 级` : h.role}</span> <span class="g-tag" class:is-up={duty === 'busy' || duty === 'duty'}>{dutyNames[duty]}</span>{#if mateLive.mateGold > 0} <span class="g-tag is-live" data-halo-deck-mate-live={m.id}>+{mateLive.mateGold} 开局金币</span>{/if}</b><small>{m.about(Math.max(1, level))}{level && level < MATE_MAX ? ` → ${m.about(level + 1)}` : ''}</small>
 								<span class="acts">
 									{#if level}<button type="button" class="g-btn is-small" disabled={withMate.id === m.id} on:click={() => (change((s) => prefer(s, 'dk.mate', m.id)), play('tap'))}>{withMate.id === m.id ? '同行中' : '带上'}</button>{/if}
 									{#if level < MATE_MAX}<button type="button" class="g-btn is-small is-gold" disabled={shards < mateCost(m, level) || (!level && duty === 'rest')} on:click={() => levelUp(m)}><img src={artUrl('icon-star')} alt="碎片" />{mateCost(m, level)} {level ? '升级' : '请来'}</button>{/if}
@@ -497,6 +512,9 @@
 	}
 	.relic.is-pick {
 		background: #fff3c4;
+	}
+	.is-live {
+		background: #ffe48a;
 	}
 	.acts {
 		display: flex;

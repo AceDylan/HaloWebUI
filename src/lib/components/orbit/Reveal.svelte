@@ -15,6 +15,7 @@
 	export let won: { stars: number; coins: number; candy: number } | null;
 	export let canReturn: boolean;
 	export let use: (image: GalleryImage) => void;
+	export let onAlchemy: ((image: GalleryImage) => void) | null = null;
 	/** '' for no next round */
 	export let next: string;
 	export let onNext: () => void;
@@ -98,6 +99,7 @@
 			<div class="g-acts">
 				<button type="button" class="g-btn is-small" on:click={copy} disabled={!image.prompt}>复制提示词</button>
 				<button type="button" class="g-btn is-small" class:is-gold={starred} aria-pressed={starred} on:click={star}>{starred ? '已收藏' : '收藏'}</button>
+				{#if onAlchemy && image.prompt}<button type="button" class="g-btn is-small is-mint" data-halo-reveal-alchemy on:click={() => onAlchemy?.(image)}>拿去炼金拆卡</button>{/if}
 				{#if canReturn}<button type="button" class="g-btn is-small is-sky" on:click={() => use(image)}>拿去再画</button>{/if}
 			</div>
 		{/if}

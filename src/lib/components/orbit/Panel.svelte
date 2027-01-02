@@ -3,15 +3,25 @@
 	import { goto } from '$app/navigation';
 	import { user } from '$lib/stores';
 	import type { GalleryImage } from '$lib/utils/image-studio-storage';
+	import {
+		answerOrbitApproval,
+		orbitApproval,
+		orbitPanelOpen,
+		releaseOrbitApproval,
+		setOrbitApprovalMinimized
+	} from './approval-bridge';
 	import { artUrl } from './art';
 	import { loadCrew } from './crew-live';
 	import { alloyOf, fleetOf, type Mission } from './orbit';
+	import { countAsk, loadErrands } from './errands';
 	import { change, closeSave, coinsOf, freshSave, openSave, prefer, save, saveSynced } from './save';
-	import { closeSound, play, setMuted } from './sfx';
-	import { loadErrands } from './errands';
-	import { backToRound, holdClose, placeNames, portGo, resting, type Place } from './ui';
+	import { buzz, closeSound, play, setMuted } from './sfx';
+	import { backToRound, covered, holdClose, placeNames, portGo, resting, taskNews, type Place } from './ui';
 	import { startMission } from './today';
 	import { loadVoyages, recallVoyages, voyages, voyagesOffline } from './voyages';
+	import PortApprovalSheet from './PortApprovalSheet.svelte';
+	import PortAskSheet from './PortAskSheet.svelte';
+	import type { PortAskItem } from './port-asks';
 	import TaskStrip from './TaskStrip.svelte';
 	import Port from './Port.svelte';
 	import Voyage from './Voyage.svelte';
@@ -46,6 +56,7 @@
 	export let place: Place = 'port';
 	export let images: GalleryImage[] = [];
 	export let onUse: ((image: GalleryImage) => void) | undefined = undefined;
+	export let seedImage: GalleryImage | null = null;
 
 	const dispatch = createEventDispatcher();
 	const owner = $user?.id ?? '';
@@ -54,6 +65,9 @@
 	let ready = false;
 	/** put aside with a round under way: paused, behind a button that brings it back */
 	let parked = false;
+	let alchemySeed: GalleryImage | null = seedImage;
+	let activeAsk: PortAskItem | null = null;
+	let answeredAskKeys = new Set<string>();
 	const admin = $user?.role === 'admin';
 	// what was known last time, so that levels and alloy do not start from nothing
 	if (admin) recallVoyages(owner);
@@ -71,36 +85,83 @@
 		void loadCrew(10_000);
 	};
 
+	let lastApprovalId = '';
+	$: if ($orbitApproval && !$orbitApproval.minimized && $orbitApproval.request.request_id !== lastApprovalId) {
+		lastApprovalId = $orbitApproval.request.request_id;
+		$holdClose?.();
+		taskNews.update((n) => n + 1);
+		play('snap');
+		buzz([45, 35, 45]);
+	} else if (!$orbitApproval) {
+		lastApprovalId = '';
+	}
+
+	$: covered.set(!!activeAsk || (!!$orbitApproval && !$orbitApproval.minimized));
+
 	onMount(() => {
 		box.showModal();
 		portGo.set((href) => void openChat(href));
+		orbitPanelOpen.set(true);
 		void openSave(owner).finally(() => {
 			ready = true;
 			if (owner) void loadErrands(owner, admin);
 		});
 		news();
-		return () => box?.close();
+		return () => {
+			orbitPanelOpen.set(false);
+			releaseOrbitApproval();
+			box?.close();
+		};
 	});
 	onDestroy(() => {
+		orbitPanelOpen.set(false);
+		releaseOrbitApproval();
 		holdClose.set(null);
 		resting.set(false);
+		covered.set(false);
 		backToRound.set(null);
 		portGo.set(null);
 		closeSave(owner);
 		closeSound();
 	});
 
+	function openAsk(item: PortAskItem) {
+		$holdClose?.();
+		play('tap');
+		activeAsk = item;
+	}
+	/** A question counts as it does on a 真事卡, once; for a command nothing is given, whatever one says to it. */
+	function markAskAnswered(key: string) {
+		answeredAskKeys = new Set([...answeredAskKeys, key]);
+		if (activeAsk?.ask.type === 'question') countAsk(key);
+		activeAsk = null;
+	}
+
 	function leave() {
+		if ($orbitApproval && !$orbitApproval.minimized) return;
+		if (activeAsk) {
+			activeAsk = null;
+			return;
+		}
 		if ($holdClose) $holdClose();
 		else box.close();
 	}
 	function go(to: Place) {
 		if ($holdClose) return $holdClose();
 		play('tap');
+		if (to !== 'alchemy') alchemySeed = null;
 		place = to;
 	}
-	/** Off to a page. A round under way is not lost: it pauses, and the window waits for one's return. */
+	function sendToAlchemy(image: GalleryImage) {
+		if ($holdClose) return $holdClose();
+		alchemySeed = image;
+		play('tap');
+		place = 'alchemy';
+	}
+	/** Off to a page. A round under way is not lost: it pauses, and the window waits for one's return.
+	 * Until then a command to approve is asked about on the page again, and not behind it. */
 	async function openChat(target: string) {
+		activeAsk = null;
 		if ($holdClose) {
 			$holdClose();
 			// a game that had nothing to keep just left
@@ -109,6 +170,8 @@
 			resting.set(parked);
 			backToRound.set(parked ? back : null);
 		}
+		orbitPanelOpen.set(false);
+		releaseOrbitApproval();
 		box.close();
 		if (!target) return;
 		void goto(target.startsWith('/') ? target : `/c/${target}`);
@@ -119,6 +182,7 @@
 		resting.set(false);
 		backToRound.set(null);
 		box.showModal();
+		orbitPanelOpen.set(true);
 		void freshSave();
 		void loadErrands(owner, admin);
 		news();
@@ -145,6 +209,15 @@
 	aria-label={placeNames[place]}
 	on:click={(e) => e.target === box && leave()}
 	on:cancel={(e) => {
+		if ($orbitApproval && !$orbitApproval.minimized) {
+			e.preventDefault();
+			return;
+		}
+		if (activeAsk) {
+			e.preventDefault();
+			activeAsk = null;
+			return;
+		}
 		if (!$holdClose) return;
 		e.preventDefault();
 		$holdClose();
@@ -179,7 +252,15 @@
 				<svg viewBox="0 0 20 20" aria-hidden="true"><path d="m5.500 5.500 9 9m0-9-9 9" /></svg>
 			</button>
 		</header>
-		<TaskStrip onOpen={openChat} onFinished={news} quiet={place !== 'port'} />
+		<TaskStrip
+			onOpen={openChat}
+			onFinished={news}
+			onOpenAsk={openAsk}
+			onGo={go}
+			currentPlace={place}
+			{answeredAskKeys}
+			quiet={place !== 'port'}
+		/>
 		{#if ready && ((admin && $voyagesOffline) || !$saveSynced)}
 			<p class="g-note">{!$saveSynced ? '没连上服务器，进度先记在这台设备上，连上后自动合并。' : '没连上任务记录，补给箱和合金按上次看到的算。'}</p>
 		{/if}
@@ -194,7 +275,7 @@
 			{:else if place === 'fishing'}
 				<Fishing />
 			{:else if place === 'treasure'}
-				<Treasure {images} {use} canReturn={!!onUse} />
+				<Treasure {images} {use} canReturn={!!onUse} onAlchemy={sendToAlchemy} />
 			{:else}
 				{#await enter(roomOf)}
 					<div class="g-wait"><img src={artUrl('icon-chest')} alt="" /><span>正在过去…</span></div>
@@ -204,11 +285,13 @@
 					{:else if place === 'diner' || place === 'tower'}
 						<svelte:component this={room.default} {fleet} {go} />
 					{:else if place === 'alchemy'}
-						<svelte:component this={room.default} {use} canReturn={!!onUse} />
+						<svelte:component this={room.default} {use} canReturn={!!onUse} {images} seedImage={alchemySeed} />
 					{:else if place === 'mastery' || place === 'gate'}
 						<svelte:component this={room.default} {go} />
 					{:else if place === 'crew'}
 						<svelte:component this={room.default} {fleet} {go} leaveFor={openChat} />
+					{:else if place === 'cargo'}
+						<svelte:component this={room.default} {fleet} leaveFor={openChat} />
 					{:else if place === 'dex'}
 						<svelte:component this={room.default} {go} />
 					{:else if place === 'taste'}
@@ -223,6 +306,22 @@
 				{:catch}
 					<div class="g-wait"><img src={artUrl('icon-chest')} alt="" /><span>没打开，多半是网站刚更新过。刷新页面再来。</span></div>
 				{/await}
+			{/if}
+			{#if $orbitApproval && !$orbitApproval.minimized}
+				<PortApprovalSheet
+					request={$orbitApproval.request}
+					chatId={$orbitApproval.chatId}
+					onAnswer={(choice) => void answerOrbitApproval(choice)}
+					onMinimize={() => setOrbitApprovalMinimized(true)}
+					onOpenChat={openChat}
+				/>
+			{:else if activeAsk}
+				<PortAskSheet
+					item={activeAsk}
+					onAnswered={markAskAnswered}
+					onClose={() => (activeAsk = null)}
+					onOpenChat={openChat}
+				/>
 			{/if}
 		</main>
 	</div>

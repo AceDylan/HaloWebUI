@@ -96,7 +96,10 @@
 						{:else}<button type="button" on:click={() => go(m)}>去做</button>{/if}
 					</li>
 				{/each}
-				<li class="foot">每件 {MISSION_COINS} 星币，三件都做完再得 {MISSION_ALL_COINS} 和一颗星糖；同一件多做不多得。</li>
+				<li class="foot">
+					<span>每件 {MISSION_COINS} 星币，三件都做完再得 {MISSION_ALL_COINS} 和一颗星糖；同一件多做不多得。</span>
+					<button type="button" class="foot-port" data-halo-today-port on:click={() => void launch('port')}>打开星港 ›</button>
+				</li>
 			</ul>
 		{/if}
 	</section>
@@ -244,9 +247,21 @@
 		font-size: 12px;
 	}
 	li.foot {
+		flex-wrap: wrap;
+		justify-content: space-between;
+		gap: 6px 10px;
 		min-height: 0;
 		padding-top: 7px;
 		color: var(--color-gray-500);
 		font-size: 11.5px;
+	}
+	.foot-port {
+		min-height: 30px;
+		padding: 0 11px;
+		color: var(--color-gray-900);
+		font-size: 11.5px;
+	}
+	:global(.dark) .foot-port {
+		color: var(--color-gray-100);
 	}
 </style>

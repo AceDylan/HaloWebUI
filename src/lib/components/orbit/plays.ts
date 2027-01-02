@@ -171,6 +171,16 @@ export const plays: PlayOf[] = [
 		told: (s) => (times(s, 'hunt') ? `审过 ${times(s, 'hunt')} 部，一起找到 ${num(s, 'hunt.hit')} 处，只有你看出来 ${num(s, 'hunt.mine')} 处` : '')
 	},
 	{
+		id: 'takeout',
+		kind: 'tk',
+		name: '随船便当',
+		icon: 'dish-sushi',
+		when: '后台任务在跑时，给那艘飞船配一份便当，任务做完开箱时带回星球特产。',
+		page: 'chat',
+		href: '',
+		told: (s) => (num(s, 'tk.done') ? `送达 ${num(s, 'tk.done')} 份` : '')
+	},
+	{
 		id: 'bet',
 		kind: 'bet',
 		name: '押一关',

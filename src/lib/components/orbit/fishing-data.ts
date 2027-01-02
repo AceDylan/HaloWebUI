@@ -185,14 +185,22 @@ export interface Scene {
 	/** levels of the two that change who comes */
 	lure?: number;
 	charm?: number;
+	/** optional bonus tide triggered by live HaloWebUI activity (additive to base clock weather) */
+	tide?: Weather | null;
 }
 
 export function weightOf(s: Species, scene: Scene): number {
 	if (s.zone !== scene.zone) return 0;
 	let w = rarities[s.rarity].weight;
+	const extraTide = scene.tide && scene.tide !== scene.weather ? scene.tide : null;
 	if (s.hour) w *= s.hour === scene.hour ? 2.2 : 0.18;
-	if (s.weather) w *= s.weather === scene.weather ? 3 : 0.2;
+	if (s.weather) {
+		if (s.weather === scene.weather) w *= 3;
+		else if (extraTide && s.weather === extraTide) w *= 2.4;
+		else w *= 0.2;
+	}
 	if (scene.weather === 'meteor' && s.rarity > 0) w *= 1.7;
+	if (extraTide === 'meteor' && s.rarity > 0) w *= 1.35;
 	if (scene.bait === 'shrimp' && s.rarity > 0) w *= 2.1;
 	if (scene.bait === 'candy' && s.rarity > 1) w *= 3.2;
 	if (s.rarity > 0) w *= 1 + (scene.lure ?? 0) * 0.03;
@@ -212,7 +220,13 @@ export const SHINY_ODDS = 1 / 45;
 export function hatch(scene: Scene, rand: () => number = Math.random): Swimmer {
 	const one = pickWeighted(species, (s) => weightOf(s, scene), rand);
 	const size = Math.pow(rand(), 1.2);
-	const odds = SHINY_ODDS * (scene.weather === 'aurora' ? 3 : 1) * (scene.bait === 'candy' ? 2 : 1) * (1 + (scene.charm ?? 0) * 0.06);
+	const extraAurora = scene.tide === 'aurora' && scene.weather !== 'aurora';
+	const odds =
+		SHINY_ODDS *
+		(scene.weather === 'aurora' ? 3 : 1) *
+		(extraAurora ? 1.8 : 1) *
+		(scene.bait === 'candy' ? 2 : 1) *
+		(1 + (scene.charm ?? 0) * 0.06);
 	return { species: one, size, cm: cmOf(one, size), shiny: rand() < odds };
 }
 export const cmOf = (s: Species, size: number) => Math.round((s.cm[0] + (s.cm[1] - s.cm[0]) * size) * 10) / 10;

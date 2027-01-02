@@ -1,12 +1,21 @@
 <script lang="ts">
 	// 灵感炼金: cards in, a picture recipe out. Nothing here asks a model; that is up to the workbench.
+	import { onMount } from 'svelte';
 	import { goto } from '$app/navigation';
 	import { toast } from 'svelte-sonner';
+	import type { AlbumId } from '$lib/apis/image-studio';
 	import { user } from '$lib/stores';
 	import { copyToClipboard } from '$lib/utils';
 	import { handOff, HANDOFF_PATH } from '$lib/utils/handoff';
 	import { fallbackToOriginal, imageThumbUrl, type GalleryImage } from '$lib/utils/image-studio-storage';
+	import { ALBUM_LABELS } from './album-data';
 	import { artUrl } from './art';
+	import {
+		extractCardsFromArtwork,
+		galleryResonanceOf,
+		hitsResonance,
+		type GalleryResonance
+	} from './alchemy-gallery';
 	import {
 		bookOf,
 		bookText,
@@ -20,6 +29,7 @@
 		FREE_PULLS,
 		kinds,
 		meets,
+		nearSecretOf,
 		ownedOf,
 		PACK_CARDS,
 		PACK_COINS,
@@ -40,23 +50,33 @@
 	} from './alchemy-data';
 	import { levelOf, steady } from './base-data';
 	import { masterBonus } from './mastery';
-	import { allPictures } from './pictures';
+	import { allPictures, distinctPrompts } from './pictures';
 	import { shuffle } from './rand';
 	import { add, addToday, change, coinsOf, earn, num, own, save, stockOf, today, write } from './save';
 	import { buzz, play } from './sfx';
+	import { loadToday, todayCounts } from './today';
 
 	export let use: (image: GalleryImage) => void;
 	export let canReturn = false;
+	export let images: GalleryImage[] = [];
+	/** Optional gallery artwork sent from 图库寻宝 to pre-extract into the cauldron. */
+	export let seedImage: GalleryImage | null = null;
 
 	type Tab = 'pot' | 'album' | 'book';
 	let tab: Tab = 'pot';
 	let kind: Kind = 'who';
 	let pot: Partial<Record<Kind, string>> = {};
-	let result: { brew: Brew; coins: number; fresh: string[]; theme: boolean } | null = null;
+	let result: { brew: Brew; coins: number; fresh: string[]; theme: boolean; resonance: GalleryResonance | null } | null = null;
 	let pulled: Array<{ card: Card; again: boolean }> | null = null;
 	let turned = 0;
 	let boiling = false;
 	let looked: Card | null = null;
+	let gallery: GalleryImage[] = [];
+	let showPicker = false;
+	let pickerAlbum: AlbumId | '' = '';
+	let pickerPage = 0;
+	let extractedFrom: { image: GalleryImage; matched: number; albumName: string } | null = null;
+	let seededKey = '';
 
 	const theme = themeOf();
 	if (!num($save, 'card.first')) {
@@ -77,13 +97,8 @@
 	const rankOf = (row: string[], said: ReadonlyMap<string, Verdict>) => ({ '+': 0, '-': 2 })[said.get(rowKey(row)) as Verdict] ?? 1;
 	$: book = bookOf($save);
 	$: shelf = [...book].sort((a, b) => rankOf(a, verdicts) - rankOf(b, verdicts));
-	/** what was drawn lately, to put the picture of a recipe next to it; read when the book is opened */
+	/** all that was drawn lately, to put the picture of a recipe next to it */
 	let pictures: GalleryImage[] = [];
-	let looking = false;
-	$: if (tab === 'book' && !looking) {
-		looking = true;
-		void allPictures([]).then((list) => (pictures = list));
-	}
 	function judge(row: string[], verdict: Verdict) {
 		const said = new Map(verdicts);
 		if (said.get(rowKey(row)) === verdict) said.delete(rowKey(row));
@@ -93,7 +108,40 @@
 	}
 	$: foundCount = secrets.filter((s) => $save.own.includes(`secret.${s.id}`)).length;
 	$: themeDone = today($save, 'theme') > 0;
+	$: resonance = galleryResonanceOf(gallery, $todayCounts);
+	$: resonanceDone = today($save, 'alc.res') > 0;
+	$: nearSecret = nearSecretOf(ids, have, $save.own);
+	$: pickerAlbums = (Object.keys(ALBUM_LABELS) as AlbumId[])
+		.map((id) => ({ id, name: ALBUM_LABELS[id], count: gallery.filter((i) => i.album === id).length }))
+		.filter((row) => row.count > 0)
+		.sort((a, b) => b.count - a.count);
+	$: pickerPool = pickerAlbum ? gallery.filter((i) => i.album === pickerAlbum) : gallery;
+	$: pickerPages = Math.max(1, Math.ceil(pickerPool.length / 12));
+	$: pickerSlice = pickerPool.slice((pickerPage % pickerPages) * 12, (pickerPage % pickerPages) * 12 + 12);
 	$: saved = !!result && book.some((row) => bookText([row]) === bookText([result!.brew.ids]));
+
+	onMount(() => {
+		void loadToday(30_000);
+		void allPictures(images).then((rows) => {
+			pictures = rows;
+			gallery = distinctPrompts(rows);
+		});
+	});
+
+	function extractFrom(image: GalleryImage) {
+		const res = extractCardsFromArtwork(image, owned);
+		if (!res.ids.length) return;
+		pot = { ...res.pot };
+		extractedFrom = { image, matched: res.matchedKinds.length, albumName: res.albumName };
+		showPicker = false;
+		tab = 'pot';
+		play('snap');
+	}
+
+	$: if (seedImage && seedImage.id !== seededKey && owned.length >= 3) {
+		seededKey = seedImage.id;
+		extractFrom(seedImage);
+	}
 
 	function put(card: Card) {
 		pot = { ...pot, [card.kind]: pot[card.kind] === card.id ? undefined : card.id };
@@ -104,6 +152,20 @@
 	function mix() {
 		pot = Object.fromEntries(kinds.map((k) => [k.id, shuffle(owned.filter((c) => c.kind === k.id), Math.random)[0]?.id]));
 		play('tap');
+	}
+	/** Keep hero & place skeleton while shuffling style/light/color/magic for fast creative remixes. */
+	function remixAtmosphere() {
+		const next: Partial<Record<Kind, string>> = { ...pot };
+		for (const k of ['who', 'place'] as const) {
+			if (!next[k]) next[k] = shuffle(owned.filter((c) => c.kind === k), Math.random)[0]?.id;
+		}
+		for (const k of ['style', 'light', 'color', 'magic'] as const) {
+			const pool = owned.filter((c) => c.kind === k);
+			const fresh = pool.length > 1 ? pool.filter((c) => c.id !== next[k]) : pool;
+			next[k] = shuffle(fresh, Math.random)[0]?.id;
+		}
+		pot = next;
+		play('snap');
 	}
 	function boil() {
 		if (!ready || boiling) return;
@@ -118,17 +180,28 @@
 		const b = brew(list);
 		const fresh = b.found.filter((s) => !$save.own.includes(`secret.${s.id}`));
 		const hit = !themeDone && meets(b, theme);
-		const coins = Math.round(((today($save, 'alchemy') < PAID_BREWS ? 15 + b.score : 0) + fresh.length * SECRET_COINS + (hit ? THEME_COINS : 0)) * (1 + masterBonus($save, 'alchemy')));
+		const resHit = !resonanceDone && hitsResonance(b, resonance) ? resonance : null;
+		const coins = Math.round(
+			((today($save, 'alchemy') < PAID_BREWS ? 15 + b.score : 0) +
+				fresh.length * SECRET_COINS +
+				(hit ? THEME_COINS : 0) +
+				(resHit ? resHit.bonusCoins : 0)) *
+				(1 + masterBonus($save, 'alchemy'))
+		);
 		change((s) => {
 			addToday(s, 'alchemy');
 			add(s, 'brew');
 			if (b.stars >= 4) addToday(s, 'finebrew');
 			for (const f of fresh) own(s, `secret.${f.id}`);
 			if (hit) addToday(s, 'theme');
+			if (resHit) {
+				addToday(s, 'alc.res');
+				add(s, 'dust.in', resHit.bonusDust);
+			}
 			if (coins) earn(s, coins);
 		});
-		result = { brew: b, coins, fresh: fresh.map((f) => f.name), theme: hit };
-		play(fresh.length ? 'win' : 'chest');
+		result = { brew: b, coins, fresh: fresh.map((f) => f.name), theme: hit, resonance: resHit };
+		play(fresh.length || resHit ? 'win' : 'chest');
 		buzz(40);
 	}
 
@@ -171,7 +244,14 @@
 
 	function toStudio(b: Brew) {
 		if (canReturn) {
-			use({ id: '', url: '', prompt: b.prompt, model: '', size: '', createdAt: Date.now() });
+			use({
+				id: '',
+				url: '',
+				prompt: b.prompt,
+				model: '',
+				size: extractedFrom?.image.size ?? '',
+				createdAt: Date.now()
+			});
 			return;
 		}
 		// the workbench takes what is handed to it when it opens: lying under this window it would not look
@@ -195,7 +275,7 @@
 		change((s) => write(s, 'recipes', bookText(rest.length === book.length ? [b.ids, ...rest] : rest, verdicts)));
 		play('tap');
 	}
-	const reopen = (list: string[]) => (result = { brew: brew(list), coins: 0, fresh: [], theme: false });
+	const reopen = (list: string[]) => (result = { brew: brew(list), coins: 0, fresh: [], theme: false, resonance: null });
 	const again = (list: string[]) => {
 		pot = Object.fromEntries(list.map((id) => [cardOf(id)!.kind, id]));
 		result = null;
@@ -216,6 +296,26 @@
 				<b>今天的主题：{theme.text}</b>
 				<small>{themeDone ? '交过了，明天换新题' : `用 ${theme.need} 张带「${theme.tag}」的卡，其中要有${kinds.find((k) => k.id === theme.kind)?.name}卡，奖 ${THEME_COINS} 星币`}</small>
 			</section>
+			{#if resonance}
+				<section class="theme is-res" class:is-done={resonanceDone} data-halo-alchemy-resonance={resonance.albumId}>
+					<b>图库共鸣 · {resonance.albumName}（{resonance.count} 张作品{resonance.drewToday ? ' · 今日新画' : ''}）</b>
+					<small>
+						{resonanceDone
+							? '今天的图库共鸣已领，换卡继续二创吧'
+							: `放 2 张带「${resonance.tags.join(' / ')}」的卡炼成，额外奖 +${resonance.bonusCoins} 星币、+${resonance.bonusDust} 灵感粉`}
+					</small>
+				</section>
+			{/if}
+			{#if extractedFrom}
+				<section class="from-art" data-halo-alchemy-extracted>
+					<img src={imageThumbUrl(extractedFrom.image.url)} alt="" on:error={(e) => fallbackToOriginal(e, extractedFrom?.image.url ?? '')} />
+					<div>
+						<b>已从你的画拆出灵感卡{#if extractedFrom.albumName}（{extractedFrom.albumName}）{/if}</b>
+						<small>{extractedFrom.matched ? `识别出 ${extractedFrom.matched} 类特征，换几张风格或光影卡就能二创` : '已按画册主题挑好起手卡，换几张试试新感觉'}</small>
+					</div>
+					<button type="button" class="g-x" aria-label="清除提示" on:click={() => (extractedFrom = null)}>×</button>
+				</section>
+			{/if}
 			<section class="pot" class:is-boiling={boiling}>
 				<div class="slots">
 					{#each kinds as k}
@@ -229,9 +329,49 @@
 				<img class="cauldron" src={artUrl('icon-cauldron')} alt="" />
 				<div class="acts">
 					<button type="button" class="g-btn is-small" on:click={mix}>随便配一锅</button>
+					{#if pot.who || pot.place}
+						<button type="button" class="g-btn is-small is-mint" data-halo-alchemy-remix on:click={remixAtmosphere}>保主角换氛围</button>
+					{/if}
+					{#if gallery.length}
+						<button type="button" class="g-btn is-small is-sky" data-halo-alchemy-from-gallery on:click={() => { showPicker = !showPicker; play('tap'); }}>从我的画拆卡</button>
+					{/if}
 					<button type="button" class="g-btn is-coral" disabled={!ready || boiling} on:click={boil}>{boiling ? '咕嘟咕嘟…' : ready ? '炼成' : `再放 ${Math.max(1, 3 - ids.length)} 张`}</button>
-					{#if ids.length}<button type="button" class="g-btn is-small" on:click={() => (pot = {})}>倒掉</button>{/if}
+					{#if ids.length}<button type="button" class="g-btn is-small" on:click={() => { pot = {}; extractedFrom = null; }}>倒掉</button>{/if}
 				</div>
+				{#if nearSecret}
+					<p class="near-clue" role="status" data-halo-alchemy-near={nearSecret.secret.id}>
+						<b>锅里差一张就触发隐藏组合！</b>
+						试试调一张「{kinds.find((k) => k.id === nearSecret.missingKind)?.name}」卡（线索：{nearSecret.secret.hint}）· {nearSecret.missingOwned ? '卡册里已有这张卡' : '抽卡或用灵感粉换可得'}
+					</p>
+				{/if}
+				{#if showPicker && gallery.length}
+					<div class="g-card picker" data-halo-alchemy-picker>
+						<div class="cap">
+							<b>选一幅你画过的图，拆成灵感卡放进锅里</b>
+							<span class="picker-acts">
+								{#if pickerPages > 1}
+									<button type="button" class="g-btn is-small" data-halo-alchemy-picker-next on:click={() => { pickerPage = (pickerPage + 1) % pickerPages; play('tap'); }}>换一批 ({(pickerPage % pickerPages) + 1}/{pickerPages})</button>
+								{/if}
+								<button type="button" class="g-x" aria-label="关闭" on:click={() => (showPicker = false)}>×</button>
+							</span>
+						</div>
+						{#if pickerAlbums.length}
+							<div class="picker-albums" role="group" aria-label="按画册筛图">
+								<button type="button" aria-pressed={pickerAlbum === ''} on:click={() => { pickerAlbum = ''; pickerPage = 0; play('tap'); }}>全部 {gallery.length}</button>
+								{#each pickerAlbums as a (a.id)}
+									<button type="button" aria-pressed={pickerAlbum === a.id} on:click={() => { pickerAlbum = a.id; pickerPage = 0; play('tap'); }}>{a.name} {a.count}</button>
+								{/each}
+							</div>
+						{/if}
+						<div class="thumbs">
+							{#each pickerSlice as img (img.id)}
+								<button type="button" title={img.title || img.prompt?.slice(0, 40) || '拆解灵感'} on:click={() => extractFrom(img)}>
+									<img src={imageThumbUrl(img.url)} alt="" loading="lazy" on:error={(e) => fallbackToOriginal(e, img.url)} />
+								</button>
+							{/each}
+						</div>
+					</div>
+				{/if}
 			</section>
 			<section class="g-card">
 				<div class="kinds">{#each kinds as k}<button type="button" aria-pressed={kind === k.id} on:click={() => (kind = k.id)}>{k.name}</button>{/each}</div>
@@ -337,6 +477,7 @@
 				{#each b.found as s}<span class="g-tag is-secret">隐藏组合「{s.name}」{result.fresh.includes(s.name) ? '，第一次发现！' : ''}</span>{/each}
 				{#each b.shared as t}<span class="g-tag">{t.tag} ×{t.n}</span>{/each}
 				{#if result.theme}<span class="g-tag is-secret">完成今天的主题</span>{/if}
+				{#if result.resonance}<span class="g-tag is-secret">图库共鸣「{result.resonance.albumName}」+{result.resonance.bonusDust} 粉</span>{/if}
 				{#if result.coins}<span class="g-tag"><img src={artUrl('icon-coin')} alt="星币" />+{result.coins}</span>{/if}
 			</div>
 			<p class="prompt">{b.prompt}</p>
@@ -390,6 +531,93 @@
 	}
 	.theme.is-done {
 		background: #c9f2dc;
+	}
+	.theme.is-res {
+		background: #e7ddff;
+	}
+	.theme.is-res.is-done {
+		background: #d8f5e5;
+	}
+	.from-art {
+		display: flex;
+		align-items: center;
+		gap: 10px;
+		padding: 7px 10px;
+		border: 3px solid var(--ink);
+		border-radius: 16px;
+		background: var(--paper);
+	}
+	.from-art img {
+		width: 44px;
+		height: 44px;
+		flex: none;
+		border: 2px solid var(--ink);
+		border-radius: 10px;
+		object-fit: cover;
+	}
+	.from-art div {
+		flex: 1;
+		min-width: 0;
+	}
+	.from-art b,
+	.from-art small {
+		display: block;
+	}
+	.picker {
+		width: 100%;
+		margin-top: 6px;
+	}
+	.picker .cap {
+		display: flex;
+		flex-wrap: wrap;
+		align-items: center;
+		justify-content: space-between;
+		gap: 8px;
+		margin-bottom: 8px;
+	}
+	.picker-acts {
+		display: inline-flex;
+		align-items: center;
+		gap: 6px;
+	}
+	.picker-albums {
+		display: flex;
+		flex-wrap: wrap;
+		gap: 6px;
+		margin-bottom: 8px;
+	}
+	.picker-albums button {
+		min-height: 28px;
+		padding: 0 9px;
+		border: 2px solid var(--ink);
+		border-radius: 999px;
+		background: #f1e9ff;
+		color: var(--ink);
+		font-size: 11.5px;
+		font-weight: 800;
+		cursor: pointer;
+	}
+	.picker-albums button[aria-pressed='true'] {
+		background: var(--gold);
+	}
+	.thumbs {
+		display: grid;
+		grid-template-columns: repeat(auto-fill, minmax(64px, 1fr));
+		gap: 7px;
+	}
+	.thumbs button {
+		aspect-ratio: 1;
+		padding: 0;
+		overflow: hidden;
+		border: 2.5px solid var(--ink);
+		border-radius: 12px;
+		background: var(--cream);
+		cursor: pointer;
+	}
+	.thumbs img {
+		width: 100%;
+		height: 100%;
+		object-fit: cover;
 	}
 	.pot {
 		position: relative;
@@ -463,6 +691,18 @@
 		align-items: center;
 		justify-content: center;
 		gap: 8px;
+	}
+	.near-clue {
+		width: 100%;
+		margin: 4px 0 0;
+		padding: 6px 11px;
+		border: 2.5px dashed var(--ink);
+		border-radius: 13px;
+		background: #fff5cc;
+		color: var(--ink);
+		font-size: 12px;
+		line-height: 1.45;
+		text-align: left;
 	}
 	.kinds {
 		display: grid;

@@ -44,6 +44,7 @@
 	import { buzz, play } from './sfx';
 
 	export let fleet: Fleet;
+	export let leaveFor: ((href: string) => void) | null = null;
 
 	const keptKey = `port.jobs.${$user?.id ?? ''}`;
 	let tab: 'map' | 'fleet' | 'pipe' = 'map';
@@ -219,7 +220,12 @@
 					{@const next = ships[ship + 1]}
 					<section class="g-card">
 						<div class="cap"><img src={artUrl(`planet-${one.slot % 12}`)} alt="" /><div><h3>{one.name}</h3><small>{planets[one.slot % 12]} · {sectors[sectorOf(one.slot)].name} · {every(one.hours)}</small></div></div>
-						<p class="facts">{#if !one.on}<b>任务已暂停，这条线停航。</b>{:else if one.running}<b>任务正在跑，船刚离港。</b>{/if} 上次 {clock(one.last)}{one.late ? '（没跑成）' : ''} · 下次 {one.on ? clock(one.next) : '未定'} · 一共跑过 {one.done.toLocaleString('en-US')} 次</p>
+						<p class="facts">
+							{#if !one.on}<b>任务已暂停，这条线停航。</b>{:else if one.running}<b>任务正在跑，船刚离港。</b>{/if} 上次 {clock(one.last)}{one.late ? '（没跑成）' : ''} · 下次 {one.on ? clock(one.next) : '未定'} · 一共跑过 {one.done.toLocaleString('en-US')} 次
+							{#if one.late && one.real && leaveFor}
+								<button type="button" class="fix-link" data-halo-cargo-troubleshoot on:click={() => leaveFor?.('/workspace/schedules')}>去定时任务页排查 ›</button>
+							{/if}
+						</p>
 						<p class="facts">每船 <b>{worth[one.id].toFixed(1)}</b> 星币 · 最多攒 {roomOf($save, one)} 船{sectors[sectorOf(one.slot)].pace < 1 ? ' · 星区拥堵，运费打了折' : ''}</p>
 						<div class="ups">
 							<button type="button" class="g-btn is-small" disabled={lv >= LINE_MOST || coins < lineCost(lv)} on:click={() => one && spend(lineCost(lv), `line.${one.id}`)}>{lv >= LINE_MOST ? '航线满级' : `航线 Lv.${lv} → ${lv + 1}（${lineCost(lv)} 星币）`}</button>
@@ -268,6 +274,17 @@
 		display: grid;
 		gap: 12px;
 		padding: 12px;
+	}
+	.fix-link {
+		margin-left: 6px;
+		padding: 1px 6px;
+		border: 2px solid var(--ink);
+		border-radius: 999px;
+		background: #ffe7b8;
+		color: var(--ink);
+		font-size: 11.5px;
+		font-weight: 850;
+		cursor: pointer;
 	}
 	.map {
 		position: relative;

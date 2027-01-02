@@ -238,7 +238,7 @@ describe('FaultDoctorBar mount', () => {
 });
 
 describe('PromptForgeBar & InspirationBlindBox mount', () => {
-	it('picks forge modifier cards and copies upgraded prompt with coin perk', async () => {
+	it('picks forge modifier cards and fills the upgraded prompt in with coin perk', async () => {
 		const target = document.createElement('div');
 		document.body.appendChild(target);
 		app = new PromptForgeBar({
@@ -261,7 +261,7 @@ describe('PromptForgeBar & InspirationBlindBox mount', () => {
 		const filled: string[] = [];
 		const onFill = (e: Event) => filled.push((e as CustomEvent).detail.prompt);
 		window.addEventListener('chat:set-input', onFill);
-		(target.querySelector('[data-halo-forge-copy]') as HTMLButtonElement).click();
+		(target.querySelector('[data-halo-forge-fill]') as HTMLButtonElement).click();
 		window.removeEventListener('chat:set-input', onFill);
 		await sleep();
 		expect(filled[0]).toContain('小柴犬');

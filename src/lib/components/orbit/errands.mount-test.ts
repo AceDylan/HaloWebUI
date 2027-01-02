@@ -110,21 +110,13 @@ describe('真事卡', () => {
 		expect([s.n['perk.errand'], s.n['errand.ask'], s.n['coin.in']]).toEqual([1, 1, 30]);
 		expect(get(errands.stock)).toHaveLength(0);
 	});
-	it('only leads to a command that waits for a yes, and never answers it', async () => {
+	it('deals no card for a command that waits for a yes: the strip of the port has it, in full', async () => {
 		hermes.getTaskInbox.mockResolvedValue({ attention: [question] });
 		hermes.getTaskInboxAsk.mockResolvedValue({ type: 'approval', ref: 'x', command: 'rm -rf build', cut: false, description: '', choices: [{ key: 'once', label: '批准一次' }] });
-		const card = await deal();
-		expect(card.textContent).not.toContain('批准一次');
-		expect(document.querySelectorAll('[data-halo-errand-option]')).toHaveLength(0);
-		const { portGo } = await import('./ui');
-		const gone = vi.fn();
-		portGo.set(gone);
-		q('[data-halo-errand-open]').click();
-		await sleep();
-		expect(gone).toHaveBeenCalledWith('/c/chat1');
+		expect(await deal()).toBeFalsy();
 		expect(hermes.answerTaskInboxAsk).not.toHaveBeenCalled();
-		portGo.set(null);
 	});
+
 	it('asks once more before a memory goes, and can put it back', async () => {
 		memories.getMemories.mockResolvedValue([{ id: 'm1', content: '在学手风琴', updated_at: now() - 200 * DAY, created_at: now() - 200 * DAY }, { id: 'm2', content: '昨天才说的', updated_at: now() - DAY }]);
 		const card = await deal();

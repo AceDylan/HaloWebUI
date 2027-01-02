@@ -2,9 +2,12 @@
 	// 星际塔防: which map, which pilot, what to research. The round itself is Defend.svelte.
 	import { artUrl } from './art';
 	import { levelOf, steady } from './base-data';
+	import { crewBook, roster } from './crew-live';
+	import { TOWER_ALERT_ALLOY, TOWER_ALERT_COINS, towerLiveOf } from './live-boosts';
 	import { masterBonus } from './mastery';
 	import Defend from './Defend.svelte';
 	import { nests } from './errands';
+	import { fixedNow } from './gate-repair';
 	import { crew, pilotLevel, type Fleet } from './orbit';
 	import { dayKey, hash } from './rand';
 	import { add, addToday, atLeast, buy, change, earn, keepRound, keptRound, num, prefer, save } from './save';
@@ -36,6 +39,7 @@
 	$: pilot = Math.min(2, Math.max(0, Number($save.pref.pilot ?? 0)));
 	$: arsenal = towers.filter((t) => cleared >= t.after).map((t) => t.id);
 	$: guard = steady(levelOf($save, 'guard'));
+	$: liveTower = towerLiveOf($roster, $crewBook, $save, pilot, (fault) => fixedNow(fault));
 
 	function begin(mode: Mode) {
 		if (mode === 'campaign' && !ready) return play('no');
@@ -52,7 +56,7 @@
 			pilot,
 			pilotLevel: pilotLevel(fleet.tasks[pilot]),
 			waves: mode === 'quick' ? QUICK_WAVES : mode === 'campaign' ? maps[at].waves : 0,
-			energy: 170 + guard * 12,
+			energy: 170 + guard * 12 + liveTower.energyBonus,
 			nests: $nests.length,
 			research: Object.fromEntries(towers.map((t) => [t.id, num($save, `tw.${t.id}`)])) as Partial<Record<TowerId, number>>
 		};
@@ -71,8 +75,13 @@
 		const { mode, map } = round.setup;
 		const hard = round.setup.tier ?? 0;
 		const fresh = mode === 'campaign' && won && !num($save, starKey(hard, map));
+		const alertWin = won && liveTower.alert && !liveTower.alert.claimed;
 		change((s) => {
-			earn(s, coins + (fresh ? 120 * tiers[hard].pay : 0));
+			earn(s, coins + (fresh ? 120 * tiers[hard].pay : 0) + (alertWin ? TOWER_ALERT_COINS : 0));
+			if (alertWin) {
+				addToday(s, 'td.alert');
+				add(s, 'alloy.in', TOWER_ALERT_ALLOY);
+			}
 			add(s, 'td.waves', waves);
 			add(s, 'td.kills', round.kills);
 			addToday(s, 'defend');
@@ -127,8 +136,26 @@
 							</button>
 						{/each}
 					</div>
-					<p class="skill">{skills[pilot].note}。{crew[pilot].name} 做过 {fleet.tasks[pilot]} 件真任务，炮塔伤害 +{pilotLevel(fleet.tasks[pilot])}%。</p>
+					<p class="skill">{skills[pilot].note}。{crew[pilot].name} 做过 {fleet.tasks[pilot]} 件真任务，炮塔伤害 +{pilotLevel(fleet.tasks[pilot])}%{#if liveTower.pilotReason}；{liveTower.pilotReason}{/if}。</p>
 				</section>
+				{#if liveTower.alert}
+					<section class="g-card go alert-card" data-halo-tower-alert={liveTower.alert.kind}>
+						<img src={artUrl(`boss-fault-${liveTower.alert.kind}`)} alt="" />
+						<div>
+							<h3>网关警报 · {liveTower.alert.bossName}</h3>
+							<small>
+								近 7 天 {liveTower.alert.model} 触发 {liveTower.alert.count} 次；{liveTower.alert.claimed
+									? '今日警报加赏已领'
+									: `今天守赢任意一局额外奖 +${TOWER_ALERT_COINS} 星币、+${TOWER_ALERT_ALLOY} 合金`}
+							</small>
+						</div>
+						{#if !liveTower.alert.claimed}
+							<button type="button" class="g-btn is-small is-gold" on:click={() => begin('quick')}>去守一波</button>
+						{:else}
+							<span class="g-tag">已巡防</span>
+						{/if}
+					</section>
+				{/if}
 				<section class="g-card go quick">
 					<img src={artUrl('tower-rocket')} alt="" />
 					<div><h3>快速防守</h3><small>{QUICK_WAVES} 波，两三分钟，等报告的时候刚好</small></div>
@@ -357,6 +384,9 @@
 	.mod small {
 		display: block;
 		line-height: 1.35;
+	}
+	.alert-card {
+		background: #fff2d6;
 	}
 	@media (max-width: 599px) {
 		.pilots button {

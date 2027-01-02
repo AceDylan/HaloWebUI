@@ -5,6 +5,7 @@
  * Purely client-side game logic persisted via existing orbit_state CRDT counters/own keys and
  * browser storage for active in-flight orders. Never modifies or delays any real task or cron job.
  */
+import { writable } from 'svelte/store';
 import type { OrbitSave } from '$lib/apis/hermes';
 import { dishes, dishOf, knows, larderOf } from './diner-data';
 import { FLIGHT_PLANETS, planetAt } from './flight-log';
@@ -98,7 +99,16 @@ export interface TakeoutSettlement {
 const STORAGE_KEY = 'halo.orbit.takeout.v1';
 const MAX_STORED = 24;
 
-const { read: readPackedMap, write: writePackedMap } = syncedRows<PackedTakeout>('play.takeout', STORAGE_KEY, MAX_STORED, (row) => row.packedAt);
+const synced = syncedRows<PackedTakeout>('play.takeout', STORAGE_KEY, MAX_STORED, (row) => row.packedAt);
+const readPackedMap = synced.read;
+
+/** One more each time what is packed changes, so that Flight, Port and TakeoutBar stay right. */
+export const takeoutRevision = writable(0);
+
+function writePackedMap(map: Record<string, PackedTakeout>, into?: OrbitSave) {
+	synced.write(map, into);
+	takeoutRevision.update((n) => n + 1);
+}
 
 export function getPackedTakeout(orderId: string): PackedTakeout | null {
 	return orderId ? (readPackedMap()[orderId] ?? null) : null;
@@ -273,7 +283,7 @@ export function settleTakeoutInSave(
 	const map = readPackedMap();
 	if (map[packed.orderId]) {
 		map[packed.orderId] = { ...map[packed.orderId], settled: true };
-		writePackedMap(map);
+		writePackedMap(map, s);
 	}
 
 	return {
@@ -287,6 +297,32 @@ export function settleTakeoutInSave(
 		riskOutcome,
 		streak: streakBefore + 1
 	};
+}
+
+/**
+ * Settle any packed takeout orders linked to a batch of crates (pier open, "全部收下", etc.).
+ * Safe to call alongside takeCrates inside `change((s) => ...)`; double claims are prevented by
+ * `marked(s, 'tk', orderId)`.
+ */
+export function settleTakeoutsForCrates(
+	s: OrbitSave,
+	crates: ReadonlyArray<{ id: string; run?: string; later?: string[] }>,
+	opts: { hasCargoLines?: boolean } = {}
+): TakeoutSettlement[] {
+	const out: TakeoutSettlement[] = [];
+	const seen = new Set<string>();
+	for (const crate of crates) {
+		const ids = [crate.id, crate.run, ...(crate.later ?? [])].filter((id): id is string => Boolean(id));
+		for (const id of ids) {
+			if (seen.has(id)) continue;
+			seen.add(id);
+			const packed = getPackedTakeout(id);
+			if (!packed || packed.settled) continue;
+			const settled = settleTakeoutInSave(s, packed, opts);
+			if (settled) out.push(settled);
+		}
+	}
+	return out;
 }
 
 /** Count active running background tasks whose bento order is not yet packed or settled. */

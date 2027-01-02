@@ -6,7 +6,7 @@ import { get, writable } from 'svelte/store';
 /** The message box of the chat that is open; Chat.svelte listens. */
 export const fillChat = (text: string) => {
 	if (!text.trim()) return;
-	window.dispatchEvent(new CustomEvent('chat:set-input', { detail: { prompt: text, append: true } }));
+	window.dispatchEvent(new CustomEvent('chat:set-input', { detail: { prompt: text, before: false, append: true } }));
 };
 
 export const joined = (typed: string, text: string) => (typed.trim() ? `${typed.trimEnd()}\n\n${text}` : text);

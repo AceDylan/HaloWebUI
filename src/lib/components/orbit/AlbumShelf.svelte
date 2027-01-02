@@ -17,6 +17,9 @@
 	export let picked: AlbumId | '' = '';
 	export let onPreview: (id: string) => void;
 	export let onDraw: (image: GalleryImage) => void;
+	/** Optional direct jumps from an opened album page into 星港 games. */
+	export let onAlchemy: ((id: string, album: GalleryAlbum) => void) | null = null;
+	export let onTreasure: (() => void) | null = null;
 	/** pictures moved to other albums: the gallery reads its page again */
 	export let onSorted: () => void = () => {};
 	/** changes when the gallery does */
@@ -115,6 +118,30 @@
 						<button type="button" class="claim" on:click={claim}><img src={artUrl('icon-coin')} alt="" />领 {waiting * PAGE_COINS}{framed ? '' : ' 和头像框'}</button>
 					{:else if framed}
 						<small class="got">「{frame?.name}」已经在装扮间里了</small>
+					{/if}
+					{#if (onAlchemy && album.recent[0]) || (onTreasure && album.count >= 3)}
+						<span class="play-links">
+							{#if onAlchemy && album.recent[0]}
+								<button
+									type="button"
+									class="play-link"
+									data-halo-album-alchemy={album.id}
+									on:click={() => album && album.recent[0] && onAlchemy?.(album.recent[0].id, album)}
+								>
+									拆最新图去炼金
+								</button>
+							{/if}
+							{#if onTreasure && album.count >= 3}
+								<button
+									type="button"
+									class="play-link"
+									data-halo-album-treasure={album.id}
+									on:click={() => onTreasure?.()}
+								>
+									去图库寻宝 ›
+								</button>
+							{/if}
+						</span>
 					{/if}
 				</div>
 				<ol>
@@ -258,6 +285,25 @@
 	}
 	.claim img {
 		width: 22px;
+	}
+	.play-links {
+		display: inline-flex;
+		flex-wrap: wrap;
+		align-items: center;
+		gap: 6px;
+		margin-left: auto;
+	}
+	.play-link {
+		min-height: 30px;
+		padding: 0 10px;
+		border-radius: 999px;
+		box-shadow: inset 0 0 0 1px var(--surface-border-strong);
+		font-size: 11.5px;
+		font-weight: 650;
+		cursor: pointer;
+	}
+	.play-link:hover {
+		background: rgba(85, 189, 255, 0.14);
 	}
 	ol {
 		display: grid;

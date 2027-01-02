@@ -1,6 +1,7 @@
 <script lang="ts">
 	// 星海餐厅: the counter by day, one evening at a time; robots keep it open in between.
-	import { onDestroy } from 'svelte';
+	import { onDestroy, onMount } from 'svelte';
+	import { hermesBackgroundRuns } from '$lib/stores';
 	import { artUrl } from './art';
 	import {
 		CREW_GUEST,
@@ -34,6 +35,7 @@
 		stoves,
 		upgradeCost,
 		upgrades,
+		workNightOf,
 		worthOf,
 		type Night,
 		type Upgrade
@@ -46,6 +48,8 @@
 	import { dayKey } from './rand';
 	import { add, addToday, atLeast, buy, change, earn, num, own, prefer, save, write } from './save';
 	import { buzz, play } from './sfx';
+	import { collectedSpecialties, TAKEOUT_SPECIALTIES } from './takeout-data';
+	import { loadToday, todayCounts } from './today';
 	import { clockText, holdClose, portGo, taskNews, type Place } from './ui';
 	import Errand from './Errand.svelte';
 	import ErrandButton from './ErrandButton.svelte';
@@ -82,6 +86,7 @@
 	$: rate = idleRate($save);
 	$: waiting = idleCoins($save, now);
 	$: larder = larderOf($save);
+	$: takeoutOwned = new Set(collectedSpecialties($save).map((sp) => sp.planetIdx));
 	$: next = fame.find(([n]) => served < n);
 	$: specialRarity = speciesOf(special)?.rarity ?? 0;
 	$: if (num($save, 'dn.chef') && !num($save, 'dn.at')) change((s) => atLeast(s, 'dn.at', Math.floor(Date.now() / 1000)));
@@ -89,7 +94,17 @@
 	$: most = rushOpen($save);
 	$: rush = Math.min(most, Number($save.pref['diner.rush'] ?? most));
 	$: tonight = nightsOf(day, num($save, 'dn.days'));
+	$: bonusNight = workNightOf({
+		tasksToday: fleet.today.reduce((a, b) => a + b, 0) + ($todayCounts.task ?? 0),
+		runningTasks: $hermesBackgroundRuns.length,
+		drawsToday: ($todayCounts.draw ?? 0) + ($todayCounts.redraw ?? 0),
+		talksToday: ($todayCounts.ask ?? 0) + ($todayCounts.discuss ?? 0)
+	});
 	const setRush = (n: number) => (change((s) => prefer(s, 'diner.rush', n)), play('tap'));
+
+	onMount(() => {
+		void loadToday(30_000);
+	});
 
 	function openUp(night: Night = nights[0]) {
 		const n = (id: string) => num($save, `dn.${id}`);
@@ -349,7 +364,7 @@
 {:else}
 	<div class="g-roll shop" style:background-image={`linear-gradient(${look.wash}, ${look.wash}), url(${artUrl('diner')})`}>
 		<div class="grid">
-			<TakeoutBar {go} />
+			<TakeoutBar {go} onOpenAlbum={() => { tab = 'album'; play('tap'); }} />
 			<section class="g-card front">
 				<img src={artUrl('bld-diner-1')} alt="" />
 				<div>
@@ -372,8 +387,8 @@
 				{/if}
 			</section>
 			<div class="g-tabs">
-				{#each [['menu', '菜单'], ['staff', '厨房'], ['look', '装修'], ['album', '客人']] as [id, name]}
-					<button type="button" aria-pressed={tab === id} on:click={() => { tab = id === 'menu' || id === 'staff' || id === 'look' ? id : 'album'; play('tap'); }}>{name}</button>
+				{#each [['menu', '菜单'], ['staff', '厨房'], ['look', '装修'], ['album', '图鉴']] as [id, name]}
+					<button type="button" aria-pressed={tab === id} data-halo-diner-tab={id} on:click={() => { tab = id === 'menu' || id === 'staff' || id === 'look' ? id : 'album'; play('tap'); }}>{name}</button>
 				{/each}
 			</div>
 			<section class="g-card">
@@ -413,6 +428,25 @@
 						{/each}
 					</div>
 				{:else}
+					<div class="subhead">
+						<b>星际外卖特产</b>
+						<span class="g-tag">{takeoutOwned.size} / {TAKEOUT_SPECIALTIES.length}</span>
+					</div>
+					<div class="tiles specialties" data-halo-diner-specialties>
+						{#each TAKEOUT_SPECIALTIES as sp (sp.planetIdx)}
+							{@const got = takeoutOwned.has(sp.planetIdx)}
+							<div class="tile" class:is-dark={!got}>
+								<img src={artUrl(sp.icon)} alt="" />
+								<b>{got ? sp.name : '未带回'}</b>
+								<small>{sp.planet}{got ? ` · ${sp.note}` : ' · 派送随行便当带回'}</small>
+								{#if got && sp.decoReward}<small class="deco-mark">附赠星港装饰</small>{/if}
+							</div>
+						{/each}
+					</div>
+					<div class="subhead is-next">
+						<b>常来客人</b>
+						<span class="g-tag">{guests.filter((_, i) => num($save, `guest.${i}`) > 0).length} / {guests.length}</span>
+					</div>
 					<div class="tiles">
 						{#each guests as g, i}
 							{@const met = num($save, `guest.${i}`)}
@@ -438,6 +472,12 @@
 					<button type="button" class="g-round" aria-label="高一级" disabled={rush >= most} on:click={() => setRush(rush + 1)}>+</button>
 				</div>
 				<div class="nights">
+					{#if bonusNight}
+						<button type="button" class="is-work" data-halo-diner-work-night={bonusNight.id} on:click={() => bonusNight && openUp(bonusNight)}>
+							<img src={artUrl(bonusNight.art)} alt="" />
+							<span><b>{bonusNight.name}</b><small>{bonusNight.about}</small></span>
+						</button>
+					{/if}
 					{#each tonight as one (one.id)}
 						<button type="button" on:click={() => openUp(one)}><img src={artUrl(one.art)} alt="" /><span><b>{one.name}</b><small>{one.about}</small></span></button>
 					{/each}
@@ -475,6 +515,22 @@
 	}
 	.door {
 		position: relative;
+	}
+	.subhead {
+		display: flex;
+		align-items: center;
+		justify-content: space-between;
+		gap: 8px;
+		margin-bottom: 8px;
+	}
+	.subhead.is-next {
+		margin-top: 14px;
+		padding-top: 12px;
+		border-top: 2px dashed rgba(42, 20, 64, 0.16);
+	}
+	.deco-mark {
+		color: #8f4700;
+		font-weight: 800;
 	}
 	.shut {
 		position: absolute;
@@ -515,6 +571,9 @@
 		color: var(--ink);
 		text-align: left;
 		cursor: pointer;
+	}
+	.nights button.is-work {
+		background: linear-gradient(125deg, #fff3c7, #ffe1ec);
 	}
 	.nights img {
 		width: 50px;

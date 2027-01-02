@@ -15,6 +15,10 @@ export const portGo = writable<((href: string) => void) | null>(null);
 /** The hall is entered for a 真事卡: it deals one as soon as it knows what waits. */
 export const askErrand = writable(false);
 
+/** A question or a command to approve lies over the room (Panel.svelte): what runs by itself there
+ * and has nothing to pause waits for it. */
+export const covered = writable(false);
+
 /** One more each time a real task ends: a game that runs by the clock pauses. */
 export const taskNews = writable(0);
 

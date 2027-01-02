@@ -5,8 +5,11 @@
 	import { cards, ownedOf } from './alchemy-data';
 	import { artUrl } from './art';
 	import { byDuty, crewBook, dutyNames, dutyWaiting, loadCrew, onDuty, roster, versionOf } from './crew-live';
+	import { fishingTideOf } from './fishing-tide';
 	import { heroDeeds } from './heroes';
-	import { ROUNDS, gateStars, STAGES, worlds } from './gate-data';
+	import { fixedNow } from './gate-repair';
+	import { faultKey, ROUNDS, gateStars, STAGES, worlds } from './gate-data';
+	import { TOWER_ALERT_COINS, towerLiveOf } from './live-boosts';
 	import { incomeOf, portLevel, portTitle, readLayout, buildingOf, takeIncome, waitingOf, type Item } from './base-data';
 	import BaseView from './BaseView.svelte';
 	import {
@@ -51,8 +54,8 @@
 	import Waits from './Waits.svelte';
 	import { gainsOf, waitCount, waitsOf, waitsShown, type Gains } from './waits';
 	import { wornOf } from './wear';
-	import { hermesBackgroundRuns, user } from '$lib/stores';
-	import { pendingTakeoutCount } from './takeout-data';
+	import { hermesBackgroundRuns, user, workActivity } from '$lib/stores';
+	import { pendingTakeoutCount, settleTakeoutsForCrates, takeoutRevision, type TakeoutSettlement } from './takeout-data';
 
 	export let voyages: RunnerVoyage[];
 	export let fleet: Fleet;
@@ -73,8 +76,8 @@
 		clearInterval(clock);
 		clearTimeout(lineLeft);
 	});
-	let opened: { crate: Crate; loot: Loot } | null = null;
-	let bulk: { count: number; loot: Loot } | null = null;
+	let opened: { crate: Crate; loot: Loot; takeouts: TakeoutSettlement[] } | null = null;
+	let bulk: { count: number; loot: Loot; takeouts: TakeoutSettlement[] } | null = null;
 	let all: { count: number; loot: Gains } | null = null;
 
 	/** medals, stamps and weeks are told once what they are counted from was read: a partial answer
@@ -160,7 +163,17 @@
 	$: items = readLayout($save);
 	$: income = incomeOf($save, items, fleet);
 	$: waiting = waitingOf($save, income.rate, now);
-	$: pendingTakeouts = pendingTakeoutCount($save, $hermesBackgroundRuns);
+	$: pendingTakeouts = ($takeoutRevision, $offPlays.has('takeout') ? 0 : pendingTakeoutCount($save, $hermesBackgroundRuns));
+	$: liveTide = fishingTideOf({
+		runningTasks: $hermesBackgroundRuns.length,
+		runningWork: $workActivity.filter((w) => w.kind !== 'chat').length,
+		today: $todayCounts,
+		crewBook: $crewBook
+	});
+	$: openFaults = ($crewBook?.calls?.faults ?? []).filter(
+		(fault) => num($save, faultKey(fault.kind, fault.model)) < fault.at && !fixedNow(fault)
+	).length;
+	$: liveTowerAlert = towerLiveOf($roster, $crewBook, $save, Number($save.pref.pilot ?? 0), (fault) => fixedNow(fault)).alert;
 	const count = (prefix: string) => Object.entries($save.n).filter(([k, v]) => k.startsWith(prefix) && v > 0).length;
 	$: levels = Object.fromEntries(tracks.map((t) => [t.place, standingOf($save, t).level]));
 	$: captain = captainLevel($save);
@@ -172,15 +185,47 @@
 	/** The way into each game, and how far one has come in it. */
 	$: doors = $save && ([
 		{ to: 'voyage', art: 'ship-0', bg: 'space-2', far: count('star.') ? `已通 ${count('star.')} / ${chapters.length} 关` : '割草、升级、打首领' },
-		{ to: 'tower', art: 'tower-cannon', bg: 'space-1', far: count('td.star.') ? `守住 ${count('td.star.')} / ${maps.length} 处` : '摆炮塔，挡虫群' },
-		{ to: 'gate', art: 'boss-fault-limit', bg: 'gateway', far: gateStars($save) ? `${gateStars($save)} / ${ROUNDS * worlds.length * STAGES * 3} 星` : '四人小队，回合制' },
+		{
+			to: 'tower',
+			art: 'tower-cannon',
+			bg: 'space-1',
+			far: liveTowerAlert && !liveTowerAlert.claimed
+				? `网关警报待守 · +${TOWER_ALERT_COINS}`
+				: count('td.star.')
+					? `守住 ${count('td.star.')} / ${maps.length} 处`
+					: '摆炮塔，挡虫群'
+		},
+		{
+			to: 'gate',
+			art: 'boss-fault-limit',
+			bg: 'gateway',
+			far: openFaults
+				? `${openFaults} 只故障首领待讨伐`
+				: gateStars($save)
+					? `${gateStars($save)} / ${ROUNDS * worlds.length * STAGES * 3} 星`
+					: '四人小队，回合制'
+		},
 		{ to: 'squad', art: 'squad-1', bg: 'space-3', far: num($save, 'sq.best') ? `最多赢 ${num($save, 'sq.best')} 轮` : '招人、升星、打擂台' },
 		{ to: 'deck', art: 'bld-yard-1', bg: 'yard', far: num($save, 'dk.n') ? (num($save, 'dk.heat') ? `通关到危险 ${num($save, 'dk.heat')}` : `最深 ${num($save, 'dk.best')} 层`) : '爬塔组牌' },
-		{ to: 'fishing', art: 'fish-bluefin', bg: 'sea-0', far: `图鉴 ${species.filter((s) => num($save, `fish.${s.id}`) > 0).length} / ${species.length}` },
+		{
+			to: 'fishing',
+			art: 'fish-bluefin',
+			bg: 'sea-0',
+			far: `${liveTide ? `${liveTide.name} · ` : ''}图鉴 ${species.filter((s) => num($save, `fish.${s.id}`) > 0).length} / ${species.length}`
+		},
 		{ to: 'diner', art: 'kit-chef', bg: 'diner', far: pendingTakeouts ? `${pendingTakeouts} 份随行便当待配` : num($save, 'dn.days') ? `开过 ${num($save, 'dn.days')} 晚` : '把鱼做成菜' },
 		{ to: 'cargo', art: 'cargo-freighter', bg: 'space-0', far: num($save, 'cargo.sent') ? `送出 ${num($save, 'cargo.sent')} 船` : '定时任务来发船' },
 		{ to: 'treasure', art: 'icon-chest-open', bg: 'cave', far: `叠叠乐第 ${num($save, 'stack.level') + 1} 关` },
-		{ to: 'alchemy', art: 'icon-cauldron', bg: 'lab', far: ownedOf($save).length ? `卡册 ${ownedOf($save).length} / ${cards.length}` : '六类卡，配一张画' },
+		{
+			to: 'alchemy',
+			art: 'icon-cauldron',
+			bg: 'lab',
+			far: albums.some((a) => a.count > 0) && !today($save, 'alc.res')
+				? '今日图库共鸣可领'
+				: ownedOf($save).length
+					? `卡册 ${ownedOf($save).length} / ${cards.length}`
+					: '六类卡，配一张画'
+		},
 		{ to: 'crew', art: 'hero-index-1', bg: 'control', far: `${up.length} 位在岗${asleep ? `，${asleep} 位休眠` : ''}` },
 		{ to: 'base', art: 'bld-dock-0', bg: 'space-3', far: `${portTitle(portLevel($save))} · ${portLevel($save)} 级` }
 	] satisfies Array<{ to: Place; art: string; bg: string; far: string }>);
@@ -204,23 +249,29 @@
 		buzz(30);
 	}
 
-	function bring(list: Crate[]): Loot {
+	function bring(list: Crate[]): { loot: Loot; takeouts: TakeoutSettlement[] } {
 		let sum!: Loot;
-		change((s) => (sum = takeCrates(s, list)));
+		let takeouts: TakeoutSettlement[] = [];
+		change((s) => {
+			sum = takeCrates(s, list);
+			takeouts = settleTakeoutsForCrates(s, list);
+		});
 		play('chest');
 		buzz(40);
-		return sum;
+		return { loot: sum, takeouts };
 	}
 	function openOne() {
 		const crate = crates[0];
 		if (!crate) return;
 		bulk = null;
-		opened = { crate, loot: bring([crate]) };
+		const got = bring([crate]);
+		opened = { crate, loot: got.loot, takeouts: got.takeouts };
 	}
 	function openAll() {
 		const list = crates;
 		opened = null;
-		bulk = { count: list.length, loot: bring(list) };
+		const got = bring(list);
+		bulk = { count: list.length, loot: got.loot, takeouts: got.takeouts };
 	}
 
 	function claim(i: number) {
@@ -378,6 +429,7 @@
 {#if errand}<Errand more back="回大厅" on:close={() => (errand = false)} />{/if}
 {#if opened || bulk || all}
 	{@const loot = opened ? opened.loot : (bulk?.loot ?? all?.loot)}
+	{@const takeouts = opened ? opened.takeouts : (bulk?.takeouts ?? [])}
 	<div class="g-veil">
 		<div class="g-sheet" role="dialog" aria-label={all ? '收下的奖励' : '补给箱'}>
 			<img class="prize" src={artUrl('icon-chest-open')} alt="" />
@@ -397,6 +449,11 @@
 					{#if loot.shards}<span><img src={artUrl('icon-star')} alt="" />星牌碎片 ×{loot.shards}</span>{/if}
 					{#if loot.candy}<span><img src={artUrl('icon-candy')} alt="星糖" />+{loot.candy}</span>{/if}
 				</div>
+			{/if}
+			{#if takeouts.length}
+				<p class="takeout-note" data-halo-port-takeout-settled>
+					便当送达：{takeouts.map((t) => `「${t.specialty.name}」+${t.coins} 星币`).join('；')}
+				</p>
 			{/if}
 			<div class="g-acts">
 				{#if opened && crates.length}
@@ -789,5 +846,14 @@
 	}
 	.loot img {
 		width: 42px;
+	}
+	.takeout-note {
+		margin: 10px 0 0;
+		padding: 6px 10px;
+		border: 2px solid var(--ink);
+		border-radius: 12px;
+		background: #fff3cc;
+		font-size: 12.5px;
+		font-weight: 800;
 	}
 </style>

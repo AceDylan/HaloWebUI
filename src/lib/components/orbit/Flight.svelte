@@ -20,6 +20,7 @@
 	import { pilotArt } from './heroes';
 	import { launch } from './launch';
 	import { crew, LEG_STEPS, pilotOf } from './orbit';
+	import { offPlays } from './off';
 	import { mark, marked } from './perk';
 	import PilotFace from './PilotFace.svelte';
 	import { add, change, closeSave, openSave, save } from './save';
@@ -28,6 +29,12 @@
 	import { wornOf } from './wear';
 	import { expeditionNodesOf, isNodeResolved } from './expedition';
 	import FlightExpedition from './FlightExpedition.svelte';
+	import {
+		getPackedTakeout,
+		isTakeoutSettled,
+		TAKEOUT_SPECIALTIES,
+		takeoutRevision
+	} from './takeout-data';
 
 	export let runId: string;
 	export let agent: string;
@@ -99,8 +106,14 @@
 		(selectedLeg !== null ? stops.find((s) => s.leg === selectedLeg) : null) ??
 		stops[stops.length - 1] ??
 		null;
-	$: expNodes = expeditionNodesOf(runId, steps);
+	$: expNodes = expeditionNodesOf(runId, steps, lastActivity ?? '');
 	$: expPending = expNodes.filter((n) => !isNodeResolved($save, n.id)).length;
+	$: packedTakeout = ($takeoutRevision, runId ? getPackedTakeout(runId) : null);
+	$: takeoutDone = runId ? isTakeoutSettled($save, runId) : false;
+	$: lunch = !takeoutDone && !$offPlays.has('takeout');
+	$: takeoutSpec = packedTakeout
+		? TAKEOUT_SPECIALTIES[packedTakeout.planetIdx % TAKEOUT_SPECIALTIES.length]
+		: null;
 
 	// --- as a fight ---
 	let stage: Battle;
@@ -165,6 +178,19 @@
 					{/if}
 				</svelte:fragment>
 				<svelte:fragment slot="side">
+					{#if lunch}
+						<button
+							type="button"
+							class="b-chip"
+							data-halo-flight-takeout={runId}
+							title={packedTakeout
+								? `随行便当已装船，完工开箱带回「${takeoutSpec?.name ?? '星港特产'}」`
+								: '给这趟飞船配一份随行便当，完工带回星球特产'}
+							on:click={() => launch('diner')}
+						>
+							{packedTakeout ? '便当在途' : '配便当'}
+						</button>
+					{/if}
 					{#if showExpedition && expNodes.length}
 						<button type="button" class="b-chip" aria-expanded={showExpedition} data-halo-flight-exp-toggle={runId} title="随船探险：沿途随机奇遇与路线抉择" on:click={toggleExpedition}>探险 {expPending || expNodes.length}</button>
 					{/if}
@@ -203,6 +229,20 @@
 				<span class="words">{words}</span>
 				<span class="port">星港 ›</span>
 			</button>
+			{#if lunch}
+				<button
+					type="button"
+					class="stops-btn"
+					class:has-new={Boolean(packedTakeout)}
+					data-halo-flight-takeout={runId}
+					title={packedTakeout
+						? `随行便当已装船，完工开箱带回「${takeoutSpec?.name ?? '星港特产'}」`
+						: '给这趟飞船配一份随行便当，完工带回星球特产'}
+					on:click={() => launch('diner')}
+				>
+					<span>{packedTakeout ? '便当在途' : '配便当'}</span>
+				</button>
+			{/if}
 			{#if expNodes.length}
 				<button
 					type="button"
@@ -267,7 +307,7 @@
 		{/if}
 
 		{#if showExpedition && expNodes.length}
-			<FlightExpedition {runId} {agent} step={steps} open={showExpedition} />
+			<FlightExpedition {runId} {agent} step={steps} lastActivity={lastActivity ?? ''} open={showExpedition} />
 		{/if}
 
 		{#if quiet > 0 && (onAsk || onNudge || (onHandoff && handoffRunners.length))}

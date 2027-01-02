@@ -17,13 +17,15 @@ import { OUTCOME_LABEL } from '$lib/components/discuss/model';
 import { scheduleOutcomes } from '$lib/components/workspace/schedule-outcomes';
 import type { RunQuestion } from '$lib/utils/run-questions';
 import { deliverText } from '$lib/utils/schedule-text';
-import { readTaskAsk, taskHref } from '$lib/utils/task-asks';
+import { clearSuggestionDraft } from '$lib/utils/suggestion-drafts';
+import { taskAskKey, taskHref } from '$lib/utils/task-asks';
 import { blindEnded, blindOrder, endBlind, keepPick, nameOfModel } from './blind';
 import { suggestFolderForChat } from './chat-sort';
 import { handToHermes } from './hand';
 import { agedMemories, agoText, countSorted, MAX_PINNED, noteStill, stillAt, type MemoryLike } from './memory-sort';
 import { ERRAND_COINS, leftToday, marked, markOf, takePerk } from './perk';
 import type { WaitingKind } from './orbit';
+import { portAsksOf, type PortAskItem } from './port-asks';
 import { noteRescue, rescuing } from './rescue';
 import { add, addToday, change, closeSave, openSave, save, today } from './save';
 
@@ -80,32 +82,46 @@ const unseenOf = (ended: readonly TaskInboxItem[], now = Date.now()) =>
 		return href ? [{ id: item.id, title: clip(item.title, 40), href }] : [];
 	});
 
-const askKeyOf = (item: TaskInboxItem) => `ask:${item.id}:${item.run_id ?? item.timestamp}`;
-async function askErrand(item: TaskInboxItem): Promise<Errand | null> {
-	const ask = await readTaskAsk(item);
-	const base = { key: askKeyOf(item), kind: 'ask' as const, href: taskHref(item) || undefined, hrefText: '去看全文' };
-	if (ask.type === 'approval')
-		// the whole command and what it touches is read where it is approved, never here
-		return { ...base, icon: 'icon-hand', from: '等你批准', title: clip(item.title, 60), detail: '有一条命令等你点头。批之前要看全文，这里只带你过去。', options: [], act: ONLY_LOOK };
-	if (ask.type !== 'question') return null;
-	return {
-		...base,
+export const askKeyOf = (key: string) => `ask:${key}`;
+/** A command to approve is no card: the strip on top of the port has it at all times, in full. */
+function askErrand({ key, href, title, ask }: PortAskItem): Errand[] {
+	if (ask.type !== 'question') return [];
+	return [{
+		key: askKeyOf(key),
+		kind: 'ask',
+		href: href || undefined,
+		hrefText: '去看全文',
 		icon: 'icon-ticket',
 		from: `${ask.runner || '伙伴'}在等你回话`,
-		title: clip(item.title, 60),
+		title: clip(title, 60),
 		questions: ask.questions,
 		options: [],
 		act: async (_, text) => {
 			await ask.send(text);
+			clearSuggestionDraft(ask.draft);
 			return { said: '回话送到了，它接着往下做。' };
 		}
-	};
+	}];
 }
 async function asks(): Promise<Errand[]> {
 	const { attention, ended } = await getTaskInbox(token());
 	unseen.set(unseenOf(ended ?? []));
-	return (await Promise.all(attention.slice(0, 6).map((item) => askErrand(item).catch(() => null)))).filter((one): one is Errand => !!one);
+	return (await portAsksOf(token(), attention)).flatMap(askErrand);
 }
+/** The strip looks more often than the cards do: what it found is dealt out here as well. `left`: what
+ * it did not ask for, as it knew of it already. */
+export function dealAsks(found: readonly PortAskItem[], left: ReadonlySet<string> = new Set()) {
+	stock.update((list) => [
+		...found.flatMap(askErrand),
+		...list.filter((one) => one.kind !== 'ask' || [...left].some((key) => askKeyOf(key) === one.key))
+	]);
+}
+/** The card (its key) on which a question lies open: the strip keeps quiet about that one meanwhile. */
+export const askOnCard = writable('');
+/** Answered on a card, in the 置顶小窗 or on another device, or put off until tomorrow. */
+export const askDealtWith = (s: OrbitSave, key: string) => marked(s, 'errand', askKeyOf(key)) || today(s, markOf(SKIP, askKeyOf(key))) > 0;
+/** Answered in the sheet over a game (PortAskSheet.svelte): the same as on a card. */
+export const countAsk = (key: string) => countSettled('ask', askKeyOf(key));
 
 /** What one hands to Hermes to find out why a task did not go through. */
 export const cronTrouble = (job: HermesJob) => {
@@ -536,5 +552,5 @@ export async function countElsewhere(who: string, kind: ErrandKind, key: string)
 	}
 }
 /** A question answered in the 置顶小窗. */
-export const countAnswer = (who: string, item: TaskInboxItem) => countElsewhere(who, 'ask', askKeyOf(item));
+export const countAnswer = (who: string, item: TaskInboxItem) => countElsewhere(who, 'ask', askKeyOf(taskAskKey(item)));
 export const errandsPay = (s: OrbitSave) => (leftToday(s, 'errand') ? ERRAND_COINS : 0);

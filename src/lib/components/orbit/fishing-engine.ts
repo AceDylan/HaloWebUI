@@ -276,7 +276,7 @@ export function tick(p: Pond, dt: number, held: boolean, rand = Math.random) {
 export const biteWindow = (p: Pond) => 1.05 - (p.target?.one.species.rarity ?? 0) * 0.08;
 
 function wait(p: Pond, rand: () => number) {
-	const haste = p.scene.weather === 'storm' ? 0.6 : 1;
+	const haste = p.scene.weather === 'storm' || p.scene.tide === 'storm' ? 0.6 : 1;
 	if (!p.target) {
 		if (p.clock < p.next) return;
 		// the one closest to the float comes; the far ones take longer to notice

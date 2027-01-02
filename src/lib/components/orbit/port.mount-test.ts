@@ -251,7 +251,7 @@ describe('新开的七处', () => {
 		expect(text).toContain('Gemini 生图 9 次里挑中 7 次');
 		expect(text.indexOf('Gemini 生图')).toBeLessThan(text.indexOf('GPT 生图'));
 		expect(text).toContain('画「萌宠」多半挑 Gemini 生图');
-		expect(document.querySelectorAll('[data-halo-play]').length).toBe(38);
+		expect(document.querySelectorAll('[data-halo-play]').length).toBe(39);
 		expect(q('[data-halo-play="hunt"]').textContent).toContain('审过 2 部，一起找到 5 处，只有你看出来 1 处');
 		expect(q('[data-halo-play="check"]').textContent).toContain('今天的星币领完了，照样能玩');
 		expect(q('[data-halo-play="bet"]').textContent).not.toContain('今天还有');
@@ -271,6 +271,7 @@ describe('新开的七处', () => {
 			'side',
 			'check',
 			'dig',
+			'takeout',
 			'bingo',
 			'xrev',
 			'intel',
@@ -376,8 +377,12 @@ describe('星际远征', () => {
 		const ui = await import('./ui');
 		const { get } = await import('svelte/store');
 		expect(get(ui.resting)).toBe(true);
+		// meanwhile the page one went to asks by itself, not the window that is put aside
+		const { orbitPanelOpen } = await import('./approval-bridge');
+		expect(get(orbitPanelOpen)).toBe(false);
 		get(ui.backToRound)?.();
 		await sleep(20);
+		expect(get(orbitPanelOpen)).toBe(true);
 		expect(q('[data-halo-port-aside]')).toBeFalsy();
 		expect(get(ui.resting)).toBe(false);
 		await press('继续飞');

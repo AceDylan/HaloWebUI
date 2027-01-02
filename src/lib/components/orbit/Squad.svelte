@@ -4,7 +4,10 @@
 	import { artUrl, fitCanvas, INK } from './art';
 	import { levelOf } from './base-data';
 	import { pic } from './base-draw';
+	import { roster } from './crew-live';
+	import { squadLiveOf } from './live-boosts';
 	import { masterBonus } from './mastery';
+	import { loadTotals, totals } from './records';
 	import { add, addToday, atLeast, change, earn, keepRound, keptRound, num, own, prefer, save } from './save';
 	import { buzz, play } from './sfx';
 	import { BENCH, bondBonus, bondLevel, BOND_STEPS, COLS, jobs, LEVEL_MAX, LIVES, members, pals, rankOf, ranks, REROLL, ROUNDS, ROWS, runes, XP_COST, xpFor, type RuneId } from './squad-data';
@@ -46,6 +49,7 @@
 	$: album = members.map((_, i) => num($save, `sq.m.${i}`));
 	$: arena = levelOf($save, 'arena');
 	$: won = members.map((_, i) => num($save, `sq.x.${i}`));
+	$: liveSquad = squadLiveOf($roster, $totals.teams ?? 0);
 	// fifteen rounds won before there were ranks are the first of them
 	$: beaten = Math.min(ranks.length, Math.max(num($save, 'sq.rank'), best >= ROUNDS ? 1 : 0));
 	$: rank = Math.max(1, Math.min(beaten + 1, ranks.length, Number($save.pref['sq.rank'] ?? beaten + 1)));
@@ -57,7 +61,7 @@
 	};
 	const keep = () => keepRound('squad', g && !g.over ? g : null);
 	function begin(old: Game | null = null) {
-		g = old ?? newGame((Date.now() ^ (Math.random() * 1e9)) >>> 0, rank);
+		g = old ?? newGame((Date.now() ^ (Math.random() * 1e9)) >>> 0, rank, liveSquad.startGold);
 		kept = null;
 		ended = told = null;
 		picked = null;
@@ -124,7 +128,7 @@
 		}
 		picked = null;
 		told = null;
-		fight = startFight(onBoard(g), foes, g.seed + g.round, g.runes, won);
+		fight = startFight(onBoard(g), foes, g.seed + g.round, g.runes, won, liveSquad.palBonus);
 		endIn = 1.1;
 		paused = false;
 		holdClose.set(() => (paused = true));
@@ -157,7 +161,7 @@
 	}
 	function finish() {
 		if (!g) return;
-		const coins = Math.round(payOf(g) * (1 + arena * 0.05 + masterBonus($save, 'squad')));
+		const coins = Math.round(payOf(g) * (1 + arena * 0.05 + masterBonus($save, 'squad') + liveSquad.coinBonus));
 		ended = { won: g.over === 'won', coins, wins: g.wins };
 		const wins = g.wins;
 		change((s) => {
@@ -396,6 +400,7 @@
 	}
 
 	onMount(() => {
+		void loadTotals(60_000);
 		let last = performance.now();
 		const loop = (now: number) => {
 			frame = requestAnimationFrame(loop);
@@ -462,9 +467,10 @@
 			<div class="bar">
 				{#if info !== null}
 					{@const m = members[info]}
+					{@const livePct = Math.round((liveSquad.palBonus[m.pal] ?? 0) * 100)}
 					<div class="info">
 						<img src={artUrl(`squad-${info}`)} alt="" />
-						<div><b>{m.name}</b> <span class="g-tag">{jobName(info)}</span><small>{m.range > 1 ? '远程' : '近战'} · 「{m.skill}」{m.note}</small></div>
+						<div><b>{m.name}</b> <span class="g-tag">{jobName(info)}</span>{#if livePct > 0} <span class="g-tag is-live" data-halo-squad-info-live>在岗 +{livePct}%</span>{/if}<small>{m.range > 1 ? '远程' : '近战'} · 「{m.skill}」{m.note}</small></div>
 						{#if picked}<button type="button" class="g-btn is-small" on:click={() => picked && fire(picked)}>送走 +{worth(picked)}</button>{:else}<button type="button" class="g-x" aria-label="关闭" on:click={() => (shown = null)}>×</button>{/if}
 					</div>
 				{:else if bond}
@@ -475,8 +481,9 @@
 						{#if who >= 0}
 							{@const m = members[who]}
 							{@const have = g.units.filter((u) => u.who === who && u.star === 1).length}
-							<button type="button" class="hire cost-{m.cost}" class:is-poor={g.gold < m.cost} class:is-near={have === 2} aria-label={`请${m.name}，${m.cost} 金币`} on:click={() => buyOne(i)} on:contextmenu|preventDefault={() => (shown = who)}>
-								<img src={artUrl(`squad-${who}`)} alt="" /><b>{m.name}</b><small>{jobs[m.job].name}·{pals[m.pal].name.slice(0, -2)}</small><em>{m.cost}</em>
+							{@const livePct = Math.round((liveSquad.palBonus[m.pal] ?? 0) * 100)}
+							<button type="button" class="hire cost-{m.cost}" class:is-poor={g.gold < m.cost} class:is-near={have === 2} class:is-boost={livePct > 0} aria-label={`请${m.name}，${m.cost} 金币${livePct ? `，在岗攻血 +${livePct}%` : ''}`} on:click={() => buyOne(i)} on:contextmenu|preventDefault={() => (shown = who)}>
+								<img src={artUrl(`squad-${who}`)} alt="" /><b>{m.name}{#if livePct > 0}<span class="live-chip" data-halo-squad-shop-live={m.pal}>+{livePct}%</span>{/if}</b><small>{jobs[m.job].name}·{pals[m.pal].name.slice(0, -2)}</small><em>{m.cost}</em>
 							</button>
 						{:else}<span class="hire is-gone">已请走</span>{/if}
 					{/each}
@@ -539,7 +546,14 @@
 						<button type="button" class="g-btn" on:click={() => kept && quit(kept)}>散场结算</button>{/if}
 					<button type="button" class="g-btn is-coral" on:click={() => begin()}>新组一队</button>
 				</div>
-				<small>最多赢过 {best} 轮 · 打赢首领 {num($save, 'sq.boss')} 次{arena ? ` · 训练场让奖金 +${arena * 5}%` : ''}。这里的阵容和协作台真实的人员安排没有关系。</small>
+				<small>最多赢过 {best} 轮 · 打赢首领 {num($save, 'sq.boss')} 次{arena ? ` · 训练场让奖金 +${arena * 5}%` : ''}{liveSquad.teamsDone ? ` · 真实协作 ${liveSquad.teamsDone} 次（奖金 +${Math.round(liveSquad.coinBonus * 100)}%${liveSquad.startGold ? `，开局 +${liveSquad.startGold} 金币` : ''}）` : ''}。这里的阵容不影响协作台真实安排。</small>
+				<div class="live-leads" data-halo-squad-live>
+					{#each liveSquad.leads as lead (lead.who)}
+						<span class="g-tag" class:is-hot={lead.bonusPct > 0}>
+							{lead.name} 班 · {lead.reason}{lead.bonusPct ? `（攻血 +${lead.bonusPct}%）` : ''}
+						</span>
+					{/each}
+				</div>
 			</section>
 			<section class="g-card" data-halo-arena-door>
 				<div class="cap"><h3>真题擂台</h3><small>拿你真问过的题考两个模型，蒙着名字挑，慢慢看出默认该用谁</small></div>
@@ -550,9 +564,10 @@
 				<div class="cap"><h3>队员名册</h3><small>三星收集 {album.filter((n) => n >= 3).length} / {members.length} · 一起赢得越多，默契越高，生命和伤害越高</small></div>
 				<div class="roster">
 					{#each members as m, i}
+						{@const livePct = Math.round((liveSquad.palBonus[m.pal] ?? 0) * 100)}
 						<div class="one cost-{m.cost}">
 							<img src={artUrl(`squad-${i}`)} alt="" />
-							<div><b>{m.name}</b> <span class="stars">{'★'.repeat(album[i])}</span><small>{jobName(i)} · {m.cost} 金币</small><small>「{m.skill}」{m.note}</small><small class="bond">默契 {bondLevel(won[i])} / {BOND_STEPS.length}{bondLevel(won[i]) ? `，生命和伤害 +${(bondBonus(bondLevel(won[i])) * 100).toFixed(1)}%` : ''}{bondLevel(won[i]) < BOND_STEPS.length ? ` · 再赢 ${BOND_STEPS[bondLevel(won[i])] - won[i]} 轮升级` : ''}</small></div>
+							<div><b>{m.name}</b> <span class="stars">{'★'.repeat(album[i])}</span>{#if livePct > 0} <span class="g-tag is-live" data-halo-squad-roster-live={m.pal}>在岗 +{livePct}%</span>{/if}<small>{jobName(i)} · {m.cost} 金币</small><small>「{m.skill}」{m.note}</small><small class="bond">默契 {bondLevel(won[i])} / {BOND_STEPS.length}{bondLevel(won[i]) ? `，生命和伤害 +${(bondBonus(bondLevel(won[i])) * 100).toFixed(1)}%` : ''}{bondLevel(won[i]) < BOND_STEPS.length ? ` · 再赢 ${BOND_STEPS[bondLevel(won[i])] - won[i]} 轮升级` : ''}</small></div>
 						</div>
 					{/each}
 				</div>
@@ -862,6 +877,22 @@
 		font-style: normal;
 		font-weight: 900;
 	}
+	.hire .live-chip {
+		position: absolute;
+		top: 2px;
+		right: 3px;
+		padding: 0 4px;
+		border: 1.5px solid var(--ink);
+		border-radius: 999px;
+		background: #ffe48a;
+		color: var(--ink);
+		font-size: 9.5px;
+		font-weight: 900;
+		line-height: 1.3;
+	}
+	.is-live {
+		background: #fff0b8;
+	}
 	.acts {
 		display: flex;
 		flex-wrap: wrap;
@@ -953,6 +984,16 @@
 			min-width: 62px;
 		}
 	}
+	.live-leads {
+		display: flex;
+		flex-wrap: wrap;
+		justify-content: center;
+		gap: 6px;
+		margin-top: 8px;
+	}
+	.live-leads .is-hot {
+		background: #fff0b8;
+	}
 	@media (min-width: 640px) {
 		.both {
 			flex-direction: row;
@@ -983,6 +1024,12 @@
 		.hire b {
 			align-self: end;
 			font-size: 14px;
+		}
+		.hire .live-chip {
+			position: static;
+			display: inline-block;
+			margin-left: 5px;
+			vertical-align: 1px;
 		}
 		.hire small {
 			grid-column: 2;

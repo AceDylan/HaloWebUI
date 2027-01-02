@@ -1,13 +1,16 @@
 <script lang="ts">
 	// 聊天生图等待期 · 暗房配方预热手牌 (ImageGenerationRun.svelte):
 	// While a chat-inline image is rendering, deals 3 complementary modifier cards (光线/构图/画风/氛围)
-	// missing from the prompt so the user can assemble and copy an upgraded prompt for next tweak —
+	// missing from the prompt so the user can assemble and reuse an upgraded prompt for next tweak —
 	// never auto-regenerates or spends quota.
 	import { onMount } from 'svelte';
+	import { goto } from '$app/navigation';
 	import './play-bar.css';
 	import FoldButton from './FoldButton.svelte';
 	import { foldOf } from './fold';
 	import { toast } from 'svelte-sonner';
+	import { copyToClipboard } from '$lib/utils';
+	import { handOff, HANDOFF_PATH } from '$lib/utils/handoff';
 	import { fillChat } from '$lib/utils/prefill';
 	import { artUrl } from './art';
 	import { offPlays } from './off';
@@ -68,10 +71,7 @@
 		play('tap');
 	}
 
-	function useUpgraded() {
-		if (!upgraded) return;
-		fillChat(upgraded);
-		toast.success('已填进输入框，这张不满意就发出去再画');
+	function claimOnce() {
 		if (owner && ready && !rewarded && picked.length > 0) {
 			let earned = 0;
 			change((s) => {
@@ -82,6 +82,34 @@
 			play(earned ? 'coin' : 'snap');
 			buzz(18);
 		}
+	}
+
+	async function copyUpgraded() {
+		if (!upgraded) return;
+		const ok = await copyToClipboard(upgraded);
+		if (ok) toast.success('已复制增强提示词，出图后不满意可直接粘贴微调');
+		else toast.error('复制失败');
+		claimOnce();
+	}
+
+	function fillComposer() {
+		if (!upgraded) return;
+		fillChat(upgraded);
+		toast.success('已填进输入框，原来写的还在前面，改好再发');
+		claimOnce();
+	}
+
+	function sendToStudio() {
+		if (!upgraded) return;
+		let ok = false;
+		try {
+			ok = handOff(sessionStorage, { to: 'studio', text: upgraded, ownerId: owner || undefined });
+		} catch {
+			ok = false;
+		}
+		claimOnce();
+		if (ok) void goto(HANDOFF_PATH.studio);
+		else toast.error('交接失败，请改用「复制增强提示词」');
 	}
 </script>
 
@@ -123,9 +151,17 @@
 		{#if picked.length > 0}
 			<div class="plb-item" data-halo-forge-preview>
 				<p>{upgraded}</p>
-				<button type="button" class="plb-btn" data-halo-forge-copy on:click={useUpgraded}>
-					填进输入框，下一张用它
-				</button>
+				<div class="plb-row pf-acts">
+					<button type="button" class="plb-btn is-main" data-halo-forge-fill on:click={fillComposer}>
+						填入输入框
+					</button>
+					<button type="button" class="plb-btn" data-halo-forge-studio on:click={sendToStudio}>
+						带去生图工作台
+					</button>
+					<button type="button" class="plb-btn" data-halo-forge-copy on:click={copyUpgraded}>
+						复制增强提示词
+					</button>
+				</div>
 			</div>
 		{/if}
 		{/if}
@@ -149,7 +185,11 @@
 		opacity: 0.7;
 	}
 	.plb-item p {
-		flex: 1 1 200px;
+		flex: 1 1 100%;
 		margin: 0;
+		overflow-wrap: anywhere;
+	}
+	.pf-acts {
+		width: 100%;
 	}
 </style>

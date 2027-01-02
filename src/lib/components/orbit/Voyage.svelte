@@ -1,5 +1,7 @@
 <script lang="ts">
 	import { artUrl } from './art';
+	import { roster } from './crew-live';
+	import { voyageLiveOf } from './live-boosts';
 	import { crew, flightBonus, pilotLevel, type Fleet } from './orbit';
 	import { dayKey, hash, seeded, shuffle } from './rand';
 	import { add, addToday, atLeast, buy, change, earn, num, prefer, save, today } from './save';
@@ -56,6 +58,7 @@
 	$: chapter = chapters[at];
 	$: endlessOpen = cleared >= ENDLESS_AFTER;
 	$: bonus = flightBonus(fleet, pilot) + levelOf($save, 'dock') * 0.02 + masterBonus($save, 'voyage');
+	$: liveVoyage = voyageLiveOf($roster, pilot);
 	$: levels = fleet.tasks.map(pilotLevel);
 	$: affordable = modules.some((m) => {
 		const n = num($save, `mod.${m.id}`);
@@ -75,7 +78,9 @@
 			training: Object.fromEntries(weapons.map((w) => [w.id, num($save, `train.${w.id}`)])),
 			arsenal: weapons.filter((w) => cleared >= w.after).map((w) => w.id),
 			mutators: mode === 'daily' ? twist : [],
-			grade: mode === 'chapter' ? grade : 0
+			grade: mode === 'chapter' ? grade : 0,
+			liveRate: liveVoyage.rateBonus,
+			liveHp: liveVoyage.hpBonus
 		};
 		flightNo++;
 		play('ult');
@@ -142,7 +147,9 @@
 			<div class="grid">
 				<section class="pilots" aria-label="选驾驶员">
 					{#each crew as c, i}
+						{@const pl = voyageLiveOf($roster, i)}
 						<button type="button" class:is-on={pilot === i} aria-pressed={pilot === i} style:--tint={c.tint} on:click={() => choosePilot(i)}>
+							{#if pl.rateBonus > 0}<span class="pilot-live" data-halo-voyage-pilot-live={i}>在岗 +{Math.round(pl.rateBonus * 100)}%</span>{/if}
 							<img class="girl" src={artUrl(`pilot-${i}`)} alt="" />
 							<img class="boat" src={artUrl(`ship-${i}`)} alt="" />
 							<b>{c.name}</b><span class="g-tag">Lv.{levels[i]}</span>
@@ -152,8 +159,8 @@
 				<section class="g-card brief">
 					<p><b>大招「{pilots[pilot].ult}」</b>{pilots[pilot].ultNote}</p>
 					<p><img src={artUrl(`icon-${pilots[pilot].weapon}`)} alt="" />开局带「{weapons.find((w) => w.id === pilots[pilot].weapon)?.name}」，{pilots[pilot].trait}</p>
-					<small>
-						等级来自 {crew[pilot].name} 真做完的 {fleet.tasks[pilot]} 件任务，伤害 +{Math.round(levels[pilot] * 1.5)}%{#if bonus > 0}；出勤、停机坪和远征等级让星币 +{Math.round(bonus * 100)}%{/if}
+					<small data-halo-voyage-live>
+						等级来自 {crew[pilot].name} 真做完的 {fleet.tasks[pilot]} 件任务，伤害 +{Math.round(levels[pilot] * 1.5)}%{#if bonus > 0}；出勤、停机坪和远征等级让星币 +{Math.round(bonus * 100)}%{/if}{#if liveVoyage.reason}；{liveVoyage.reason}{/if}
 					</small>
 				</section>
 
@@ -331,6 +338,20 @@
 		position: relative;
 		font-size: 15px;
 		font-weight: 900;
+	}
+	.pilot-live {
+		position: absolute;
+		top: 6px;
+		left: 6px;
+		z-index: 1;
+		padding: 1px 6px;
+		border: 2px solid var(--ink);
+		border-radius: 999px;
+		background: #ffe48a;
+		color: var(--ink);
+		font-size: 10.5px;
+		font-weight: 900;
+		line-height: 1.3;
 	}
 	.pilots .g-tag {
 		position: relative;

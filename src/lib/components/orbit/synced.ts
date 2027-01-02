@@ -2,6 +2,7 @@
  * one wants to check in a film…): on this device at once, and in the save, so that it is there on the
  * next one too. Newest first; the save holds as many as fit into one of its texts. */
 import { get } from 'svelte/store';
+import type { OrbitSave } from '$lib/apis/hermes';
 import { change, docOf, save, saveOpen, write } from './save';
 
 const ROOM = 5600;
@@ -43,7 +44,8 @@ export function syncedRows<T>(doc: string, key: string, most: number, at: (row: 
 			for (const [id, row] of Object.entries(mine)) if (!out[id] || (at(row) || 0) >= (at(out[id]) || 0)) out[id] = row;
 			return out;
 		},
-		write(rows: Rows<T>) {
+		/** `into`: the save being edited, when this is called inside `change`. */
+		write(rows: Rows<T>, into?: OrbitSave) {
 			const kept = Object.entries(rows)
 				.filter(([, row]) => row)
 				.sort((a, b) => (at(b[1]) || 0) - (at(a[1]) || 0))
@@ -54,7 +56,9 @@ export function syncedRows<T>(doc: string, key: string, most: number, at: (row: 
 				// Full or private: the save still gets it.
 			}
 			const text = packRows(kept);
-			if (saveOpen() && text !== docOf(get(save), doc)) change((s) => write(s, doc, text));
+			if (into) {
+				if (text !== docOf(into, doc)) write(into, doc, text);
+			} else if (saveOpen() && text !== docOf(get(save), doc)) change((s) => write(s, doc, text));
 		}
 	};
 }

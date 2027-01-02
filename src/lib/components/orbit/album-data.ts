@@ -8,6 +8,17 @@ import { frameOfAlbum, giveWear } from './wear';
 export const PAGE_CARDS = 9;
 export const PAGE_COINS = 80;
 
+export const ALBUM_LABELS: Record<AlbumId, string> = {
+	info: '信息图',
+	sword: '仙侠剑客',
+	pets: '猫与萌宠',
+	people: '人物肖像',
+	land: '山河风景',
+	mecha: '科幻机甲',
+	food: '美食小馆',
+	art: '奇想画室'
+};
+
 export const pagesFull = (count: number) => Math.floor(count / PAGE_CARDS);
 /** Full pages not rewarded yet. A picture deleted later takes nothing back, and brings nothing twice. */
 export const pagesWaiting = (s: OrbitSave, album: AlbumId, count: number) => Math.max(0, pagesFull(count) - num(s, `al.${album}`));

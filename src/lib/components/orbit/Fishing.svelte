@@ -1,10 +1,14 @@
 <script lang="ts">
 	import { onDestroy, onMount } from 'svelte';
+	import { hermesBackgroundRuns, workActivity } from '$lib/stores';
 	import { artUrl, fitCanvas } from './art';
+	import { crewBook } from './crew-live';
 	import Errand from './Errand.svelte';
 	import { errandsFor, stock as errandStock } from './errands';
 	import FishTank from './FishTank.svelte';
+	import { fishingTideOf, tideRadarOf } from './fishing-tide';
 	import { offPlays } from './off';
+	import { loadToday, todayCounts } from './today';
 	import {
 		baits,
 		caughtOf,
@@ -89,6 +93,21 @@
 	$: zone = open[Number($save.pref.zone ?? 0)] ? Number($save.pref.zone ?? 0) : 0;
 	$: hour = hourOf(now);
 	$: weather = weatherOf(now);
+	$: tide = fishingTideOf({
+		runningTasks: $hermesBackgroundRuns.length,
+		runningWork: $workActivity.filter((w) => w.kind !== 'chat').length,
+		today: $todayCounts,
+		crewBook: $crewBook
+	});
+	$: tideRadar = tideRadarOf(tide, zone, $save, open);
+	$: tideSub = (() => {
+		if (!tide) return '';
+		const top = tideRadar.here[0];
+		if (tideRadar.hasExclusiveHere && top) {
+			return `稀客：${top.species.name}${top.caught ? '（已入图鉴）' : '（未解锁！）'}`;
+		}
+		return tide.reason;
+	})();
 	$: bait = baitNow($save.pref.bait as Bait);
 	$: gear = { rod: num($save, 'rod'), reel: num($save, 'reel') };
 	$: found = caughtOf($save).length;
@@ -100,6 +119,7 @@
 	$: if (pond) {
 		pond.scene.hour = hour;
 		pond.scene.weather = weather;
+		pond.scene.tide = tide?.weather ?? null;
 		pond.scene.bait = bait;
 		pond.scene.lure = num($save, 'lure');
 		pond.scene.charm = num($save, 'charm');
@@ -124,7 +144,7 @@
 		const got = await loadFishing(to, pilot);
 		if (to !== zone) return;
 		art = got;
-		pond = openPond({ zone: to, hour, weather, bait }, gear);
+		pond = openPond({ zone: to, hour, weather, tide: tide?.weather ?? null, bait }, gear);
 	}
 
 	function say(text: string) {
@@ -172,7 +192,7 @@
 	}
 
 	function down(e: PointerEvent) {
-		if (!pond || big || sheet || bottle === 'open') return;
+		if (!pond || big || sheet || bottle === 'open' || $covered) return;
 		canvas.setPointerCapture?.(e.pointerId);
 		push();
 	}
@@ -191,7 +211,7 @@
 		release(pond);
 	}
 	function onKey(e: KeyboardEvent) {
-		if (e.code !== 'Space' || sheet || bottle === 'open' || e.target instanceof HTMLButtonElement) return;
+		if (e.code !== 'Space' || sheet || bottle === 'open' || $covered || e.target instanceof HTMLButtonElement) return;
 		e.preventDefault();
 		if (e.repeat) return;
 		if (big) big = null;
@@ -219,6 +239,7 @@
 	}
 
 	onMount(() => {
+		void loadToday(30_000);
 		const ctx = canvas.getContext('2d', { alpha: false });
 		const cam: Camera = { x: 0, k: 1 };
 		let last = performance.now();
@@ -230,7 +251,7 @@
 			tipLeft = Math.max(0, tipLeft - dt);
 			smallLeft = Math.max(0, smallLeft - dt);
 			if (!ctx || !pond || !art) return;
-			if (!sheet && !big && bottle !== 'open') tick(pond, dt, held);
+			if (!sheet && !big && bottle !== 'open' && !$covered) tick(pond, dt, held);
 			hear();
 			if (pond.phase !== phase) phase = pond.phase;
 			if (phase === 'fight' && held && t - reelAt > 130) {
@@ -312,6 +333,31 @@
 		<button type="button" class="chip" on:click={() => show('zone')}>
 			<b>{zones[zone].name}</b><small>{hourNames[hour]} · {weathers[weather].name}</small>
 		</button>
+		{#if tide}
+			<button
+				type="button"
+				class="chip is-tide"
+				data-halo-fishing-tide={tide.weather}
+				title={`${tide.reason}：${tide.bonus}`}
+				on:click={() => {
+					const names = tideRadar.here.map((t) => `${t.species.name}${t.caught ? '' : '（未解锁）'}`).join('、');
+					say(`${tide.name}（${tide.reason}）：${tide.bonus}${names ? `。本海域重点：${names}` : ''}`);
+				}}
+			>
+				<b>{tide.name}</b><small>{tideSub}</small>
+			</button>
+			{#if tideRadar.moveTo}
+				<button
+					type="button"
+					class="chip is-tide-jump"
+					data-halo-fishing-tide-jump={tideRadar.moveTo.species.zone}
+					on:click={() => tideRadar.moveTo && goZone(tideRadar.moveTo.species.zone)}
+				>
+					<b>追「{tideRadar.moveTo.species.name}」</b>
+					<small>去{tideRadar.moveTo.zoneName}{tideRadar.moveTo.caught ? '' : ' · 未解锁'} ›</small>
+				</button>
+			{/if}
+		{/if}
 		{#if combo > 1}<span class="chip is-combo">连钓 {combo}</span>{/if}
 	</div>
 
@@ -401,7 +447,12 @@
 				<button type="button" class="g-x close" aria-label="关闭" on:click={() => (sheet = '')}>×</button>
 				{#if sheet === 'zone'}
 					<h3>去哪片海</h3>
-					<p><small>{weathers[weather].name}：{weathers[weather].note}。天气每 6 小时换一次。</small></p>
+					<p>
+						<small>
+							{weathers[weather].name}：{weathers[weather].note}。天气每 6 小时换一次。
+							{#if tide}当前叠加「{tide.name}」（{tide.reason}）：{tide.bonus}。{/if}
+						</small>
+					</p>
 					<div class="seas">
 						{#each zones as z, i}
 							<button type="button" aria-pressed={zone === i} disabled={!open[i]} style:--bg={`url(${artUrl(`sea-${i}`)})`} on:click={() => goZone(i)}>
@@ -544,8 +595,10 @@
 		right: 10px;
 		display: flex;
 		flex-direction: row-reverse;
+		flex-wrap: wrap;
 		gap: 8px;
 		align-items: flex-start;
+		max-width: calc(100% - 20px);
 	}
 	.chip {
 		padding: 4px 14px;
@@ -562,6 +615,12 @@
 		font-size: 15px;
 		font-weight: 900;
 		line-height: 1.25;
+	}
+	.chip.is-tide {
+		background: #e6ddff;
+	}
+	.chip.is-tide-jump {
+		background: #fff2b2;
 	}
 	.chip.is-combo {
 		background: var(--gold);

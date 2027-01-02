@@ -1,5 +1,6 @@
 /** What a task under 「等我处理」 asks, and how to answer it without opening it: the 置顶小窗
- * (layout/TaskWindow.svelte) and the errands of 星港 (orbit/errands.ts) both settle it this way. */
+ * (layout/TaskWindow.svelte), the strip on top of 星港 (orbit/port-asks.ts) and its 真事卡
+ * (orbit/errands.ts) all settle it this way. */
 import { answerTaskInboxAsk, getTaskInboxAsk, type TaskInboxAsk, type TaskInboxItem } from '$lib/apis/hermes';
 import { getTeam, sendTeamMessage, type LiveTask } from '$lib/apis/teams';
 import { parseMemberQuestions, parseRunQuestions, type RunQuestion } from '$lib/utils/run-questions';
@@ -15,9 +16,16 @@ export type TaskQuestion = {
 };
 export type TaskAsk = Exclude<TaskInboxAsk, { type: 'question' }> | TaskQuestion;
 
-const teamAsk = async (item: TaskInboxItem): Promise<TaskAsk> => {
+/** One round of one thing that waits: asked again later, it is another. */
+export const taskAskKey = (item: Pick<TaskInboxItem, 'id' | 'timestamp'>) => `${item.id}@${Math.round(item.timestamp || 0)}`;
+
+const ofTeam = (item: TaskInboxItem) => item.kind === 'team' && /^team:(?!group:)/.test(item.id);
+/** Whether it can be read at all without opening it. */
+export const canReadAsk = (item: TaskInboxItem) => ofTeam(item) || /^(hermes|runner-stat|video):/.test(item.id);
+
+const teamAsk = async (item: TaskInboxItem, token: string): Promise<TaskAsk> => {
 	const teamId = item.id.slice('team:'.length);
-	const { live } = await getTeam(localStorage.token, teamId);
+	const { live } = await getTeam(token, teamId);
 	for (const task of (live?.tasks ?? []) as LiveTask[]) {
 		if (task.sub_status !== 'waiting_user' || task.quota) continue;
 		const questions = parseMemberQuestions(String(task.current_run?.question || task.block_reason || ''));
@@ -28,16 +36,16 @@ const teamAsk = async (item: TaskInboxItem): Promise<TaskAsk> => {
 			runner: task.member,
 			questions,
 			member: true,
-			send: (text) => sendTeamMessage(localStorage.token, teamId, task.id, text)
+			send: (text) => sendTeamMessage(token, teamId, task.id, text)
 		};
 	}
 	return { type: 'open' };
 };
 
-export const readTaskAsk = async (item: TaskInboxItem): Promise<TaskAsk> => {
-	if (/^team:(?!group:)/.test(item.id) && item.kind === 'team') return teamAsk(item);
-	if (!/^(hermes|runner-stat|video):/.test(item.id)) return { type: 'open' };
-	const found = await getTaskInboxAsk(localStorage.token, item.id);
+export const readTaskAsk = async (item: TaskInboxItem, token: string = localStorage.token): Promise<TaskAsk> => {
+	if (!canReadAsk(item)) return { type: 'open' };
+	if (ofTeam(item)) return teamAsk(item, token);
+	const found = await getTaskInboxAsk(token, item.id);
 	if (found.type !== 'question') return found;
 	const questions = parseRunQuestions(found.question);
 	if (!questions.length) return { type: 'open' };
@@ -47,7 +55,7 @@ export const readTaskAsk = async (item: TaskInboxItem): Promise<TaskAsk> => {
 		runner: found.runner,
 		questions,
 		member: false,
-		send: (text) => answerTaskInboxAsk(localStorage.token, item.id, { text })
+		send: (text) => answerTaskInboxAsk(token, item.id, { text })
 	};
 };
 

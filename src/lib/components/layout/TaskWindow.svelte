@@ -14,7 +14,7 @@
 	import { refreshHermesActivitySoon } from '$lib/utils/hermes-activity';
 	import { inboxChipStatus } from '$lib/utils/status-chip-map';
 	import { clearSuggestionDraft } from '$lib/utils/suggestion-drafts';
-	import { readTaskAsk, taskHref, type TaskAsk } from '$lib/utils/task-asks';
+	import { readTaskAsk, taskAskKey as askKey, taskHref, type TaskAsk } from '$lib/utils/task-asks';
 	import { taskKey, taskWindowRows, type TaskWindowRows } from '$lib/utils/task-window-rows';
 
 	/** The window this is drawn in: its timers keep their pace while the page's tab is hidden. */
@@ -40,7 +40,6 @@
 	let alive = true;
 	let loading = false;
 
-	const askKey = (item: TaskInboxItem) => `${item.id}@${Math.round(item.timestamp)}`;
 	const loadAsks = async (items: TaskInboxItem[]) => {
 		const wanted = new Set(items.map(askKey));
 		asks = Object.fromEntries(Object.entries(asks).filter(([key]) => wanted.has(key)));

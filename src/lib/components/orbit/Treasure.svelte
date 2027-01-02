@@ -1,7 +1,9 @@
 <script lang="ts">
 	import { onMount } from 'svelte';
+	import type { AlbumId } from '$lib/apis/image-studio';
 	import type { GalleryImage } from '$lib/utils/image-studio-storage';
 	import { fallbackToOriginal, imageThumbUrl } from '$lib/utils/image-studio-storage';
+	import { ALBUM_LABELS } from './album-data';
 	import { artUrl } from './art';
 	import Jigsaw from './Jigsaw.svelte';
 	import { cuts } from './jigsaw';
@@ -21,6 +23,7 @@
 	export let images: GalleryImage[];
 	export let use: (image: GalleryImage) => void;
 	export let canReturn: boolean;
+	export let onAlchemy: ((image: GalleryImage) => void) | null = null;
 
 	type Won = { stars: number; coins: number; candy: number };
 	const day = dayKey();
@@ -29,6 +32,7 @@
 	let pool: GalleryImage[] = [];
 	let sweeping = false;
 	$: waiting = (void $save, outIds().length);
+	let albumFilter: AlbumId | '' = '';
 	let ready = false;
 	let busy = false;
 	let round: { tiles: Tile[]; faces: Face[]; level: number; daily: boolean; key: number } | null = null;
@@ -41,6 +45,11 @@
 	$: level = num($save, 'stack.level') + 1;
 	$: dailyDone = today($save, 'stack.daily') > 0;
 	$: hard = level % 5 === 0;
+	$: albumTabs = (Object.keys(ALBUM_LABELS) as AlbumId[])
+		.map((id) => ({ id, name: ALBUM_LABELS[id], count: pool.filter((i) => i.album === id).length }))
+		.filter((row) => row.count > 0)
+		.sort((a, b) => b.count - a.count);
+	$: activePool = albumFilter ? pool.filter((i) => i.album === albumFilter) : pool;
 
 	onMount(async () => {
 		all = await allPictures(images);
@@ -49,9 +58,15 @@
 		hang();
 	});
 
-	function hang() {
-		wall = shuffle(pool).slice(0, 8);
+	function hang(source = activePool) {
+		wall = shuffle(source.length ? source : pool).slice(0, 8);
 		picked = wall[0] ?? null;
+	}
+
+	function pickAlbum(id: AlbumId | '') {
+		albumFilter = id;
+		play('tap');
+		hang(id ? pool.filter((i) => i.album === id) : pool);
 	}
 
 	async function begin(daily: boolean, again = false) {
@@ -61,7 +76,9 @@
 		const n = daily ? 12 + Math.min(30, Math.floor(level / 2)) : level;
 		const seed = daily ? hash(`stack.${day}`) : hash(`${n}.${again ? Math.random() : num($save, 'stack.level')}`);
 		const plan = levelOf(n);
-		const faces = await facesFor(pool, plan.kinds, Math.random);
+		// Prefer the selected album's pictures, topping up with the rest of the gallery when the album is small.
+		const source = activePool.length >= plan.kinds ? activePool : [...activePool, ...pool.filter((i) => !activePool.includes(i))];
+		const faces = await facesFor(source, plan.kinds, Math.random);
 		found = null;
 		round = { tiles: deal(plan, seed), faces, level: n, daily, key: Date.now() };
 		busy = false;
@@ -145,8 +162,18 @@
 		<section class="g-card">
 			<div class="head">
 				<h3>拼一幅自己的画</h3>
-				<button type="button" class="g-btn is-small" on:click={() => { hang(); play('tap'); }} disabled={pool.length < 9}>换一批</button>
+				<button type="button" class="g-btn is-small" on:click={() => { hang(); play('tap'); }} disabled={activePool.length < 9}>换一批</button>
 			</div>
+			{#if albumTabs.length}
+				<div class="albums" role="group" aria-label="按画册主题挑图" data-halo-treasure-albums>
+					<button type="button" aria-pressed={albumFilter === ''} on:click={() => pickAlbum('')}>全部 {pool.length}</button>
+					{#each albumTabs as tab (tab.id)}
+						<button type="button" aria-pressed={albumFilter === tab.id} data-halo-treasure-album={tab.id} on:click={() => pickAlbum(tab.id)}>
+							{tab.name} {tab.count}
+						</button>
+					{/each}
+				</div>
+			{/if}
 			{#if wall.length}
 				<div class="wall">
 					{#each wall as one (one.id)}
@@ -170,10 +197,11 @@
 
 		<section class="g-card">
 			<PromptMatch
-				images={pool}
+				images={activePool.length >= 4 ? activePool : pool}
 				owner={$user?.id ?? ''}
 				onUse={canReturn ? use : null}
 				onOut={(image) => putOut(image.id)}
+				{onAlchemy}
 			/>
 		</section>
 
@@ -204,6 +232,7 @@
 		won={found.won}
 		{canReturn}
 		{use}
+		onAlchemy={onAlchemy ? (img) => { found = null; onAlchemy?.(img); } : null}
 		next={found.daily ? '' : `下一关（第 ${level} 关）`}
 		onNext={() => begin(false)}
 		onClose={() => (found = null)}
@@ -275,6 +304,26 @@
 		align-items: center;
 		justify-content: space-between;
 		margin-bottom: 10px;
+	}
+	.albums {
+		display: flex;
+		flex-wrap: wrap;
+		gap: 6px;
+		margin-bottom: 10px;
+	}
+	.albums button {
+		min-height: 30px;
+		padding: 0 10px;
+		border: 2px solid var(--ink);
+		border-radius: 999px;
+		background: #f1e9ff;
+		color: var(--ink);
+		font-size: 12px;
+		font-weight: 800;
+		cursor: pointer;
+	}
+	.albums button[aria-pressed='true'] {
+		background: var(--gold);
 	}
 	.wall {
 		display: grid;

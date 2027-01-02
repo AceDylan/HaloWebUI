@@ -23,7 +23,8 @@
 	import { leftToday } from './perk';
 	import { plays } from './plays';
 	import { reviewStatsOf } from './review-score';
-	import { save } from './save';
+	import { num, save } from './save';
+	import { collectedSpecialties, TAKEOUT_SPECIALTIES } from './takeout-data';
 
 	/** out of the port, to the page of a play */
 	export let leave: () => void;
@@ -68,6 +69,24 @@
 	$: intelProfile = intelProfileOf($save);
 	$: favIntelMeta = intelProfile.favoriteTag ? INTEL_TAGS.find((t) => t.key === intelProfile.favoriteTag) : null;
 	$: towerProfile = towerProfileOf($save);
+	$: deliveryStats = {
+		takeoutDone: num($save, 'tk.done'),
+		specialties: collectedSpecialties($save).length,
+		inspectFiles: num($save, 'inspect.files'),
+		inspectFlagged: num($save, 'inspect.flagged'),
+		bingoCards: num($save, 'bingo.cards'),
+		bingoCaught: num($save, 'bingo.caught'),
+		pmRounds: num($save, 'pmatch.rounds'),
+		pmWins: num($save, 'pmatch.wins'),
+		forgeMixes: num($save, 'forge.mixes')
+	};
+	$: hasDeliveryStats =
+		deliveryStats.takeoutDone > 0 ||
+		deliveryStats.specialties > 0 ||
+		deliveryStats.inspectFiles > 0 ||
+		deliveryStats.bingoCards > 0 ||
+		deliveryStats.pmRounds > 0 ||
+		deliveryStats.forgeMixes > 0;
 
 	const dialogs = { history: showChatHistory, inbox: showTaskInbox };
 	function go(play: { href: string; open?: keyof typeof dialogs }) {
@@ -177,6 +196,44 @@
 					{/if}
 				{:else}
 					<p>用自动分流时猜一下会派去哪，或点一下「派得准 / 该换方式」，这里会记下你猜得准不准。</p>
+				{/if}
+			</section>
+
+			<section class="g-card" aria-label="交付与工坊档案" data-halo-taste-delivery>
+				<h3>交付与工坊档案</h3>
+				{#if hasDeliveryStats}
+					<ol>
+						{#if deliveryStats.takeoutDone > 0 || deliveryStats.specialties > 0}
+							<li>
+								<b>星海便当</b>
+								<small>送达 {deliveryStats.takeoutDone} 份 · 特产 {deliveryStats.specialties}/{TAKEOUT_SPECIALTIES.length}</small>
+								<span class="g-bar"><i style:width={`${Math.round((deliveryStats.specialties / TAKEOUT_SPECIALTIES.length) * 100)}%`}></i></span>
+							</li>
+						{/if}
+						{#if deliveryStats.inspectFiles > 0}
+							<li>
+								<b>验船安检</b>
+								<small>核对 {deliveryStats.inspectFiles} 个文件 · 标疑 {deliveryStats.inspectFlagged} 处</small>
+								<span class="g-bar"><i style:width="100%"></i></span>
+							</li>
+						{/if}
+						{#if deliveryStats.bingoCards > 0}
+							<li>
+								<b>验收宾果</b>
+								<small>核验 {deliveryStats.bingoCards} 张卡 · 抓出 {deliveryStats.bingoCaught} 项待补</small>
+								<span class="g-bar"><i style:width="100%"></i></span>
+							</li>
+						{/if}
+						{#if deliveryStats.pmRounds > 0 || deliveryStats.forgeMixes > 0}
+							<li>
+								<b>画室互动</b>
+								<small>连连看 {deliveryStats.pmWins}/{deliveryStats.pmRounds} 胜 · 暗房预热 {deliveryStats.forgeMixes} 次</small>
+								<span class="g-bar"><i style:width={`${deliveryStats.pmRounds ? Math.round((deliveryStats.pmWins / deliveryStats.pmRounds) * 100) : 100}%`}></i></span>
+							</li>
+						{/if}
+					</ol>
+				{:else}
+					<p>给跑任务配星海便当、在协作台验船安检、核对验收宾果或玩图词连连看后，这里会汇总你的交付足迹。</p>
 				{/if}
 			</section>
 		</div>

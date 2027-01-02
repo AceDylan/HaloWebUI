@@ -1,11 +1,11 @@
 <script lang="ts">
 	// 真事卡: one real thing that waits for a word, over the game that stands still for it. The game
 	// says what it gives for it (`boon`) and hands it out on `done`; passing it over costs nothing.
-	import { createEventDispatcher, onMount } from 'svelte';
+	import { createEventDispatcher, onDestroy, onMount } from 'svelte';
 	import { answerQuestionsText, recommendedPicks } from '$lib/utils/run-questions';
 	import { imageThumbUrl } from '$lib/utils/image-studio-storage';
 	import { artUrl } from './art';
-	import { countErrand, errandsFor, errandsPay, restErrands, skipErrand, stock, type Errand, type ErrandDone, type ErrandOption } from './errands';
+	import { askOnCard, countErrand, errandsFor, errandsPay, restErrands, skipErrand, stock, type Errand, type ErrandDone, type ErrandOption } from './errands';
 	import { save } from './save';
 	import { buzz, play } from './sfx';
 	import { portGo } from './ui';
@@ -52,6 +52,8 @@
 		next();
 		sheet?.focus?.();
 	});
+	$: askOnCard.set(one?.kind === 'ask' ? one.key : '');
+	onDestroy(() => askOnCard.set(''));
 
 	async function press(option: ErrandOption | null) {
 		if (!one || busy) return;

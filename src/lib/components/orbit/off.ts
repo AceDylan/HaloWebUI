@@ -15,7 +15,7 @@ export const MUTABLE = new Set([
 	'auto-tower', 'bingo', 'cargo-audit', 'chat-sort', 'cron-fleet', 'daylog', 'digest-scout', 'errand', 'fault-doctor', 'hunt',
 	'inbox-sweep', 'intel', 'memory-sort', 'memory-vault', 'pilot-license', 'plan-audit', 'prep-polish',
 	'prompt-deck', 'prompt-forge', 'radio-deck', 'selection-verify', 'ship-inspect', 'tool-chain',
-	'toolbox-craft', 'voyage-log', 'web-scout', 'xrev'
+	'takeout', 'toolbox-craft', 'voyage-log', 'web-scout', 'xrev'
 ]);
 
 export const setOff = (id: string, off: boolean) =>

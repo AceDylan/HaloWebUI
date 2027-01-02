@@ -173,6 +173,9 @@ export interface Start {
 	mode: 'climb' | 'daily';
 	day: string;
 	seed: number;
+	/** Optional bounded live-duty boosts (climb mode only; ignored in daily for fairness). */
+	liveHp?: number;
+	liveGold?: number;
 }
 export const dailyOf = (day: string) => {
 	const rng = { rng: hash(`deck.${day}`) };
@@ -194,10 +197,12 @@ export function setOut(s: OrbitSave, go: Start): Run {
 	};
 	const rand = dice(run);
 	run.worlds = shuffle(worldIds, rand);
-	run.max = LIVES[hero] + heroLife(heroLevel(s, hero).level) + talentOf(s, 'life') * 2 + mate(run, 'halo') * 4;
+	const liveHp = daily ? 0 : Math.max(0, Math.min(8, Math.floor(go.liveHp ?? 0)));
+	const liveGold = daily ? 0 : Math.max(0, Math.min(35, Math.floor(go.liveGold ?? 0)));
+	run.max = LIVES[hero] + heroLife(heroLevel(s, hero).level) + talentOf(s, 'life') * 2 + mate(run, 'halo') * 4 + liveHp;
 	if (twist(run, 'glass')) run.max = Math.round(run.max * 0.7);
 	run.hp = run.heat >= 12 ? Math.round(run.max * 0.9) : run.max;
-	run.gold += talentOf(s, 'gold') * 15 + steady(num(s, 'lv.yard')) * YARD_GOLD + (twist(run, 'rich') ? 300 : 0);
+	run.gold += talentOf(s, 'gold') * 15 + steady(num(s, 'lv.yard')) * YARD_GOLD + liveGold + (twist(run, 'rich') ? 300 : 0);
 	const start = twist(run, 'thin') ? START_DECK[hero].filter((_, i) => i < 2 || (i > 3 && i < 6) || i > 7) : START_DECK[hero];
 	run.deck = start.map((id) => held(run, id));
 	for (const one of shuffle(run.deck, rand).slice(0, talentOf(s, 'drill'))) one.up = true;

@@ -42,7 +42,8 @@ export type PerkKind =
 	| 'quiz'
 	| 'fleet'
 	| 'mend'
-	| 'daylog';
+	| 'daylog'
+	| 'tk';
 
 /** Marks live in the day's counters, which the save keeps for 14 days, as the crates' do; `own` has
  * one list for everything that was ever bought. Nothing older than this pays. */
@@ -85,7 +86,9 @@ const A_DAY: Record<PerkKind, number> = {
 	quiz: 3,
 	fleet: 3,
 	mend: 4,
-	daylog: 1
+	daylog: 1,
+	// once for each flight, and paid for by what went into it
+	tk: Infinity
 };
 
 export const BLIND_COINS = 30;

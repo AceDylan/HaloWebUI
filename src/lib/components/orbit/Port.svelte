@@ -580,7 +580,8 @@
 	}
 	.crew {
 		display: grid;
-		grid-template-columns: repeat(auto-fit, minmax(210px, 1fr));
+		/* beside the face: the longest name, its role and 正在忙 in one line */
+		grid-template-columns: repeat(auto-fit, minmax(min(100%, 268px), 1fr));
 		gap: 12px;
 	}
 	.crew button {
@@ -601,6 +602,17 @@
 		height: 68px;
 		object-fit: cover;
 	}
+	.who b,
+	.who i {
+		flex: none;
+		white-space: nowrap;
+	}
+	.who small {
+		min-width: 0;
+		overflow: hidden;
+		text-overflow: ellipsis;
+		white-space: nowrap;
+	}
 	.who i {
 		margin-left: auto;
 		padding: 0 7px;
@@ -616,6 +628,7 @@
 	}
 	.crew button.all {
 		display: block;
+		grid-column: 1 / -1;
 		background: #e6ddff;
 	}
 	.all b {

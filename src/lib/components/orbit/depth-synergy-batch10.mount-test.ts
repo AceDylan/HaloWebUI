@@ -13,7 +13,7 @@ vi.mock('svelte-sonner', () => ({
 }));
 
 const hermesApi = vi.hoisted(() => ({
-	getOrbitState: vi.fn(async () => ({ n: { 'coin.in': 300 }, lo: {}, own: [], day: {}, pref: { mute: true }, doc: {}, at: 0 })),
+	getOrbitState: vi.fn(async () => ({ n: { 'coin.in': 300 } as Record<string, number>, lo: {}, own: [], day: {}, pref: { mute: true }, doc: {}, at: 0 })),
 	saveOrbitState: vi.fn(async (_t: string, s: unknown) => s)
 }));
 vi.mock('$lib/apis/hermes', async (original) => ({
@@ -202,13 +202,17 @@ describe('Batch 10 mount tests', () => {
 		q<HTMLButtonElement>('[data-halo-inspect-toggle]').click();
 		await sleep();
 
+		// only once one was looked at by hand
+		expect(q('[data-halo-inspect-pass-low]')).toBeFalsy();
+		q<HTMLButtonElement>('[data-halo-inspect-flag="backend/open_webui/routers/auths.py"]').click();
+		await sleep();
 		const passLow = q<HTMLButtonElement>('[data-halo-inspect-pass-low]');
 		expect(passLow?.textContent).toContain('2');
 		passLow.click();
 		await sleep();
 
-		// High-risk and medium-risk files MUST remain pending
-		expect(q('[data-halo-inspect-row="backend/open_webui/routers/auths.py"]')?.getAttribute('data-verdict')).toBe('pending');
+		// High-risk and medium-risk files MUST stay as they were
+		expect(q('[data-halo-inspect-row="backend/open_webui/routers/auths.py"]')?.getAttribute('data-verdict')).toBe('flag');
 		expect(q('[data-halo-inspect-row="src/lib/utils/work.ts"]')?.getAttribute('data-verdict')).toBe('pending');
 		// Low-risk files were safely marked pass
 		expect(q('[data-halo-inspect-row="src/lib/utils/work.test.ts"]')?.getAttribute('data-verdict')).toBe('pass');

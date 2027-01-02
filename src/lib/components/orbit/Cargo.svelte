@@ -299,7 +299,7 @@
 								<span class="g-tag">已交单</span>
 							{:else if ord.done}
 								<button type="button" class="g-btn is-small is-gold" on:click={() => takeOrder(ord)}>
-									+{ord.coins}{ord.shards ? `·${ord.shards}碎` : ord.shrimp ? `·${ord.shrimp}虾` : ''}
+									+{ord.coins}{ord.shards ? ` · ${ord.shards} 碎片` : ord.shrimp ? ` · ${ord.shrimp} 虾饵` : ''}
 								</button>
 							{:else}
 								<span class="g-tag">+{ord.coins}</span>

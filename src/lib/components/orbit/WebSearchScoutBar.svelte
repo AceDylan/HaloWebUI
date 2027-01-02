@@ -58,7 +58,7 @@
 	) as SourceFilter;
 	$: visibleItems = filterSearchSources(analysis.items, activeFilter);
 	$: unmarkedOfficial = analysis.items.filter(
-		(i) => i.tier === 'official' && verdicts[i.url] !== 'trust'
+		(i) => i.tier === 'official' && !verdicts[i.url]
 	);
 	$: rewarded = sourceScoutRewarded($save, runKey);
 	$: trustedCount = Object.values(verdicts).filter((v) => v === 'trust').length;

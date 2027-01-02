@@ -197,10 +197,11 @@
 
 		{#if open}
 			<div class="bingo-body" data-halo-bingo-grid={runId}>
-				{#if !live && readyPending > 0}
+				<!-- only once one was looked at by hand: pressing one button is no checking -->
+				{#if !live && readyPending > 0 && summary.checked > 0}
 					<div class="quick-row">
 						<button type="button" class="quick-pass" data-halo-bingo-pass-ready on:click={passReadyCards}>
-							有证据项一键标为做好了（{readyPending}）
+							其余有证据的一键标为做好了（{readyPending}）
 						</button>
 					</div>
 				{/if}

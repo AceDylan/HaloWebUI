@@ -230,7 +230,7 @@
 			to: 'fishing',
 			art: 'fish-bluefin',
 			bg: 'sea-0',
-			far: `${liveTide ? `${liveTide.name}${liveTides.length > 1 ? ` +${liveTides.length - 1}潮` : ''} · ` : ''}图鉴 ${species.filter((s) => num($save, `fish.${s.id}`) > 0).length} / ${species.length}`
+			far: `${liveTide ? `${liveTide.name}${liveTides.length > 1 ? `等 ${liveTides.length} 股` : ''} · ` : '图鉴 '}${species.filter((s) => num($save, `fish.${s.id}`) > 0).length} / ${species.length}`
 		},
 		{ to: 'diner', art: 'kit-chef', bg: 'diner', far: pendingTakeouts ? `${pendingTakeouts} 份随行便当待配` : num($save, 'dn.days') ? `开过 ${num($save, 'dn.days')} 晚` : '把鱼做成菜' },
 		{ to: 'cargo', art: 'cargo-freighter', bg: 'space-0', far: num($save, 'cargo.sent') ? `送出 ${num($save, 'cargo.sent')} 船` : '定时任务来发船' },
@@ -644,6 +644,15 @@
 	.pulse-row b {
 		font-size: 13px;
 		font-weight: 900;
+	}
+	/* a phone: the names side by side, so that the rooms below do not slip a whole screen down */
+	@media (max-width: 599px) {
+		.pulse-row {
+			grid-template-columns: 1fr 1fr;
+		}
+		.pulse-row small {
+			display: none;
+		}
 	}
 	.say {
 		position: absolute;

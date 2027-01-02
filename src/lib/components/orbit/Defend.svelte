@@ -8,7 +8,7 @@
 	import { chips, COLS, foeName, foeRows, GOLD_FOE, LEVEL_MOST, maps, ROWS, skills, towerOf, towers, traitNames, type ChipId, type TowerId } from './tower-data';
 	import { boardFor, drawRound, type Look } from './tower-draw';
 	import { callWave, canMerge, choose, costOf, extraOffer, merge, place, refund, rerollOffer, sell, setTarget, settle, shift, skill, start, step, type Round, type Setup, type Tower } from './tower-engine';
-	import { activeTowerSynergies, nextTargetMode, targetModeName, towerSupportOf } from './tower-synergy';
+	import { activeTowerSynergies, nextTargetMode, targetModeName, targetModeOf, towerSupportOf } from './tower-synergy';
 	import Errand from './Errand.svelte';
 	import { errandsFor, nests, stock, stocked } from './errands';
 	import { offPlays } from './off';
@@ -103,10 +103,10 @@
 	}
 	function cycleTarget() {
 		if (!picked) return;
-		const next = nextTargetMode(picked.target);
+		const next = nextTargetMode(picked.k, picked.target);
 		setTarget(picked, next);
 		play('tap', 1.12);
-		say(`集火：${targetModeName(next)}`);
+		say(`集火：${targetModeName(picked.k, next)}`);
 		look = look;
 		hud = read();
 	}
@@ -298,8 +298,8 @@
 					<small>{picked.lv >= LEVEL_MOST ? `${k.ups.join('，')}。已经满级` : `拖到另一座 ${picked.lv} 级${k.name}上合成，伤害翻倍${picked.lv < 3 ? `；3 级：${k.ups[0]}` : `；5 级：${k.ups[1]}`}`}</small>
 				</div>
 				{#if picked.k !== 'frost'}
-					<button type="button" class="g-btn is-small is-sky" data-halo-tower-target={picked.target ?? 'first'} on:click={cycleTarget}>
-						集火：{targetModeName(picked.target)}
+					<button type="button" class="g-btn is-small is-sky" data-halo-tower-target={targetModeOf(picked.k, picked.target)} on:click={cycleTarget}>
+						集火：{targetModeName(picked.k, picked.target)}
 					</button>
 				{/if}
 				<button type="button" class="g-btn is-small" on:click={() => { if (picked) sell(round, picked); look.picked = null; hud = read(); }}>拆掉 +{refund(picked, round)}</button>

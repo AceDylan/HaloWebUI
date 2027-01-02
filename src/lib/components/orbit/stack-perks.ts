@@ -6,6 +6,9 @@ import type { Face } from './pictures';
 export type StackTool = 'undo' | 'mix' | 'hand';
 
 export const FAV_MATCH_COINS = 12;
+/** so many a day pay: a level can be played over and over */
+export const FAV_MATCH_DAILY = 10;
+export const FAV_MATCH_KEY = 'stack.fav';
 export const CHAIN_REFILL_STEP = 3;
 export const CHAIN_REFILL_CAP = 2;
 

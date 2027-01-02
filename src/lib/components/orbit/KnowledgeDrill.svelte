@@ -33,7 +33,8 @@
 		? { name: '知识库探矿', go: '下钻', yes: '挖到了', no: '挖偏了', none: '都不对，空矿', gaps: '缺料单', never: '从没挖到过' }
 		: { name: '试问一下', go: '找一找', yes: '有用', no: '不相关', none: '都没答上', gaps: '还缺的资料', never: '从没用上过' };
 	$: map = ready && $save ? mineMap(base, files) : { asked: 0, hits: {} as Record<string, number>, empty: [] };
-	$: grade = map.asked ? mineGradeOf(map, files, game) : null;
+	// a question or two say nothing about a whole knowledge base
+	$: grade = map.asked >= ENOUGH ? mineGradeOf(map, files, game) : null;
 	$: suggestions = suggestDrillQuestions(files, map, 3);
 	$: idle = map.asked >= ENOUGH ? files.filter((file) => !map.hits[file.id]) : [];
 	$: best = Math.max(1, ...Object.values(map.hits));
@@ -133,7 +134,7 @@
 							</span>
 						{/if}
 					</div>
-					{#if grade}<small class="plb-note">{grade.note}</small>{/if}
+					<small class="plb-note">{grade ? grade.note : `再问 ${ENOUGH - map.asked} 次就能评级`}</small>
 					<div class="kd-map">
 						{#each files as file (file.id)}
 							<span class:is-idle={!map.hits[file.id]} style:--on={(map.hits[file.id] ?? 0) / best} title={map.hits[file.id] ? `答上过 ${map.hits[file.id]} 次` : words.never}>{file.name}{#if map.hits[file.id]}<em>{map.hits[file.id]}</em>{/if}</span>

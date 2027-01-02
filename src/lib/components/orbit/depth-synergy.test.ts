@@ -32,7 +32,7 @@ import type { HeroId } from './heroes';
 import { fleetOf } from './orbit';
 import { seeded } from './rand';
 import { emptySave } from './save';
-import { squadTools, starterToolOf, TOOL_SLOTS } from './squad-data';
+import { squadTools, starterToolOf, TOOL_BAG_MAX, TOOL_SLOTS } from './squad-data';
 import * as squad from './squad-engine';
 
 const hasArt = (name: string) => existsSync(`static/static/port/${name}.webp`);
@@ -171,7 +171,8 @@ describe('星牌秘境真活祝愿、奇遇与营火重铸', () => {
 		deck.answer(run, basic.u);
 		expect(run.ask).toBeNull();
 		expect(basic.id).not.toBe(oldId);
-		expect(cardOf(basic.id).rare).toBeGreaterThanOrEqual(2);
+		// one step up, not straight to the best
+		expect(cardOf(basic.id).rare).toBe(1);
 
 		// Terminal event with `task` boon upgrades without HP loss
 		const evRun = fresh({ boon: 'task' });
@@ -220,6 +221,17 @@ describe('小队演武 HaloWebUI 工作台装备系统', () => {
 		expect(g.bag).toHaveLength(2);
 		squad.dismiss(g, g.units[0]);
 		expect(g.bag).toHaveLength(3);
+	});
+
+	it('never throws a tool away when the toolbox is full', () => {
+		const g = squad.newGame(7, 1, 0);
+		g.bag = Array(TOOL_BAG_MAX).fill('answer');
+		const worn: squad.Unit = { id: 90, who: 1, star: 1, x: 0, y: -1, tools: ['search', 'review'] };
+		g.units = [worn];
+		expect(squad.unequip(g, worn, 0)).toBe(false);
+		expect(worn.tools).toEqual(['search', 'review']);
+		squad.dismiss(g, worn);
+		expect(g.bag).toHaveLength(TOOL_BAG_MAX + 2);
 	});
 
 	it('drops a tool on milestone wins and applies tool stats in combat', () => {

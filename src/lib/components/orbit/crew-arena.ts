@@ -37,7 +37,9 @@ export function crewMvpsOf(roster: readonly CrewNow[]): CrewMvp[] {
 		});
 	}
 
-	const fastest = [...roster]
+	// 阿索 only looks things up (embeddings): half a second of that is no measure for one who answers
+	const answering = roster.filter((c) => c.hero.id !== 'index');
+	const fastest = [...answering]
 		.filter((c) => c.calls.week.n >= 3 && c.calls.week.ms > 0)
 		.sort((a, b) => a.calls.week.ms - b.calls.week.ms)[0];
 	if (fastest) {
@@ -52,13 +54,13 @@ export function crewMvpsOf(roster: readonly CrewNow[]): CrewMvp[] {
 		});
 	}
 
-	const steadier = [...roster]
+	const steadier = [...answering]
 		.filter((c) => c.calls.week.n >= 5 && wellOf(c.calls.week) !== null)
 		.sort((a, b) => (wellOf(b.calls.week) ?? 0) - (wellOf(a.calls.week) ?? 0) || b.calls.week.n - a.calls.week.n)[0];
 	if (steadier) {
 		out.push({
 			kind: 'ironwall',
-			title: '零错铁壁',
+			title: wellOf(steadier.calls.week) === 100 ? '零错铁壁' : '最稳铁壁',
 			heroId: steadier.hero.id,
 			name: steadier.hero.name,
 			stat: `成功率 ${wellOf(steadier.calls.week)}%`,

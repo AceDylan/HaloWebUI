@@ -410,7 +410,7 @@
 	}
 	.dims {
 		display: grid;
-		grid-template-columns: repeat(auto-fit, minmax(min(150px, 100%), 1fr));
+		grid-template-columns: repeat(auto-fit, minmax(min(118px, 100%), 1fr));
 		gap: 8px;
 	}
 	.dim > span:first-child {

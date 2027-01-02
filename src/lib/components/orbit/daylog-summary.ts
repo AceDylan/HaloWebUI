@@ -42,7 +42,7 @@ export function selectDayLogIds(things: readonly DoneThing[], mode: DayLogPickMo
 	);
 }
 
-/** Consecutive days with a daylog draft sent (counting today or up to yesterday) and total logged days. */
+/** Consecutive days with a daylog draft sent (counting today or up to yesterday) and how many of the days the save still knows (14) had one. */
 export function dayLogStreakOf(s: OrbitSave, now = new Date()): { streak: number; days: number } {
 	const days = Object.values(s.day).filter((row) => (row?.daylog ?? 0) > 0).length;
 	const todayDone = (s.day[dayKey(0, now)]?.daylog ?? 0) > 0;

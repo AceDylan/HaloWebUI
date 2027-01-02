@@ -14,13 +14,18 @@ export const TARGET_MODES: ReadonlyArray<{ id: TargetMode; name: string; short: 
 	{ id: 'special', name: '飞怪与金怪', short: '特攻' }
 ];
 
-export function nextTargetMode(current?: TargetMode): TargetMode {
-	const idx = TARGET_MODES.findIndex((m) => m.id === (current ?? 'first'));
+/** What a tower aims at while nobody has told it: a beam takes the thickest. */
+export const targetModeOf = (kind: TowerId, mode?: TargetMode): TargetMode => mode ?? (kind === 'laser' ? 'strong' : 'first');
+
+export function nextTargetMode(kind: TowerId, current?: TargetMode): TargetMode {
+	const idx = TARGET_MODES.findIndex((m) => m.id === targetModeOf(kind, current));
 	return TARGET_MODES[(idx + 1) % TARGET_MODES.length].id;
 }
 
-export function targetModeName(mode?: TargetMode): string {
-	return TARGET_MODES.find((m) => m.id === (mode ?? 'first'))?.name ?? '最靠前';
+/** A rocket left to itself goes for the thickest crowd near the front. */
+export function targetModeName(kind: TowerId, mode?: TargetMode): string {
+	const now = targetModeOf(kind, mode);
+	return kind === 'rocket' && now === 'first' ? '前排最密处' : (TARGET_MODES.find((m) => m.id === now)?.name ?? '');
 }
 
 export interface TargetableFoe {
@@ -110,7 +115,7 @@ export const TOWER_SYNERGIES: readonly TowerSynergy[] = [
 		id: 'firewall',
 		name: '清线火网',
 		need: '双管炮 + 火箭塔',
-		note: '双管炮击中燃烧区目标时追加溅射火星',
+		note: '5 级火箭塔留下燃烧区，双管炮打里面的敌人会溅射火星',
 		color: '#ef4f43'
 	}
 ];

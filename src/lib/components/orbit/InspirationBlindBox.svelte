@@ -29,6 +29,15 @@
 	let paid = 0;
 	let cat = '';
 	let locked = new Set<string>();
+	let trio: InspirationItem[] = [];
+	let dealt = 0;
+
+	/** New cards only when they were asked for, or when one on the table has left the library's list. */
+	function deal(from: readonly InspirationItem[], at: number) {
+		if (at === dealt && trio.length === 3 && trio.every((one) => from.some((item) => item.id === one.id))) return;
+		dealt = at;
+		trio = rerollBlindBoxItems(from, at, locked, trio);
+	}
 
 	onMount(() => {
 		if (!owner) {
@@ -41,7 +50,7 @@
 
 	$: categories = blindBoxCategoriesOf(items);
 	$: pool = cat ? items.filter((item) => item.category === cat) : items;
-	$: trio = rerollBlindBoxItems(pool.length >= 3 ? pool : items, seed, locked, 3);
+	$: deal(pool.length >= 3 ? pool : items, seed);
 	$: key = `insp-${dayKey()}-${seed}`;
 	$: rewarded = forgeRewarded($save, key);
 

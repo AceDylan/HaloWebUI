@@ -6,7 +6,7 @@
 	import { add, addToday, atLeast, buy, change, coinsOf, earn, save, today } from './save';
 	import { buzz, play } from './sfx';
 	import { isClear, isFree, isFull, mix, putAside, SHELF, stackCoins, starsOf, take, TRAY, trayOf, type Tile } from './stack';
-	import { FAV_MATCH_COINS, isFavoriteFace, pickRefillTool, shouldRefillOnChain, type StackTool } from './stack-perks';
+	import { FAV_MATCH_COINS, FAV_MATCH_DAILY, FAV_MATCH_KEY, isFavoriteFace, pickRefillTool, shouldRefillOnChain, type StackTool } from './stack-perks';
 	import { holdClose } from './ui';
 
 	export let tiles: Tile[];
@@ -97,7 +97,7 @@
 			const mark = { id: ++marks, x: mid.x + size / 2, y: mid.y };
 			burst = [...burst, mark];
 			later(700, () => (burst = burst.filter((b) => b !== mark)));
-			const fav = isFavoriteFace(faces[three[0].kind]);
+			const fav = isFavoriteFace(faces[three[0].kind]) && today($save, FAV_MATCH_KEY) < FAV_MATCH_DAILY;
 			let refilledName = '';
 			if (shouldRefillOnChain(chain, refills)) {
 				const pickedTool = pickRefillTool(free);
@@ -118,6 +118,7 @@
 			change((s) => {
 				addToday(s, 'match');
 				const extra = (chain > 1 ? Math.min(5, chain - 1) : 0) + (fav ? FAV_MATCH_COINS : 0);
+				if (fav) addToday(s, FAV_MATCH_KEY);
 				if (extra) earn(s, extra);
 			});
 		}

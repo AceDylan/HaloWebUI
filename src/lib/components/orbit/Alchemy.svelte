@@ -210,19 +210,19 @@
 		const b: Brew = useSpark ? { ...raw, score, stars } : raw;
 		const school = alchemySchoolOf(b);
 		const prompt = enrichedPromptOf(b, school);
+		const payday = today($save, 'alchemy') < PAID_BREWS;
 		const fresh = b.found.filter((s) => !$save.own.includes(`secret.${s.id}`));
 		const hit = !themeDone && meets(b, theme);
 		const resHit = !resonanceDone && hitsResonance(b, resonance) ? resonance : null;
 		const coins = Math.round(
-			((today($save, 'alchemy') < PAID_BREWS ? 15 + b.score : 0) +
+			((payday ? 15 + b.score + (school ? school.coins : 0) : 0) +
 				fresh.length * SECRET_COINS +
 				(hit ? THEME_COINS : 0) +
 				(resHit ? resHit.bonusCoins : 0) +
-				(school ? school.coins : 0) +
 				(useSpark ? SPARK_COINS : 0)) *
 				(1 + masterBonus($save, 'alchemy'))
 		);
-		const extraDust = (resHit ? resHit.bonusDust : 0) + (school ? school.dust : 0) + (useSpark ? SPARK_DUST : 0);
+		const extraDust = (resHit ? resHit.bonusDust : 0) + (payday && school ? school.dust : 0) + (useSpark ? SPARK_DUST : 0);
 		change((s) => {
 			addToday(s, 'alchemy');
 			add(s, 'brew');
@@ -374,7 +374,7 @@
 						{/if}
 						{#if preview.school}
 							<span class="g-tag is-school" style:--sch={preview.school.color} data-halo-alchemy-school={preview.school.id}>
-								大师流派 · {preview.school.name} (+{preview.school.coins}币 +{preview.school.dust}粉)
+								大师流派 · {preview.school.name}{today($save, 'alchemy') < PAID_BREWS ? ` (+${preview.school.coins}币 +${preview.school.dust}粉)` : ''}
 							</span>
 						{:else if preview.nearSchoolTag}
 							<span class="g-tag">再配 1 张「{preview.nearSchoolTag}」触发大师流派</span>
@@ -455,7 +455,7 @@
 						</button>
 					{/each}
 				</div>
-				<p class="tip"><small>标签相同的卡越多分越高；有些卡放在一起会触发隐藏组合（{foundCount} / {secrets.length}）。每天前 {PAID_BREWS} 锅有星币。</small></p>
+				<p class="tip"><small>标签相同的卡越多分越高；有些卡放在一起会触发隐藏组合（{foundCount} / {secrets.length}）。每天前 {PAID_BREWS} 锅有星币和流派奖励。</small></p>
 			</section>
 		</div>
 	{:else if tab === 'album'}

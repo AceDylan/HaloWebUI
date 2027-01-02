@@ -61,6 +61,6 @@ export function agreeWithJudgeOf(ask: DiscussAsk, note: DiscussSideNote | undefi
 	const winner = ask.conclusion?.winner;
 	if (!winner || !note?.after || note.after === 'unsure') return '';
 	if (winner === note.after) return '与主持人英雄所见略同';
-	if (winner === 'pro' || winner === 'con') return '你坚持了自己的独立判断';
+	if (winner === 'pro' || winner === 'con') return '和主持人看法不同';
 	return '';
 }

@@ -12,7 +12,7 @@
 	import { add, addToday, atLeast, change, earn, keepRound, keptRound, num, own, prefer, save } from './save';
 	import { buzz, play } from './sfx';
 	import { BENCH, bondBonus, bondLevel, BOND_STEPS, COLS, jobs, LEVEL_MAX, LIVES, members, pals, rankOf, ranks, REROLL, ROUNDS, ROWS, runes, starterToolOf, TOOL_SLOTS, toolOf, XP_COST, xpFor, type RuneId, type SquadToolId } from './squad-data';
-	import { advance, at, bondsOf, dismiss, enemiesOf, equip, fill, goOn, hire, newGame, onBoard, payOf, put, reroll, roomOf, startFight, stepFight, study, takeRune, unequip, worth, type Bond, type Fight, type Fighter, type Game, type Unit } from './squad-engine';
+	import { advance, at, bagFull, bondsOf, dismiss, enemiesOf, equip, fill, goOn, hire, newGame, onBoard, payOf, put, reroll, roomOf, startFight, stepFight, study, takeRune, unequip, worth, type Bond, type Fight, type Fighter, type Game, type Unit } from './squad-engine';
 	import { loadToday, todayCounts } from './today';
 	import { holdClose, resting, taskNews } from './ui';
 	import { foeName } from './tower-data';
@@ -144,7 +144,11 @@
 	function stripTool(u: Unit, slotIdx: number) {
 		if (!g || fight) return;
 		const tid = u.tools?.[slotIdx];
-		if (!tid || !unequip(g, u, slotIdx)) return;
+		if (!tid) return;
+		if (!unequip(g, u, slotIdx)) {
+			if (bagFull(g)) tell(`工具箱满了（${g.bag?.length} 件），先给别人装上一件`);
+			return play('no');
+		}
 		tell(`已卸下「${toolOf(tid).name}」放回工具箱`);
 		play('tap', 0.9);
 		g = g;

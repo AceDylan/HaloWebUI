@@ -110,7 +110,7 @@
 	}
 	const undo = () => keep(marks.slice(0, -1));
 	const rewind = () => {
-		if (!Number.isFinite(player.currentTime)) return;
+		if (!Number.isFinite(player?.currentTime)) return;
 		player.currentTime = Math.max(0, player.currentTime - 3);
 		at = player.currentTime;
 	};
@@ -253,7 +253,7 @@
 				<b>{hunt.both.length ? `你们都找到 ${hunt.both.length} 处` : marks.length ? '这次一处都没撞上' : '你没有标，看看它找到的'}</b>
 				<small>它找到 {hunt.both.length + hunt.theirs.length} 处，你标了 {marks.length} 处</small>
 			</p>
-			<span class="grade-pill" data-halo-hunt-grade={grade.grade}>{grade.grade} 级 · {grade.label}</span>
+			{#if marks.length}<span class="grade-pill" data-halo-hunt-grade={grade.grade}>{grade.grade} 级 · {grade.label}</span>{/if}
 			{#if paid}<span class="coins"><img src={artUrl('icon-coin')} alt="星币" />+{paid}</span>{/if}
 		</div>
 		{#if habits.length}

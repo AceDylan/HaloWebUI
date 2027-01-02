@@ -359,7 +359,8 @@
 		font-size: 11.5px;
 	}
 	.tk-col-btn {
-		padding: 0;
+		min-height: 28px;
+		padding: 0 2px;
 		border: 0;
 		background: none;
 		color: inherit;

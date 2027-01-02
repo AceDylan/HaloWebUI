@@ -196,7 +196,7 @@
 					</div>
 				{/if}
 			</section>
-			<p class="intro">打倒过 <b>{met}</b> / {all} 种。集齐一个世界的全部怪物，给 {SET_COINS} 星币。后台任务的怪按任务记录补记，别的在画面里打倒才算。</p>
+			<p class="intro">打倒过 <b>{met}</b> / {all} 种。集齐一个世界的全部怪物，给 {SET_COINS} 星币。后台任务的怪按任务记录补记，别的在画面里打倒、或在每日认怪里认出来才算。</p>
 			{#each pages as page (page.style.id)}
 				<section class="g-card book" aria-label={page.style.name} data-halo-dex-book={page.style.id}>
 					<div class="head">
@@ -408,6 +408,7 @@
 		font-weight: 650;
 	}
 	.link {
+		min-height: 32px;
 		padding: 2px;
 		border: 0;
 		background: none;

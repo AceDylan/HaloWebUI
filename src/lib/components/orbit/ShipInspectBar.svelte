@@ -71,7 +71,8 @@
 	$: items = buildInspectItems(files, marks);
 	$: summary = inspectSummaryOf(items);
 	$: rank = inspectRankOf($save);
-	$: lowPending = safeLowRiskPending(items);
+	// only once one was looked at by hand: pressing one button is no checking
+	$: lowPending = summary.checked ? safeLowRiskPending(items) : [];
 	$: activeFilter = (
 		filter === 'high' && summary.highTotal === 0
 			? 'all'
@@ -258,7 +259,7 @@
 							data-halo-inspect-pass-low
 							on:click={passLowRisk}
 						>
-							文档/测试舱放行（{lowPending.length}）
+							测试/样式/文档一起放行（{lowPending.length}）
 						</button>
 					{/if}
 				</div>

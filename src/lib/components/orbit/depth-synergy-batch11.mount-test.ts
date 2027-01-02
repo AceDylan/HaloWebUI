@@ -23,7 +23,7 @@ vi.mock('$lib/utils/clipboard', () => ({
 }));
 
 const hermesApi = vi.hoisted(() => ({
-	getOrbitState: vi.fn(async () => ({ n: { 'coin.in': 400 }, lo: {}, own: [], day: {}, pref: { mute: true }, doc: {}, at: 0 })),
+	getOrbitState: vi.fn(async () => ({ n: { 'coin.in': 400 } as Record<string, number>, lo: {}, own: [], day: {}, pref: { mute: true }, doc: {}, at: 0 })),
 	saveOrbitState: vi.fn(async (_t: string, s: unknown) => s),
 	hermesJobAction: vi.fn(async () => ({}))
 }));

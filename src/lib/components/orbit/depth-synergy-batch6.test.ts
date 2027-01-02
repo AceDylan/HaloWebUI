@@ -65,6 +65,8 @@ describe('视频找茬审片：鹰眼评级与个人历史审片偏好', () => {
 
 		const bGrade = huntSummaryOf({ both: [], theirs: [{ at: 1, end: 2, text: 'a', sure: true, version: '' }], mine: [], elsewhere: [] });
 		expect(bGrade.grade).toBe('B');
+		// it found nothing at all: there is nothing to be in step with
+		expect(huntSummaryOf({ both: [], theirs: [], mine: [{ id: 'm1', at: 1, text: '' }], elsewhere: [] })).toMatchObject({ grade: 'B', syncPct: 0 });
 
 		const s = emptySave();
 		add(s, 'why.sub', 5);
@@ -94,10 +96,15 @@ describe('灵感盲盒：锁定重摇与分类过滤', () => {
 		]);
 
 		const locked = new Set(['2', '5']);
-		const next = rerollBlindBoxItems(items, 99, locked, 3);
+		const held = [items[3], items[1], items[4]];
+		const next = rerollBlindBoxItems(items, 99, locked, held);
 		expect(next).toHaveLength(3);
-		expect(next.slice(0, 2).map((x) => x.id)).toEqual(['2', '5']);
+		// the locked ones stay where they lie, the free place gets one that was not on the table
+		expect(next.slice(1).map((x) => x.id)).toEqual(['2', '5']);
+		expect(next[0].id).not.toBe('4');
 		expect(new Set(next.map((x) => x.id)).size).toBe(3);
+		// one that left the list goes, locked or not
+		expect(rerollBlindBoxItems(items.slice(0, 4), 99, locked, held).map((x) => x.id)).not.toContain('5');
 	});
 });
 

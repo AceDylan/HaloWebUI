@@ -8,6 +8,7 @@
 	import {
 		claimSeasonMilestone,
 		seasonMilestonesOf,
+		seasonOfPrizes,
 		seasonSummaryOf,
 		takeAllWaitingWeeks,
 		type SeasonMilestone
@@ -24,7 +25,8 @@
 	$: flower = week ? flowerOf($save, week.key) : -1;
 	$: prized = !!week && week.key >= WEEKS_FROM;
 	$: season = seasonSummaryOf($weeks);
-	$: milestones = seasonMilestonesOf($save, season);
+	$: prizes = seasonOfPrizes($weeks);
+	$: milestones = seasonMilestonesOf($save, prizes);
 
 	/** second, first, third: as they stand on the stage */
 	const steps = [1, 0, 2];
@@ -51,7 +53,7 @@
 	function claimMilestone(m: SeasonMilestone) {
 		let ok = false;
 		change((s) => {
-			ok = claimSeasonMilestone(s, m, season);
+			ok = claimSeasonMilestone(s, m, prizes);
 		});
 		if (!ok) return;
 		batchNotice = `达成「${m.name}」：+${m.coins} 星币 · +${m.candy} 星糖 · +${m.shards} 碎片`;
@@ -135,6 +137,7 @@
 						</div>
 					{/each}
 				</div>
+				{#if prizes.activeWeeks < season.activeWeeks}<small class="ms-from">下面的里程碑从开始颁奖的那周算起，已经 {prizes.activeWeeks} 周。</small>{/if}
 				<div class="ms-row">
 					{#each milestones as row (row.milestone.id)}
 						<div class="ms-chip" class:is-ready={row.done && !row.claimed} class:is-done={row.claimed}>
@@ -384,6 +387,11 @@
 		font-size: 14.5px;
 		font-weight: 900;
 	}
+	.ms-from {
+		display: block;
+		margin-top: 8px;
+		opacity: 0.75;
+	}
 	.season-note {
 		margin: 0;
 		font-size: 13px;
@@ -392,7 +400,7 @@
 	}
 	.crowns {
 		display: grid;
-		grid-template-columns: repeat(auto-fit, minmax(112px, 1fr));
+		grid-template-columns: repeat(3, minmax(0, 1fr));
 		gap: 6px;
 	}
 	.crown-pill {

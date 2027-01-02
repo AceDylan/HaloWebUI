@@ -36,7 +36,7 @@
 	let saving = false;
 	let alive = true;
 
-	$: seats = discussionSeatModels($models, $config?.hermes_agent_model_ids).map((model) => ({ id: getModelRequestId(model), name: model.name || model.id }));
+	$: seats = discussionSeatModels($models, $config?.hermes_agent_model_ids).map((model) => ({ id: getModelRequestId(model), name: String(model.name || model.id) }));
 	$: if (seats.length > 1 && !(one && two)) pickSeats();
 	$: question = asked?.[at] ?? null;
 	$: left = leftToday($save, 'quiz');

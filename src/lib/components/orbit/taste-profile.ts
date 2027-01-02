@@ -31,7 +31,7 @@ const DIM_META: ReadonlyArray<{ id: PersonaDimId; label: string; title: string; 
 		label: '眼力盲测',
 		title: '盲测裁判长',
 		color: '#a46bff',
-		keys: ['blind.i', 'blind.c', 'blind.d', 'perk.quiz']
+		keys: ['blind.i', 'blind.c', 'blind.d', 'perk.quiz', 'perk.card', 'perk.side']
 	},
 	{
 		id: 'review',
@@ -45,21 +45,21 @@ const DIM_META: ReadonlyArray<{ id: PersonaDimId; label: string; title: string; 
 		label: '搜证考据',
 		title: '星际考据家',
 		color: '#55bdff',
-		keys: ['perk.check', 'perk.dig', 'perk.intel', 'perk.drill', 'perk.source', 'perk.verify']
+		keys: ['perk.check', 'perk.dig', 'perk.intel', 'perk.drill', 'perk.source', 'perk.verify', 'perk.scout']
 	},
 	{
 		id: 'dispatch',
 		label: '整理调度',
 		title: '秩序调度长',
 		color: '#46d39a',
-		keys: ['perk.tower', 'perk.fleet', 'perk.sort', 'perk.sweep', 'perk.cargo', 'perk.vault', 'perk.memory', 'perk.errand']
+		keys: ['perk.tower', 'perk.fleet', 'perk.sort', 'perk.sweep', 'perk.cargo', 'perk.vault', 'perk.memory', 'perk.errand', 'perk.medic', 'perk.mend', 'perk.logbook', 'perk.bet']
 	},
 	{
 		id: 'craft',
 		label: '创意工坊',
 		title: '灵感大工匠',
 		color: '#ffc83d',
-		keys: ['perk.pmatch', 'perk.forge', 'perk.prep', 'perk.craft', 'perk.deck', 'perk.card', 'perk.radio', 'perk.daylog']
+		keys: ['perk.pmatch', 'perk.forge', 'perk.prep', 'perk.craft', 'perk.deck', 'perk.chain', 'perk.radio', 'perk.daylog']
 	}
 ];
 

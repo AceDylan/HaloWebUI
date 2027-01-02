@@ -74,6 +74,13 @@ describe('调度塔：模型 MVP 榜单、颁花与双人对比卡', () => {
 		expect(mvps.find((m) => m.kind === 'speedster')?.heroId).toBe('gpt');
 		expect(mvps.find((m) => m.kind === 'ironwall')?.heroId).toBe('gpt');
 		expect(mvps.find((m) => m.kind === 'versatile')?.heroId).toBe('claude');
+		// 阿索 looks things up in half a second: it can be the busiest, but not the quickest to answer
+		const withIndex = crewMvpsOf([a, b, mkCrew('index', '阿索', 900, 600, 0, 1)]);
+		expect(withIndex.find((m) => m.kind === 'workhorse')?.heroId).toBe('index');
+		expect(withIndex.find((m) => m.kind === 'speedster')?.heroId).toBe('gpt');
+		expect(withIndex.find((m) => m.kind === 'ironwall')).toMatchObject({ heroId: 'gpt', title: '零错铁壁' });
+		// the best of the week, but not without a fault: it is not called so
+		expect(crewMvpsOf([a]).find((m) => m.kind === 'ironwall')?.title).toBe('最稳铁壁');
 
 		const cmp = compareCrewPair(a, b);
 		expect(cmp.find((r) => r.label === '7 天干活')?.winner).toBe('a');

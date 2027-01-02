@@ -1013,9 +1013,8 @@ export function answer(run: Run, u: number) {
 	if (run.ask.what === 'up') one.up = true;
 	else if (run.ask.what === 'copy') gainCard(run, one.id, one.up);
 	else if (run.ask.what === 'morph') {
-		const curRare = cardOf(one.id).rare;
-		const wantRare = curRare === 0 ? [2] : [2, 3];
-		const pool = run.pool.filter((id) => id !== one.id && wantRare.includes(cardOf(id).rare));
+		const want = Math.min(3, cardOf(one.id).rare + 1);
+		const pool = run.pool.filter((id) => id !== one.id && cardOf(id).rare === want);
 		const fallback = run.pool.filter((id) => id !== one.id);
 		const picked = pick(pool.length ? pool : fallback.length ? fallback : [one.id], dice(run));
 		one.id = picked;

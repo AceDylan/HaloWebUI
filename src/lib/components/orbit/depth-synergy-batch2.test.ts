@@ -35,6 +35,7 @@ import * as tower from './tower-engine';
 import {
 	activeTowerSynergies,
 	nextTargetMode,
+	targetModeName,
 	sortTargets,
 	TOWER_SUPPORTS,
 	unlockedTowerSupports
@@ -64,7 +65,7 @@ describe('星港第二批深化：资源与存档键约束', () => {
 				runningTasks: 1,
 				runningWork: 1,
 				crewBook: { calls: { today: { gpt: { n: 10, cost: 0, bad: 0, ms: 100 } }, faults: [], feed: [], running: [], week: {}, month: {}, hours: {}, rooms: {} } } as unknown as OrbitCrew,
-				onDutyCount: 3
+				onDutyCount: 4
 			}).map((p) => p.art)
 		];
 		expect(arts.filter((name) => !existsSync(`static/static/port/${name}.webp`))).toEqual([]);
@@ -90,8 +91,12 @@ describe('星际塔防：阵型协同、集火策略与真活支援', () => {
 			expect.arrayContaining(['shatter', 'superconduct', 'spotter', 'crossfire', 'overcharge', 'firewall'])
 		);
 
-		expect(nextTargetMode(undefined)).toBe('strong');
-		expect(nextTargetMode('special')).toBe('first');
+		expect(nextTargetMode('cannon')).toBe('strong');
+		// a beam left to itself already takes the thickest: the name says so, and a press moves on from there
+		expect(targetModeName('laser')).toBe('血最厚');
+		expect(nextTargetMode('laser')).toBe('weak');
+		expect(targetModeName('rocket')).toBe('前排最密处');
+		expect(nextTargetMode('cannon', 'special')).toBe('first');
 
 		const foes = [
 			{ id: 1, d: 8, hp: 50, max: 100, boss: -1, k: 0 },
@@ -340,7 +345,7 @@ describe('星港大厅：真活共鸣总览与装扮宠物互动', () => {
 			runningTasks: 1,
 			runningWork: 0,
 			crewBook: null,
-			onDutyCount: 3
+			onDutyCount: 4
 		});
 		expect(pulses.map((p) => p.id)).toEqual(
 			expect.arrayContaining(['deck', 'squad', 'fishing', 'tower', 'voyage', 'alchemy', 'gate'])
@@ -354,6 +359,6 @@ describe('星港大厅：真活共鸣总览与装扮宠物互动', () => {
 
 		const cat = wearOf('pet-cat')!;
 		expect(petGreetingOf(cat, { draw: 1 }, 1, 2, 0)).toContain('后台还有 1 艘任务船');
-		expect(petGreetingOf(cat, { draw: 1 }, 0, 0, 0)).toContain('炼金锅');
+		expect(petGreetingOf(cat, { draw: 1 }, 0, 0, 0)).toContain('颜料香');
 	});
 });

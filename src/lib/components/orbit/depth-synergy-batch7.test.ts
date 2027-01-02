@@ -108,6 +108,6 @@ describe('正反辩论选边：辩论风格画像与主持人一致性', () => {
 
 		const ask = { conclusion: { status: 'done', winner: 'pro' } } as unknown as DiscussAsk;
 		expect(agreeWithJudgeOf(ask, { before: 'con', after: 'pro' } as DiscussSideNote)).toBe('与主持人英雄所见略同');
-		expect(agreeWithJudgeOf(ask, { before: 'con', after: 'con' } as DiscussSideNote)).toBe('你坚持了自己的独立判断');
+		expect(agreeWithJudgeOf(ask, { before: 'con', after: 'con' } as DiscussSideNote)).toBe('和主持人看法不同');
 	});
 });

@@ -82,7 +82,7 @@
 	<p>
 		<small>每颗星是一件真做完的事。点亮值得记的，写进日志草稿。</small>
 		{#if streakInfo.streak > 0 || streakInfo.days > 0}
-			<span class="streak-tag" data-halo-daylog-streak>{streakInfo.streak > 0 ? `连续 ${streakInfo.streak} 天` : `已归档 ${streakInfo.days} 天`}</span>
+			<span class="streak-tag" data-halo-daylog-streak>{streakInfo.streak > 0 ? `连续 ${streakInfo.streak} 天` : `近两周写过 ${streakInfo.days} 天`}</span>
 		{/if}
 	</p>
 	<div class="g-tabs" data-halo-daylog-tabs>

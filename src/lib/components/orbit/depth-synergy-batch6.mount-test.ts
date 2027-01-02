@@ -98,6 +98,12 @@ describe('星港第六批深化：DOM 挂载核验', () => {
 				reportText: '已完成折叠屏双列布局适配，并补充了单测验证全部通过。'
 			}
 		});
+		await waitFor(() => q('[data-halo-bingo-card]'));
+		// pressing one button is no checking: the first one is looked at by hand
+		expect(q('[data-halo-bingo-pass-ready]')).toBeFalsy();
+		q('[data-halo-bingo-card]').click();
+		await sleep(15);
+		q('[data-halo-bingo-mark$=":pass"]').click();
 		await waitFor(() => q('[data-halo-bingo-pass-ready]'));
 		q('[data-halo-bingo-pass-ready]').click();
 		await waitFor(() => q('[data-halo-bingo-memorial]'));
@@ -168,13 +174,18 @@ describe('星港第六批深化：DOM 挂载核验', () => {
 
 		const firstLock = q('[data-halo-insp-lock]');
 		const lockedId = firstLock.getAttribute('data-halo-insp-lock');
+		const dealt = () => Array.from(document.querySelectorAll('[data-halo-insp-pick]')).map((b) => b.getAttribute('data-halo-insp-pick'));
+		const before = dealt();
 		firstLock.click();
 		await sleep(15);
+		// locking a card changes nothing on the table
+		expect(dealt()).toEqual(before);
 		expect(q('[data-halo-insp-redraw]')?.textContent).toContain('重摇其余 2 张');
 
 		q('[data-halo-insp-redraw]').click();
 		await sleep(15);
-		expect(q(`[data-halo-insp-pick="${lockedId}"]`)).toBeTruthy();
+		expect(dealt()[0]).toBe(lockedId);
+		expect(dealt().slice(1).some((id) => before.includes(id))).toBe(false);
 	});
 
 	it('renders ChatBlindBar personal win-rate pill and favourite badge', async () => {

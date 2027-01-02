@@ -29,7 +29,8 @@
 	$: looks = looksOf(levelOf($save, 'scope')) + (workedToday ? 1 : 0);
 	$: used = today($save, 'scope');
 	$: whole = constellations.filter((c) => num($save, `sky.${c.id}`) >= STARS_NEED).length;
-	$: activeId = inspect ?? got?.id ?? null;
+	// the star one chose is what the glass shows first
+	$: activeId = inspect ?? got?.id ?? (guardId || null);
 	$: activeStar = activeId ? constellations.find((one) => one.id === activeId) ?? null : null;
 	$: activeCount = activeStar ? num($save, `sky.${activeStar.id}`) : 0;
 	$: activeGroup = activeStar ? groupOfConstellation(activeStar.id) : null;
@@ -121,7 +122,7 @@
 								data-halo-scope-guard={activeStar.id}
 								on:click={() => activeStar && setGuard(activeStar.id)}
 							>
-								{guardId === activeStar.id ? '★ 今日守护星' : '设为守护星'}
+								{guardId === activeStar.id ? '★ 我的守护星' : '设为守护星'}
 							</button>
 							{#if onGo}
 								<button

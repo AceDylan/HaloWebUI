@@ -15,7 +15,7 @@ export interface HuntGrade {
 
 export function huntSummaryOf(hunt: Hunt): HuntGrade {
 	const aiTotal = hunt.both.length + hunt.theirs.length;
-	const syncPct = aiTotal ? Math.round((hunt.both.length / aiTotal) * 100) : hunt.mine.length ? 100 : 0;
+	const syncPct = aiTotal ? Math.round((hunt.both.length / aiTotal) * 100) : 0;
 	const ownCount = hunt.mine.length;
 	if ((aiTotal > 0 && syncPct >= 75) || (hunt.both.length >= 2 && ownCount >= 1)) {
 		return { grade: 'S', syncPct, ownCount, label: '火眼金睛' };

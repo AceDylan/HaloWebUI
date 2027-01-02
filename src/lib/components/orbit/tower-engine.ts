@@ -296,6 +296,8 @@ export function rerollOffer(round: Round): boolean {
 }
 export function setTarget(tower: Tower, mode: TargetMode) {
 	tower.target = mode;
+	// a beam holds on to what it has: let go, so that the new order counts at once
+	tower.aim = 0;
 }
 export const costOf = (round: Round, k: TowerId) => Math.round(towerOf(k).cost * Math.pow(0.85, chipped(round, 'thrift')));
 export function place(round: Round, k: TowerId, x: number, y: number): Tower | null {
@@ -534,11 +536,11 @@ function fire(round: Round, tower: Tower, dt: number) {
 		for (let i = 0; at && i < hops; i++) {
 			met.add(at);
 			dots.push([at.x, at.y]);
-			const superc = hasFrost && (at.slow > 0 || at.stun > 0);
+			const superc: boolean = hasFrost && (at.slow > 0 || at.stun > 0);
 			wound(round, at, might * Math.pow(0.88, i) * (superc ? 1.18 : 1), { pierce: true });
 			if (tower.lv >= 5 && at.boss < 0) at.stun = Math.max(at.stun, 0.35);
 			const from: Foe = at;
-			const hopDist = superc ? 2.3 : 1.9;
+			const hopDist: number = superc ? 2.3 : 1.9;
 			at = round.foes.filter((f) => !f.dead && !met.has(f) && Math.hypot(f.x - from.x, f.y - from.y) < hopDist).sort((a, b) => Math.hypot(a.x - from.x, a.y - from.y) - Math.hypot(b.x - from.x, b.y - from.y))[0];
 		}
 		round.marks.push({ kind: 'bolt', dots, life: 0.16 });

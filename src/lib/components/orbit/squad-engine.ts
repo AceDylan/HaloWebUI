@@ -125,7 +125,7 @@ function combine(g: Game, who: number): Unit | null {
 		const allTools = [...(keep.tools ?? []), ...rest.flatMap((u) => u.tools ?? [])];
 		keep.tools = allTools.slice(0, TOOL_SLOTS);
 		const overflow = allTools.slice(TOOL_SLOTS);
-		if (overflow.length) g.bag = [...(g.bag ?? []), ...overflow].slice(0, TOOL_BAG_MAX);
+		if (overflow.length) g.bag = [...(g.bag ?? []), ...overflow];
 		g.units = g.units.filter((u) => !rest.includes(u));
 		keep.star++;
 		made = keep;
@@ -144,8 +144,9 @@ export function hire(g: Game, i: number): { ok: boolean; made: Unit | null } {
 	return { ok: true, made: combine(g, who) };
 }
 export const worth = (u: Unit) => members[u.who].cost * 3 ** (u.star - 1);
+/** What the one who leaves wore goes to the toolbox, even past its size: nothing is thrown away unasked. */
 export function dismiss(g: Game, u: Unit) {
-	if (u.tools?.length) g.bag = [...(g.bag ?? []), ...u.tools].slice(0, TOOL_BAG_MAX);
+	if (u.tools?.length) g.bag = [...(g.bag ?? []), ...u.tools];
 	g.gold += worth(u);
 	g.units = g.units.filter((o) => o !== u);
 }
@@ -159,13 +160,14 @@ export function equip(g: Game, u: Unit, bagIndex: number): boolean {
 	u.tools = [...cur, tool];
 	return true;
 }
+export const bagFull = (g: Game) => (g.bag?.length ?? 0) >= TOOL_BAG_MAX;
 export function unequip(g: Game, u: Unit, slotIndex: number): boolean {
 	const cur = u.tools ?? [];
 	const tool = cur[slotIndex];
-	if (!tool) return false;
+	if (!tool || bagFull(g)) return false;
 	cur.splice(slotIndex, 1);
 	u.tools = cur;
-	g.bag = [...(g.bag ?? []), tool].slice(0, TOOL_BAG_MAX);
+	g.bag = [...(g.bag ?? []), tool];
 	return true;
 }
 export function reroll(g: Game): boolean {
@@ -282,7 +284,7 @@ export function advance(g: Game, won: boolean): SquadToolId | null {
 	let drop: SquadToolId | null = null;
 	if (won && (TOOL_DROP_ROUNDS.includes(g.round) || (g.round > ROUNDS && g.round % 5 === 0))) {
 		const bag = g.bag ?? [];
-		if (bag.length < TOOL_BAG_MAX) {
+		if (!bagFull(g)) {
 			const idx = Math.floor(seeded(g.seed + g.round * 3571)() * squadTools.length);
 			drop = squadTools[idx].id;
 			g.bag = [...bag, drop];

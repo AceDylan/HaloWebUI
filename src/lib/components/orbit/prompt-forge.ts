@@ -81,26 +81,24 @@ export function pickBlindBoxItems<T extends { id: string }>(
 }
 
 /**
- * Re-roll a blind box while keeping locked item IDs intact.
- * Preserves locked cards in their chosen order and deals fresh candidates for remaining slots.
+ * Re-roll a blind box: a locked card of `held` keeps its very place, the other places get cards that
+ * were not on the table, as long as there are enough of them.
  */
 export function rerollBlindBoxItems<T extends { id: string }>(
 	items: readonly T[],
 	seed: number,
 	lockedIds: ReadonlySet<string>,
+	held: readonly T[] = [],
 	count = 3
 ): T[] {
-	const byId = new Map(items.map((item) => [item.id, item]));
-	const kept: T[] = [];
-	for (const id of lockedIds) {
-		const hit = byId.get(id);
-		if (hit && kept.length < count) kept.push(hit);
-	}
-	const keptSet = new Set(kept.map((item) => item.id));
-	const pool = items.filter((item) => !keptSet.has(item.id));
-	const need = Math.max(0, count - kept.length);
-	const fresh = pool.length <= need ? [...pool] : shuffle(pool, seeded(seed || 1)).slice(0, need);
-	return [...kept, ...fresh];
+	const here = new Set(items.map((item) => item.id));
+	const keeps = (item: T | undefined): item is T => !!item && lockedIds.has(item.id) && here.has(item.id);
+	const shown = new Set(held.map((item) => item.id));
+	const rest = items.filter((item) => !held.some((one) => one.id === item.id && keeps(one)));
+	const unseen = rest.filter((item) => !shown.has(item.id));
+	const need = count - held.slice(0, count).filter(keeps).length;
+	const fresh = shuffle(unseen.length >= need ? unseen : rest, seeded(seed || 1));
+	return Array.from({ length: count }, (_, i) => (keeps(held[i]) ? held[i] : fresh.shift())).filter((item): item is T => !!item);
 }
 
 export function blindBoxCategoriesOf<T extends { category?: string }>(

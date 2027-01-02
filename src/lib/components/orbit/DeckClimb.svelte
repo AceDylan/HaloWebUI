@@ -64,7 +64,7 @@
 			!stop ? [] : r === ROWS - 1 ? [{ x1: X(lane), y1: Y(r), x2: 50, y2: Y(r + 0.9), on: run.row === r && run.lane === lane }] : stop.to.map((to) => ({ x1: X(lane), y1: Y(r), x2: X(to), y2: Y(r + 1), on: run.row === r && run.lane === lane }))
 		)
 	);
-	const askText = { drop: '删掉哪一张？', up: '升级哪一张？', copy: '要哪一张的分身？', morph: '把哪一张重铸成高阶新牌？' };
+	const askText = { drop: '删掉哪一张？', up: '升级哪一张？', copy: '要哪一张的分身？', morph: '把哪一张重铸成高一阶的新牌？' };
 	$: activeBoon = boonOf(run.boon);
 	$: sorted = [...run.deck].sort((a, b) => cardOf(a.id).by - cardOf(b.id).by || a.id.localeCompare(b.id));
 	const powers = (id: string, up: boolean) => fxOf(cardOf(id), up).length > 0 || goneOf(cardOf(id), up);

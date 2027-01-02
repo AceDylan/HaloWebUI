@@ -186,7 +186,7 @@ export const stories: Story[] = [
 			},
 			{
 				label: '回滚并重铸',
-				hint: '挑一张牌重铸成高阶新牌',
+				hint: '挑一张牌重铸成高一阶的新牌',
 				not: (run) => !choices(run, 'morph').length && '没有可重铸的牌',
 				go: (run) => ((run.ask = { what: 'morph', n: 1 }), '旧分支清干净，冒出了一个更好的点子。')
 			},

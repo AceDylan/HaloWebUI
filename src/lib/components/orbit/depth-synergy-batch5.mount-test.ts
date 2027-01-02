@@ -162,11 +162,23 @@ describe('星港第五批深化：DOM 挂载核验', () => {
 		await waitFor(() => q('[data-halo-drill-open]'));
 		q('[data-halo-drill-open]').click();
 		await waitFor(() => q('[data-halo-drill-chip="0"]'));
+		const { noteDrill } = await import('./knowledge-drill');
+		for (const question of ['一', '二', '三']) noteDrill('kb-b5', question, ['f1']);
 
 		q('[data-halo-drill-chip="0"]').click();
 		await waitFor(() => q('[data-halo-drill-keep]'));
 		const goodBtn = Array.from(document.querySelectorAll('.kd-vein button')).find((b: any) => b.textContent?.includes('挖到了')) as any;
 		goodBtn.click();
+		await sleep(10);
+		q('[data-halo-drill-keep]').click();
+		// four questions are too few to grade a knowledge base by
+		await waitFor(() => document.body.textContent?.includes('再问 1 次就能评级'));
+		expect(q('[data-halo-drill-grade]')).toBeFalsy();
+
+		q('[data-halo-drill-chip="0"]').click();
+		await waitFor(() => q('[data-halo-drill-none]'));
+		const again = Array.from(document.querySelectorAll('.kd-vein button')).find((b: any) => b.textContent?.includes('挖到了')) as any;
+		again.click();
 		await sleep(10);
 		q('[data-halo-drill-keep]').click();
 		await waitFor(() => q('[data-halo-drill-grade]'));

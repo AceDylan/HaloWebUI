@@ -4,7 +4,7 @@
  */
 import type { OrbitSave } from '$lib/apis/hermes';
 import { add, earn, own } from './save';
-import { takeWeek, weekCoins, weeksWaiting, type Week } from './weeks';
+import { takeWeek, weekCoins, WEEKS_FROM, weeksWaiting, type Week } from './weeks';
 
 export interface SeasonSummary {
 	activeWeeks: number;
@@ -49,6 +49,9 @@ export function seasonSummaryOf(weeks: readonly Week[]): SeasonSummary {
 		byPilot
 	};
 }
+
+/** What the milestones count: from the first week with a prize on, not the whole log of before. */
+export const seasonOfPrizes = (weeks: readonly Week[]) => seasonSummaryOf(weeks.filter((w) => w.key >= WEEKS_FROM));
 
 export interface SeasonMilestone {
 	id: string;

@@ -30,6 +30,8 @@ export interface WorkPulseInput {
 	onDutyCount: number;
 }
 
+const DUTY_TEAM = 4;
+
 export function workPulsesOf(input: WorkPulseInput): WorkPulseItem[] {
 	const { save, todayCounts, runningTasks, runningWork, crewBook, onDutyCount } = input;
 	const gatewayCallsToday = Object.values(crewBook?.calls?.today ?? {}).reduce((sum, row) => sum + (row.n ?? 0), 0);
@@ -117,12 +119,13 @@ export function workPulsesOf(input: WorkPulseInput): WorkPulseItem[] {
 		});
 	}
 
-	if (onDutyCount >= 2) {
+	// the team bond 全员在岗 (gate-synergy.ts) asks for four
+	if (onDutyCount >= DUTY_TEAM) {
 		out.push({
 			id: 'gate',
 			place: 'gate',
 			label: '全员在岗',
-			detail: `${onDutyCount} 位在岗，讨伐羁绊与餐厅谢礼已就绪`,
+			detail: `${onDutyCount} 位在岗，挑 4 位去讨伐：攻击 +7%，开场能量 +12`,
 			art: 'boss-fault-limit'
 		});
 	}
@@ -153,10 +156,10 @@ export function petGreetingOf(
 	const t = todayCounts ?? {};
 	const contextLines: string[] = [];
 	if (runningTasks > 0) contextLines.push(`后台还有 ${runningTasks} 艘任务船在飞呢，我蹲这儿替你守码头！`);
-	if ((t.draw ?? 0) + (t.redraw ?? 0) > 0) contextLines.push('闻到画室的颜料香啦！炼金锅今天亮着真活火种喔。');
+	if ((t.draw ?? 0) + (t.redraw ?? 0) > 0) contextLines.push('闻到画室的颜料香啦！今天新画的图，我都偷偷看过了。');
 	if ((t.ask ?? 0) + (t.discuss ?? 0) > 0) contextLines.push('今天问答和圆桌聊得好热闹，秘境和塔防都给你备好支援啦。');
 	if ((t.task ?? 0) > 0) contextLines.push('今天真任务收工漂亮，演武工具箱和秘境祝愿都亮灯了！');
-	if (onDutyCount >= 2) contextLines.push(`现在有 ${onDutyCount} 位伙伴在岗值班，带队去讨伐还能凑全员在岗羁绊！`);
+	if (onDutyCount >= 2) contextLines.push(`现在有 ${onDutyCount} 位伙伴在岗值班${onDutyCount >= DUTY_TEAM ? '，带 4 位去讨伐能凑全员在岗羁绊！' : '，港里好热闹！'}`);
 	const pool = [...contextLines, ...(PET_LINES[pet.id] ?? ['今天也要开心逛星港呀！'])];
 	return pool[Math.abs(step) % pool.length];
 }

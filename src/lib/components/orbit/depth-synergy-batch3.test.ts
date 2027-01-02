@@ -3,6 +3,7 @@ import { describe, expect, it, vi } from 'vitest';
 
 vi.mock('$lib/apis/hermes', () => ({}));
 
+import type { OrbitSave } from '$lib/apis/hermes';
 import { furniture, incomeOf, START } from './base-data';
 import type { CrewNow } from './crew-live';
 import { dailyDexQuiz, DEX_QUIZ_COINS, DEX_QUIZ_KEY, dexQuizDone, submitDexQuiz } from './dex-quiz';
@@ -158,7 +159,7 @@ describe('装扮主题套装与战斗图鉴每日认怪', () => {
 
 describe('水族馆生态展缸加成与今日招牌鱼打卡', () => {
 	it('boosts tankRate on open/gold exhibits and pays featured star check-in once per day', () => {
-		const s = { ...emptySave(), n: { 'fish.bluefin': 1, 'fish.cometshrimp': 1 } };
+		const s: OrbitSave = { ...emptySave(), n: { 'fish.bluefin': 1, 'fish.cometshrimp': 1 } };
 		const before = tankRate(s);
 		expect(tankExhibitsOf(s).totalPct).toBe(0);
 

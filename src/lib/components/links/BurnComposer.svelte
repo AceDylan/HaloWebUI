@@ -14,7 +14,7 @@
 	import { MAX_TEXT_BYTES, seal, textBytes } from '$lib/utils/burn-crypto';
 	import { copyToClipboard } from '$lib/utils/clipboard';
 	import { formatError } from '$lib/utils/format-error';
-	import { takeSecret } from '$lib/components/toolbox/shared';
+	import { madeResult, takeSecret } from '$lib/components/toolbox/shared';
 	import { createReloadHold } from '$lib/utils/reload-hold';
 
 	const CHECK_MS = 5000;
@@ -79,6 +79,7 @@
 			text = '';
 			passphrase = '';
 			state = 'waiting';
+			madeResult();
 			now = checkedAt = Date.now();
 			stop();
 			clock = setInterval(tick, 1000);

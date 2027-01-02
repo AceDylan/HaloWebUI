@@ -355,7 +355,7 @@ describe('batch 8 mount tests', () => {
 		await sleep();
 		const rows = () => [...document.querySelectorAll('[data-halo-pd-said]')];
 		expect(rows().map((row) => row.textContent)).toEqual([expect.stringContaining('打了 5 次'), expect.stringContaining('打了 4 次')]);
-		[...rows()[1].querySelectorAll('button')].find((b) => b.textContent === '铸成提示词')!.click();
+		Array.from(rows()[1].querySelectorAll('button')).find((b) => b.textContent === '铸成提示词')!.click();
 		await sleep(15);
 		expect(promptsApi.createNewPrompt).toHaveBeenCalledWith('tok', { name: '翻译成英文并润色', content: '翻译成英文并润色：\n', access_control: {} });
 		expect(onChanged).toHaveBeenCalledTimes(1);
@@ -363,7 +363,7 @@ describe('batch 8 mount tests', () => {
 
 		const stale = q('[data-halo-pd-stale]');
 		expect(stale.textContent).toContain('待回炉 1 张');
-		const melt = () => [...q('[data-halo-pd-stale]').querySelectorAll('button')].find((b) => /删掉/.test(b.textContent ?? ''))!;
+		const melt = () => Array.from(q('[data-halo-pd-stale]').querySelectorAll('button')).find((b) => /删掉/.test(b.textContent ?? ''))!;
 		melt().click();
 		await sleep(15);
 		expect(promptsApi.deletePromptById).not.toHaveBeenCalled();

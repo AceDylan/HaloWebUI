@@ -117,6 +117,8 @@ it('puts what was lit in 星港 behind what is already written', async () => {
 	// taken once: a reload does not add it again
 	destroy();
 	document.body.innerHTML = '';
+	// what the first page still saves on its way out
+	await new Promise((resolve) => setTimeout(resolve, 20));
 	localStorage.setItem(LOCAL, JSON.stringify({ noteId: null, version: 0, key: 'k', title: '', content: '早上写的', day: '', dirty: true }));
 	await open();
 	await vi.waitFor(() => expect(text().value).toBe('早上写的'));

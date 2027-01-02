@@ -405,7 +405,7 @@ export const plays: PlayOf[] = [
 		kind: 'craft',
 		name: '星港维修工坊',
 		icon: 'bld-forge-0',
-		when: '用过的小工具会点亮图鉴，压缩图片会累计省了多少空间。',
+		when: '小工具做完一步，文件直接送去下一个工具；走过三站能存成流水线，下次照着走。',
 		page: 'toolbox',
 		href: '/workspace/toolbox',
 		told: (s) =>

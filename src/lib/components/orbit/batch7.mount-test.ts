@@ -197,7 +197,9 @@ describe('batch 7 mount tests', () => {
 		expect(q('[data-halo-ca-done]')?.textContent).toContain('+35 星币');
 	});
 
-	it('ToolboxCraftBar displays codex and records image compression fuel savings', async () => {
+	it('ToolboxCraftBar lights a badge by itself once something came out of a tool, and keeps a line', async () => {
+		const shared = await import('$lib/components/toolbox/shared');
+		shared.enterTool('image');
 		craftMod.publishCompressBatch(2, 1_000_000, 350_000);
 		app = new ToolboxCraftBar({
 			target: document.body,
@@ -206,15 +208,34 @@ describe('batch 7 mount tests', () => {
 		await sleep();
 		expect(q('[data-halo-tc-compress]')?.textContent).toContain('超轻量化大师');
 
-		q<HTMLButtonElement>('[data-halo-tc-claim]').click();
+		// looking at a tool is no result
+		expect(q('[data-halo-tc-done]')).toBeFalsy();
+		shared.madeResult();
 		await sleep(15);
 		expect(q('[data-halo-tc-done]')?.textContent).toContain('+30 星币');
 		expect(q('[data-halo-tc-fuel]')?.textContent).toContain('635 KB');
 
-		// Non-image tool lights up its codex badge cleanly
+		// the same files through three tools: a line to keep
+		shared.handFiles('image', 'watermark', []);
+		shared.enterTool('watermark');
+		app.$set({ tool: 'watermark' });
+		await sleep(15);
+		expect(q('[data-halo-tc-trail]')?.textContent).toContain('图片压缩 → 图片水印');
+		expect(q('[data-halo-tc-keep]')).toBeFalsy();
+		shared.handFiles('watermark', 'stitch', []);
+		shared.enterTool('stitch');
+		app.$set({ tool: 'stitch' });
+		await sleep(15);
+		q<HTMLButtonElement>('[data-halo-tc-keep]').click();
+		await sleep(15);
+		expect(q('[data-halo-tc-trail]')?.textContent).toContain('已存成流水线');
+
+		// another tool lights up its badge the same way; coming without files ends the way
+		shared.enterTool('qr');
 		app.$set({ tool: 'qr' });
 		await sleep(15);
-		q<HTMLButtonElement>('[data-halo-tc-claim]').click();
+		expect(q('[data-halo-tc-trail]')).toBeFalsy();
+		shared.madeResult();
 		await sleep(15);
 		expect(q('[data-halo-tc-done]')?.textContent).toContain('+30 星币');
 
@@ -223,6 +244,13 @@ describe('batch 7 mount tests', () => {
 		await sleep(15);
 		expect(q('[data-halo-tc-badge="image"]')?.className).toContain('is-lit');
 		expect(q('[data-halo-tc-badge="qr"]')?.className).toContain('is-lit');
+		expect(q('[data-halo-tc-badge="stitch"]')?.className).not.toContain('is-lit');
+		q('[data-halo-tc-line="image-watermark-stitch"]').querySelector('button')!.click();
+		expect(nav.goto).toHaveBeenCalledWith('/workspace/toolbox?tool=image');
+		expect(shared.plannedStop(['image', 'watermark', 'stitch'], [], 'image')).toBe('watermark');
+		expect(shared.plannedStop(['image', 'watermark', 'stitch'], ['image', 'watermark'], 'watermark')).toBe('stitch');
+		expect(shared.plannedStop(['image', 'watermark', 'stitch'], ['image', 'stitch'], 'stitch')).toBe('');
+		shared.enterTool('');
 	});
 
 	it('MissionDebriefBar grades mission, picks MVP, copies unmet followups, and signs off', async () => {

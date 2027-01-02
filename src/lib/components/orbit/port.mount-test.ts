@@ -260,6 +260,9 @@ describe('新开的七处', () => {
 		await sleep(10);
 		expect(Array.from(document.querySelectorAll('[data-halo-play]')).map((el: any) => el.getAttribute('data-halo-play'))).toEqual([
 			'hunt',
+			'memory-sort',
+			'daylog',
+			'errand',
 			'blind-chat',
 			'blind-answer',
 			'card',

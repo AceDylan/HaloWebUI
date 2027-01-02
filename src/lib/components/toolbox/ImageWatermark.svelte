@@ -1,6 +1,6 @@
 <script lang="ts">
 	/** 图片水印: words tiled over a picture of an ID, so a copy that leaks says what it was for. */
-	import { onDestroy } from 'svelte';
+	import { onDestroy, onMount } from 'svelte';
 	import { toast } from 'svelte-sonner';
 	import X from 'lucide-svelte/icons/x';
 	import { downloadBlob } from '$lib/utils/html-preview-export';
@@ -16,7 +16,9 @@
 	} from '$lib/utils/toolbox/media';
 	import { dayText, today } from '$lib/utils/toolbox/dates';
 	import FileDrop from './FileDrop.svelte';
+	import NextStop from './NextStop.svelte';
 	import Seg from './Seg.svelte';
+	import { madeResult, takeFiles } from './shared';
 
 	type Item = { id: number; name: string; picture: Picture };
 	const date = dayText(today());
@@ -93,8 +95,8 @@
 	};
 	$: show(preview, shown, mark);
 
-	const add = async (event: CustomEvent<File[]>) => {
-		for (const file of event.detail) {
+	const add = async (files: File[]) => {
+		for (const file of files) {
 			try {
 				const picture = await openPicture(file);
 				items = [...items, { id: nextId++, name: file.name, picture }];
@@ -103,6 +105,7 @@
 			}
 		}
 	};
+	onMount(() => void add(takeFiles('watermark')));
 	const release = (item: Item) => item.picture.bitmap.close();
 	const remove = (item: Item) => {
 		items = items.filter((one) => one !== item);
@@ -122,19 +125,24 @@
 		hold.set(false);
 	});
 
+	const made = async () => {
+		const files: { name: string; blob: Blob }[] = [];
+		for (const item of items) {
+			files.push({
+				name: `${baseName(item.name)}-水印.jpg`,
+				blob: await canvasBlob(draw(item.picture, mark), 'image/jpeg', 0.92)
+			});
+		}
+		return files;
+	};
 	const save = async () => {
 		if (busy) return;
 		busy = true;
 		try {
-			const files: { name: string; blob: Blob }[] = [];
-			for (const item of items) {
-				files.push({
-					name: `${baseName(item.name)}-水印.jpg`,
-					blob: await canvasBlob(draw(item.picture, mark), 'image/jpeg', 0.92)
-				});
-			}
+			const files = await made();
 			if (files.length === 1) downloadBlob(files[0].blob, files[0].name);
 			else downloadBlob(await zipFiles(files), '加了水印的图片.zip');
+			madeResult();
 		} catch (e) {
 			toast.error((e as Error).message);
 		} finally {
@@ -219,7 +227,7 @@
 					multiple
 					label="选择图片"
 					hint="可以多选、拖进来或直接粘贴，图片不会上传"
-					on:files={add}
+					on:files={(event) => add(event.detail)}
 				/>
 			{:else}
 				<div class="tb-paper">
@@ -248,7 +256,7 @@
 							accept="image/*,.heic,.heif"
 							multiple
 							label="再加几张"
-							on:files={add}
+							on:files={(event) => add(event.detail)}
 						/>
 						<button
 							type="button"
@@ -271,6 +279,12 @@
 								: '下载'}</button
 					>
 				</div>
+				<NextStop
+					from="watermark"
+					make={async () =>
+						(await made()).map(({ name, blob }) => new File([blob], name, { type: 'image/jpeg' }))}
+					disabled={busy || !text.trim()}
+				/>
 			{/if}
 		</section>
 	</div>

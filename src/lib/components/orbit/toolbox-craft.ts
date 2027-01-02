@@ -1,14 +1,15 @@
 /**
  * 星港维修工坊 (ToolboxCraft — Batch 7):
- * Connects `/workspace/toolbox`'s 12 local browser tools into a spacecraft workshop codex:
- * lights up tool badges as you use them, turns `ImageCompress` byte savings into recovered
- * spacecraft fuel with personal-best compression tracking, and awards daily-capped craft coins.
+ * Connects `/workspace/toolbox`'s 12 local browser tools into a spacecraft workshop codex: a badge
+ * lights when something was really taken out of its tool (saved, copied, sent on), `ImageCompress`
+ * byte savings become recovered fuel, and three tools in a row with the same files make a line that
+ * can be kept and followed again.
  */
 import { writable } from 'svelte/store';
 import type { OrbitSave } from '$lib/apis/hermes';
 import { TOOLS } from '$lib/utils/toolbox/tools';
 import { CRAFT_COINS, marked, takePerk } from './perk';
-import { add, num } from './save';
+import { add, docOf, num, write } from './save';
 
 export interface CompressBatchSignal {
 	batchKey: string;
@@ -140,3 +141,23 @@ export function craftStatsOf(s: OrbitSave) {
 		bestPct: num(s, 'craft.best_pct')
 	};
 }
+
+// ---- 流水线 ----
+export const LINE_LEAST = 3;
+export const LINES_MOST = 6;
+const LINES_DOC = 'toolbox.lines';
+export const nameOfLine = (line: readonly string[]) => line.map((key) => TOOLS.find((tool) => tool.key === key)?.label ?? key).join(' → ');
+export function linesOf(s: OrbitSave): string[][] {
+	try {
+		const found = JSON.parse(docOf(s, LINES_DOC) || '[]');
+		return (Array.isArray(found) ? found : []).filter((line) => Array.isArray(line) && line.length >= LINE_LEAST && line.every((key) => VALID_TOOL_SET.has(key)));
+	} catch {
+		return [];
+	}
+}
+const same = (a: readonly string[], b: readonly string[]) => a.join() === b.join();
+export const hasLine = (s: OrbitSave, line: readonly string[]) => linesOf(s).some((one) => same(one, line));
+/** Both to be used inside `change`. The newest first; the oldest goes when there are too many. */
+export const keepLine = (s: OrbitSave, line: readonly string[]) =>
+	write(s, LINES_DOC, JSON.stringify([[...line], ...linesOf(s).filter((one) => !same(one, line))].slice(0, LINES_MOST)));
+export const dropLine = (s: OrbitSave, line: readonly string[]) => write(s, LINES_DOC, JSON.stringify(linesOf(s).filter((one) => !same(one, line))));

@@ -1,6 +1,6 @@
 <script lang="ts">
 	/** 图片压缩: smaller, resized or in another format, a batch at a time. Runs in the browser. */
-	import { onDestroy } from 'svelte';
+	import { onDestroy, onMount } from 'svelte';
 	import Download from 'lucide-svelte/icons/download';
 	import X from 'lucide-svelte/icons/x';
 	import { formatFileSize } from '$lib/utils';
@@ -15,7 +15,9 @@
 		type ImageType
 	} from '$lib/utils/toolbox/media';
 	import FileDrop from './FileDrop.svelte';
+	import NextStop from './NextStop.svelte';
 	import Seg from './Seg.svelte';
+	import { madeResult, takeFiles } from './shared';
 	import { publishCompressBatch } from '$lib/components/orbit/toolbox-craft';
 
 	type Item = {
@@ -74,10 +76,10 @@
 		working = false;
 	};
 
-	const add = (event: CustomEvent<File[]>) => {
+	const add = (files: File[]) => {
 		items = [
 			...items,
-			...event.detail.map((file) => ({
+			...files.map((file) => ({
 				id: nextId++,
 				file,
 				thumb: '',
@@ -93,6 +95,10 @@
 			void work(run);
 		}
 	};
+	onMount(() => {
+		const files = takeFiles('image');
+		if (files.length) add(files);
+	});
 	const remove = (item: Item) => {
 		items = items.filter((one) => one.id !== item.id);
 	};
@@ -121,14 +127,22 @@
 	$: after = done.reduce((sum, item) => sum + item.out!.blob.size, 0);
 	$: publishCompressBatch(done.length, before, after);
 
+	const made = () =>
+		done.map((item) => new File([item.out!.blob], nameOf(item), { type: item.out!.blob.type || type }));
+
+	const save = (item: Item) => {
+		downloadBlob(item.out!.blob, nameOf(item));
+		madeResult();
+	};
 	const saveAll = async () => {
-		if (done.length === 1) return downloadBlob(done[0].out!.blob, nameOf(done[0]));
+		if (done.length === 1) return save(done[0]);
 		zipping = true;
 		try {
 			downloadBlob(
 				await zipFiles(done.map((item) => ({ name: nameOf(item), blob: item.out!.blob }))),
 				'压缩后的图片.zip'
 			);
+			madeResult();
 		} finally {
 			zipping = false;
 		}
@@ -224,7 +238,7 @@
 					multiple
 					label="选择图片"
 					hint="可以多选、拖进来或直接粘贴，图片不会上传"
-					on:files={add}
+					on:files={(event) => add(event.detail)}
 				/>
 			{:else}
 				<ul class="tb-rows">
@@ -251,12 +265,11 @@
 								{/if}
 							</div>
 							{#if item.out}
-								{@const out = item.out}
 								<button
 									type="button"
 									class="tb-icon"
 									aria-label={`下载 ${nameOf(item)}`}
-									on:click={() => downloadBlob(out.blob, nameOf(item))}
+									on:click={() => save(item)}
 								>
 									<Download class="size-4" aria-hidden="true" />
 								</button>
@@ -279,7 +292,7 @@
 							accept="image/*,.heic,.heif"
 							multiple
 							label="再加几张"
-							on:files={add}
+							on:files={(event) => add(event.detail)}
 						/>
 						<button type="button" class="workspace-chip" on:click={clear}>清空</button>
 					</div>
@@ -300,6 +313,7 @@
 								: '下载'}</button
 					>
 				</div>
+				<NextStop from="image" make={made} disabled={working || zipping || !done.length} />
 			{/if}
 		</section>
 	</div>

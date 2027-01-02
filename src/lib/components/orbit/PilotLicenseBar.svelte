@@ -15,6 +15,8 @@
 	import {
 		buildLicenseCardCopy,
 		evaluatePilotLicense,
+		fleetBreakdownOf,
+		licenseMonthsOf,
 		licenseStatsOf,
 		monthKeyOf,
 		stampLicense,
@@ -42,7 +44,10 @@
 	});
 
 	$: monthKey = monthKeyOf();
-	$: months = licenseStatsOf($save).months;
+	$: stats = licenseStatsOf($save);
+	$: months = stats.months;
+	$: stamps = licenseMonthsOf($save, 6);
+	$: fleet = fleetBreakdownOf(models, messageCount, resolveName, 3);
 	$: license = evaluatePilotLicense({ messageCount, totalTokens, models, resolveName });
 	$: if (ready && owner && messageCount > 0 && !$save.own.includes(`lic.${monthKey}`)) void stamp();
 	async function stamp() {
@@ -81,6 +86,23 @@
 			</div>
 			<small>{license.nextGoalText}</small>
 		</div>
+
+		{#if fleet.length > 0}
+			<div class="plb-row" data-halo-pl-fleet>
+				{#each fleet as ship (ship.id)}
+					<span class="plb-chip">{ship.name} {ship.pct}%</span>
+				{/each}
+			</div>
+		{/if}
+
+		{#if stamps.length > 0}
+			<div class="plb-row" data-halo-pl-stamps>
+				<span class="plb-note">历史印章{#if stats.maxLevel > 0}（最高 Lv.{stats.maxLevel}）{/if}：</span>
+				{#each stamps as m (m)}
+					<span class="plb-tag">{m}</span>
+				{/each}
+			</div>
+		{/if}
 
 		<div class="plb-row">
 			<button type="button" class="plb-btn" data-halo-pl-copy on:click={copyCard}>

@@ -15,10 +15,29 @@
 
 	const doings: Record<Wish['kind'], string> = { use: '带 ta 去', near: '去摆', count: '去摆', piece: '去开荒' };
 	$: list = wishesOf($save);
-	$: left = 5 - (num($save, 'wish.done') % 5);
+	$: doneTotal = num($save, 'wish.done');
+	$: cycleDone = doneTotal % 5;
+	$: left = 5 - cycleDone;
+	$: readyIndices = list.map((w, i) => (wishDone($save, items, w) ? i : -1)).filter((i) => i >= 0);
+
+	function giveAll() {
+		for (const idx of readyIndices) onGive(idx);
+	}
 </script>
 
-<p class="sum">再完成 {left} 个，会多收到一样装饰。</p>
+<div class="sum-bar" data-halo-wish-progress>
+	<div class="sum-left">
+		<p class="sum">再完成 {left} 个，会多收到一样装饰{#if doneTotal > 0}（累计 {doneTotal} 个）{/if}。</p>
+		<div class="dots" aria-hidden="true">
+			{#each [0, 1, 2, 3, 4] as slot (slot)}
+				<i class:is-lit={slot < cycleDone}></i>
+			{/each}
+		</div>
+	</div>
+	{#if readyIndices.length >= 2}
+		<button type="button" class="g-btn is-small is-gold" data-halo-wish-all on:click={giveAll}>全领（{readyIndices.length}）</button>
+	{/if}
+</div>
 <ul>
 	{#each list as w, i (`${w.kind}.${w.a}.${w.b}.${w.who}`)}
 		{@const ok = wishDone($save, items, w)}
@@ -41,10 +60,36 @@
 </ul>
 
 <style>
+	.sum-bar {
+		display: flex;
+		flex-wrap: wrap;
+		align-items: center;
+		justify-content: space-between;
+		gap: 6px 10px;
+		padding: 10px 14px 0;
+	}
+	.sum-left {
+		display: flex;
+		flex-direction: column;
+		gap: 5px;
+	}
 	.sum {
 		margin: 0;
-		padding: 10px 14px 0;
 		font-size: 13px;
+	}
+	.dots {
+		display: flex;
+		gap: 5px;
+	}
+	.dots i {
+		width: 18px;
+		height: 7px;
+		border: 2px solid var(--ink);
+		border-radius: 999px;
+		background: var(--paper);
+	}
+	.dots i.is-lit {
+		background: var(--gold);
 	}
 	ul {
 		display: grid;

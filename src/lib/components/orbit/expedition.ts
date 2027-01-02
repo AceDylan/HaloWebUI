@@ -424,3 +424,76 @@ export function resolveExpeditionInSave(
 	saveExpeditionOutcome(runId, outcome, s);
 	return outcome;
 }
+
+export const EXP_FULL_CLEAR_COINS = 40;
+export const EXP_FULL_CLEAR_SHARDS = 2;
+
+export interface ExpeditionRunSummary {
+	resolved: number;
+	total: number;
+	coins: number;
+	shards: number;
+	alloy: number;
+	candy: number;
+	allDone: boolean;
+}
+
+/** Summarise total loot collected across a single background flight's expedition stops. */
+export function expeditionRunSummaryOf(
+	nodes: readonly ExpeditionNode[],
+	outcomes: Readonly<Record<string, ExpeditionOutcome>>
+): ExpeditionRunSummary {
+	let resolved = 0;
+	let coins = 0;
+	let shards = 0;
+	let alloy = 0;
+	let candy = 0;
+	for (const node of nodes) {
+		const out = outcomes[node.id];
+		if (!out) continue;
+		resolved++;
+		coins += out.coins || 0;
+		shards += out.shards || 0;
+		alloy += out.alloy || 0;
+		candy += out.candy || 0;
+	}
+	return {
+		resolved,
+		total: nodes.length,
+		coins,
+		shards,
+		alloy,
+		candy,
+		allDone: nodes.length >= 2 && resolved === nodes.length
+	};
+}
+
+export const expeditionFullCleared = (s: OrbitSave, runId: string): boolean =>
+	!!runId && marked(s, 'expall', runId);
+
+/**
+ * To be called inside `change`. Pays a one-time full-route survey bonus (+40 coins, +2 shards)
+ * once all stops (>= 2) of a flight have been resolved.
+ */
+export function claimExpeditionFullClear(s: OrbitSave, runId: string, nodeCount: number): boolean {
+	if (!runId || nodeCount < 2 || marked(s, 'expall', runId)) return false;
+	mark(s, 'expall', runId);
+	earn(s, EXP_FULL_CLEAR_COINS);
+	add(s, 'shard.in', EXP_FULL_CLEAR_SHARDS);
+	return true;
+}
+
+/** To be called inside `change`. Resolves all remaining unresolved stops via the safe branch at once. */
+export function sweepSafeExpedition(
+	s: OrbitSave,
+	runId: string,
+	unresolvedNodes: readonly ExpeditionNode[],
+	pilotWho: number
+): ExpeditionOutcome[] {
+	const results: ExpeditionOutcome[] = [];
+	for (const node of unresolvedNodes) {
+		const out = resolveExpeditionInSave(s, runId, node, 'safe', pilotWho);
+		if (out) results.push(out);
+	}
+	return results;
+}

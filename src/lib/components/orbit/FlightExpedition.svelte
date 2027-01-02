@@ -5,11 +5,17 @@
 	import { artUrl } from './art';
 	import {
 		boldChanceOf,
+		claimExpeditionFullClear,
+		EXP_FULL_CLEAR_COINS,
+		EXP_FULL_CLEAR_SHARDS,
+		expeditionFullCleared,
+		expeditionRunSummaryOf,
 		isNodeResolved,
 		loadExpeditionOutcomes,
 		nodesSeen,
 		playerShipReport,
 		resolveExpeditionInSave,
+		sweepSafeExpedition,
 		type ExpeditionBranch,
 		type ExpeditionNode,
 		type ExpeditionOutcome
@@ -34,6 +40,9 @@
 	$: if (runId) localOutcomes = (void $save, loadExpeditionOutcomes(runId));
 
 	$: unresolved = nodes.filter((n) => !isNodeResolved($save, n.id));
+	$: runSummary = expeditionRunSummaryOf(nodes, localOutcomes);
+	$: fullCleared = expeditionFullCleared($save, runId);
+	$: canClaimFullClear = nodes.length >= 2 && unresolved.length === 0 && !fullCleared;
 	$: activeNode = (() => {
 		if (!nodes.length) return null;
 		if (selectedLeg !== null) {
@@ -60,6 +69,32 @@
 			buzz(20);
 		}
 	}
+
+	function sweepAllSafe() {
+		if (unresolved.length < 2) return;
+		const todo = [...unresolved];
+		let added: ExpeditionOutcome[] = [];
+		change((s) => {
+			added = sweepSafeExpedition(s, runId, todo, who);
+		});
+		if (!added.length) return;
+		localOutcomes = { ...localOutcomes, ...Object.fromEntries(added.map((o) => [o.nodeId, o])) };
+		setMuted($save.pref.mute === true);
+		play('coin');
+		buzz(24);
+	}
+
+	function claimFullClear() {
+		if (!canClaimFullClear) return;
+		let ok = false;
+		change((s) => {
+			ok = claimExpeditionFullClear(s, runId, nodes.length);
+		});
+		if (!ok) return;
+		setMuted($save.pref.mute === true);
+		play('win');
+		buzz(35);
+	}
 </script>
 
 {#if open && nodes.length}
@@ -74,6 +109,29 @@
 				火力 {shipStats.dps} · 舰体 {shipStats.shield} · 引擎 {shipStats.dodge}
 			</span>
 		</header>
+
+		{#if runSummary.resolved > 0 || unresolved.length >= 2 || canClaimFullClear || fullCleared}
+			<div class="exp-loot" data-halo-exp-loot>
+				<span>
+					{#if runSummary.resolved > 0}
+						本趟已收：{runSummary.coins} 星币{#if runSummary.shards} · {runSummary.shards} 碎片{/if}{#if runSummary.alloy} · {runSummary.alloy} 合金{/if}{#if runSummary.candy} · {runSummary.candy} 星糖{/if}
+					{:else}
+						共 {nodes.length} 站待探索
+					{/if}
+				</span>
+				{#if unresolved.length >= 2}
+					<button type="button" class="exp-mini" data-halo-exp-sweep on:click={sweepAllSafe}>
+						其余稳妥掠过（{unresolved.length}）
+					</button>
+				{:else if canClaimFullClear}
+					<button type="button" class="exp-mini is-gold" data-halo-exp-clear-btn on:click={claimFullClear}>
+						全线踏勘奖 +{EXP_FULL_CLEAR_COINS} 星币 · +{EXP_FULL_CLEAR_SHARDS} 碎片
+					</button>
+				{:else if fullCleared}
+					<em class="exp-cleared" data-halo-exp-clear>✓ 全线踏勘奖已领</em>
+				{/if}
+			</div>
+		{/if}
 
 		<ol class="exp-route" aria-label="航线节点">
 			{#each nodes as node (node.id)}
@@ -183,6 +241,37 @@
 		font-size: 11px;
 		font-weight: 700;
 		font-variant-numeric: tabular-nums;
+	}
+	.exp-loot {
+		display: flex;
+		flex-wrap: wrap;
+		align-items: center;
+		justify-content: space-between;
+		gap: 6px 10px;
+		padding: 5px 9px;
+		border-radius: 10px;
+		background: rgba(255, 255, 255, 0.08);
+		font-size: 11.5px;
+		color: #e6f5ff;
+	}
+	.exp-mini {
+		min-height: 28px;
+		padding: 0 10px;
+		border-radius: 999px;
+		background: rgba(85, 189, 255, 0.24);
+		color: #e6f5ff;
+		font-size: 11px;
+		font-weight: 750;
+		cursor: pointer;
+	}
+	.exp-mini.is-gold {
+		background: #ffc83d;
+		color: #2a1440;
+	}
+	.exp-cleared {
+		font-style: normal;
+		font-weight: 750;
+		color: #6ee7b7;
 	}
 	.exp-route {
 		display: flex;

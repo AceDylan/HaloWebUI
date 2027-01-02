@@ -5,7 +5,7 @@
 	import { toast } from 'svelte-sonner';
 	import { getImageDefaultModelBrief, setImageDefaultModel } from '$lib/apis/image-default-model';
 	import { artUrl } from './art';
-	import { favourite, keepPick, tasteOf, type BlindEnd } from './blind';
+	import { blindWinSummaryOf, favourite, keepPick, type BlindEnd } from './blind';
 	import { BLIND_COINS, perkWorth, takePerk } from './perk';
 	import { change, closeSave, openSave, save } from './save';
 	import { buzz, play, setMuted } from './sfx';
@@ -26,7 +26,7 @@
 	let asking = false;
 
 	$: won = shown.find((cell) => cell.slot === end);
-	$: taste = won ? tasteOf($save, 'i', won.value) : null;
+	$: taste = won ? blindWinSummaryOf($save, 'i', won.value) : null;
 	$: offer = ready && won && !isDefault && favourite($save, 'i', won.value);
 
 	onMount(() => {
@@ -70,7 +70,15 @@
 		<img class="art" src={artUrl(won ? 'icon-cup' : 'icon-mirror')} alt="" />
 		<div class="what">
 			{#if won}
-				<b>这张是 {won.label} 画的</b>
+				<div class="win-head">
+					<b>这张是 {won.label} 画的</b>
+					{#if taste?.shown}
+						<span class="rate-chip" data-halo-blind-rate>胜率 {taste.rate}%</span>
+					{/if}
+					{#if taste?.isFav}
+						<span class="fav-chip" data-halo-blind-fav>本命常胜</span>
+					{/if}
+				</div>
 				<small>你挑中它 {taste?.won} 次，它一共出场 {taste?.shown} 次</small>
 			{:else}
 				<b>{end === 'gone' ? '当时挑的那张已经删了' : end === 'tie' ? '这次分不出' : '这次都不满意'}</b>
@@ -111,6 +119,26 @@
 	.what {
 		flex: 1 1 10rem;
 		min-width: 0;
+	}
+	.win-head {
+		display: flex;
+		flex-wrap: wrap;
+		align-items: center;
+		gap: 5px;
+	}
+	.rate-chip,
+	.fav-chip {
+		padding: 1px 7px;
+		border-radius: 999px;
+		font-size: 11px;
+		font-weight: 750;
+	}
+	.rate-chip {
+		background: rgba(120, 130, 160, 0.16);
+	}
+	.fav-chip {
+		background: #ffc83d;
+		color: #2a1440;
 	}
 	b {
 		display: block;

@@ -5,7 +5,7 @@
 	import type { DiscussAsk, DiscussPickNote } from '$lib/apis/discussions';
 	import { answersOf, lettersOf } from '$lib/components/discuss/blind-table';
 	import { artUrl } from './art';
-	import { keepPick, tasteOf } from './blind';
+	import { blindWinSummaryOf, keepPick } from './blind';
 	import { BLIND_COINS, perkWorth, recent, takePerk } from './perk';
 	import { change, closeSave, openSave, save } from './save';
 	import { buzz, play, setMuted } from './sfx';
@@ -18,7 +18,7 @@
 	let paid = 0;
 	const labelOf = (id: string) => ask.seats.find((seat) => seat.id === id)?.label ?? '';
 	$: won = ask.seats.find((seat) => seat.id === note.pick);
-	$: taste = won ? tasteOf($save, 'd', won.model) : null;
+	$: taste = won ? blindWinSummaryOf($save, 'd', won.model) : null;
 	$: letters = [...lettersOf(ask)].map(([id, letter]) => `${letter} ${labelOf(id)}`).join(' · ');
 	$: best = ask.conclusion?.status === 'done' ? ask.conclusion.best : undefined;
 	$: judge = !best ? '' : best === 'tie' ? '主持人分不出高下' : best === note.pick ? '主持人也觉得它最好' : labelOf(best) ? `主持人更看好 ${labelOf(best)}` : '';
@@ -48,7 +48,15 @@
 	<div class="vote" data-halo-blind-vote aria-live="polite">
 		<img class="art" src={artUrl(won ? 'icon-cup' : 'icon-mirror')} alt="" />
 		<div class="what">
-			<b>{won ? `你挑的是 ${won.label} 写的` : '这次分不出'}{judge ? `，${judge}` : ''}</b>
+			<div class="win-head">
+				<b>{won ? `你挑的是 ${won.label} 写的` : '这次分不出'}{judge ? `，${judge}` : ''}</b>
+				{#if taste?.shown}
+					<span class="rate-chip" data-halo-vote-rate>胜率 {taste.rate}%</span>
+				{/if}
+				{#if taste?.isFav}
+					<span class="fav-chip" data-halo-vote-fav>本命常胜</span>
+				{/if}
+			</div>
 			<small>{letters}{taste?.won ? ` · 你挑中它 ${taste.won} 次，它一共出场 ${taste.shown} 次` : ''}</small>
 		</div>
 		{#if paid}<span class="coins"><img src={artUrl('icon-coin')} alt="星币" />+{paid}</span>{/if}
@@ -78,6 +86,26 @@
 	.what {
 		flex: 1 1 11rem;
 		min-width: 0;
+	}
+	.win-head {
+		display: flex;
+		flex-wrap: wrap;
+		align-items: center;
+		gap: 5px;
+	}
+	.rate-chip,
+	.fav-chip {
+		padding: 1px 7px;
+		border-radius: 999px;
+		font-size: 11px;
+		font-weight: 750;
+	}
+	.rate-chip {
+		background: rgba(120, 130, 160, 0.16);
+	}
+	.fav-chip {
+		background: #ffc83d;
+		color: #2a1440;
 	}
 	b,
 	small {

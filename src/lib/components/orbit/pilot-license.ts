@@ -113,3 +113,43 @@ export function licenseStatsOf(s: OrbitSave) {
 		maxLevel: num(s, 'license.max_lv')
 	};
 }
+
+export interface FleetShareRow {
+	id: string;
+	name: string;
+	count: number;
+	pct: number;
+}
+
+/** Top N models share breakdown for the 30-day pilot license card. */
+export function fleetBreakdownOf(
+	models: readonly UsageModelRow[],
+	messageCount: number,
+	resolveName?: (modelId: string | null) => string,
+	limit = 3
+): FleetShareRow[] {
+	const total = Math.max(
+		1,
+		Math.round(Number(messageCount) || 0),
+		(models ?? []).reduce((sum, m) => sum + (m.message_count || 0), 0)
+	);
+	return [...(models ?? [])]
+		.filter((m) => (m.message_count || 0) > 0)
+		.sort((a, b) => (b.message_count || 0) - (a.message_count || 0))
+		.slice(0, limit)
+		.map((m, i) => ({
+			id: m.model || `m-${i}`,
+			name: resolveName ? resolveName(m.model) : m.model || '常用模型',
+			count: m.message_count,
+			pct: Math.min(100, Math.round((m.message_count / total) * 100))
+		}));
+}
+
+/** Chronological list of stamped license months (`YYYY-MM`, newest first). */
+export function licenseMonthsOf(s: OrbitSave, limit = 6): string[] {
+	return (s.own ?? [])
+		.filter((id) => /^lic\.\d{4}-\d{2}$/.test(id))
+		.map((id) => id.slice(4))
+		.sort((a, b) => (a < b ? 1 : -1))
+		.slice(0, limit);
+}

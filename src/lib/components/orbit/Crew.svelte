@@ -4,8 +4,15 @@
 	import { onDestroy, onMount } from 'svelte';
 	import { toast } from 'svelte-sonner';
 	import {
+		getHermesExtensions,
+		getHermesGateway,
+		getHermesRecentErrors,
 		getOfficialQuotas,
 		probeHermesRoutingModel,
+		switchHermesExtension,
+		switchHermesGatewayPlatform,
+		type HermesExtensions,
+		type HermesGateway,
 		type HermesRoutingProbe,
 		type ModelCall,
 		type RunnerQuota
@@ -17,7 +24,15 @@
 	import { saveUserSettingsPatch } from '$lib/utils/user-settings';
 	import { artUrl } from './art';
 	import FuelBay from './FuelBay.svelte';
-	import { dispatchFromPort, HERO_RUNNER_CMD, heroRealPage, matchHeroModel, probeModelAliasFor } from './port-ops';
+	import {
+		dispatchFromPort,
+		HERO_RUNNER_CMD,
+		heroRealPage,
+		matchHeroModel,
+		normalizeGatewayPlatforms,
+		normalizeHermesErrors,
+		probeModelAliasFor
+	} from './port-ops';
 	import { byDuty, crewBook, crewLost, type CrewNow, dutyNames, dutyWaiting, faultNames, lineOf, liveOf, loadCrew, onDuty, rooms, roomOf, roster, takeDuty, versionOf, wellOf } from './crew-live';
 	import {
 		cheerCrewMvp,
@@ -41,14 +56,15 @@
 	/** out of the port, to a page of HaloWebUI */
 	export let leaveFor: (href: string) => void;
 
-	type CrewTab = 'crew' | 'line' | 'use' | 'fuel';
+	type CrewTab = 'crew' | 'line' | 'use' | 'fuel' | 'gateway';
 	const admin = $user?.role === 'admin';
 	const tabs: ReadonlyArray<{ id: CrewTab; name: string }> = admin
 		? [
 				{ id: 'crew', name: '在岗' },
 				{ id: 'line', name: '航线' },
 				{ id: 'use', name: '谁在用' },
-				{ id: 'fuel', name: '燃料舱' }
+				{ id: 'fuel', name: '燃料舱' },
+				{ id: 'gateway', name: '网关' }
 			]
 		: [
 				{ id: 'crew', name: '在岗' },
@@ -61,6 +77,15 @@
 	let quotasLoaded = false;
 	let quotasLoading = false;
 	let quotasError = '';
+	let gwData: HermesGateway | null = null;
+	let gwExt: HermesExtensions | null = null;
+	let gwErrors: Array<{ at: string; logger: string; message: string; count: number }> = [];
+	let gwLoaded = false;
+	let gwLoading = false;
+	let gwError = '';
+	let gwBusyKey = '';
+	let gwNotice = '';
+	let armedPlatformId = '';
 	let alive = true;
 	let now = Date.now();
 	// the running calls are looked at closely, the rest now and then; a hidden page asks nothing
@@ -80,7 +105,73 @@
 	$: if (tab) {
 		look();
 		if (tab === 'fuel' && admin && !quotasLoaded && !quotasLoading) void loadQuotas(false);
+		if (tab === 'gateway' && admin && !gwLoaded && !gwLoading) void loadGateway();
 	}
+	async function loadGateway() {
+		if (!admin || gwLoading) return;
+		gwLoading = true;
+		gwError = '';
+		try {
+			const [gw, ext, errs] = await Promise.all([
+				typeof getHermesGateway === 'function' ? getHermesGateway(localStorage.token) : Promise.resolve(null),
+				typeof getHermesExtensions === 'function'
+					? getHermesExtensions(localStorage.token).catch(() => null)
+					: Promise.resolve(null),
+				typeof getHermesRecentErrors === 'function'
+					? getHermesRecentErrors(localStorage.token).catch(() => [])
+					: Promise.resolve([])
+			]);
+			if (!alive) return;
+			gwData = gw;
+			gwExt = ext;
+			gwErrors = normalizeHermesErrors(errs, 5);
+			gwLoaded = true;
+		} catch (error) {
+			if (alive) gwError = formatError(error, '没连上 Hermes 网关状态');
+		} finally {
+			if (alive) gwLoading = false;
+		}
+	}
+	async function togglePlatform(id: string, label: string, currentEnabled: boolean) {
+		if (!admin || gwBusyKey || typeof switchHermesGatewayPlatform !== 'function') return;
+		if (armedPlatformId !== id) {
+			armedPlatformId = id;
+			gwNotice = '';
+			gwError = '';
+			play('tap');
+			return;
+		}
+		armedPlatformId = '';
+		gwBusyKey = `plat:${id}`;
+		gwError = '';
+		try {
+			gwData = await switchHermesGatewayPlatform(localStorage.token, id, !currentEnabled);
+			gwNotice = `${label} 已${!currentEnabled ? '开启' : '关闭'}`;
+			play('win');
+			buzz(20);
+		} catch (error) {
+			gwError = formatError(error, `没能切换 ${label}`);
+			play('no');
+		} finally {
+			gwBusyKey = '';
+		}
+	}
+	async function toggleExtension(kind: 'skills' | 'plugins', name: string, currentEnabled: boolean) {
+		if (!admin || gwBusyKey || typeof switchHermesExtension !== 'function') return;
+		gwBusyKey = `${kind}:${name}`;
+		gwError = '';
+		try {
+			gwExt = await switchHermesExtension(localStorage.token, kind, name, !currentEnabled);
+			gwNotice = `${kind === 'skills' ? '技能' : '插件'}「${name}」已${!currentEnabled ? '开启' : '停用'}${kind === 'plugins' && gwExt?.plugins_apply_on_restart ? '（重启网关后生效）' : ''}`;
+			play('snap');
+		} catch (error) {
+			gwError = formatError(error, `没能切换「${name}」`);
+			play('no');
+		} finally {
+			gwBusyKey = '';
+		}
+	}
+	$: gwPlatforms = normalizeGatewayPlatforms(gwData?.platforms);
 	async function loadQuotas(fresh: boolean) {
 		if (!admin || quotasLoading) return;
 		quotasLoading = true;
@@ -430,6 +521,125 @@
 					<FuelBay {quotas} inPort />
 				{:else}
 					<p class="none">暂未配置可查询的官方额度账号。</p>
+				{/if}
+			</section>
+		{:else if tab === 'gateway' && admin}
+			<section class="g-card gw-card" data-halo-crew-gateway>
+				<div class="head">
+					<div>
+						<h3>Hermes 网关控制室</h3>
+						<small>
+							{#if gwData?.gateway}
+								网关：{gwData.gateway.state === 'running' ? '运行中' : gwData.gateway.state === 'restarting' ? '重启中' : '未知'} · 活跃会话 {gwData.gateway.active ?? 0}
+								{#if gwData.estop?.engaged} · ⚠ 急停中（{gwData.estop.reason || '已暂停外发'}）{/if}
+							{:else}
+								原地查看 Telegram / QQ 通道、扩展开关与近期报错
+							{/if}
+						</small>
+					</div>
+					<button type="button" class="g-btn is-small is-sky" disabled={gwLoading} data-halo-crew-gw-refresh on:click={() => void loadGateway()}>
+						{gwLoading ? '刷新中…' : '刷新状态'}
+					</button>
+				</div>
+				{#if gwNotice}<p class="default-note" role="status" data-halo-crew-gw-note>{gwNotice}</p>{/if}
+				{#if gwError}<p class="probe-bad" role="alert" data-halo-crew-gw-err>{gwError}</p>{/if}
+				{#if gwLoading && !gwLoaded}
+					<p class="none">正在连线 Hermes 网关…</p>
+				{:else}
+					{#if gwPlatforms.length}
+						<div class="gw-section">
+							<b>机器人与消息通道</b>
+							<div class="gw-list">
+								{#each gwPlatforms as plat (plat.id)}
+									<div class="gw-row" data-halo-crew-platform={plat.id}>
+										<span class="gw-dot" class:is-on={plat.connected}></span>
+										<div class="gw-meta">
+											<b>{plat.label}</b>
+											<small>{plat.stateLabel}{plat.error ? ` · ${plat.error}` : ''}</small>
+										</div>
+										{#if plat.switchable}
+											<button
+												type="button"
+												class="g-btn is-small"
+												class:is-coral={armedPlatformId === plat.id}
+												disabled={gwBusyKey === `plat:${plat.id}`}
+												data-halo-crew-platform-toggle={plat.id}
+												on:click={() => void togglePlatform(plat.id, plat.label, plat.enabled)}
+											>
+												{gwBusyKey === `plat:${plat.id}`
+													? '切换中…'
+													: armedPlatformId === plat.id
+														? `确认${plat.enabled ? '关闭' : '开启'}`
+														: plat.enabled
+															? '关闭'
+															: '开启'}
+											</button>
+										{:else}
+											<span class="g-tag">内置通道</span>
+										{/if}
+									</div>
+								{/each}
+							</div>
+						</div>
+					{/if}
+					{#if gwExt && (gwExt.plugins.length || gwExt.skills.length)}
+						<div class="gw-section">
+							<b>常用插件与技能开关</b>
+							<div class="gw-list">
+								{#each gwExt.plugins.filter((p) => p.switchable).slice(0, 6) as plug (plug.name)}
+									<div class="gw-row" data-halo-crew-plugin={plug.name}>
+										<div class="gw-meta">
+											<b>{plug.name}</b>
+											<small>{plug.description || '插件'}</small>
+										</div>
+										<button
+											type="button"
+											class="g-btn is-small"
+											class:is-mint={plug.enabled}
+											disabled={gwBusyKey === `plugins:${plug.name}`}
+											data-halo-crew-plugin-toggle={plug.name}
+											on:click={() => void toggleExtension('plugins', plug.name, plug.enabled)}
+										>
+											{plug.enabled ? '已开启' : '已停用'}
+										</button>
+									</div>
+								{/each}
+								{#each gwExt.skills.slice(0, 6) as sk (sk.name)}
+									<div class="gw-row" data-halo-crew-skill={sk.name}>
+										<div class="gw-meta">
+											<b>{sk.name}</b>
+											<small>{sk.category ? `${sk.category} · ` : ''}{sk.description || '技能'}</small>
+										</div>
+										<button
+											type="button"
+											class="g-btn is-small"
+											class:is-mint={sk.enabled}
+											disabled={gwBusyKey === `skills:${sk.name}`}
+											data-halo-crew-skill-toggle={sk.name}
+											on:click={() => void toggleExtension('skills', sk.name, sk.enabled)}
+										>
+											{sk.enabled ? '已开启' : '已停用'}
+										</button>
+									</div>
+								{/each}
+							</div>
+						</div>
+					{/if}
+					<div class="gw-section" data-halo-crew-gw-errors>
+						<b>近期网关报错（脱敏）</b>
+						{#if gwErrors.length}
+							<div class="gw-list">
+								{#each gwErrors as err, idx (`${err.at}.${idx}`)}
+									<div class="gw-err-row">
+										<b>{err.logger}{#if err.count > 1} ×{err.count}{/if}</b>
+										<small>{err.message}</small>
+									</div>
+								{/each}
+							</div>
+						{:else}
+							<small class="none">近期没有报错记录，网关运行平稳。</small>
+						{/if}
+					</div>
 				{/if}
 			</section>
 		{:else}
@@ -1012,5 +1222,60 @@
 	.cmp-row b.is-win {
 		color: #0d7a4d;
 		font-weight: 900;
+	}
+	.gw-card {
+		display: grid;
+		gap: 10px;
+	}
+	.gw-section {
+		display: grid;
+		gap: 6px;
+		padding-top: 8px;
+		border-top: 2px dashed rgba(42, 20, 64, 0.16);
+	}
+	.gw-list {
+		display: grid;
+		gap: 6px;
+	}
+	.gw-row {
+		display: flex;
+		align-items: center;
+		gap: 8px;
+		padding: 6px 9px;
+		border: 2px solid var(--ink);
+		border-radius: 12px;
+		background: var(--paper);
+	}
+	.gw-dot {
+		width: 10px;
+		height: 10px;
+		flex: none;
+		border: 2px solid var(--ink);
+		border-radius: 50%;
+		background: #d1d5db;
+	}
+	.gw-dot.is-on {
+		background: #34d399;
+	}
+	.gw-meta {
+		flex: 1;
+		min-width: 0;
+	}
+	.gw-meta b,
+	.gw-meta small {
+		display: block;
+		overflow-wrap: anywhere;
+	}
+	.gw-err-row {
+		padding: 6px 9px;
+		border: 2px solid #c6352b;
+		border-radius: 10px;
+		background: #fff2f0;
+		font-size: 12px;
+	}
+	.gw-err-row b,
+	.gw-err-row small {
+		display: block;
+		overflow-wrap: anywhere;
 	}
 </style>

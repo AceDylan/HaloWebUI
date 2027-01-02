@@ -154,3 +154,31 @@ export function starsOf(helps: number) {
 	return helps === 0 ? 3 : helps <= 2 ? 2 : 1;
 }
 export const stackCoins = (n: number, stars: number) => 45 + Math.min(120, n * 4) + stars * 20;
+
+/**
+ * Pick the highest-value clickable tile (from open board or shelf) to relieve dead-stare monotony:
+ * 1) completes an immediate 3-match with 2 copies already in the tray
+ * 2) matches 1 copy in tray when a second open copy exists
+ * 3) starts a clean open triple (>= 3 open tiles of the same kind)
+ * 4) matches any copy in tray, else first open tile.
+ */
+export function hintTileOf(tiles: readonly Tile[]): Tile | null {
+	const open = tiles.filter((t) => t.at === 'shelf' || isFree(tiles as Tile[], t));
+	if (!open.length) return null;
+	const tray = trayOf(tiles as Tile[]);
+	const trayCount = new Map<number, number>();
+	for (const t of tray) trayCount.set(t.kind, (trayCount.get(t.kind) ?? 0) + 1);
+	const openCount = new Map<number, number>();
+	for (const t of open) openCount.set(t.kind, (openCount.get(t.kind) ?? 0) + 1);
+
+	const score = (t: Tile) => {
+		const inTray = trayCount.get(t.kind) ?? 0;
+		const inOpen = openCount.get(t.kind) ?? 0;
+		if (inTray >= 2) return 400 + t.z;
+		if (inTray === 1 && inOpen >= 2) return 300 + t.z;
+		if (inOpen >= 3) return 200 + t.z;
+		if (inTray === 1) return 100 + t.z;
+		return t.z;
+	};
+	return [...open].sort((a, b) => score(b) - score(a) || a.id - b.id)[0] ?? null;
+}

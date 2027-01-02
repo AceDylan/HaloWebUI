@@ -4,6 +4,8 @@
  * - 让 HaloWebUI 各个真功能页在等待或操作时一键直达最对应的星港房间
  */
 import type {
+	HermesErrorEntry,
+	HermesGatewayPlatform,
 	HermesJob,
 	HermesJobExecution,
 	HermesJobFields,
@@ -11,6 +13,7 @@ import type {
 	RunnerVoyage,
 	TaskInboxItem
 } from '$lib/apis/hermes';
+import type { LinkDigestJob } from '$lib/apis/links';
 import type { ImageDefaultModelCandidate } from '$lib/apis/image-default-model';
 import type { PromptRecord } from '$lib/apis/prompts';
 import type { Team, TeamPage } from '$lib/apis/teams';
@@ -794,4 +797,77 @@ export function buildQuickCargoJob(
 			deliver: (input.deliver ?? 'local').trim() || 'local'
 		}
 	};
+}
+
+// ---- Batch 8: Link Digest note export & Hermes gateway/error summaries ----
+
+/** Build a clean Markdown workspace note from a completed Link Digest job. */
+export function buildDigestNote(
+	job: Pick<LinkDigestJob, 'title' | 'url' | 'source' | 'author' | 'text'>,
+	now = new Date()
+): { title: string; content: string } {
+	const d = `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}-${String(now.getDate()).padStart(2, '0')}`;
+	const heading = (job.title || job.url || '链接要点').trim().slice(0, 40);
+	const meta = [job.source, job.author, job.url].filter(Boolean).join(' · ');
+	return {
+		title: `${d} 链接要点：${heading}`,
+		content: [`# ${job.title || '链接要点'}`, '', meta ? `> ${meta}` : '', '', (job.text || '').trim()]
+			.filter((line, idx, arr) => !(line === '' && arr[idx - 1] === ''))
+			.join('\n')
+	};
+}
+
+export interface GatewayPlatformBrief {
+	id: string;
+	label: string;
+	connected: boolean;
+	enabled: boolean;
+	switchable: boolean;
+	stateLabel: string;
+	error: string;
+}
+
+/** Normalize Hermes gateway platforms for Crew.svelte's gateway control room. */
+export function normalizeGatewayPlatforms(
+	rows: readonly HermesGatewayPlatform[] | null | undefined
+): GatewayPlatformBrief[] {
+	if (!Array.isArray(rows)) return [];
+	return rows.map((p) => {
+		const connected = p.state === 'connected';
+		const stateLabel =
+			p.state === 'connected'
+				? '在线'
+				: p.state === 'disconnected'
+					? p.enabled
+						? '断开'
+						: '已关闭'
+					: p.state === 'error' || p.state === 'failed'
+						? '异常'
+						: p.enabled
+							? String(p.state || '未知')
+							: '已关闭';
+		return {
+			id: p.id,
+			label: (p.label || p.id).trim(),
+			connected,
+			enabled: Boolean(p.enabled),
+			switchable: Boolean(p.switchable),
+			stateLabel,
+			error: String(p.error ?? '').trim()
+		};
+	});
+}
+
+/** Pick the newest compact redacted Hermes error entries for quick in-port triage. */
+export function normalizeHermesErrors(
+	rows: readonly HermesErrorEntry[] | null | undefined,
+	limit = 5
+): Array<{ at: string; logger: string; message: string; count: number }> {
+	if (!Array.isArray(rows)) return [];
+	return rows.slice(0, limit).map((e) => ({
+		at: String(e.at ?? '').trim(),
+		logger: String(e.logger ?? '').trim() || 'hermes',
+		message: String(e.message || e.detail || '未知报错').trim().slice(0, 140),
+		count: Math.max(1, Number(e.count ?? 1) || 1)
+	}));
 }

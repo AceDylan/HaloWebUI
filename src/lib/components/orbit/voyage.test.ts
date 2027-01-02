@@ -1,7 +1,7 @@
 import { existsSync } from 'node:fs';
 import { describe, expect, it } from 'vitest';
 import { bosses, chapters, chips, foeKinds, modules, pilots, weapons } from './voyage-data';
-import { choose, closeChest, settle, start, step, ult, type Run, type Setup } from './voyage-engine';
+import { choose, closeChest, MAGNET_CD, pulseMagnet, settle, start, step, ult, type Run, type Setup } from './voyage-engine';
 
 const setup = (more: Partial<Setup> = {}): Setup => ({
 	mode: 'chapter',
@@ -83,5 +83,30 @@ describe('星际远征', () => {
 			return [run.t, run.kills, run.hp, run.foes.length];
 		};
 		expect(go()).toEqual(go());
+	});
+
+	it('pulseMagnet pulls all non-chest gems on the map, respects cooldown, and skips when empty', () => {
+		const run = start(setup());
+		// No gems -> no-op without burning cooldown
+		expect(pulseMagnet(run)).toBe(0);
+		expect(run.magnetCd).toBe(0);
+
+		run.gems.push(
+			{ x: 300, y: 0, kind: 'xp', val: 5, pull: 0 },
+			{ x: -250, y: 120, kind: 'coin', val: 3, pull: 0 },
+			{ x: 100, y: -80, kind: 'chest', val: 1, pull: 0 }
+		);
+		expect(pulseMagnet(run)).toBe(2);
+		expect(run.gems[0].pull).toBeGreaterThan(0);
+		expect(run.gems[1].pull).toBeGreaterThan(0);
+		expect(run.gems[2].pull).toBe(0);
+		expect(run.magnetCd).toBe(MAGNET_CD);
+
+		// Cannot trigger again while cooling
+		expect(pulseMagnet(run)).toBe(0);
+
+		// Cooldown ticks down during step
+		step(run, 1, { x: 0, y: 0 });
+		expect(run.magnetCd).toBeCloseTo(MAGNET_CD - 1, 5);
 	});
 });

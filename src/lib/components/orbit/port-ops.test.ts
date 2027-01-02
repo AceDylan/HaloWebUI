@@ -9,6 +9,7 @@ import { boardOf, hintTileOf, tileAligned, undoTurn } from './pipes';
 import {
 	buildArenaContinuePrompt,
 	buildArenaNote,
+	buildDigestNote,
 	buildingRealAction,
 	buildJobOutputNote,
 	buildOpsDispatch,
@@ -32,6 +33,8 @@ import {
 	matchTasteImageModel,
 	normalizeActiveTeams,
 	normalizeChatHits,
+	normalizeGatewayPlatforms,
+	normalizeHermesErrors,
 	normalizeJobExecutions,
 	normalizeKnowledgeList,
 	OPS_TARGETS,
@@ -503,5 +506,41 @@ describe('port-ops pure helpers', () => {
 				deliver: 'local'
 			}
 		});
+	});
+
+	it('Batch 8: formats Link Digest notes, Hermes gateway platforms, and recent error briefs', () => {
+		const note = buildDigestNote(
+			{
+				title: '深入理解 SQLite WAL',
+				url: 'https://example.com/wal',
+				source: 'Blog',
+				author: 'Alice',
+				text: '## 核心结论\n- WAL 允许并发读'
+			},
+			new Date(2027, 0, 2)
+		);
+		expect(note.title).toBe('2027-01-02 链接要点：深入理解 SQLite WAL');
+		expect(note.content).toContain('> Blog · Alice · https://example.com/wal');
+		expect(note.content).toContain('WAL 允许并发读');
+
+		const platforms = normalizeGatewayPlatforms([
+			{ id: 'telegram', label: 'Telegram', state: 'connected', enabled: true, configured: true, switchable: true, error: null },
+			{ id: 'qq', label: 'QQ', state: 'disconnected', enabled: false, configured: true, switchable: true, error: '' },
+			{ id: 'discord', label: 'Discord', state: 'error', enabled: true, configured: true, switchable: false, error: 'token expired' }
+		]);
+		expect(platforms).toEqual([
+			{ id: 'telegram', label: 'Telegram', connected: true, enabled: true, switchable: true, stateLabel: '在线', error: '' },
+			{ id: 'qq', label: 'QQ', connected: false, enabled: false, switchable: true, stateLabel: '已关闭', error: '' },
+			{ id: 'discord', label: 'Discord', connected: false, enabled: true, switchable: false, stateLabel: '异常', error: 'token expired' }
+		]);
+
+		const errs = normalizeHermesErrors(
+			[
+				{ at: '2027-01-02T20:00:00Z', logger: 'gateway.tg', message: 'timeout', count: 3 },
+				{ at: '2027-01-02T19:50:00Z', detail: 'fallback detail' }
+			],
+			1
+		);
+		expect(errs).toEqual([{ at: '2027-01-02T20:00:00Z', logger: 'gateway.tg', message: 'timeout', count: 3 }]);
 	});
 });

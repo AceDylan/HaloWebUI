@@ -36,6 +36,11 @@ const hermesApi = vi.hoisted(() => ({
 	gatewayVersions: vi.fn(),
 	getOfficialQuotas: vi.fn(),
 	probeHermesRoutingModel: vi.fn(),
+	getHermesGateway: vi.fn(),
+	switchHermesGatewayPlatform: vi.fn(),
+	getHermesExtensions: vi.fn(),
+	switchHermesExtension: vi.fn(),
+	getHermesRecentErrors: vi.fn(),
 	markHermesChatRead: vi.fn(),
 	actOnTaskInboxItem: vi.fn()
 }));
@@ -45,7 +50,9 @@ const notesApi = vi.hoisted(() => ({
 	searchNotes: vi.fn(async () => ({ items: [], total: 0 }))
 }));
 const linksApi = vi.hoisted(() => ({
-	startLinkDigest: vi.fn()
+	startLinkDigest: vi.fn(),
+	getLinkDigest: vi.fn(),
+	cancelLinkDigest: vi.fn()
 }));
 const knowledgeApi = vi.hoisted(() => ({
 	getKnowledgeBaseList: vi.fn(async () => [])
@@ -275,6 +282,35 @@ beforeEach(async () => {
 		reply: 'pong',
 		error: null
 	});
+	hermesApi.getHermesGateway.mockReset().mockResolvedValue({
+		gateway: { state: 'running', active: 1 },
+		estop: { engaged: false, reason: null },
+		platforms: [
+			{ id: 'telegram', label: 'Telegram', state: 'connected', enabled: true, configured: true, switchable: true, error: null },
+			{ id: 'qq', label: 'QQ', state: 'disconnected', enabled: false, configured: true, switchable: true, error: null }
+		]
+	});
+	hermesApi.switchHermesGatewayPlatform.mockReset().mockResolvedValue({
+		gateway: { state: 'running', active: 1 },
+		estop: { engaged: false, reason: null },
+		platforms: [
+			{ id: 'telegram', label: 'Telegram', state: 'disconnected', enabled: false, configured: true, switchable: true, error: null },
+			{ id: 'qq', label: 'QQ', state: 'disconnected', enabled: false, configured: true, switchable: true, error: null }
+		]
+	});
+	hermesApi.getHermesExtensions.mockReset().mockResolvedValue({
+		plugins: [{ name: 'halowebui-teams', description: '协作台插件', source: 'custom', enabled: true, switchable: true }],
+		skills: [{ name: 'code-review', category: 'dev', description: '代码审查', enabled: true }],
+		plugins_apply_on_restart: true
+	});
+	hermesApi.switchHermesExtension.mockReset().mockResolvedValue({
+		plugins: [{ name: 'halowebui-teams', description: '协作台插件', source: 'custom', enabled: false, switchable: true }],
+		skills: [{ name: 'code-review', category: 'dev', description: '代码审查', enabled: true }],
+		plugins_apply_on_restart: true
+	});
+	hermesApi.getHermesRecentErrors.mockReset().mockResolvedValue([
+		{ at: '2027-01-02T20:10:00Z', level: 'ERROR', logger: 'gateway.tg', message: 'poll timeout', detail: null, count: 2 }
+	]);
 	hermesApi.markHermesChatRead.mockReset().mockResolvedValue({ ok: true });
 	hermesApi.actOnTaskInboxItem.mockReset().mockResolvedValue({ ok: true });
 	notesApi.createNewNote.mockReset().mockResolvedValue({ id: 'n-101', title: '星港笔记' });
@@ -287,6 +323,15 @@ beforeEach(async () => {
 		status: 'running',
 		step: 'fetch'
 	});
+	linksApi.getLinkDigest.mockReset().mockResolvedValue({
+		id: 'ld-1',
+		url: 'https://example.com/post',
+		title: '示例文章',
+		status: 'running',
+		step: 'summarize',
+		text: ''
+	});
+	linksApi.cancelLinkDigest.mockReset().mockResolvedValue({ ok: true });
 	knowledgeApi.getKnowledgeBaseList.mockReset().mockResolvedValue([]);
 	retrievalApi.queryCollection.mockReset().mockResolvedValue({ documents: [[]], metadatas: [[]] });
 	memApi.addNewMemory.mockReset().mockResolvedValue({ id: 'm-202', content: '优先写单测' });
@@ -2258,5 +2303,175 @@ describe('星港真功能操控与反向直达 mount tests', () => {
 		(document.querySelector('.nights button') as HTMLButtonElement).click();
 		await waitFor(() => q('[data-halo-diner-serve-all]'));
 		expect(q('[data-halo-diner-serve-all]')?.textContent).toContain('一键齐上');
+	});
+
+	it('PortOpsSheet tracks Link Digest progress, cancels running jobs, and saves completed digest as a Note', async () => {
+		const { default: PortOpsSheet } = await import('./PortOpsSheet.svelte');
+		app = new PortOpsSheet({ target: document.body, props: { onClose: vi.fn(), onOpen: vi.fn() } });
+		await waitFor(() => q('[data-halo-ops-input]'));
+
+		const input = q<HTMLTextAreaElement>('[data-halo-ops-input]');
+		input.value = '看看这篇 https://example.com/post';
+		input.dispatchEvent(new Event('input'));
+		await waitFor(() => q('[data-halo-ops-digest]'));
+
+		q<HTMLButtonElement>('[data-halo-ops-digest]').click();
+		await waitFor(() => q('[data-halo-ops-digest-refresh]'));
+
+		// Manual refresh completes digest and shows preview + save-to-note
+		linksApi.getLinkDigest.mockResolvedValueOnce({
+			id: 'ld-1',
+			url: 'https://example.com/post',
+			title: 'SQLite 指南',
+			source: 'Blog',
+			author: 'Bob',
+			status: 'done',
+			text: '## 摘要\n- 使用 WAL 模式提升并发'
+		});
+		q<HTMLButtonElement>('[data-halo-ops-digest-refresh]').click();
+		await waitFor(() => q('[data-halo-ops-digest-text]')?.textContent?.includes('使用 WAL 模式'));
+
+		notesApi.createNewNote.mockResolvedValueOnce({ id: 'n-digest-1', title: '2027-01-02 链接要点：SQLite 指南' });
+		q<HTMLButtonElement>('[data-halo-ops-digest-note]').click();
+		await waitFor(() => q('[data-halo-ops-digest-note-saved="n-digest-1"]'));
+		expect(notesApi.createNewNote).toHaveBeenCalledTimes(1);
+		expect(notesApi.createNewNote.mock.calls[0][1].content).toContain('使用 WAL 模式');
+
+		// Start a second digest and cancel it in place
+		linksApi.startLinkDigest.mockResolvedValueOnce({
+			id: 'ld-2',
+			url: 'https://example.com/post',
+			title: '第二篇',
+			status: 'running',
+			step: 'fetch'
+		});
+		q<HTMLButtonElement>('[data-halo-ops-digest]').click();
+		await waitFor(() => q('[data-halo-ops-digest-cancel]'));
+		q<HTMLButtonElement>('[data-halo-ops-digest-cancel]').click();
+		await waitFor(() => q('[data-halo-ops-digest-started="ld-2"]')?.getAttribute('data-halo-ops-digest-status') === 'cancelled');
+		expect(linksApi.cancelLinkDigest).toHaveBeenCalledWith('tok', 'ld-2');
+	});
+
+	it('Crew gateway tab shows platforms/plugins/skills/errors and enforces two-step platform switch', async () => {
+		const { default: Crew } = await import('./Crew.svelte');
+		app = new Crew({
+			target: document.body,
+			props: { fleet: { tasks: [1, 0, 0], total: 1, today: [0, 0, 0], rank: 0, alloy: 0 }, go: vi.fn(), leaveFor: vi.fn() }
+		});
+		await waitFor(() => Array.from(document.querySelectorAll('button')).find((b) => b.textContent?.trim() === '网关'));
+		const gwTab = Array.from(document.querySelectorAll('button')).find((b) => b.textContent?.trim() === '网关') as HTMLButtonElement;
+		gwTab.click();
+		await waitFor(() => q('[data-halo-crew-platform="telegram"]'));
+
+		expect(q('[data-halo-crew-gw-errors]')?.textContent).toContain('poll timeout');
+		expect(q('[data-halo-crew-plugin="halowebui-teams"]')).toBeTruthy();
+		expect(q('[data-halo-crew-skill="code-review"]')).toBeTruthy();
+
+		// Platform toggle requires two-step confirmation
+		q<HTMLButtonElement>('[data-halo-crew-platform-toggle="telegram"]').click();
+		await sleep();
+		expect(hermesApi.switchHermesGatewayPlatform).not.toHaveBeenCalled();
+		expect(q('[data-halo-crew-platform-toggle="telegram"]')?.textContent).toContain('确认关闭');
+
+		q<HTMLButtonElement>('[data-halo-crew-platform-toggle="telegram"]').click();
+		await waitFor(() => q('[data-halo-crew-gw-note]')?.textContent?.includes('Telegram 已关闭'));
+		expect(hermesApi.switchHermesGatewayPlatform).toHaveBeenCalledWith('tok', 'telegram', false);
+
+		// Plugin toggle works directly and updates status notice
+		q<HTMLButtonElement>('[data-halo-crew-plugin-toggle="halowebui-teams"]').click();
+		await waitFor(() => q('[data-halo-crew-gw-note]')?.textContent?.includes('halowebui-teams'));
+		expect(hermesApi.switchHermesExtension).toHaveBeenCalledWith('tok', 'plugins', 'halowebui-teams', false);
+	});
+
+	it('Stack highlights a smart hint tile and lets players favorite the last matched gallery image mid-game', async () => {
+		const { default: Stack } = await import('./Stack.svelte');
+		const tiles = [0, 0, 0, 1, 1, 1].map((kind, id) => ({ id, x: id * 2, y: 0, z: 0, kind, at: 'board' as const, seat: 0 }));
+		const faces = [
+			{
+				url: '/api/v1/files/img-cat/content',
+				color: '#ff9',
+				label: '猫',
+				image: {
+					id: 'img-cat',
+					url: '/api/v1/files/img-cat/content',
+					prompt: '戴宇航员头盔的橘猫',
+					model: 'gpt-image',
+					size: '1024x1024',
+					createdAt: Date.now(),
+					favorite: false
+				}
+			},
+			{ url: '/api/v1/files/img-dog/content', color: '#9cf', label: '狗' }
+		];
+		app = new Stack({
+			target: document.body,
+			props: { tiles, faces, level: 1, daily: false, onWin: vi.fn(), onAgain: vi.fn(), onLeave: vi.fn() }
+		});
+		await waitFor(() => q('[data-halo-stack-hint]'));
+
+		// Hint highlights a recommended tile and decrements remaining count
+		expect(q('[data-halo-stack-hint]')?.textContent).toContain('找一组 2');
+		q<HTMLButtonElement>('[data-halo-stack-hint]').click();
+		await waitFor(() => q('[data-halo-stack-hinted="1"]'));
+		expect(q('[data-halo-stack-hint]')?.textContent).toContain('找一组 1');
+
+		// Click first 3 matching tiles (kind 0) to trigger a 3-match and expose mid-game 刚消原画
+		const tileButtons = Array.from(document.querySelectorAll('.stage .tile')) as HTMLButtonElement[];
+		tileButtons[0].click();
+		await sleep();
+		tileButtons[1].click();
+		await sleep();
+		tileButtons[2].click();
+		await waitFor(() => q('[data-halo-stack-last-art]'));
+
+		q<HTMLButtonElement>('[data-halo-stack-last-art]').click();
+		await waitFor(() => q('[data-halo-stack-art-sheet]'));
+		expect(q('[data-halo-stack-art-sheet]')?.textContent).toContain('戴宇航员头盔的橘猫');
+
+		q<HTMLButtonElement>('[data-halo-stack-art-fav]').click();
+		await waitFor(() => studioApi.setGalleryFavorite.mock.calls.length === 1);
+		expect(studioApi.setGalleryFavorite).toHaveBeenCalledWith('tok', 'img-cat', true);
+	});
+
+	it('Fly toggles auto-ult and triggers the active whole-map magnet pulse button', async () => {
+		const { start } = await import('./voyage-engine');
+		const setup = {
+			mode: 'chapter' as const,
+			chapter: 0,
+			seed: 12,
+			pilot: 0,
+			pilotLevel: 3,
+			modules: {},
+			training: {},
+			arsenal: ['bolt' as const],
+			mutators: []
+		};
+		const initialRun = start(setup);
+		initialRun.gems.push(
+			{ x: 240, y: 0, kind: 'xp', val: 5, pull: 0 },
+			{ x: -180, y: 60, kind: 'coin', val: 2, pull: 0 }
+		);
+
+		const { default: Fly } = await import('./Fly.svelte');
+		app = new Fly({
+			target: document.body,
+			props: { setup, initialRun }
+		});
+		await waitFor(() => q('[data-halo-voyage-magnet]'));
+
+		const autoBtn = q<HTMLButtonElement>('[data-halo-voyage-autoult]');
+		expect(autoBtn.getAttribute('aria-pressed')).toBe('false');
+		autoBtn.click();
+		await sleep();
+		expect(q<HTMLButtonElement>('[data-halo-voyage-autoult]').getAttribute('aria-pressed')).toBe('true');
+
+		const magBtn = q<HTMLButtonElement>('[data-halo-voyage-magnet]');
+		expect(magBtn.disabled).toBe(false);
+		magBtn.click();
+		await sleep();
+		expect(initialRun.magnetCd).toBe(30);
+		expect(initialRun.gems.every((g) => g.pull > 0)).toBe(true);
+		expect(q<HTMLButtonElement>('[data-halo-voyage-magnet]').disabled).toBe(true);
+		expect(q('[data-halo-voyage-magnet]')?.textContent).toContain('30s');
 	});
 });

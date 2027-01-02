@@ -1,11 +1,13 @@
 <script lang="ts">
 	import { onDestroy, onMount } from 'svelte';
+	import { setGalleryFavorite } from '$lib/apis/image-studio';
+	import type { GalleryImage } from '$lib/utils/image-studio-storage';
 	import { artUrl } from './art';
 	import type { Face } from './pictures';
 	import { masterBonus } from './mastery';
 	import { add, addToday, atLeast, buy, change, coinsOf, earn, save, today } from './save';
 	import { buzz, play } from './sfx';
-	import { isClear, isFree, isFull, mix, putAside, SHELF, stackCoins, starsOf, take, TRAY, trayOf, type Tile } from './stack';
+	import { hintTileOf, isClear, isFree, isFull, mix, putAside, SHELF, stackCoins, starsOf, take, TRAY, trayOf, type Tile } from './stack';
 	import { FAV_MATCH_COINS, FAV_MATCH_DAILY, FAV_MATCH_KEY, isFavoriteFace, pickRefillTool, shouldRefillOnChain, type StackTool } from './stack-perks';
 	import { holdClose } from './ui';
 
@@ -38,6 +40,11 @@
 	let over = false;
 	let asking = false;
 	let shaken = -1;
+	let hintsLeft = 2;
+	let hintTileId = -1;
+	let lastArt: GalleryImage | null = null;
+	let viewingArt = false;
+	let favBusy = false;
 	let marks = 0;
 	let burst: Array<{ id: number; x: number; y: number }> = [];
 	const timers = new Set<ReturnType<typeof setTimeout>>();
@@ -84,10 +91,13 @@
 			return;
 		}
 		const three = take(tiles, t);
+		hintTileId = -1;
 		last = three.length ? null : t;
 		tiles = tiles;
 		if (!three.length) play('tap', 1 + trayOf(tiles).length * 0.05);
 		else {
+			const faceImg = faces[three[0].kind]?.image;
+			if (faceImg) lastArt = faceImg;
 			const now = Date.now();
 			chain = now - chainAt < 4200 ? chain + 1 : 1;
 			chainAt = now;
@@ -165,6 +175,7 @@
 		if (free[tool] > 0) free[tool]--;
 		else if (!buy(tools[tool].price, () => {})) return play('no');
 		helps++;
+		hintTileId = -1;
 		if (tool === 'undo' && last) {
 			last.at = 'board';
 			trayOf(tiles).forEach((t, i) => (t.seat = i));
@@ -177,6 +188,35 @@
 		over = false;
 		tiles = tiles;
 		play('snap');
+	}
+
+	function pulseHint() {
+		if (over || hintsLeft <= 0) return play('no');
+		const pick = hintTileOf(tiles);
+		if (!pick) return play('no');
+		hintsLeft--;
+		hintTileId = pick.id;
+		play('gem');
+		buzz(14);
+		later(2600, () => {
+			if (hintTileId === pick.id) hintTileId = -1;
+		});
+	}
+
+	async function toggleLastArtFav() {
+		if (!lastArt || favBusy || typeof setGalleryFavorite !== 'function') return;
+		favBusy = true;
+		const next = !lastArt.favorite;
+		try {
+			await setGalleryFavorite(localStorage.token, lastArt.id, next);
+			lastArt = { ...lastArt, favorite: next };
+			faces = faces.map((f) => (f.image?.id === lastArt?.id ? { ...f, image: { ...f.image, favorite: next } } : f));
+			play('snap');
+		} catch {
+			play('no');
+		} finally {
+			favBusy = false;
+		}
 	}
 
 	onMount(() => {
@@ -200,6 +240,11 @@
 	<div class="bar">
 		<b>{daily ? '今日挑战' : `第 ${level} 关${level % 5 === 0 ? ' · 难关' : ''}`}</b>
 		<span class="g-tag">还有 {remaining} 张</span>
+		{#if lastArt}
+			<button type="button" class="g-btn is-small art-pill" data-halo-stack-last-art on:click={() => { viewingArt = true; play('tap'); }}>
+				{lastArt.favorite ? '★ ' : ''}刚消原画
+			</button>
+		{/if}
 		{#if bonusNote}<span class="g-tag is-perk" data-halo-stack-perk>{bonusNote}</span>{/if}
 		{#if chain > 1 && burst.length}<span class="g-tag chain">连消 ×{chain}</span>{/if}
 	</div>
@@ -218,12 +263,14 @@
 					class:is-under={under}
 					class:is-gone={t.at === 'gone'}
 					class:is-fav={fav}
+					class:is-hint={hintTileId === t.id}
 					class:is-shaken={shaken === t.id}
 					style:transform={`translate(${p.x}px, ${p.y}px)`}
 					style:z-index={t.at === 'board' ? t.z * 20 + t.y : 400 + t.seat}
 					style:--rim={fav ? '#ffc83d' : rims[t.kind % rims.length]}
 					aria-label={fav ? `${faces[t.kind]?.name}（收藏偏爱闪卡）` : faces[t.kind]?.name}
 					data-halo-stack-fav={fav ? '1' : undefined}
+					data-halo-stack-hinted={hintTileId === t.id ? '1' : undefined}
 					disabled={t.at === 'tray' || t.at === 'gone'}
 					on:click={() => tap(t)}
 				>
@@ -238,6 +285,9 @@
 		{/each}
 	</div>
 	<div class="help">
+		<button type="button" class="g-btn is-small is-sky" data-halo-stack-hint disabled={over || hintsLeft <= 0 || remaining <= 0} on:click={pulseHint}>
+			找一组 <small>{hintsLeft}</small>
+		</button>
 		{#each Object.entries(tools) as [id, tool]}
 			{@const kind = id === 'undo' ? 'undo' : id === 'mix' ? 'mix' : 'hand'}
 			<button type="button" class="g-btn is-small" disabled={over || !can[kind] || (!free[kind] && coins < tool.price)} on:click={() => help(kind)}>
@@ -258,6 +308,20 @@
 					</button>
 					<button type="button" class="g-btn" on:click={onAgain}>换一副再来</button>
 					<button type="button" class="g-btn" on:click={onLeave}>回洞里</button>
+				</div>
+			</div>
+		</div>
+	{:else if viewingArt && lastArt}
+		<div class="g-veil">
+			<div class="g-sheet art-sheet" role="dialog" aria-label="刚消掉的原画" data-halo-stack-art-sheet>
+				<h3>{lastArt.title || '刚消掉的真图库原画'}</h3>
+				<img class="art-preview" src={lastArt.url} alt={lastArt.title || ''} />
+				{#if lastArt.prompt}<p class="art-prompt">{lastArt.prompt.slice(0, 260)}{lastArt.prompt.length > 260 ? '…' : ''}</p>{/if}
+				<div class="g-acts">
+					<button type="button" class="g-btn is-small" class:is-gold={lastArt.favorite} disabled={favBusy} data-halo-stack-art-fav on:click={() => void toggleLastArtFav()}>
+						{lastArt.favorite ? '★ 已收藏（点此取消）' : '☆ 收藏到真图库'}
+					</button>
+					<button type="button" class="g-btn is-small is-mint" on:click={() => (viewingArt = false)}>继续玩本关</button>
 				</div>
 			</div>
 		</div>
@@ -355,6 +419,34 @@
 	}
 	.tile.is-fav span {
 		border-color: #7c3aed;
+	}
+	.tile.is-hint span {
+		outline: 4px solid #fff275;
+		box-shadow: 0 0 0 4px #2a1440, 0 calc(var(--s) * 0.075) 0 var(--ink);
+	}
+	.art-pill {
+		background: #fff2c2;
+	}
+	.art-sheet {
+		display: grid;
+		gap: 8px;
+		justify-items: center;
+	}
+	.art-preview {
+		max-width: min(260px, 80vw);
+		max-height: 36dvh;
+		border: 3px solid var(--ink);
+		border-radius: 14px;
+		object-fit: cover;
+	}
+	.art-prompt {
+		margin: 0;
+		font-size: 12.5px;
+		line-height: 1.45;
+		color: var(--soft);
+		text-align: left;
+		overflow-wrap: anywhere;
+		user-select: text;
 	}
 	.fav-star {
 		position: absolute;

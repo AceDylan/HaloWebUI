@@ -158,6 +158,8 @@ export interface Run {
 	comboLeft: number;
 	charge: number;
 	charges: number;
+	/** active whole-map loot magnet pulse cooldown in seconds */
+	magnetCd: number;
 	choices: Choice[];
 	loot: Choice[];
 	rerolls: number;
@@ -199,6 +201,7 @@ interface Stats {
 
 export const BOSS_AT = 210;
 export const ULT_KILLS = 55;
+export const MAGNET_CD = 30;
 const TAU = Math.PI * 2;
 const MAX_FOES = 210;
 
@@ -302,6 +305,7 @@ export function start(setup: Setup, view = { w: 260, h: 260 }): Run {
 		comboLeft: 0,
 		charge: contract?.startCharge ?? 0,
 		charges: 0,
+		magnetCd: 0,
 		choices: [],
 		loot: [],
 		rerolls: (setup.modules.reroll ?? 0) + (contract?.rerolls ?? 0),
@@ -1211,6 +1215,7 @@ export function step(run: Run, dt: number, move: { x: number; y: number }) {
 	run.t += dt;
 	run.inv = Math.max(0, run.inv - dt);
 	run.freeze = Math.max(0, run.freeze - dt);
+	run.magnetCd = Math.max(0, run.magnetCd - dt);
 	run.comboLeft -= dt;
 	if (run.comboLeft <= 0) run.combo = 0;
 	if (run.stats.regen) run.hp = Math.min(run.maxHp, run.hp + run.stats.regen * dt);
@@ -1280,3 +1285,20 @@ export function settle(run: Run, bonus = 0) {
 }
 
 export const weaponName = (id: WeaponId, lv: number) => (lv > WEAPON_MAX ? weaponOf(id).evolved : weaponOf(id).name);
+
+/** Active whole-map loot pulse: pulls every XP gem, coin, and heart straight to the ship on a 30s cooldown. */
+export function pulseMagnet(run: Run): number {
+	if (run.state !== 'play' || run.magnetCd > 0) return 0;
+	let pulled = 0;
+	for (const gem of run.gems) {
+		if (gem.kind === 'chest') continue;
+		gem.pull = Math.max(gem.pull, 0.25);
+		pulled++;
+	}
+	if (!pulled) return 0;
+	run.magnetCd = MAGNET_CD;
+	ring(run, run.x, run.y, 260, '#67e8f9');
+	say(run, run.x, run.y - 34, `吸星脉冲 ×${pulled}`, true, '#67e8f9');
+	hear(run, 'gem');
+	return pulled;
+}

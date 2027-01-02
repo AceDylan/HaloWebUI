@@ -27,7 +27,7 @@
 		type TaskInboxItem
 	} from '$lib/apis/hermes';
 	import { getKnowledgeBaseList } from '$lib/apis/knowledge';
-	import { startLinkDigest, type LinkDigestJob } from '$lib/apis/links';
+	import { cancelLinkDigest, getLinkDigest, startLinkDigest, type LinkDigestJob } from '$lib/apis/links';
 	import { addNewMemory, deleteMemoryById, getMemories, setMemoryPinned } from '$lib/apis/memories';
 	import { createNewNote, getNotes, searchNotes, type NoteRecord } from '$lib/apis/notes';
 	import {
@@ -46,6 +46,7 @@
 	import { artUrl } from './art';
 	import { veinsOf, type Vein } from './knowledge-drill';
 	import {
+		buildDigestNote,
 		buildOpsDispatch,
 		defaultNoteTitle,
 		dispatchFromPort,
@@ -89,6 +90,10 @@
 	let dispatchHint = '';
 	let digestBusy = false;
 	let digestJob: LinkDigestJob | null = null;
+	let digestPollTimer: ReturnType<typeof setTimeout> | null = null;
+	let digestSaving = false;
+	let digestSavedNote: { id: string; title: string } | null = null;
+	let digestCopied = false;
 	let savingPrompt = false;
 	let savedPrompt: { id: string; name: string; undone?: boolean } | null = null;
 	$: detectedUrl = extractFirstUrl(promptText);
@@ -183,6 +188,7 @@
 	onDestroy(() => {
 		alive = false;
 		if (inboxStopTimer) clearTimeout(inboxStopTimer);
+		if (digestPollTimer) clearTimeout(digestPollTimer);
 		window.removeEventListener('keydown', keepKeys, true);
 	});
 
@@ -235,21 +241,124 @@
 		buzz(20);
 	}
 
+	function stopDigestPoll() {
+		if (digestPollTimer) {
+			clearTimeout(digestPollTimer);
+			digestPollTimer = null;
+		}
+	}
+
+	function scheduleDigestPoll(id: string) {
+		stopDigestPoll();
+		if (typeof getLinkDigest !== 'function') return;
+		digestPollTimer = setTimeout(async () => {
+			if (!alive || digestJob?.id !== id || digestJob?.status !== 'running') return;
+			try {
+				const latest = await getLinkDigest(localStorage.token, id);
+				if (!alive || digestJob?.id !== id) return;
+				digestJob = latest;
+				if (latest.status === 'running') {
+					scheduleDigestPoll(id);
+				} else if (latest.status === 'done') {
+					play('win');
+					buzz(24);
+				}
+			} catch {
+				// Keep polling once more later unless cancelled/unmounted
+				if (alive && digestJob?.id === id && digestJob?.status === 'running') {
+					scheduleDigestPoll(id);
+				}
+			}
+		}, 2500);
+	}
+
 	async function digestLinkInPlace() {
 		if (!detectedUrl || digestBusy) return;
 		digestBusy = true;
 		dispatchError = '';
 		dispatchHint = '';
+		digestSavedNote = null;
+		digestCopied = false;
+		stopDigestPoll();
 		try {
 			const job = await startLinkDigest(localStorage.token, promptText.trim());
 			digestJob = job;
 			play('win');
 			buzz(22);
+			if (job?.id && job.status === 'running') scheduleDigestPoll(job.id);
 		} catch (error) {
 			dispatchError = formatError(error, '没发起链接要点，请检查链接后重试');
 			play('no');
 		} finally {
 			digestBusy = false;
+		}
+	}
+
+	async function refreshDigestNow() {
+		if (!digestJob?.id || digestBusy || typeof getLinkDigest !== 'function') return;
+		digestBusy = true;
+		dispatchError = '';
+		try {
+			const latest = await getLinkDigest(localStorage.token, digestJob.id);
+			if (!alive) return;
+			digestJob = latest;
+			if (latest.status === 'running') scheduleDigestPoll(latest.id);
+			else {
+				stopDigestPoll();
+				if (latest.status === 'done') play('win');
+			}
+		} catch (error) {
+			if (alive) dispatchError = formatError(error, '刷新拆包进度失败');
+		} finally {
+			if (alive) digestBusy = false;
+		}
+	}
+
+	async function cancelDigestNow() {
+		if (!digestJob?.id || digestBusy || typeof cancelLinkDigest !== 'function') return;
+		digestBusy = true;
+		stopDigestPoll();
+		dispatchError = '';
+		try {
+			await cancelLinkDigest(localStorage.token, digestJob.id);
+			if (alive && digestJob) digestJob = { ...digestJob, status: 'cancelled' };
+			play('snap');
+		} catch (error) {
+			if (alive) dispatchError = formatError(error, '取消链接拆包失败');
+		} finally {
+			if (alive) digestBusy = false;
+		}
+	}
+
+	async function saveDigestAsNote() {
+		if (!digestJob?.text?.trim() || digestSaving) return;
+		digestSaving = true;
+		dispatchError = '';
+		try {
+			const draft = buildDigestNote(digestJob);
+			const created = await createNewNote(localStorage.token, {
+				title: draft.title,
+				content: draft.content,
+				meta: { journal: false },
+				access_control: {}
+			});
+			if (!created?.id) throw new Error('未收到笔记保存回执');
+			digestSavedNote = { id: created.id, title: created.title || draft.title };
+			play('win');
+			buzz(20);
+		} catch (error) {
+			dispatchError = formatError(error, '要点没存成笔记，请重试');
+			play('no');
+		} finally {
+			digestSaving = false;
+		}
+	}
+
+	async function copyDigestText() {
+		if (!digestJob?.text?.trim()) return;
+		if (await copyToClipboard(digestJob.text.trim())) {
+			digestCopied = true;
+			play('tap');
 		}
 	}
 
@@ -993,18 +1102,56 @@
 				{/if}
 
 				{#if digestJob}
-					<div class="ok-box" role="status" data-halo-ops-digest-started={digestJob.id}>
-						<span>✓ 链接要点已在后台启动：{digestJob.title || digestJob.url}</span>
-						<button
-							type="button"
-							class="link-btn"
-							on:click={() => {
-								onClose();
-								onOpen('/workspace/links');
-							}}
-						>
-							去链接页看进度 ›
-						</button>
+					<div class="digest-card" role="status" data-halo-ops-digest-started={digestJob.id} data-halo-ops-digest-status={digestJob.status}>
+						<div class="digest-head">
+							<b>
+								{#if digestJob.status === 'done'}✓ 链接要点已拆完：{:else if digestJob.status === 'error'}✗ 拆包失败：{:else if digestJob.status === 'cancelled'}已停止拆包：{:else}⏳ 正在拆链接要点：{/if}{digestJob.title || digestJob.url}
+							</b>
+							{#if digestJob.status === 'running' && digestJob.step}
+								<small>{digestJob.step}</small>
+							{:else if digestJob.status === 'error' && digestJob.error}
+								<small class="bad-inline">{digestJob.error}</small>
+							{/if}
+						</div>
+						{#if digestJob.text?.trim()}
+							<pre class="digest-preview" data-halo-ops-digest-text>{digestJob.text.trim().slice(0, 600)}{digestJob.text.trim().length > 600 ? '…' : ''}</pre>
+						{/if}
+						<div class="hit-acts">
+							{#if digestJob.status === 'running'}
+								<button type="button" class="mini-btn" disabled={digestBusy} data-halo-ops-digest-refresh on:click={() => void refreshDigestNow()}>刷新进度</button>
+								<button type="button" class="mini-btn is-danger" disabled={digestBusy} data-halo-ops-digest-cancel on:click={() => void cancelDigestNow()}>停止拆包</button>
+							{:else if digestJob.status === 'done' && digestJob.text?.trim()}
+								<button type="button" class="mini-btn is-mint" disabled={digestSaving} data-halo-ops-digest-note on:click={() => void saveDigestAsNote()}>
+									{digestSaving ? '保存中…' : '存为笔记'}
+								</button>
+								<button type="button" class="mini-btn" data-halo-ops-digest-copy on:click={() => void copyDigestText()}>
+									{digestCopied ? '已复制' : '复制要点'}
+								</button>
+								<button
+									type="button"
+									class="mini-btn"
+									data-halo-ops-digest-feed
+									on:click={() => digestJob && feedToDispatch(`基于下面这份链接要点继续深挖：\n${digestJob.text.trim().slice(0, 900)}`, digestJob.title || '链接要点')}
+								>
+									带去继续聊
+								</button>
+							{/if}
+							<button
+								type="button"
+								class="link-btn"
+								on:click={() => {
+									onClose();
+									onOpen('/workspace/links');
+								}}
+							>
+								去链接页 ›
+							</button>
+						</div>
+						{#if digestSavedNote}
+							<small class="ok-inline" data-halo-ops-digest-note-saved={digestSavedNote.id}>
+								✓ 已存进工作区笔记「{digestSavedNote.title}」
+							</small>
+						{/if}
 					</div>
 				{/if}
 
@@ -1844,6 +1991,42 @@
 		font-weight: 850;
 		text-decoration: underline;
 		cursor: pointer;
+	}
+	.digest-card {
+		display: grid;
+		gap: 6px;
+		padding: 8px 10px;
+		border: 2px solid var(--ink);
+		border-radius: 12px;
+		background: #eef9f3;
+		font-size: 12.5px;
+	}
+	.digest-head b,
+	.digest-head small {
+		display: block;
+		overflow-wrap: anywhere;
+	}
+	.digest-preview {
+		margin: 0;
+		max-height: 130px;
+		padding: 6px 8px;
+		overflow: auto;
+		border: 1.5px solid rgba(42, 20, 64, 0.25);
+		border-radius: 9px;
+		background: var(--paper);
+		font: inherit;
+		font-size: 12px;
+		white-space: pre-wrap;
+		overflow-wrap: anywhere;
+		user-select: text;
+	}
+	.ok-inline {
+		color: #15803d;
+		font-weight: 800;
+	}
+	.bad-inline {
+		color: #b3261e;
+		font-weight: 750;
 	}
 	@media (max-width: 420px) {
 		.ops-tabs button {

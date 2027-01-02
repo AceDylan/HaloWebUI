@@ -13,6 +13,8 @@
 		BOSS_AT,
 		choose,
 		closeChest,
+		MAGNET_CD,
+		pulseMagnet,
 		reroll,
 		settle,
 		start,
@@ -27,15 +29,17 @@
 
 	export let setup: Setup;
 	export let bonus = 0;
+	export let initialRun: Run | null = null;
 
 	const here = setup.mode === 'chapter' ? chapters[setup.chapter] : undefined;
 	const lordName = (i: number) => (here ? lordOf(here) : bosses[i]).name;
 	const dispatch = createEventDispatcher<{ end: ReturnType<typeof settle> & { run: Run }; again: void; leave: void }>();
 
 	let canvas: HTMLCanvasElement;
-	let run: Run = start(setup);
+	let run: Run = initialRun ?? start(setup);
 	let sprites: Sprites | null = null;
 	let paused = false;
+	let autoUlt = false;
 	let why = '';
 	let result: (ReturnType<typeof settle> & { run: Run }) | null = null;
 	let frame = 0;
@@ -55,6 +59,8 @@
 		coins: run.coins,
 		combo: run.combo,
 		charge: run.charge,
+		magnetCd: run.magnetCd,
+		gems: run.gems.filter((g) => g.kind !== 'chest').length,
 		boss: run.boss ? { name: lordName(run.boss.boss), hp: Math.max(0, run.boss.hp / run.boss.max) } : null,
 		gear: Object.entries(run.gear),
 		chips: Object.entries(run.chips),
@@ -116,6 +122,18 @@
 		if (paused || !ult(run)) return;
 		buzz([20, 30, 50]);
 		say(pilots[setup.pilot].ult);
+		hud = read();
+	}
+	function pressMagnet() {
+		if (paused || run.state !== 'play') return;
+		const pulled = pulseMagnet(run);
+		if (!pulled) {
+			play('no');
+			return;
+		}
+		buzz([15, 25]);
+		say(`吸星 ×${pulled}`);
+		hud = read();
 	}
 	function say(text: string) {
 		warn = text;
@@ -136,6 +154,9 @@
 		else if (e.code === 'Space' && hud.state === 'play' && !paused) {
 			e.preventDefault();
 			if (!e.repeat) pressUlt();
+		} else if ((e.code === 'KeyM' || e.code === 'ShiftLeft' || e.code === 'ShiftRight') && hud.state === 'play' && !paused) {
+			e.preventDefault();
+			if (!e.repeat) pressMagnet();
 		} else if (WAYS[e.code]) {
 			if (hud.state === 'play' && !paused) e.preventDefault();
 			keys.add(e.code);
@@ -192,6 +213,7 @@
 					step(run, 1 / 60, move);
 				}
 				if (rest > 1 / 30) rest = 0;
+				if (autoUlt && run.state === 'play' && run.charge >= 1) pressUlt();
 				warnLeft -= real;
 			}
 			for (const sound of run.sounds) {
@@ -268,6 +290,20 @@
 			<div class="life"><i style:transform={`scaleX(${hud.hp / hud.max})`}></i><b>{Math.ceil(hud.hp)} / {hud.max}</b></div>
 			<b class="time">{clockText(hud.t)}</b>
 			<span class="num">✕ {hud.kills}</span>
+			<button
+				type="button"
+				class="auto-ult"
+				class:is-on={autoUlt}
+				aria-pressed={autoUlt}
+				data-halo-voyage-autoult
+				on:click={() => {
+					autoUlt = !autoUlt;
+					play('tap');
+					if (autoUlt && run.state === 'play' && !paused && run.charge >= 1) pressUlt();
+				}}
+			>
+				{autoUlt ? '自动大招:开' : '自动大招'}
+			</button>
 			<button type="button" class="g-round" aria-label="暂停" on:click={() => pause()}>
 				<svg viewBox="0 0 20 20" aria-hidden="true"><path d="M7 5v10M13 5v10" /></svg>
 			</button>
@@ -291,6 +327,18 @@
 	{#if warnLeft > 0 && warn}{#key warn}<div class="shout">{warn}</div>{/key}{/if}
 	{#if hud.combo >= 30}<div class="combo">{hud.combo}<small>连击</small></div>{/if}
 
+	<button
+		type="button"
+		class="magnet"
+		class:is-ready={hud.state === 'play' && hud.magnetCd <= 0 && hud.gems > 0}
+		disabled={hud.state !== 'play' || hud.magnetCd > 0 || hud.gems === 0}
+		aria-label="吸星脉冲：全图吸取经验与星币"
+		data-halo-voyage-magnet
+		on:click={pressMagnet}
+	>
+		<i style:transform={`scaleY(${Math.min(1, hud.magnetCd / MAGNET_CD)})`}></i>
+		<b>{hud.magnetCd > 0 ? `${Math.ceil(hud.magnetCd)}s` : '吸星'}</b>
+	</button>
 	<button type="button" class="ult" class:is-ready={hud.charge >= 1} disabled={hud.charge < 1} aria-label={`大招：${pilots[setup.pilot].ult}`} on:click={pressUlt}>
 		<img src={artUrl(`face-${setup.pilot}`)} alt="" />
 		<i style:transform={`scaleY(${1 - hud.charge})`}></i>
@@ -348,7 +396,7 @@
 				<p>{clockText(hud.t)} · 击落 {hud.kills} · {hud.coins} 星币</p>
 				{#if setup.mutators.length}<p>{setup.mutators.map((id) => mutators.find((m) => m.id === id)?.note).join('；')}</p>{/if}
 				{#if hud.synergies.length}<p>{hud.synergies.map((s) => `✦ ${s.name}（${s.note}）`).join('；')}</p>{/if}
-				<p><small>按住画面任意处拖动来开船，武器自动开火；电脑用 WASD 或方向键，空格放大招。</small></p>
+				<p><small>按住画面任意处拖动来开船，武器自动开火；电脑用 WASD 或方向键，空格放大招，M / Shift 吸星。</small></p>
 				<div class="g-acts">
 					<button type="button" class="g-btn is-mint" on:click={() => (paused = false)}>继续飞</button>
 					<button type="button" class="g-btn" on:click={giveUp}>撤退结算</button>
@@ -499,8 +547,24 @@
 		min-width: 58px;
 		font-variant-numeric: tabular-nums;
 	}
-	.line .g-round {
+	.line .g-round,
+	.auto-ult {
 		pointer-events: auto;
+	}
+	.auto-ult {
+		padding: 4px 9px;
+		border: 2.5px solid var(--ink);
+		border-radius: 999px;
+		background: rgba(255, 250, 238, 0.92);
+		color: var(--ink);
+		font-size: 11.5px;
+		font-weight: 900;
+		text-shadow: none;
+		white-space: nowrap;
+		cursor: pointer;
+	}
+	.auto-ult.is-on {
+		background: #ffe27a;
 	}
 	.boss {
 		color: #fff;
@@ -584,6 +648,41 @@
 	.combo small {
 		display: block;
 		color: #ffe27a !important;
+	}
+	.magnet {
+		position: absolute;
+		right: 112px;
+		bottom: max(24px, env(safe-area-inset-bottom));
+		width: 64px;
+		height: 64px;
+		padding: 0;
+		overflow: hidden;
+		border: 3.5px solid var(--ink);
+		border-radius: 50%;
+		background: linear-gradient(180deg, #b8f6ff, #38bdf8);
+		color: #fff;
+		cursor: pointer;
+	}
+	.magnet:disabled {
+		opacity: 0.62;
+		cursor: default;
+	}
+	.magnet.is-ready {
+		border-color: #aef4ff;
+		box-shadow: 0 0 0 3px var(--ink);
+	}
+	.magnet i {
+		position: absolute;
+		inset: 0;
+		background: rgba(42, 20, 64, 0.68);
+		transform-origin: 50% 0;
+	}
+	.magnet b {
+		position: relative;
+		z-index: 1;
+		font-size: 14px;
+		font-weight: 900;
+		text-shadow: 0 2px 0 var(--ink), 1px 0 0 var(--ink), -1px 0 0 var(--ink);
 	}
 	.ult {
 		position: absolute;
@@ -732,6 +831,25 @@
 		background: var(--coral);
 	}
 	@media (max-width: 560px) {
+		.line {
+			gap: 6px;
+		}
+		.time {
+			font-size: 16px;
+		}
+		.num {
+			min-width: 44px;
+			font-size: 13px;
+		}
+		.auto-ult {
+			padding: 3px 7px;
+			font-size: 10.5px;
+		}
+		.magnet {
+			right: 104px;
+			width: 56px;
+			height: 56px;
+		}
 		.cards {
 			grid-template-columns: 1fr;
 			gap: 9px;

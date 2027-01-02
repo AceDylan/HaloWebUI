@@ -4,7 +4,7 @@ vi.mock('$lib/apis/image-studio', () => ({ getImageStudioItemPage: vi.fn() }));
 
 import { cutPieces, cuts, table } from './jigsaw';
 import { distinctPrompts, farthest } from './pictures';
-import { deal, isClear, isFree, isFull, levelOf, mix, putAside, starsOf, take, TRAY, trayOf, type Tile } from './stack';
+import { deal, hintTileOf, isClear, isFree, isFull, levelOf, mix, putAside, starsOf, take, TRAY, trayOf, type Tile } from './stack';
 
 /** Can it be cleared at all? Follows the dealer's promise by searching a little. */
 function clears(tiles: Tile[], tries = 400): boolean {
@@ -71,6 +71,25 @@ describe('叠叠寻宝', () => {
 		expect(tiles.map((t) => t.kind).sort()).toEqual([1, 1, 1, 2, 2, 2]);
 	});
 	it('gives three stars for no help', () => expect([0, 1, 2, 3].map(starsOf)).toEqual([3, 2, 2, 1]));
+	it('prioritizes immediate tray completion, then tray+open pairs, then open triples in hintTileOf', () => {
+		// 1. Completes a tray pair of 2 immediately
+		const t1 = row([1, 1, 2, 2, 2, 1]);
+		take(t1, t1[0]);
+		take(t1, t1[1]);
+		expect(hintTileOf(t1)?.kind).toBe(1);
+
+		// 2. Matches 1 in tray when >= 2 open copies exist over unrelated open triple
+		const t2 = row([3, 2, 2, 2, 3, 3]);
+		take(t2, t2[0]);
+		expect(hintTileOf(t2)?.kind).toBe(3);
+
+		// 3. Picks an open triple when tray is empty
+		const t3 = row([4, 5, 6, 6, 6, 4]);
+		expect(hintTileOf(t3)?.kind).toBe(6);
+
+		// 4. Returns null when no open tiles exist
+		expect(hintTileOf([])).toBeNull();
+	});
 	it('picks pictures that do not look alike', () => {
 		const all = [[0], [1], [100], [2], [50]].map((look, i) => ({ one: i, look }));
 		expect(farthest(all, 3)).toEqual([0, 2, 4]);

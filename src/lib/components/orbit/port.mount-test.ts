@@ -260,6 +260,7 @@ describe('新开的七处', () => {
 		await sleep(10);
 		expect(Array.from(document.querySelectorAll('[data-halo-play]')).map((el: any) => el.getAttribute('data-halo-play'))).toEqual([
 			'hunt',
+			'drill',
 			'memory-sort',
 			'daylog',
 			'errand',
@@ -438,6 +439,8 @@ describe('图库寻宝', () => {
 		const sheet = q('.g-sheet');
 		expect(sheet.textContent).toMatch(/第 1 关通过|格子满了/);
 		if (sheet.textContent.includes('通过')) {
+			// two drawn from nearly the same words: which one stays is asked first (暗房留底)
+			if (sheet.textContent.includes('这两张很像')) await press('都留着');
 			expect(sheet.textContent).toMatch(/画第 \d+ 张/);
 			await press('拿去再画');
 			expect(use).toHaveBeenCalledTimes(1);

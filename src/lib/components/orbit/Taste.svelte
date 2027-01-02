@@ -14,7 +14,7 @@
 		showTaskInbox,
 		user
 	} from '$lib/stores';
-	import { knownModels, libraryDestinations, teamsDestination } from '$lib/utils/destinations';
+	import { knownModels, libraryDestinations, teamsDestination, toolboxDestinations } from '$lib/utils/destinations';
 	import { artUrl } from './art';
 	import { towerModeLabel, towerProfileOf } from './auto-tower';
 	import { FAVOURITE, nameOfModel, tasteList, type TasteOf } from './blind';
@@ -59,7 +59,7 @@
 
 	// only what this account can open
 	$: list = knownModels($models as Parameters<typeof knownModels>[0], $modelsStatus);
-	$: pages = new Set(['chat', ...libraryDestinations($config, $user, list).map((d) => d.key), ...(teamsDestination($config, $user, list) ? ['teams'] : [])]);
+	$: pages = new Set(['chat', ...[...libraryDestinations($config, $user, list), ...toolboxDestinations($user)].map((d) => d.key), ...(teamsDestination($config, $user, list) ? ['teams'] : [])]);
 	$: open = plays.filter((play) => pages.has(play.page));
 	$: away = plays.filter((play) => $offPlays.has(play.id));
 	$: played = open.filter((play) => play.told($save) && !$offPlays.has(play.id));

@@ -179,6 +179,7 @@ export const secrets: Secret[] = [
 
 export interface NearSecret {
 	secret: Secret;
+	missingId: string;
 	missingKind: Kind;
 	missingOwned: boolean;
 }
@@ -200,6 +201,7 @@ export function nearSecretOf(
 		if (!missCard) continue;
 		const candidate: NearSecret = {
 			secret: s,
+			missingId: missCard.id,
 			missingKind: missCard.kind,
 			missingOwned: ownedIds.has(missCard.id)
 		};

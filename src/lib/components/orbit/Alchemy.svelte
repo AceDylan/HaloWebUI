@@ -3,7 +3,7 @@
 	import { onMount } from 'svelte';
 	import { toast } from 'svelte-sonner';
 	import type { AlbumId } from '$lib/apis/image-studio';
-	import { createNewPrompt } from '$lib/apis/prompts';
+	import { createNewPrompt, getPromptList, type PromptRecord } from '$lib/apis/prompts';
 	import { user } from '$lib/stores';
 	import { copyToClipboard } from '$lib/utils';
 	import { formatError } from '$lib/utils/format-error';
@@ -14,6 +14,7 @@
 	import { portGo } from './ui';
 	import {
 		extractCardsFromArtwork,
+		extractCardsFromText,
 		galleryResonanceOf,
 		hitsResonance,
 		type GalleryResonance
@@ -97,6 +98,10 @@
 	let looked: Card | null = null;
 	let gallery: GalleryImage[] = [];
 	let showPicker = false;
+	let showTextPicker = false;
+	let customIdea = '';
+	let myPrompts: PromptRecord[] = [];
+	let extractedNote = '';
 	let pickerAlbum: AlbumId | '' = '';
 	let pickerPage = 0;
 	let extractedFrom: { image: GalleryImage; matched: number; albumName: string } | null = null;
@@ -155,7 +160,35 @@
 			pictures = rows;
 			gallery = distinctPrompts(rows);
 		});
+		const tok = typeof localStorage !== 'undefined' ? localStorage.token : '';
+		if (tok) {
+			void getPromptList(tok, { page: 1 })
+				.then((res) => {
+					myPrompts = (res?.items ?? []).filter((p: PromptRecord) => p?.content?.trim()).slice(0, 6);
+				})
+				.catch(() => {});
+		}
 	});
+
+	function extractFromIdea(text: string, label = '文字灵感') {
+		const clean = text.trim();
+		if (!clean) return;
+		const res = extractCardsFromText(clean, owned);
+		if (!res.ids.length) return;
+		pot = { ...res.pot };
+		extractedFrom = null;
+		extractedNote = `已按「${label}」拆出 ${res.ids.length} 张卡入锅（命中 ${res.matchedKinds.length} 类关键词），可直接微调再炼`;
+		showTextPicker = false;
+		tab = 'pot';
+		play('gem');
+	}
+
+	function fillNearSecret() {
+		if (!nearSecret?.missingOwned || !nearSecret.missingId) return;
+		pot = { ...pot, [nearSecret.missingKind]: nearSecret.missingId };
+		play('gem');
+		buzz(20);
+	}
 
 	function extractFrom(image: GalleryImage) {
 		const res = extractCardsFromArtwork(image, owned);
@@ -416,8 +449,9 @@
 						<button type="button" class="g-btn is-small is-mint" data-halo-alchemy-remix on:click={remixAtmosphere}>保主角换氛围</button>
 					{/if}
 					{#if gallery.length}
-						<button type="button" class="g-btn is-small is-sky" data-halo-alchemy-from-gallery on:click={() => { showPicker = !showPicker; play('tap'); }}>从我的画拆卡</button>
+						<button type="button" class="g-btn is-small is-sky" data-halo-alchemy-from-gallery on:click={() => { showPicker = !showPicker; showTextPicker = false; play('tap'); }}>从我的画拆卡</button>
 					{/if}
+					<button type="button" class="g-btn is-small is-sky" data-halo-alchemy-from-text on:click={() => { showTextPicker = !showTextPicker; showPicker = false; play('tap'); }}>文字/提示词拆卡</button>
 					{#if spark.available}
 						<button
 							type="button"
@@ -434,11 +468,63 @@
 					<button type="button" class="g-btn is-coral" disabled={!ready || boiling} on:click={boil}>{boiling ? '咕嘟咕嘟…' : ready ? '炼成' : `再放 ${Math.max(1, 3 - ids.length)} 张`}</button>
 					{#if ids.length}<button type="button" class="g-btn is-small" on:click={() => { pot = {}; extractedFrom = null; }}>倒掉</button>{/if}
 				</div>
+				{#if extractedNote}
+					<p class="near-clue is-idea" role="status" data-halo-alchemy-idea-note>{extractedNote}</p>
+				{/if}
 				{#if nearSecret}
 					<p class="near-clue" role="status" data-halo-alchemy-near={nearSecret.secret.id}>
 						<b>锅里差一张就触发隐藏组合！</b>
 						试试调一张「{kinds.find((k) => k.id === nearSecret.missingKind)?.name}」卡（线索：{nearSecret.secret.hint}）· {nearSecret.missingOwned ? '卡册里已有这张卡' : '抽卡或用灵感粉换可得'}
+						{#if nearSecret.missingOwned}
+							<button
+								type="button"
+								class="g-btn is-small is-gold fill-secret"
+								data-halo-alchemy-fill-secret={nearSecret.missingId}
+								on:click={fillNearSecret}
+							>
+								一键补上「{cardOf(nearSecret.missingId)?.name}」✨
+							</button>
+						{/if}
 					</p>
+				{/if}
+				{#if showTextPicker}
+					<div class="g-card text-picker" data-halo-alchemy-text-box>
+						<div class="cap">
+							<b>写一句想法，或点选提示词库，自动拆成炼金卡入锅</b>
+							<button type="button" class="g-x" aria-label="关闭" on:click={() => (showTextPicker = false)}>×</button>
+						</div>
+						<div class="idea-row">
+							<input
+								type="text"
+								placeholder="例：霓虹雨夜里的赛博猫武士、水墨雪山与极光…"
+								aria-label="画面灵感描述"
+								data-halo-alchemy-idea-input
+								bind:value={customIdea}
+							/>
+							<button
+								type="button"
+								class="g-btn is-small is-gold"
+								disabled={!customIdea.trim()}
+								data-halo-alchemy-idea-go
+								on:click={() => extractFromIdea(customIdea, customIdea.trim().slice(0, 14))}
+							>
+								拆卡入锅
+							</button>
+						</div>
+						{#if myPrompts.length}
+							<div class="picker-albums" role="group" aria-label="从我的提示词库拆卡">
+								{#each myPrompts as p (p.id || p.command || p.name)}
+									<button
+										type="button"
+										data-halo-alchemy-prompt-chip={p.id || p.name}
+										on:click={() => extractFromIdea(String(p.content || ''), p.name || '提示词')}
+									>
+										{p.name || p.command || '提示词'}
+									</button>
+								{/each}
+							</div>
+						{/if}
+					</div>
 				{/if}
 				{#if showPicker && gallery.length}
 					<div class="g-card picker" data-halo-alchemy-picker>
@@ -522,12 +608,13 @@
 								{#if drawn}<img class="drawn" src={imageThumbUrl(drawn.url)} alt="画出来的成品" on:error={(e) => fallbackToOriginal(e, drawn?.url ?? '')} data-halo-recipe-drawn />{:else}<span class="fan">{#each b.ids.slice(0, 3) as id}<img src={artUrl(`card-${id}`)} alt="" />{/each}</span>{/if}
 								<span><b>{b.name}</b><small>{'★'.repeat(b.stars)} · {b.ids.map((id) => cardOf(id)?.name).join('、')}</small></span>
 							</button>
-							{#if drawn || said}
-								<div class="said" role="group" aria-label={`${b.name}画得怎么样`}>
+							<div class="said" role="group" aria-label={`${b.name}操作`}>
+								<button type="button" class="g-btn is-small is-sky" data-halo-alchemy-rebrew on:click={() => again(row)}>回锅微调</button>
+								{#if drawn || said}
 									<button type="button" class="g-btn is-small" class:is-mint={said === '+'} aria-pressed={said === '+'} on:click={() => judge(row, '+')}>满意</button>
 									<button type="button" class="g-btn is-small" class:is-coral={said === '-'} aria-pressed={said === '-'} on:click={() => judge(row, '-')}>不满意</button>
-								</div>
-							{/if}
+								{/if}
+							</div>
 							</div>
 						{/each}
 					</div>
@@ -1096,6 +1183,36 @@
 		border: 4px solid var(--ink);
 		border-radius: 20px;
 		background: #cfeaff;
+	}
+	.text-picker {
+		display: grid;
+		gap: 8px;
+		margin-top: 8px;
+		text-align: left;
+	}
+	.idea-row {
+		display: flex;
+		flex-wrap: wrap;
+		gap: 6px;
+	}
+	.idea-row input {
+		flex: 1 1 200px;
+		min-width: 0;
+		min-height: 36px;
+		padding: 0 10px;
+		border: 2.5px solid var(--ink);
+		border-radius: 11px;
+		background: var(--paper);
+		color: var(--ink);
+		font-size: 13px;
+	}
+	.fill-secret {
+		margin-left: 6px;
+		vertical-align: middle;
+	}
+	.near-clue.is-idea {
+		background: #def7ec;
+		color: #165e3b;
 	}
 	@media (max-width: 599px) {
 		.slots {

@@ -26,6 +26,7 @@
 	import { formatError } from '$lib/utils/format-error';
 	import { saveUserSettingsPatch } from '$lib/utils/user-settings';
 	import { artUrl } from './art';
+	import Arena from './Arena.svelte';
 	import { towerModeLabel, towerProfileOf } from './auto-tower';
 	import { FAVOURITE, nameOfModel, tasteList, type TasteOf } from './blind';
 	import { INTEL_TAGS, intelProfileOf } from './intel-officer';
@@ -56,6 +57,7 @@
 	let savingImgKey = '';
 	let imgDefaultNote = '';
 	let undoImgModel: string | null | undefined = undefined;
+	let arenaOpen = false;
 	$: currentChatDefault = resolveModelSelectionId($models as never, ($settings?.models ?? [])[0] ?? '');
 	$: currentImageDefault = imageDefaults ? (imageDefaults.model ?? imageDefaults.default_id ?? '') : '';
 	const matchChat = (row: { key: string; name: string }, list: unknown) =>
@@ -250,7 +252,19 @@
 			{#each boards as board (board.of)}
 				{@const rows = tasteList($save, board.of).slice(0, BOARD)}
 				<section class="g-card" aria-label={board.name}>
-					<h3>{board.name}</h3>
+					<div class="board-head">
+						<h3>{board.name}</h3>
+						{#if board.of === 'd'}
+							<button
+								type="button"
+								class="taste-act is-gold"
+								data-halo-taste-open-arena
+								on:click={() => { arenaOpen = true; play('tap'); }}
+							>
+								真题擂台 ⚔
+							</button>
+						{/if}
+					</div>
 					{#if rows.length}
 						<ol>
 							{#each rows as row (row.key)}
@@ -517,6 +531,10 @@
 	</div>
 </div>
 
+{#if arenaOpen}
+	<Arena on:close={() => (arenaOpen = false)} />
+{/if}
+
 <style>
 	.taught {
 		display: grid;
@@ -695,6 +713,20 @@
 	}
 	.taste-act.is-sky {
 		background: #cfe8ff;
+	}
+	.taste-act.is-gold {
+		background: #ffe38f;
+	}
+	.board-head {
+		display: flex;
+		flex-wrap: wrap;
+		align-items: center;
+		justify-content: space-between;
+		gap: 6px;
+		margin-bottom: 6px;
+	}
+	.board-head h3 {
+		margin: 0;
 	}
 	.taste-act:disabled {
 		opacity: 0.5;

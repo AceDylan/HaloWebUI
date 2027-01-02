@@ -87,6 +87,40 @@ export const solved = (b: Board, lit = litOf(b)) => b.planets.every((p) => lit.h
 export const starsFor = (b: Board, taps: number) => (taps <= b.par + 2 ? 3 : taps <= b.par * 1.6 + 4 ? 2 : 1);
 export const PIPE_COINS = (level: number, stars: number) => 20 + Math.min(80, level * 2) + stars * 10;
 
+/** True when a tile's current rotation matches its solved connectivity (respecting symmetries). */
+export const tileAligned = (mask: number, turns: number): boolean =>
+	!mask || mask === 15 || turned(mask, turns) === mask;
+
+/** Pick one high-value misaligned tile to nudge the player without spoiling the whole board. */
+export function hintTileOf(b: Board): number {
+	const lit = litOf(b);
+	const misaligned: number[] = [];
+	for (let i = 0; i < b.base.length; i++) {
+		if (!tileAligned(b.base[i], b.turns[i])) misaligned.push(i);
+	}
+	if (!misaligned.length) return -1;
+	// Prefer a misaligned tile sitting on the frontier of the currently powered network.
+	const frontier = misaligned.find((i) => {
+		if (lit.has(i)) return true;
+		const [x, y] = [i % b.w, Math.floor(i / b.w)];
+		return DIRS.some((d) => {
+			const [nx, ny] = [x + d.dx, y + d.dy];
+			return nx >= 0 && nx < b.w && ny >= 0 && ny < b.h && lit.has(ny * b.w + nx);
+		});
+	});
+	if (frontier !== undefined) return frontier;
+	const planet = misaligned.find((i) => b.planets.includes(i));
+	return planet ?? misaligned[0];
+}
+
+/** Undo the most recent tile rotation in-place, returning the reverted index or null. */
+export function undoTurn(b: Board, history: number[]): number | null {
+	const idx = history.pop();
+	if (idx === undefined || idx < 0 || idx >= b.turns.length || b.turns[idx] <= 0) return null;
+	b.turns[idx] -= 1;
+	return idx;
+}
+
 export const DAILY_PIPE_LEVEL = 24;
 export const DAILY_PIPE_KEY = 'pipe.daily';
 export const DAILY_PIPE_COINS = 100;

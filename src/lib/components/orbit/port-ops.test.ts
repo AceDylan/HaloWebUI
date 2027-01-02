@@ -1,9 +1,14 @@
 import { describe, expect, it, vi } from 'vitest';
 import type { HermesJob } from '$lib/apis/hermes';
 import { HANDOFF_KEY, takeHandoff } from '$lib/utils/handoff';
+import { cards as alchemyCards, nearSecretOf, secrets as alchemySecrets } from './alchemy-data';
+import { extractCardsFromText } from './alchemy-gallery';
 import { shortOf } from './blind';
 import { lots } from './city-data';
+import { boardOf, hintTileOf, tileAligned, undoTurn } from './pipes';
 import {
+	buildArenaContinuePrompt,
+	buildArenaNote,
 	buildingRealAction,
 	buildOpsDispatch,
 	buildWeeklyAwardNote,
@@ -322,5 +327,52 @@ describe('port-ops pure helpers', () => {
 			{ id: 't-wait', approvable: true, project: 'HaloWebUI', done: 0 },
 			{ id: 't-run', approvable: false, project: '', done: 2 }
 		]);
+	});
+
+	it('provides pipe hint & undo helpers, text-to-alchemy extraction, near-secret missingId, and Arena note/continuation exports', () => {
+		const b = boardOf(0);
+		const hinted = hintTileOf(b);
+		expect(hinted).toBeGreaterThanOrEqual(0);
+		expect(tileAligned(b.base[hinted], b.turns[hinted])).toBe(false);
+		const beforeTurns = b.turns[hinted];
+		b.turns[hinted] += 1;
+		const hist = [hinted];
+		expect(undoTurn(b, hist)).toBe(hinted);
+		expect(b.turns[hinted]).toBe(beforeTurns);
+		expect(hist).toEqual([]);
+
+		// Text-to-alchemy extraction & nearSecret missingId
+		const extracted = extractCardsFromText('霓虹雨夜里的赛博猫武士与星尘', alchemyCards);
+		expect(extracted.ids.length).toBeGreaterThanOrEqual(3);
+		expect(extracted.pot.who).toBe('who-1');
+
+		const secret = alchemySecrets[0];
+		const partial = secret.need.slice(0, secret.need.length - 1);
+		const expectedMissing = secret.need[secret.need.length - 1];
+		const near = nearSecretOf(partial, new Set(alchemyCards.map((c) => c.id)), []);
+		expect(near?.missingId).toBe(expectedMissing);
+		expect(near?.missingOwned).toBe(true);
+
+		// Arena note & continuation prompt
+		const bout = {
+			question: 'SQLite WAL 模式在 Docker 卷下有哪些坑？',
+			sides: [
+				{ model: 'gpt-5', label: 'GPT-5', text: '注意不要用网络文件系统挂载，确保同机读写。' },
+				{ model: 'claude-sonnet', label: 'Claude', text: '备份要用 online backup API，避免直接拷文件。' }
+			]
+		};
+		const winNote = buildArenaNote(bout, 1, new Date(2027, 0, 2));
+		expect(winNote.title).toContain('2027-01-02 Claude');
+		expect(winNote.content).toContain('胜出模型：**Claude**');
+		expect(winNote.content).toContain('online backup API');
+
+		const tieNote = buildArenaNote(bout, 'tie', new Date(2027, 0, 2));
+		expect(tieNote.title).toContain('擂台平局');
+		expect(tieNote.content).toContain('GPT-5');
+		expect(tieNote.content).toContain('Claude');
+
+		const cont = buildArenaContinuePrompt(bout, 0);
+		expect(cont).toContain('SQLite WAL');
+		expect(cont).toContain('不要用网络文件系统');
 	});
 });

@@ -610,3 +610,68 @@ export function normalizeActiveTeams(
 			cancellable: ['plan_ready', 'planning', 'starting', 'running'].includes(t.status)
 		}));
 }
+
+// ---- Batch 5: Arena blind-duel real asset exports (note & chat continuation) ----
+
+export interface ArenaBoutLike {
+	question: string;
+	sides: Array<{ model: string; label: string; text: string }>;
+}
+
+/** Build a clean Markdown workspace note from a judged Arena blind duel. */
+export function buildArenaNote(
+	bout: ArenaBoutLike,
+	judged: number | 'tie',
+	now = new Date()
+): { title: string; content: string } {
+	const d = `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}-${String(now.getDate()).padStart(2, '0')}`;
+	const shortQ = bout.question.trim().replace(/\s+/g, ' ').slice(0, 28) || '盲战问答';
+	if (judged === 'tie' || !bout.sides[judged]) {
+		const [a, b] = bout.sides;
+		return {
+			title: `${d} 擂台平局：${shortQ}`,
+			content: [
+				`# ${bout.question.trim()}`,
+				'',
+				`> 来自星港「真题擂台」盲战对比（平局）`,
+				'',
+				`## ${a?.label ?? '模型甲'}`,
+				'',
+				a?.text ?? '',
+				'',
+				`## ${b?.label ?? '模型乙'}`,
+				'',
+				b?.text ?? ''
+			].join('\n')
+		};
+	}
+	const winner = bout.sides[judged];
+	const other = bout.sides[1 - judged];
+	return {
+		title: `${d} ${winner.label}：${shortQ}`,
+		content: [
+			`# ${bout.question.trim()}`,
+			'',
+			`> 来自星港「真题擂台」盲战优选 · 胜出模型：**${winner.label}**${other ? `（对手：${other.label}）` : ''}`,
+			'',
+			winner.text
+		].join('\n')
+	};
+}
+
+/** Build a prefill-only chat continuation prompt carrying the winning Arena answer forward. */
+export function buildArenaContinuePrompt(
+	bout: ArenaBoutLike,
+	winnerIdx: number
+): string {
+	const winner = bout.sides[winnerIdx];
+	if (!winner) return bout.question.trim();
+	const excerpt = winner.text.trim().slice(0, 600);
+	return [
+		`延续刚才的问题继续深聊：`,
+		`原问题：${bout.question.trim()}`,
+		`你刚才给出的要点：${excerpt}${winner.text.trim().length > 600 ? '…' : ''}`,
+		'',
+		'我想接着追问：'
+	].join('\n');
+}

@@ -104,7 +104,11 @@ const promptsApi = vi.hoisted(() => ({
 }));
 const promptsUseApi = vi.hoisted(() => ({
 	getSaid: vi.fn(async () => []),
+	getAsked: vi.fn(async () => []),
 	markPromptUsed: vi.fn()
+}));
+const openaiApi = vi.hoisted(() => ({
+	generateOpenAIChatCompletion: vi.fn()
 }));
 const studioApi = vi.hoisted(() => ({
 	ALBUM_NAMES: {
@@ -153,6 +157,7 @@ vi.mock('$lib/apis/teams', () => teamsApi);
 vi.mock('$lib/apis/memories', () => memApi);
 vi.mock('$lib/apis/prompts', () => promptsApi);
 vi.mock('$lib/apis/prompts/use', () => promptsUseApi);
+vi.mock('$lib/apis/openai', () => openaiApi);
 vi.mock('$lib/apis/image-studio', () => studioApi);
 vi.mock('$lib/utils/user-settings', () => userSettings);
 vi.mock('$lib/utils/day-done', () => dayDoneApi);
@@ -261,6 +266,10 @@ beforeEach(async () => {
 	promptsApi.getPromptList.mockReset().mockResolvedValue({
 		items: [{ id: 'p1', name: '代码体检', command: '/review', content: '请检查这段代码的边界条件' }],
 		total: 1
+	});
+	promptsUseApi.getAsked.mockReset().mockResolvedValue([]);
+	openaiApi.generateOpenAIChatCompletion.mockReset().mockResolvedValue({
+		choices: [{ message: { content: '这是一份清晰的盲战回答' } }]
 	});
 	teamsApi.listTeams.mockReset().mockResolvedValue({ teams: [], next: null, total: 0, counts: null });
 	teamsApi.approveTeam.mockReset().mockResolvedValue({ ok: true });
@@ -1792,5 +1801,141 @@ describe('星港真功能操控与反向直达 mount tests', () => {
 		await waitFor(() => q('[data-halo-hunt-open-taste]'));
 		q<HTMLButtonElement>('[data-halo-hunt-open-taste]').click();
 		expect(launchMod.launch).toHaveBeenCalledWith('taste');
+	});
+
+	it('Arena supports custom questions, saves winning answer as note, continues in chat, adopts winner with undo, and opens from Taste', async () => {
+		const { portGo } = await import('./ui');
+		const go = vi.fn();
+		portGo.set(go);
+
+		// 1. Open Arena directly from Taste
+		const { default: Taste } = await import('./Taste.svelte');
+		app = new Taste({ target: document.body, props: { leave: vi.fn() } });
+		await waitFor(() => q('[data-halo-taste-open-arena]'));
+		q<HTMLButtonElement>('[data-halo-taste-open-arena]').click();
+		await waitFor(() => q('[data-halo-arena]'));
+
+		// 2. Switch to custom question mode and run a real blind duel
+		q<HTMLButtonElement>('[data-halo-arena-mode="custom"]').click();
+		await waitFor(() => q('[data-halo-arena-custom-input]'));
+		const qBox = q<HTMLTextAreaElement>('[data-halo-arena-custom-input]');
+		qBox.value = '比较 SQLite 与 DuckDB 在日志分析上的差异';
+		qBox.dispatchEvent(new Event('input'));
+		await sleep();
+
+		openaiApi.generateOpenAIChatCompletion
+			.mockResolvedValueOnce({ choices: [{ message: { content: 'SQLite 擅长 OLTP 点查，轻量可靠。' } }] })
+			.mockResolvedValueOnce({ choices: [{ message: { content: 'DuckDB 是列存分析引擎，聚合查询极快。' } }] });
+
+		q<HTMLButtonElement>('[data-halo-arena-fight]').click();
+		await waitFor(() => q('[data-halo-arena-side="0"]') && q('[data-halo-arena-side="1"]'));
+
+		// Judge side 0 as winner
+		const pick0 = Array.from(document.querySelectorAll('[data-halo-arena] button')).find((b) =>
+			b.textContent?.includes('甲答得好')
+		) as HTMLButtonElement;
+		pick0.click();
+		await waitFor(() => q('[data-halo-arena-save-note]'));
+
+		// Save winning answer as real note
+		q<HTMLButtonElement>('[data-halo-arena-save-note]').click();
+		await waitFor(() => q('[data-halo-arena-saved="n-101"]'));
+		expect(notesApi.createNewNote).toHaveBeenCalledTimes(1);
+		expect(notesApi.createNewNote.mock.calls[0][1].content).toContain('比较 SQLite 与 DuckDB');
+
+		// Adopt winner as default & undo (if winner != current default)
+		const adoptBtn = q<HTMLButtonElement>('[data-halo-arena-adopt-winner]');
+		if (adoptBtn) {
+			adoptBtn.click();
+			await waitFor(() => q('[data-halo-arena-default-undo]'));
+			expect(userSettings.saveUserSettingsPatch).toHaveBeenCalledTimes(1);
+			q<HTMLButtonElement>('[data-halo-arena-default-undo]').click();
+			await waitFor(() => userSettings.saveUserSettingsPatch.mock.calls.length === 2);
+		}
+
+		// Continue chat with winner
+		q<HTMLButtonElement>('[data-halo-arena-continue]').click();
+		await sleep();
+		expect(go).toHaveBeenCalledWith(expect.stringMatching(/^\/\?models=/));
+		const handed = takeHandoff(sessionStorage, 'chat', { ownerId: 'u-ops' });
+		expect(handed?.text).toContain('SQLite 与 DuckDB');
+		portGo.set(null);
+	});
+
+	it('Pipes maps real scheduled routes onto planets, highlights misaligned tile on hint, and undoes turns cleanly', async () => {
+		const { default: Pipes } = await import('./Pipes.svelte');
+		app = new Pipes({
+			target: document.body,
+			props: {
+				routes: [
+					{ id: 'r-morning', name: '早间巡检', on: true, late: true } as any,
+					{ id: 'r-backup', name: '数据快照', on: true, late: false } as any
+				],
+				onBackToMap: vi.fn()
+			}
+		});
+		await waitFor(() => q('[data-halo-pipe-route="r-morning"]'));
+		expect(q('[data-halo-pipe-route="r-morning"]')?.textContent).toBe('早间巡检');
+
+		// Pulse hint highlights one misaligned tile and decrements count
+		q<HTMLButtonElement>('[data-halo-pipe-hint]').click();
+		await waitFor(() => q('.board button.is-hint'));
+		expect(q('[data-halo-pipe-hint]')?.textContent).toContain('(1)');
+
+		// Click hinted cell, then undo step
+		const hintedBtn = q<HTMLButtonElement>('.board button.is-hint');
+		hintedBtn.click();
+		await sleep();
+		expect(q<HTMLButtonElement>('[data-halo-pipe-undo]').disabled).toBe(false);
+		q<HTMLButtonElement>('[data-halo-pipe-undo]').click();
+		await sleep();
+		expect(q<HTMLButtonElement>('[data-halo-pipe-undo]').disabled).toBe(true);
+	});
+
+	it('Alchemy extracts cards from text/prompts and one-tap fills a near-secret missing card', async () => {
+		const { cards: allCards, secrets: allSecrets } = await import('./alchemy-data');
+		const saveMod = await import('./save');
+		const s = baseSave();
+		for (const c of allCards) s.n[`card.${c.id}`] = 1;
+		s.n['card.first'] = 1;
+		saveMod.save.set(s);
+
+		const { default: Alchemy } = await import('./Alchemy.svelte');
+		app = new Alchemy({ target: document.body, props: { use: vi.fn(), canReturn: false, images: [] } });
+		await waitFor(() => q('[data-halo-alchemy-from-text]'));
+
+		// 1. Extract cards from free-form text
+		q<HTMLButtonElement>('[data-halo-alchemy-from-text]').click();
+		await waitFor(() => q('[data-halo-alchemy-idea-input]'));
+		const ideaInput = q<HTMLInputElement>('[data-halo-alchemy-idea-input]');
+		ideaInput.value = '霓虹雨夜里的赛博猫武士与星尘';
+		ideaInput.dispatchEvent(new Event('input'));
+		await sleep();
+		q<HTMLButtonElement>('[data-halo-alchemy-idea-go]').click();
+		await waitFor(() => q('[data-halo-alchemy-idea-note]'));
+		expect(q('[data-halo-alchemy-idea-note]')?.textContent).toContain('拆出');
+
+		// 2. Put secret.need[:-1] cards to trigger one-tap fill-secret
+		const secret = allSecrets[0];
+		const dumpBtn = Array.from(document.querySelectorAll('button')).find((b) => b.textContent?.trim() === '倒掉') as HTMLButtonElement;
+		dumpBtn?.click();
+		await sleep();
+		for (const cardId of secret.need.slice(0, -1)) {
+			const c = allCards.find((x) => x.id === cardId)!;
+			const kindTab = Array.from(document.querySelectorAll('.kinds button')).find((b) =>
+				b.textContent?.trim() === ({ who: '主角', place: '场景', style: '画风', light: '光线', color: '配色', magic: '神奇元素' } as Record<string, string>)[c.kind]
+			) as HTMLButtonElement;
+			kindTab?.click();
+			await sleep();
+			const cardBtn = Array.from(document.querySelectorAll('.hand button')).find((b) =>
+				b.querySelector('b')?.textContent?.trim() === c.name
+			) as HTMLButtonElement;
+			cardBtn?.click();
+			await sleep();
+		}
+		const missingId = secret.need[secret.need.length - 1];
+		await waitFor(() => q(`[data-halo-alchemy-fill-secret="${missingId}"]`));
+		q<HTMLButtonElement>(`[data-halo-alchemy-fill-secret="${missingId}"]`).click();
+		await waitFor(() => !q(`[data-halo-alchemy-fill-secret="${missingId}"]`));
 	});
 });

@@ -170,6 +170,11 @@ export function extractCardsFromArtwork(
 	};
 }
 
+/** Extract matching owned alchemy cards directly from free-form text or a saved Workspace Prompt. */
+export function extractCardsFromText(text: string, ownedCards: readonly Card[]): ExtractedRecipe {
+	return extractCardsFromArtwork({ prompt: text, title: '', album: undefined }, ownedCards);
+}
+
 export interface GalleryResonance {
 	albumId: AlbumId;
 	albumName: string;

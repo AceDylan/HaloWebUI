@@ -510,7 +510,7 @@
 				</div>
 			</section>
 		{:else}
-			<Pipes />
+			<Pipes {routes} onBackToMap={() => (tab = 'map')} />
 		{/if}
 	</div>
 </div>

@@ -12,6 +12,7 @@ import {
 	setOrbitApprovalMinimized
 } from './approval-bridge';
 import { brew, cards, nearSecretOf, STARTERS } from './alchemy-data';
+import { constellations, constellationSign } from './base-data';
 import { extractCardsFromArtwork, galleryResonanceOf, hitsResonance } from './alchemy-gallery';
 import { rosterOf } from './crew-live';
 import { setOut } from './deck-engine';
@@ -360,5 +361,18 @@ describe('Wave 5 gameplay upgrades: work encounters, themed diner nights, near-s
 		expect(radar2.hasExclusiveHere).toBe(true);
 		expect(radar2.here[0].species.id).toBe('compass');
 		expect(radar2.moveTo).toBeNull();
+	});
+});
+
+describe('Wave 6: observatory constellation signs cover all constellations', () => {
+	it('provides distinct, non-empty signs for every constellation and a safe fallback', () => {
+		const seen = new Set<string>();
+		for (const c of constellations) {
+			const sign = constellationSign(c.id);
+			expect(sign.length).toBeGreaterThan(6);
+			seen.add(sign);
+		}
+		expect(seen.size).toBe(constellations.length);
+		expect(constellationSign('unknown-id')).toContain('星港');
 	});
 });

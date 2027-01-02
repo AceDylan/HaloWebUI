@@ -184,6 +184,7 @@
 				images={activePool.length >= 4 ? activePool : pool}
 				owner={$user?.id ?? ''}
 				onUse={canReturn ? use : null}
+				{onAlchemy}
 			/>
 		</section>
 		<img class="mate" src={artUrl(`pilot-${mascot}`)} alt="" />

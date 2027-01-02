@@ -43,6 +43,9 @@ vi.mock('$lib/apis/hermes', () => api);
 vi.mock('$lib/apis/image-studio', () => studio);
 vi.mock('$app/navigation', () => nav);
 vi.mock('$lib/utils', () => ({ copyToClipboard: vi.fn(async () => true) }));
+vi.mock('svelte-sonner', () => ({
+	toast: { success: vi.fn(), error: vi.fn(), info: vi.fn(), warning: vi.fn() }
+}));
 
 const sleep = (ms = 25) => new Promise((r) => setTimeout(r, ms));
 async function waitFor<T>(fn: () => T | null | undefined, timeoutMs = 4000): Promise<T> {
@@ -586,5 +589,105 @@ describe('Wave 5 gameplay upgrades: remix & near-secret in Alchemy, work night i
 		await sleep(25);
 		expect(q('[data-halo-exp-work]')?.textContent).toContain('测试验证中');
 		expect(document.body.textContent).toContain('靶场校炮');
+	});
+});
+
+describe('Wave 6 gameplay upgrades: Observatory work look & touch preview, PromptMatch streak & Alchemy jump, PromptForgeBar composer/studio handoff, Squad live shop chips', () => {
+	it('grants +1 observatory look on work days, shows sign, and previews collected constellation on tap', async () => {
+		const { todayCounts } = await import('./today');
+		const saveMod = await import('./save');
+		todayCounts.set({ task: 1, draw: 1 });
+		saveMod.save.set({ ...empty(), n: { 'sky.needle': 3 } });
+
+		const { default: Scope } = await import('./Scope.svelte');
+		app = new Scope({ target: document.body, props: { onClose: vi.fn() } });
+		await sleep(25);
+
+		expect(q('[data-halo-scope-bonus]')?.textContent).toContain('今日干活 +1 眼');
+		expect(q('[data-halo-scope-look]')?.textContent).toContain('还有 2 次');
+
+		// Tapping a collected constellation reveals its poetic line and sign without hover
+		q('[data-halo-scope-star="needle"]').click();
+		await sleep(20);
+		expect(document.body.textContent).toContain('夜里缝东西的人留下的。');
+		expect(q('[data-halo-scope-sign]')?.textContent).toContain('星象签：');
+
+		// Clicking 看一眼 consumes 1 look and displays a sign
+		q('[data-halo-scope-look]').click();
+		await sleep(20);
+		expect(q('[data-halo-scope-look]')?.textContent).toContain('还有 1 次');
+		expect(Boolean(q('[data-halo-scope-sign]'))).toBe(true);
+	});
+
+	it('tracks PromptMatch clean-win streak and jumps from round end straight into Alchemy', async () => {
+		await openPanel('treasure');
+		await waitFor(() => q('[data-halo-prompt-match="pair"]'));
+		for (let i = 0; i < 3; i++) {
+			q(`[data-halo-pm-img="${i}"]`).click();
+			await sleep(10);
+			q(`[data-halo-pm-clue="${i}"]`).click();
+			await sleep(10);
+		}
+		await waitFor(() => q('[data-halo-pm-streak="1"]'));
+		expect(q('[data-halo-pm-streak="1"]')?.textContent).toContain('连胜 ×1');
+
+		const alchemyBtn = await waitFor(() => q('[data-halo-pm-alchemy]') as HTMLButtonElement | null);
+		alchemyBtn.click();
+		await waitFor(() => q('[data-halo-alchemy-from-gallery]'));
+		expect(Boolean(q('[data-halo-alchemy-from-gallery]'))).toBe(true);
+	});
+
+	it('fills chat composer without auto-sending and hands off to Image Studio from PromptForgeBar', async () => {
+		localStorage.setItem('halo.play.open.prompt-forge-bar', '1');
+		const dispatched: unknown[] = [];
+		const onInput = (e: Event) => dispatched.push((e as CustomEvent).detail);
+		window.addEventListener('chat:set-input', onInput);
+
+		const { default: PromptForgeBar } = await import('./PromptForgeBar.svelte');
+		app = new PromptForgeBar({
+			target: document.body,
+			props: { owner: 'u-int', messageId: 'img-w6', prompt: '星港夜景里的白猫', live: true }
+		});
+		await sleep(30);
+
+		q('[data-halo-forge-card]').click();
+		await sleep(20);
+		q('[data-halo-forge-fill]').click();
+		await sleep(20);
+
+		expect(dispatched.length).toBe(1);
+		expect((dispatched[0] as { prompt: string; before: boolean }).prompt).toContain('星港夜景里的白猫');
+		expect((dispatched[0] as { before: boolean }).before).toBe(false);
+		expect(Boolean(q('[data-halo-forge-done]'))).toBe(true);
+
+		q('[data-halo-forge-studio]').click();
+		await sleep(20);
+		expect(nav.goto).toHaveBeenCalledWith('/workspace/images?tab=workbench');
+		const { takeHandoff } = await import('$lib/utils/handoff');
+		const handoff = takeHandoff(sessionStorage, 'studio', { ownerId: 'u-int' });
+		expect(handoff?.text).toContain('星港夜景里的白猫');
+		window.removeEventListener('chat:set-input', onInput);
+	});
+
+	it('surfaces live duty +pct chips on Squad roster and shop hire cards', async () => {
+		const stores = await import('$lib/stores');
+		stores.hermesBackgroundRuns.set([
+			{ run_id: 'r-w6-c', agent: 'officlaude', chat_id: 'c1', started_at: now - 30 } as any,
+			{ run_id: 'r-w6-x', agent: 'codex', chat_id: 'c2', started_at: now - 30 } as any,
+			{ run_id: 'r-w6-a', agent: 'offiagy', chat_id: 'c3', started_at: now - 30 } as any
+		]);
+		await openPanel('squad');
+		await waitFor(() => q('[data-halo-squad-roster-live]'));
+		expect(q('[data-halo-squad-roster-live]')?.textContent).toContain('在岗 +8%');
+
+		const startBtn = await waitFor(
+			() =>
+				Array.from(document.querySelectorAll('button')).find((b) =>
+					b.textContent?.trim() === '新组一队'
+				) as HTMLButtonElement | undefined
+		);
+		startBtn.click();
+		const chip = await waitFor(() => q('[data-halo-squad-shop-live]'));
+		expect(chip.textContent).toContain('+8%');
 	});
 });

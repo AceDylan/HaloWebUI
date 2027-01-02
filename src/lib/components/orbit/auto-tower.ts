@@ -9,7 +9,7 @@
  */
 import type { OrbitSave } from '$lib/apis/hermes';
 import { mark, marked, takePerk, TOWER_COINS } from './perk';
-import { add, num } from './save';
+import { add, addToday, earn, num, prefer, today } from './save';
 import { syncedRows } from './synced';
 
 export type AutoTowerMode = 'hermes' | 'answer' | 'discuss' | 'team';
@@ -104,6 +104,16 @@ export function evaluateTowerGuess(guess: AutoTowerMode, actual: AutoTowerMode) 
 	};
 }
 
+export const TOWER_STREAK_TARGET = 3;
+export const TOWER_STREAK_KEY = 'tw.streak3';
+export const TOWER_STREAK_BONUS = 50;
+
+export const towerStreakOf = (s: OrbitSave) => ({
+	current: typeof s.pref?.['tw.run'] === 'number' ? Math.max(0, Math.floor(s.pref['tw.run'])) : 0,
+	best: num(s, 'tw.best'),
+	bonusDone: today(s, TOWER_STREAK_KEY) > 0
+});
+
 /** Settle a pre-dispatch guess once the actual mode lands (call inside `change`). */
 export function settleTowerGuess(
 	s: OrbitSave,
@@ -112,12 +122,26 @@ export function settleTowerGuess(
 	actual: AutoTowerMode
 ): number {
 	const already = marked(s, 'tower', routeId);
+	let bonus = 0;
 	if (!already) {
 		add(s, 'tower.guess');
-		if (guess === actual) add(s, 'tower.hit');
+		if (guess === actual) {
+			add(s, 'tower.hit');
+			const nextRun = towerStreakOf(s).current + 1;
+			prefer(s, 'tw.run', nextRun);
+			const curBest = num(s, 'tw.best');
+			if (nextRun > curBest) add(s, 'tw.best', nextRun - curBest);
+			if (nextRun >= TOWER_STREAK_TARGET && today(s, TOWER_STREAK_KEY) === 0) {
+				addToday(s, TOWER_STREAK_KEY);
+				earn(s, TOWER_STREAK_BONUS);
+				bonus = TOWER_STREAK_BONUS;
+			}
+		} else {
+			prefer(s, 'tw.run', 0);
+		}
 		add(s, `tower.m.${actual}`);
 	}
-	return takePerk(s, 'tower', routeId, TOWER_COINS);
+	return takePerk(s, 'tower', routeId, TOWER_COINS) + bonus;
 }
 
 /** Unified atomic feedback recorder that returns newly earned coins (0 if already earned via guess). */

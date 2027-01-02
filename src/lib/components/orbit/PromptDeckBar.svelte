@@ -21,7 +21,9 @@
 		askedVars,
 		castOf,
 		claimDeckReward,
+		deckMasteryOf,
 		drawPromptCard,
+		drawPromptPack,
 		filledCard,
 		staleCards,
 		staleText,
@@ -39,6 +41,8 @@
 	let ready = false;
 	let alive = true;
 	let drawn: DrawnPromptCard | null = null;
+	let pack: DrawnPromptCard[] = [];
+	let packSeed = 0;
 	let values: Record<string, string> = {};
 	let said: (Said & { name: string })[] = [];
 	let busy = '';
@@ -69,6 +73,7 @@
 	});
 
 	$: audit = analyzePromptDeck(prompts);
+	$: mastery = deckMasteryOf($save);
 	$: stale = (void kept, staleCards(prompts, owner, num($save, 'deck.since') * 86400_000, stillAt));
 	$: asked = askedVars(drawn?.vars ?? []);
 
@@ -78,9 +83,25 @@
 	}
 
 	function drawOne() {
+		pack = [];
 		drawn = drawPromptCard(prompts, drawn?.id || '');
 		values = {};
 		sound('tap');
+	}
+
+	function drawPack() {
+		packSeed += 1;
+		drawn = null;
+		values = {};
+		pack = drawPromptPack(prompts, 3, packSeed);
+		sound('tap');
+	}
+
+	function chooseFromPack(card: DrawnPromptCard) {
+		drawn = card;
+		pack = [];
+		values = {};
+		sound('gem');
 	}
 
 	async function playCard() {
@@ -175,15 +196,33 @@
 			<div class="plb-text">
 				<b>指令卡组工坊</b>
 				<span class="plb-tag">{audit.rankLabel}</span>
+				{#if mastery.draws > 0 || mastery.cast > 0}
+					<span class="plb-tag" data-halo-pd-mastery>出牌 {mastery.draws}{#if mastery.cast} · 铸造 {mastery.cast}{/if}</span>
+				{/if}
 				<small>
 					{#if audit.total}共 {audit.total} 张{#if audit.withVarsCount}，{audit.withVarsCount} 张带变量{/if}{#if audit.withDispatchCount}，{audit.withDispatchCount} 张带预设{/if} · {/if}{audit.tip}
 				</small>
 			</div>
+			<button type="button" class="plb-btn" data-halo-pd-pack on:click={drawPack}>
+				{pack.length ? '换三张' : '抽三选一'}
+			</button>
 			<button type="button" class="plb-btn" data-halo-pd-draw on:click={drawOne}>
 				{drawn ? '再抽一卡' : '手气抽一卡'}
 			</button>
 			<PlayOff id="prompt-deck" />
 		</header>
+
+		{#if pack.length}
+			<div class="pd-pack" data-halo-pd-slots>
+				{#each pack as card (card.id)}
+					<button type="button" class="pd-slot" data-halo-pd-slot={card.id} on:click={() => chooseFromPack(card)}>
+						<b>{card.name}</b>
+						{#if card.command}<code>{card.command}</code>{/if}
+						<small>{card.content.slice(0, 48)}{card.content.length > 48 ? '…' : ''}</small>
+					</button>
+				{/each}
+			</div>
+		{/if}
 
 		{#if drawn}
 			<div class="plb-item pd-card" data-halo-pd-card={drawn.id}>
@@ -241,6 +280,33 @@
 {/if}
 
 <style>
+	.pd-pack {
+		display: grid;
+		grid-template-columns: repeat(auto-fit, minmax(150px, 1fr));
+		gap: 7px;
+	}
+	.pd-slot {
+		display: flex;
+		flex-direction: column;
+		gap: 3px;
+		padding: 8px 10px;
+		border-radius: 11px;
+		background: rgba(120, 130, 160, 0.1);
+		box-shadow: inset 0 0 0 1px rgba(120, 130, 160, 0.25);
+		text-align: left;
+		cursor: pointer;
+	}
+	.pd-slot:hover {
+		box-shadow: inset 0 0 0 1.5px #e0a100;
+	}
+	.pd-slot b {
+		font-size: 12.5px;
+	}
+	.pd-slot small {
+		font-size: 11.5px;
+		opacity: 0.78;
+		line-height: 1.4;
+	}
 	.pd-card {
 		flex-direction: column;
 		align-items: stretch;

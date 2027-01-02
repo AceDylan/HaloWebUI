@@ -6,7 +6,7 @@
 	import { keepDiscussionSide, type DiscussAsk, type DiscussSideNote } from '$lib/apis/discussions';
 	import { artUrl } from './art';
 	import { WINNER } from '$lib/components/discuss/model';
-	import { SIDES, sideStep, sideWords, type Side } from './debate';
+	import { agreeWithJudgeOf, debateStanceStatsOf, SIDES, sideStep, sideWords, type Side } from './debate';
 	import { marked, recent, SIDE_COINS, takePerk } from './perk';
 	import { add, change, closeSave, openSave, save } from './save';
 	import { buzz, play, setMuted } from './sfx';
@@ -22,6 +22,8 @@
 	let paid = 0;
 	$: step = sideStep(ask, note);
 	$: judge = ask.conclusion?.winner ? `主持人判${WINNER[ask.conclusion.winner]}` : '';
+	$: agree = agreeWithJudgeOf(ask, note);
+	$: stanceStats = debateStanceStatsOf($save);
 
 	onMount(() => {
 		void openSave(owner).finally(() => (ready = true));
@@ -71,7 +73,17 @@
 			{:else if step === 'who'}
 				<b>是谁说动了你？</b><small>你从{SIDES.find((one) => one.id === note?.before)?.label}变成了{SIDES.find((one) => one.id === note?.after)?.label}</small>
 			{:else if note}
-				<b>{sideWords(ask, note)}</b>{#if judge}<small>{judge}</small>{/if}
+				<b>{sideWords(ask, note)}</b>
+				{#if judge || agree}
+					<small>
+						{judge}{#if judge && agree} · {/if}{#if agree}<span data-halo-side-match>{agree}</span>{/if}
+					</small>
+				{/if}
+				{#if stanceStats.total > 0}
+					<small data-halo-side-persona>
+						你的辩论风格：{stanceStats.persona}（累计 {stanceStats.total} 场 · 被说动 {stanceStats.moved} 次）
+					</small>
+				{/if}
 			{/if}
 		</div>
 		{#if step === 'before' || step === 'wait' || step === 'after'}

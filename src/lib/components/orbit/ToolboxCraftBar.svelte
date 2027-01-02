@@ -16,7 +16,9 @@
 	import { change, closeSave, openSave, save } from './save';
 	import { buzz, play, setMuted } from './sfx';
 	import {
+		claimCraftMilestone,
 		claimCraftReward,
+		craftMilestonesOf,
 		craftRewarded,
 		craftStatsOf,
 		dropLine,
@@ -27,7 +29,8 @@
 		linesOf,
 		nameOfLine,
 		summarizeCompression,
-		usedToolKeys
+		usedToolKeys,
+		type CraftMilestone
 	} from './toolbox-craft';
 
 	const open = foldOf('toolbox-craft-bar');
@@ -52,6 +55,8 @@
 	$: litKeys = usedToolKeys($save);
 	$: litSet = new Set(litKeys);
 	$: stats = craftStatsOf($save);
+	$: milestones = craftMilestonesOf($save, stats.toolsLit);
+	$: readyMilestone = milestones.find((m) => m.done && !m.claimed)?.milestone ?? null;
 	$: lines = linesOf($save);
 	$: compressSummary =
 		currentTool?.key === 'image' && $latestCompressSignal
@@ -85,6 +90,18 @@
 		plan.set(line);
 		void goto(toolHref(line[0]));
 	}
+
+	function claimMilestone(m: CraftMilestone) {
+		let ok = false;
+		change((s) => {
+			ok = claimCraftMilestone(s, m, stats.toolsLit);
+		});
+		if (!ok) return;
+		paid = m.coins;
+		setMuted($save.pref.mute === true);
+		play('win');
+		buzz(30);
+	}
 </script>
 
 {#if ready && !$offPlays.has('toolbox-craft')}
@@ -104,6 +121,11 @@
 				{/if}
 			</div>
 
+			{#if readyMilestone}
+				<button type="button" class="plb-btn is-gold" data-halo-tc-milestone={readyMilestone.id} on:click={() => readyMilestone && claimMilestone(readyMilestone)}>
+					领「{readyMilestone.name}」+{readyMilestone.coins}
+				</button>
+			{/if}
 			<FoldButton open={$open} label="图鉴" toggle={open.toggle} />
 			<PlayOff id="toolbox-craft" />
 		</header>
@@ -141,9 +163,14 @@
 			{:else if !currentTool}
 				<div class="plb-row" aria-label="工坊工具图鉴">
 					{#each TOOLS as item (item.key)}
-						<span class="plb-chip {litSet.has(item.key) ? 'is-lit' : ''}" data-halo-tc-badge={item.key}>
+						<button
+							type="button"
+							class="plb-chip tc-jump {litSet.has(item.key) ? 'is-lit' : ''}"
+							data-halo-tc-badge={item.key}
+							on:click={() => void goto(toolHref(item.key))}
+						>
 							{litSet.has(item.key) ? '★' : '○'} {item.label}
-						</span>
+						</button>
 					{/each}
 				</div>
 			{:else}

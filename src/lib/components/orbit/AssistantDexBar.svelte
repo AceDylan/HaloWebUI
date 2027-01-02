@@ -5,6 +5,7 @@
 	import { artUrl } from './art';
 	import {
 		claimableDexMilestones,
+		pickDexSpotlight,
 		summarizeDex,
 		takeDexMilestones,
 		type DexFilter,
@@ -18,10 +19,20 @@
 	export let filter: DexFilter = 'all';
 	export let ready = false;
 
+	let rollSeed = 0;
+
 	$: summary = summarizeDex(rows, stats);
 	$: pct = summary.total ? Math.round((summary.lit / summary.total) * 100) : 0;
 	$: claimable = ready ? claimableDexMilestones($save, summary.lit) : [];
 	$: claimCoins = claimable.reduce((sum, m) => sum + m.coins, 0);
+	$: canRoll = summary.unlit > 0 || summary.dormant > 0;
+	$: spotlight = rollSeed > 0 ? pickDexSpotlight(rows, stats, rollSeed - 1) : null;
+
+	function rollOne() {
+		rollSeed += 1;
+		setMuted($save.pref.mute === true);
+		play('tap');
+	}
 
 	const chips: Array<{ key: DexFilter; label: (s: typeof summary) => string }> = [
 		{ key: 'all', label: (s) => `全部 ${s.total}` },
@@ -63,7 +74,19 @@
 					<span>领 {claimCoins} 星币</span>
 				</button>
 			{/if}
+			{#if canRoll}
+				<button type="button" class="dex-roll" data-halo-dex-roll on:click={rollOne}>
+					{spotlight ? '再抽一位' : '盲抽试用'}
+				</button>
+			{/if}
 		</div>
+		{#if spotlight}
+			<div class="dex-spot" data-halo-dex-spotlight={spotlight.row.id}>
+				<span class="dex-spot-tag">{spotlight.label}</span>
+				<b>{spotlight.row.name || spotlight.row.id}</b>
+				<a class="dex-spot-go" href={`/?models=${encodeURIComponent(spotlight.row.id)}`}>去聊聊 →</a>
+			</div>
+		{/if}
 		<div class="dex-filters" role="group" aria-label="按图鉴状态筛选">
 			{#each chips as chip (chip.key)}
 				<button
@@ -157,6 +180,50 @@
 	.dex-claim img {
 		width: 20px;
 		height: 20px;
+	}
+	.dex-roll {
+		flex: none;
+		min-height: 36px;
+		padding: 0 12px;
+		border-radius: 11px;
+		background: rgba(255, 255, 255, 0.14);
+		color: #ffe7a6;
+		font-size: 12.5px;
+		font-weight: 750;
+	}
+	.dex-spot {
+		display: flex;
+		flex-wrap: wrap;
+		align-items: center;
+		gap: 6px 10px;
+		padding: 7px 10px;
+		border-radius: 12px;
+		background: rgba(255, 255, 255, 0.1);
+		font-size: 12.5px;
+	}
+	.dex-spot-tag {
+		padding: 1px 7px;
+		border-radius: 999px;
+		background: rgba(255, 200, 61, 0.25);
+		color: #ffe7a6;
+		font-size: 11px;
+		font-weight: 750;
+	}
+	.dex-spot b {
+		flex: 1 1 8rem;
+		min-width: 0;
+		overflow: hidden;
+		text-overflow: ellipsis;
+		white-space: nowrap;
+	}
+	.dex-spot-go {
+		padding: 4px 10px;
+		border-radius: 999px;
+		background: #ffc83d;
+		color: #2a1440;
+		font-size: 12px;
+		font-weight: 800;
+		text-decoration: none;
 	}
 	.dex-filters {
 		display: flex;

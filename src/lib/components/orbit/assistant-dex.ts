@@ -72,6 +72,7 @@ export function dormantOf(
 
 export interface ModelRowLike {
 	id: string;
+	name?: string | null;
 	created_at?: number | null;
 }
 
@@ -128,4 +129,30 @@ export function takeDexMilestones(save: OrbitSave, litCount: number): number {
 	}
 	if (coins) earn(save, coins);
 	return coins;
+}
+
+export interface DexSpotlight<T extends ModelRowLike = ModelRowLike> {
+	row: T;
+	reason: 'unlit' | 'dormant';
+	label: string;
+}
+
+/** Pick one unlit (preferred) or dormant assistant to spotlight for zero-LLM discovery. */
+export function pickDexSpotlight<T extends ModelRowLike>(
+	rows: readonly T[],
+	stats: Record<string, AssistantUsageStat>,
+	seed = 0,
+	nowSec = Math.floor(Date.now() / 1000)
+): DexSpotlight<T> | null {
+	const unlit = rows.filter((r) => (stats[r.id]?.total_uses ?? 0) === 0);
+	if (unlit.length) {
+		const row = unlit[Math.abs(Math.floor(seed)) % unlit.length];
+		return { row, reason: 'unlit', label: '待点亮新专家' };
+	}
+	const dormant = rows.filter((r) => dormantOf(stats[r.id], r.created_at, nowSec).dormant);
+	if (dormant.length) {
+		const row = dormant[Math.abs(Math.floor(seed)) % dormant.length];
+		return { row, reason: 'dormant', label: '久未启用 · 唤醒试用' };
+	}
+	return null;
 }

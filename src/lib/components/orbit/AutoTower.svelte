@@ -23,8 +23,10 @@
 		settleTowerGuess,
 		submitTowerFeedback,
 		TOWER_MODES,
+		TOWER_STREAK_TARGET,
 		towerModeLabel,
 		towerProfileOf,
+		towerStreakOf,
 		type AutoTowerMode,
 		type AutoTowerVerdict
 	} from './auto-tower';
@@ -82,6 +84,7 @@
 	$: actualMode = isTowerMode(mode) ? mode : null;
 	$: result = dispatched && guess && actualMode ? evaluateTowerGuess(guess, actualMode) : null;
 	$: profile = towerProfileOf($save);
+	$: streak = towerStreakOf($save);
 	$: altModes = actualMode ? TOWER_MODES.filter((m) => m.key !== actualMode) : [];
 
 	// Auto-settle a pre-dispatch guess as soon as dispatch arrives and save is ready
@@ -181,6 +184,11 @@
 					{#if profile.guesses > 0}
 						<span class="plb-tag" data-halo-tower-profile>默契 {profile.hitRate}%（{profile.hits}/{profile.guesses}）</span>
 					{/if}
+					{#if streak.current > 0}
+						<span class="plb-tag is-good" data-halo-tower-streak={streak.current}>
+							连中 ×{streak.current}{#if !streak.bonusDone && streak.current < TOWER_STREAK_TARGET}（冲 {TOWER_STREAK_TARGET} 连）{/if}
+						</span>
+					{/if}
 				</span>
 				<div class="plb-row" role="group" aria-label="预测自动分流目标">
 					{#each TOWER_MODES as item (item.key)}
@@ -203,6 +211,9 @@
 				{#if result}
 					<div class="tw-reveal {result.matched ? 'is-good' : ''}" role="status" data-halo-tower-reveal={result.matched ? 'hit' : 'miss'}>
 						<b>{result.headline}</b>
+						{#if result.matched && streak.current >= 2}
+							<span class="plb-tag is-good" data-halo-tower-streak={streak.current}>连中 ×{streak.current}</span>
+						{/if}
 						{#if paid}<em class="plb-coin">+{paid} 星币</em>{/if}
 					</div>
 				{/if}

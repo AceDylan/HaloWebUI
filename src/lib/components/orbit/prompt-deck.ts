@@ -8,6 +8,7 @@
 import type { OrbitSave } from '$lib/apis/hermes';
 import type { Said } from '$lib/apis/prompts/use';
 import { DECK_COINS, marked, takePerk } from './perk';
+import { hash, seeded, shuffle } from './rand';
 import { add, num } from './save';
 
 export interface PromptCardLike {
@@ -204,4 +205,32 @@ export function deckStatsOf(s: OrbitSave) {
 		runs: num(s, 'perk.deck'),
 		draws: num(s, 'deck.draws')
 	};
+}
+
+export function deckMasteryOf(s: OrbitSave) {
+	return {
+		runs: num(s, 'perk.deck'),
+		draws: num(s, 'deck.draws'),
+		cast: num(s, 'deck.cast')
+	};
+}
+
+/** Deal a 3-card pack (pick 1 of 3) from active user prompts, topping up with starter cards if needed. */
+export function drawPromptPack(
+	prompts: readonly PromptCardLike[],
+	count = 3,
+	seed = 1
+): DrawnPromptCard[] {
+	const active: DrawnPromptCard[] = (prompts ?? [])
+		.filter((p) => p.is_active !== false && (p.content || p.name))
+		.map((picked) => ({
+			id: picked.id,
+			name: (picked.name || picked.command || '未命名指令').trim(),
+			command: (picked.command || '').trim(),
+			content: String(picked.content || '').trim(),
+			vars: extractPromptVars(picked.content),
+			isStarter: false
+		}));
+	const pool = active.length >= count ? active : [...active, ...STARTER_CARDS];
+	return shuffle(pool, seeded(hash(`pdpack.${seed}`))).slice(0, Math.min(count, pool.length));
 }

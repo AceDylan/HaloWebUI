@@ -9,7 +9,7 @@ import { writable } from 'svelte/store';
 import type { OrbitSave } from '$lib/apis/hermes';
 import { TOOLS } from '$lib/utils/toolbox/tools';
 import { CRAFT_COINS, marked, takePerk } from './perk';
-import { add, docOf, num, write } from './save';
+import { add, docOf, earn, num, own, write } from './save';
 
 export interface CompressBatchSignal {
 	batchKey: string;
@@ -161,3 +161,39 @@ export const hasLine = (s: OrbitSave, line: readonly string[]) => linesOf(s).som
 export const keepLine = (s: OrbitSave, line: readonly string[]) =>
 	write(s, LINES_DOC, JSON.stringify([[...line], ...linesOf(s).filter((one) => !same(one, line))].slice(0, LINES_MOST)));
 export const dropLine = (s: OrbitSave, line: readonly string[]) => write(s, LINES_DOC, JSON.stringify(linesOf(s).filter((one) => !same(one, line))));
+
+// ---- 工具图鉴里程碑 ----
+export interface CraftMilestone {
+	id: string;
+	key: string;
+	name: string;
+	need: number;
+	coins: number;
+	candy: number;
+	shards: number;
+}
+
+export const CRAFT_MILESTONES: readonly CraftMilestone[] = [
+	{ id: 'm4', key: 'tc.m4', name: '见习工匠', need: 4, coins: 120, candy: 0, shards: 4 },
+	{ id: 'm8', key: 'tc.m8', name: '熟练技师', need: 8, coins: 260, candy: 1, shards: 8 },
+	{ id: 'm12', key: 'tc.m12', name: '全能总工', need: 12, coins: 500, candy: 2, shards: 15 }
+];
+
+export function craftMilestonesOf(s: OrbitSave, litCount: number) {
+	return CRAFT_MILESTONES.map((milestone) => ({
+		milestone,
+		done: litCount >= milestone.need,
+		claimed: Array.isArray(s.own) && s.own.includes(milestone.key)
+	}));
+}
+
+/** To be called inside `change`. Pays a tool-codex milestone once. */
+export function claimCraftMilestone(s: OrbitSave, milestone: CraftMilestone, litCount: number): boolean {
+	if (litCount < milestone.need) return false;
+	if (Array.isArray(s.own) && s.own.includes(milestone.key)) return false;
+	own(s, milestone.key);
+	earn(s, milestone.coins);
+	if (milestone.candy) add(s, 'candy.in', milestone.candy);
+	if (milestone.shards) add(s, 'shard.in', milestone.shards);
+	return true;
+}

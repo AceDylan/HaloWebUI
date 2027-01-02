@@ -12,6 +12,7 @@
 	import { TOWER_ALERT_COINS, towerLiveOf } from './live-boosts';
 	import { incomeOf, portLevel, portTitle, readLayout, buildingOf, takeIncome, waitingOf, type Item } from './base-data';
 	import BaseView from './BaseView.svelte';
+	import { cityRows, loadCity, recallCity } from './city-live';
 	import {
 		CRATES_KEPT,
 		cratesOf,
@@ -49,7 +50,7 @@
 	import { maps } from './tower-data';
 	import { chapters } from './voyage-data';
 	import { loadToday, todayCounts } from './today';
-	import { askErrand, calm, placeNames, type Place } from './ui';
+	import { askErrand, calm, placeNames, type Place, yardCorner } from './ui';
 	import { loadVoyages } from './voyages';
 	import Waits from './Waits.svelte';
 	import { gainsOf, waitCount, waitsOf, waitsShown, type Gains } from './waits';
@@ -88,6 +89,10 @@
 	onMount(() => {
 		void Promise.all([loadTotals(30_000), tasks ? loadVoyages(30_000) : null, tasks ? loadCrew(30_000) : null]).finally(() => (known = true));
 		if ($user?.id) void loadErrands($user.id, tasks);
+		if (tasks) {
+			recallCity();
+			void loadCity();
+		}
 		getGalleryAlbums(localStorage.token).then(
 			(found) => !gone && (albums = found.albums),
 			() => undefined // the rest of the port does without it
@@ -162,7 +167,7 @@
 	$: allDone = claimed.every(Boolean);
 	$: next = ranks[fleet.rank + 1];
 	$: items = readLayout($save);
-	$: income = incomeOf($save, items, fleet);
+	$: income = incomeOf($save, items, fleet, $cityRows);
 	$: waiting = waitingOf($save, income.rate, now);
 	$: pendingTakeouts = ($takeoutRevision, $offPlays.has('takeout') ? 0 : pendingTakeoutCount($save, $hermesBackgroundRuns));
 	$: liveTide = fishingTideOf({
@@ -242,7 +247,8 @@
 		lineLeft = setTimeout(() => (line = ''), 6000);
 	}
 	/** A building is the door to its game; the rest of the deck leads to 星港建设. */
-	function knock(e: CustomEvent<{ item: Item | null }>) {
+	function knock(e: CustomEvent<{ item: Item | null; lot: string | null }>) {
+		if (e.detail.lot) yardCorner.set('city');
 		go(buildingOf(e.detail.item?.kind ?? '')?.place ?? 'base');
 	}
 	function collect() {

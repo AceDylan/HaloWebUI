@@ -1,9 +1,10 @@
 import type { GalleryImage } from '$lib/utils/image-studio-storage';
 import { get } from 'svelte/store';
 import { toast } from 'svelte-sonner';
-import { backToRound, type Place } from './ui';
+import { backToRound, holdClose, type Place, placeNames, type YardCorner, yardCorner } from './ui';
 
 let busy = false;
+let moveTo: ((place: Place) => void) | null = null;
 
 /** Opens 星港 at one of its places. `onUse`: the image studio takes a prompt back to its workbench. */
 export async function launch(
@@ -18,12 +19,34 @@ export async function launch(
 	try {
 		const { default: Panel } = await import('./Panel.svelte');
 		const panel = new Panel({ target: document.body, props: { place, images, onUse, seedImage } });
+		moveTo = (to) => panel.$set({ place: to });
 		panel.$on('close', () => {
 			panel.$destroy();
 			busy = false;
+			moveTo = null;
 		});
 	} catch {
 		busy = false;
 		toast.error('打开失败，请刷新后再试');
 	}
+}
+
+const CORNERS: readonly string[] = ['city', 'reclaim', 'collect'] satisfies YardCorner[];
+/** The address of the port, and of each place in it: /port, /port/fishing, /port/city… The Hub leads here
+ * with it. Lies over the page that is open; a port that is open already goes there. null: another page. */
+export function portPathOf(path: string): { place: Place; corner: YardCorner } | null {
+	const found = /^\/port(?:\/([a-z]*))?\/?(?:[?#].*)?$/.exec(path);
+	if (!found) return null;
+	const name = found[1] ?? '';
+	if (CORNERS.includes(name)) return { place: 'base', corner: name as YardCorner };
+	return { place: name in placeNames ? (name as Place) : 'port', corner: '' };
+}
+export function launchPath(path: string): boolean {
+	const to = portPathOf(path);
+	if (!to) return false;
+	yardCorner.set(to.corner);
+	// a round under way is not left for it
+	if (!moveTo || get(backToRound)) void launch(to.place);
+	else if (!get(holdClose)) moveTo(to.place);
+	return true;
 }

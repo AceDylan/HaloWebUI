@@ -1,9 +1,12 @@
 <script lang="ts">
-	// 星港建设: put things down, raise them, collect what the port earned.
-	import { onDestroy } from 'svelte';
+	// 星港建设: the deck and 数字城区 on one map. Put things down, raise them, collect what they earn;
+	// send the partners to use what stands there (acts.ts).
+	import { onDestroy, onMount, tick } from 'svelte';
 	import type { RunnerVoyage } from '$lib/apis/hermes';
+	import { acts } from './acts';
 	import { artUrl } from './art';
 	import {
+		arranged,
 		buildingOf,
 		buildings,
 		CHARM_REACH,
@@ -13,6 +16,7 @@
 		goalsWaiting,
 		forgeOf,
 		freeSpot,
+		groundOf,
 		incomeOf,
 		landCost,
 		LEVEL_MAX,
@@ -38,41 +42,65 @@
 		type Building,
 		type Item
 	} from './base-data';
-	import { itemArt } from './base-draw';
+	import { type Area, itemArt } from './base-draw';
 	import BaseView from './BaseView.svelte';
+	import { buyPlot, GIFT_COINS, grantWish, type LotNow, lotsNow, openGifts, plotPrice, plotsOf, type Wish, wishesOf, writeWishes } from './city-data';
+	import { cityRows, loadCity, recallCity } from './city-live';
 	import Dorm from './Dorm.svelte';
+	import { type FolkEvent, type Spot, stepper } from './folk';
+	import { CITY_X, type LotId, plotOffers } from './ground';
+	import { faceArt, heroAt } from './heroes';
+	import Reclaim from './Reclaim.svelte';
 	import Scope from './Scope.svelte';
 	import { alloyOf, type Fleet } from './orbit';
-	import { add, addToday, atLeast, change, coinsOf, num, save, write } from './save';
+	import { add, addToday, atLeast, change, coinsOf, earn, num, own, save, write } from './save';
 	import { buzz, play } from './sfx';
-	import type { Place } from './ui';
+	import { type Place, type YardCorner, yardCorner } from './ui';
+	import { bookWaiting, didKey, fillWishes, FIRST_COINS, nameOfKind, nextWish, wishDone } from './wishes';
+	import YardBook from './YardBook.svelte';
+	import YardSet from './YardSet.svelte';
+	import YardWish from './YardWish.svelte';
 
 	export let fleet: Fleet;
 	export let voyages: RunnerVoyage[];
 	export let go: (place: Place) => void;
 
-	type Tab = 'build' | 'decor' | 'road' | 'land';
+	type Tab = 'build' | 'decor' | 'road' | 'land' | 'wish' | 'book' | 'set';
 	let view: BaseView;
 	// a bare deck opens with the shop out, so there is something to do
 	let tab: Tab | '' = portLevel($save) <= 1 ? 'build' : '';
+	let area: Area = 'deck';
 	let holding = '';
+	let flip = false;
 	let moving: Item | null = null;
 	let picked: Item | null = null;
-	let room: '' | 'dorm' | 'scope' = '';
+	let lot: LotId | null = null;
+	/** the partner one looks at, and whether the view goes along; `sending`: choosing where to */
+	let who = -1;
+	let following = false;
+	let sending = false;
+	let room: '' | 'dorm' | 'scope' | 'reclaim' = '';
+	/** layouts before the last changes, to go back to */
+	let past: string[] = [];
 	let note = '';
 	let noteLeft: ReturnType<typeof setTimeout>;
 	let now = Date.now();
+	/** one more whenever somebody starts or stops using something */
+	let beat = 0;
 	const clock = setInterval(() => (now = Date.now()), 15_000);
+	const watch = setInterval(() => beat++, 1000);
 	onDestroy(() => {
 		clearInterval(clock);
+		clearInterval(watch);
 		clearTimeout(noteLeft);
 	});
 
 	$: items = readLayout($save);
 	$: size = sizeOf($save);
+	$: ground = groundOf($save);
 	$: coins = coinsOf($save);
 	$: alloy = alloyOf(fleet, $save);
-	$: income = incomeOf($save, items, fleet);
+	$: income = incomeOf($save, items, fleet, $cityRows);
 	$: waiting = waitingOf($save, income.rate, now);
 	$: forge = forgeOf($save, voyages);
 	$: total = portLevel($save);
@@ -85,18 +113,61 @@
 	$: price = home && homeLevel < LEVEL_MAX ? upCost(home, homeLevel) : null;
 	$: nextLand = num($save, 'base.land') + 1;
 
+	// ---- the city ----
+	$: lots = $cityRows ? lotsNow($cityRows, $save) : [];
+	$: gifts = lots.reduce((sum, l) => sum + l.fresh, 0);
+	$: here = lot ? (lots.find((l) => l.lot.id === lot) ?? null) : null;
+	$: plotCost = plotPrice(plotsOf($save).length);
+	$: plots = lots.length ? plotOffers(ground).length : 0;
+	$: cut = lots.length > 0 && !stepper(items, ground)(size - 1, ground.bridge.y);
+
+	// ---- who uses what ----
+	$: spot = (items, beat, view && ($cityRows, chosen ? view.spotOf(chosen) : lot ? view.spotOf(lot) : undefined));
+	$: act = spot ? acts[spot.kind] : undefined;
+	$: users = (beat, spot ? view.folk.walkers.filter((w) => w.use?.spot.key === spot?.key) : []);
+	$: person = (beat, view ? view.folk.walkers.find((w) => w.who === who) : undefined);
+	$: doing = person?.use ? `${person.use.on ? '正在' : '正去'}${acts[person.use.spot.kind].name}` : person?.talk ? '正在聊天' : '在散步';
+	$: standing = (items, lots, beat, new Set(view ? view.folk.spots.map((s) => s.kind) : []));
+	$: granted = wishesOf($save).filter((w) => wishDone($save, items, w)).length;
+	$: booked = bookWaiting($save);
+
+	onMount(() => {
+		recallCity();
+		void loadCity();
+	});
+	$: if (view && $yardCorner) turnTo($yardCorner);
+	function turnTo(corner: YardCorner) {
+		yardCorner.set('');
+		room = corner === 'reclaim' ? 'reclaim' : '';
+		if (corner === 'city') view.show('city');
+		if (corner === 'collect') collect();
+	}
 	// The till runs from the first visit on.
 	$: if (!num($save, 'base.at')) change((s) => atLeast(s, 'base.at', Math.floor(Date.now() / 1000)));
+	const about = () => (view ? view.folk.walkers.map((w) => w.who) : []);
+	$: if (view && wishesOf($save).length < 3) change((s) => void fillWishes(s, items, about()));
 
 	function tell(text: string) {
 		note = text;
 		clearTimeout(noteLeft);
 		noteLeft = setTimeout(() => (note = ''), 2600);
 	}
-	const lay = (next: Item[]) => change((s) => write(s, 'base', writeLayout(next)));
+	function lay(next: Item[]) {
+		past = [...past, writeLayout(items)].slice(-30);
+		change((s) => write(s, 'base', writeLayout(next)));
+	}
+	function undo() {
+		const last = past.at(-1);
+		if (!last) return;
+		past = past.slice(0, -1);
+		picked = moving = null;
+		holding = tab === 'road' ? 'road' : '';
+		change((s) => write(s, 'base', last));
+		play('tap', 0.8);
+	}
 
 	function collect() {
-		const got = waiting;
+		const got = waitingOf($save, incomeOf($save, readLayout($save), fleet, $cityRows).rate);
 		if (got < 1) return;
 		change((s) => takeIncome(s, got));
 		now = Date.now();
@@ -111,18 +182,36 @@
 		play('chest');
 		tell(`${got.tasks} 件真任务的材料，炼出 ${got.alloy} 块合金`);
 	}
+	function unwrap(rows: LotNow[]) {
+		const n = rows.reduce((sum, r) => sum + r.fresh, 0);
+		if (!n) return;
+		change((s) => void openGifts(s, rows));
+		play('chest');
+		buzz(40);
+		tell(`${n} 件真事竣工，得 ${n * GIFT_COINS} 星币`);
+		for (const w of about()) view.folk.cheer(w, '★');
+	}
 
 	function hold(kind: string) {
 		moving = picked = null;
+		lot = null;
+		who = -1;
 		holding = holding === kind ? '' : kind;
+		flip = false;
 		play('tap');
-		if (holding) tell('点甲板上的空位放下');
+		if (holding) tell('点空位放下');
 	}
 	/** Pay if none is in the store. False when it cannot be had. */
 	function obtain(kind: string): boolean {
 		if (storedOf($save, items, kind) > 0) return true;
 		const b = buildingOf(kind);
-		const cost = b ? b.coins : kind === 'road' ? ROAD_COINS : decorOf(kind)?.coins ?? Infinity;
+		const d = decorOf(kind);
+		if (d?.pop) {
+			tell(`${d.name}要去开荒里盖`);
+			play('no');
+			return false;
+		}
+		const cost = b ? b.coins : kind === 'road' ? ROAD_COINS : (d?.coins ?? Infinity);
 		if (coins < cost) {
 			tell(`还差 ${cost - coins} 星币`);
 			play('no');
@@ -139,8 +228,8 @@
 		return true;
 	}
 	function put(kind: string, x: number, y: number): boolean {
-		const item = { kind, x, y };
-		if (!fits(items, item, size)) {
+		const item: Item = { kind, x, y, ...(flip ? { flip } : {}) };
+		if (!fits(items, item, ground)) {
 			tell('这里放不下');
 			play('no');
 			return false;
@@ -151,12 +240,13 @@
 		buzz(12);
 		return true;
 	}
-	function onTap(e: CustomEvent<{ x: number; y: number; item: Item | null }>) {
+	const same = (a: Item, b: Item | null) => a.kind === b?.kind && a.x === b.x && a.y === b.y;
+	function onTap(e: CustomEvent<{ x: number; y: number; item: Item | null; lot: LotId | null }>) {
 		const { x, y, item } = e.detail;
 		if (moving) {
-			const rest = items.filter((i) => !(i.kind === moving?.kind && i.x === moving.x && i.y === moving.y));
-			const to = { kind: moving.kind, x, y };
-			if (!fits(rest, to, size)) {
+			const rest = items.filter((i) => !same(i, moving));
+			const to: Item = { kind: moving.kind, x, y, ...(flip ? { flip } : {}) };
+			if (!fits(rest, to, ground)) {
 				tell('这里放不下');
 				return play('no');
 			}
@@ -178,23 +268,71 @@
 			}
 			return;
 		}
-		if (item && item.kind !== 'road') {
-			picked = item;
+		who = -1;
+		sending = false;
+		picked = item && item.kind !== 'road' ? item : null;
+		lot = item ? null : e.detail.lot;
+		if (picked || lot) {
 			tab = '';
 			play('tap');
-		} else picked = null;
+		}
 	}
 	function onPaint(e: CustomEvent<{ x: number; y: number }>) {
 		const item = { kind: 'road', ...e.detail };
-		if (fits(items, item, size) && obtain('road')) {
+		if (fits(items, item, ground) && obtain('road')) {
 			lay([...items, item]);
 			play('snap', 1.3);
 		}
 	}
 	function away(item: Item) {
-		lay(items.filter((i) => i !== item && !(i.kind === item.kind && i.x === item.x && i.y === item.y)));
+		lay(items.filter((i) => !same(i, item)));
 		if (picked === item) picked = null;
 		play('tap', 0.8);
+	}
+	function shift() {
+		moving = chosen;
+		holding = chosen?.kind ?? '';
+		flip = !!chosen?.flip;
+		tell('点新的位置');
+	}
+	function turn() {
+		if (holding) return void (flip = !flip);
+		if (!chosen) return;
+		const { kind, x, y } = chosen;
+		const turned: Item = { kind, x, y, ...(chosen.flip ? {} : { flip: true }) };
+		lay(items.map((i) => (same(i, chosen) ? turned : i)));
+		picked = turned;
+		play('tap');
+	}
+	const inArea = (x: number) => area === 'all' || x >= CITY_X === (area === 'city');
+	const areas: Area[] = ['deck', 'city', 'all'];
+	const areaNames: Record<Area, string> = { deck: '甲板', city: '城区', all: '全景' };
+	function clear() {
+		const rest = items.filter((i) => !decorOf(i.kind) || !inArea(i.x));
+		if (rest.length === items.length) return tell('这一片没有装饰');
+		tell(`收起了 ${items.length - rest.length} 件，不满意可以撤销`);
+		lay(rest);
+		play('tap', 0.8);
+	}
+	function arrange() {
+		const stored = decors.flatMap((d) => Array<string>(storedOf($save, items, d.id)).fill(d.id));
+		const next = arranged(items, stored, ground, (x) => inArea(x));
+		if (next.length === items.length) return tell(stored.length ? '这一片放满了' : '仓库里没有装饰了');
+		tell(`摆好了 ${next.length - items.length} 件，不满意可以撤销`);
+		lay(next);
+		play('win');
+		for (const w of about()) view.folk.cheer(w);
+	}
+	function onPlot(e: CustomEvent<string>) {
+		if (coins < plotCost) {
+			tell(`还差 ${plotCost - coins} 星币`);
+			return play('no');
+		}
+		let done = false;
+		change((s) => void (done = buyPlot(s, ground, e.detail)));
+		if (!done) return;
+		play('win');
+		tell('填出一块新地，可以摆东西了');
 	}
 	function raise(b: Building) {
 		if (!price) return;
@@ -212,6 +350,7 @@
 		play('level');
 		buzz(40);
 		tell(`${b.name}升到 ${levelOf($save, b.id)} 级`);
+		for (const w of users) view.folk.cheer(w.who, '★');
 	}
 	function widen() {
 		const cost = landCost[nextLand];
@@ -234,9 +373,116 @@
 		else if (b.room === 'forge') smelt();
 		else if (b.room) room = b.room;
 	}
+
+	// ---- with the partners ----
+	function send(to: Spot, one = -1) {
+		const w = view.send(to, one);
+		sending = false;
+		if (!w) {
+			tell(!view.folk.walkers.length ? '大家都出任务去了' : !view.folk.room(to, one) ? '满员了，等一个位子' : '路被挡住了，走不过去');
+			return play('no');
+		}
+		beat++;
+		play('tap', 1.2);
+		tell(`${heroAt(w.who).name}去${acts[to.kind].name}了`);
+	}
+	function onPerson(e: CustomEvent<number>) {
+		who = e.detail;
+		picked = lot = null;
+		tab = '';
+		sending = following = false;
+	}
+	function sendOff(to: Spot) {
+		send(to, who);
+		following = true;
+	}
+	function onAct(e: CustomEvent<FolkEvent>) {
+		beat++;
+		const { type, sent, who: one, spot: at } = e.detail;
+		if (type !== 'use' || !sent) return;
+		const first = !num($save, didKey(at.kind));
+		const list = wishesOf($save);
+		const wish = list.find((w) => w.kind === 'use' && w.a === at.kind && w.who === one && !w.base);
+		change((s) => {
+			add(s, didKey(at.kind));
+			if (first) earn(s, FIRST_COINS);
+			if (wish) writeWishes(s, list.map((w) => (w === wish ? { ...w, base: 1 } : w)));
+		});
+		if (wish) tell(`${heroAt(one).name}的心愿达成了，去「心愿」领谢礼`);
+		else if (first) tell(`第一次${acts[at.kind].name}，得 ${FIRST_COINS} 星币`);
+	}
+	function onPlay(kind: string) {
+		const all = view.folk.spots.filter((s) => s.kind === kind);
+		const to = all.find((s) => view.folk.seatFor(s) >= 0) ?? all.find((s) => view.folk.room(s)) ?? all[0];
+		if (!to) return;
+		view.visit(to);
+		send(to);
+	}
+	function takeBook() {
+		const list = booked;
+		change((s) => {
+			for (const g of list) {
+				own(s, `play.${g.at}`);
+				earn(s, g.coins);
+			}
+		});
+		play('chest');
+		tell(`玩法图鉴 ${list.at(-1)?.at} 种，得 ${list.reduce((n, g) => n + g.coins, 0)} 星币`);
+	}
+	function giveWish(i: number) {
+		const wish = wishesOf($save)[i];
+		if (!wish) return;
+		let got: ReturnType<typeof grantWish> = null;
+		const next = nextWish($save, items, about());
+		change((s) => void (got = grantWish(s, i, next, decors.filter((d) => d.coins && d.coins <= 900).map((d) => d.id))));
+		if (!got) return;
+		const { coins: paid, gift } = got as { coins: number; gift: string };
+		play('chest');
+		buzz(30);
+		view.folk.cheer(wish.who);
+		tell(`${heroAt(wish.who).name}谢谢你，得 ${paid} 星币${gift ? `和一件${nameOfKind(gift)}` : ''}`);
+	}
+	function swapWish(i: number) {
+		const list = wishesOf($save);
+		const next = nextWish($save, items, about());
+		change((s) => writeWishes(s, list.map((w, n) => (n === i ? next : w))));
+		play('tap');
+	}
+	function doWish(w: Wish) {
+		if (w.kind === 'piece') return void (room = 'reclaim');
+		if (w.kind !== 'use') {
+			tab = 'decor';
+			return hold(w.kind === 'near' && placedOf(items, w.a) ? w.b : w.a);
+		}
+		if (!about().includes(w.who)) return tell(`${heroAt(w.who).name}出任务去了，回来再说`);
+		const to = view.folk.spots.find((s) => s.kind === w.a && view.folk.room(s, w.who));
+		if (!to) return tell(`${nameOfKind(w.a)}收起来了，先摆出来`);
+		who = w.who;
+		tab = '';
+		sendOff(to);
+	}
+	function onSet(say: string) {
+		const all = about();
+		const one = all[Math.floor(Math.random() * all.length)];
+		if (one === undefined) return;
+		view.folk.cheer(one, '♪');
+		view.speak(one, say);
+	}
+	async function backFrom(brought = '') {
+		room = '';
+		await tick();
+		if (!brought) return;
+		area = 'city';
+		tab = 'decor';
+		hold(brought);
+		tell(`${nameOfKind(brought)}盖好了，点城区的空地放下`);
+	}
+
 	const open = (t: Tab) => {
 		tab = tab === t ? '' : t;
 		picked = moving = null;
+		lot = null;
+		who = -1;
 		holding = tab === 'road' ? 'road' : '';
 		play('tap');
 	};
@@ -245,14 +491,45 @@
 		moving = null;
 		if (tab === 'road') tab = '';
 	};
+	const look = (to: Area) => {
+		following = false;
+		view.show(to);
+		play('tap');
+	};
+	$: wares = (
+		tab === 'build' ? buildings.filter((b) => !placedOf(items, b.id)) : decors.filter((d) => !d.pop || storedOf($save, items, d.id))
+	).map((one) => ({ one, have: storedOf($save, items, one.id) })).sort((a, b) => Number(!!b.have) - Number(!!a.have));
+	$: places = (beat, sending && view ? [...new Map(view.folk.spots.filter((s) => view.folk.room(s, who)).map((s) => [s.kind, s])).values()].sort((a, b) => num($save, didKey(a.kind)) - num($save, didKey(b.kind))) : []);
 </script>
 
-<div class="base">
+{#if room === 'reclaim'}<Reclaim onClose={backFrom} />{/if}
+<div class="base" hidden={room === 'reclaim'}>
 	<div class="field">
-		<BaseView bind:this={view} {items} grid={!!tab} picked={moving ?? chosen} holding={holding} paint={holding === 'road'} {badges} on:tap={onTap} on:paint={onPaint} />
+		<BaseView
+			bind:this={view}
+			bind:area
+			bind:following
+			{items}
+			grid={tab === 'build' || tab === 'decor' || tab === 'road' || tab === 'land'}
+			picked={moving ?? chosen}
+			lot={holding ? null : lot}
+			chosen={who}
+			{holding}
+			{flip}
+			paint={holding === 'road'}
+			{badges}
+			land={tab === 'land' && lots.length ? plotCost : 0}
+			on:tap={onTap}
+			on:paint={onPaint}
+			on:plot={onPlot}
+			on:person={onPerson}
+			on:act={onAct}
+		/>
 		<div class="top">
 			<button type="button" class="g-btn is-small is-gold" disabled={waiting < 1} on:click={collect}><img src={artUrl('icon-coin')} alt="星币" />收 {waiting}</button>
-			<span class="chip" title={`最多攒 ${SAFE_HOURS} 小时`}>每小时 {Math.round(income.rate)}</span>
+			{#if gifts}<button type="button" class="g-btn is-small is-coral" on:click={() => unwrap(lots)}><img src={artUrl('city-gift')} alt="" />竣工礼包 {gifts}</button>{/if}
+			{#if booked.length}<button type="button" class="g-btn is-small is-coral" on:click={takeBook}>领图鉴 {booked.at(-1)?.at} 种</button>{/if}
+			<span class="chip" title={`最多攒 ${SAFE_HOURS} 小时${lots.length ? `。城区 ${income.city.floors} 层楼，住 ${income.city.pop} 人，每小时 ${Math.round(income.city.rate)}` : ''}`}>每小时 {Math.round(income.rate)}</span>
 			{#if shiftBonus(fleet)}<span class="chip is-mint">今天的任务 +{shiftBonus(fleet)}%</span>{/if}
 			{#if due.length}
 				<button type="button" class="g-btn is-small is-coral" on:click={claim}>领「{due.at(-1)?.title}」</button>
@@ -261,17 +538,68 @@
 			{/if}
 		</div>
 		<div class="zoom">
+			<button type="button" class="g-round" aria-label="设置" aria-pressed={tab === 'set'} on:click={() => open('set')}><svg viewBox="0 0 20 20"><path d="M3 6h7m4 0h3M3 14h3m4 0h7" /><circle cx="12" cy="6" r="2" /><circle cx="8" cy="14" r="2" /></svg></button>
 			<button type="button" class="g-round" aria-label="拉近" on:click={() => view.zoomBy(1.25)}><svg viewBox="0 0 20 20"><path d="M10 5v10M5 10h10" /></svg></button>
 			<button type="button" class="g-round" aria-label="拉远" on:click={() => view.zoomBy(0.8)}><svg viewBox="0 0 20 20"><path d="M5 10h10" /></svg></button>
 		</div>
 		{#if note}<div class="note" role="status">{note}</div>{/if}
-		{#if holding || moving}
-			<button type="button" class="g-btn is-small stop" on:click={stop}>{holding === 'road' ? '铺完了' : '不放了'}</button>
-		{/if}
+		<div class="corner">
+			{#if holding || moving || past.length}
+				<div class="g-row">
+					{#if holding || moving}
+						<button type="button" class="g-btn is-small" on:click={stop}>{holding === 'road' ? '铺完了' : '不放了'}</button>
+						{#if holding !== 'road'}<button type="button" class="g-btn is-small" on:click={turn}>转向</button>{/if}
+					{/if}
+					{#if past.length}<button type="button" class="g-btn is-small" on:click={undo}>撤销</button>{/if}
+				</div>
+			{/if}
+			{#if lots.length}
+				<div class="areas" role="group" aria-label="看哪里">
+					{#each areas as to (to)}<button type="button" aria-pressed={area === to} on:click={() => look(to)}>{areaNames[to]}</button>{/each}
+				</div>
+			{/if}
+		</div>
 	</div>
 
 	<div class="dock">
-		{#if home && chosen}
+		{#if person}
+			<div class="info">
+				<img class="face" src={artUrl(faceArt(who))} alt="" />
+				<div class="about"><h3>{heroAt(who).name} <span class="g-tag">{heroAt(who).role}</span></h3><p>{doing}。</p></div>
+				<div class="acts">
+					<button type="button" class="g-btn is-small is-sky" on:click={() => view.chat(who)}>说句话</button>
+					<button type="button" class="g-btn is-small is-mint" aria-pressed={sending} on:click={() => (sending = !sending)}>让 ta 去…</button>
+					<button type="button" class="g-btn is-small" aria-pressed={following} on:click={() => (following = !following)}>{following ? '不跟了' : '跟着看'}</button>
+				</div>
+			</div>
+			{#if sending}
+				<div class="shelf">
+					{#each places as s (s.kind)}
+						<button type="button" class="ware is-low" on:click={() => sendOff(s)}>
+							<img src={s.lot ? artUrl(`city-${s.lot}-${lots.find((l) => l.lot.id === s.lot)?.tier ?? 1}`) : itemArt(s.kind, Math.max(1, levelOf($save, s.kind)))} alt="" /><b>{acts[s.kind].name}</b>
+							{#if !num($save, didKey(s.kind))}<small>没玩过</small>{/if}
+						</button>
+					{/each}
+				</div>
+			{/if}
+		{:else if here && spot}
+			<div class="info">
+				<img src={artUrl(`city-${here.lot.id}-${here.tier}`)} alt="" />
+				<div class="about">
+					<h3>{here.lot.name} <span class="g-tag">{here.floor} 层</span></h3>
+					<p>{here.lot.project} · {here.lot.role}</p>
+					{#if here.to}<div class="g-bar" title={`${here.done} / ${here.to}`}><i style:width={`${((here.done - here.from) / (here.to - here.from)) * 100}%`}></i></div>{/if}
+					<small>
+						完成 {here.done} 件真事（修复 {here.repairs}），近 7 天 {here.week} 件{here.to ? `，再 ${here.to - here.done} 件长一层` : ''}{here.open ? `。还有 ${here.open} 条建议等你拍板` : ''}
+						{#if cut}<br />甲板这头的桥口被挡住了，大家过不来。{/if}
+					</small>
+				</div>
+				<div class="acts">
+					{#if here.fresh}<button type="button" class="g-btn is-small is-gold" on:click={() => here && unwrap([here])}>拆礼包 +{here.fresh * GIFT_COINS}</button>{/if}
+					<button type="button" class="g-btn is-small is-sky" on:click={() => spot && send(spot)}>叫人来{act?.name}</button>
+				</div>
+			</div>
+		{:else if home && chosen}
 			{@const by = income.by[home.id]}
 			<div class="info">
 				<img src={itemArt(home.id, homeLevel)} alt="" />
@@ -293,16 +621,22 @@
 							升级 <img src={artUrl('icon-coin')} alt="星币" />{price.coins}{#if price.alloy}<img src={artUrl('icon-alloy')} alt="合金" />{price.alloy}{/if}
 						</button>
 					{/if}
-					<button type="button" class="g-btn is-small" on:click={() => { moving = chosen; holding = chosen?.kind ?? ''; tell('点新的位置'); }}>移动</button>
+					{#if spot}<button type="button" class="g-btn is-small" on:click={() => spot && send(spot)}>叫人来{act?.name}</button>{/if}
+					<button type="button" class="g-btn is-small" on:click={shift}>移动</button>
 				</div>
 			</div>
 		{:else if chosen}
 			{@const d = decorOf(chosen.kind)}
 			<div class="info">
 				<img src={itemArt(chosen.kind)} alt="" />
-				<div class="about"><h3>{d?.name}</h3><p>让 {CHARM_REACH} 格以内的建筑多赚 {d?.charm}%。同一种挨着放，第二件起减半。</p></div>
+				<div class="about">
+					<h3>{d?.name}{#if d?.pop} <span class="g-tag">住 {d.pop} 人</span>{/if}</h3>
+					<p>{chosen.x < CITY_X ? `让 ${CHARM_REACH} 格以内的建筑多赚 ${d?.charm}%。同一种挨着放，第二件起减半。` : `让整个城区多赚 ${d?.charm}%。同一种第二件起减半。`}</p>
+				</div>
 				<div class="acts">
-					<button type="button" class="g-btn is-small" on:click={() => { moving = chosen; holding = chosen?.kind ?? ''; tell('点新的位置'); }}>移动</button>
+					{#if spot}<button type="button" class="g-btn is-small is-sky" on:click={() => spot && send(spot)}>叫人来{act?.name}</button>{/if}
+					<button type="button" class="g-btn is-small" on:click={shift}>移动</button>
+					<button type="button" class="g-btn is-small" on:click={turn}>转向</button>
 					<button type="button" class="g-btn is-small" on:click={() => chosen && away(chosen)}>收起来</button>
 				</div>
 			</div>
@@ -312,32 +646,56 @@
 				<button type="button" aria-pressed={tab === 'decor'} on:click={() => open('decor')}>装饰</button>
 				<button type="button" aria-pressed={tab === 'road'} on:click={() => open('road')}>铺路</button>
 				<button type="button" aria-pressed={tab === 'land'} on:click={() => open('land')}>扩建</button>
+				<button type="button" aria-pressed={tab === 'wish'} on:click={() => open('wish')}>心愿{#if granted}<i aria-label={`${granted} 个做到了`}></i>{/if}</button>
+				<button type="button" aria-pressed={tab === 'book'} on:click={() => open('book')}>图鉴</button>
+				<button type="button" on:click={() => { stop(); room = 'reclaim'; play('tap'); }}>开荒</button>
 			</div>
 			{#if tab === 'build' || tab === 'decor'}
+				{#if tab === 'decor'}
+					<div class="tools">
+						<button type="button" class="g-btn is-small" on:click={arrange}>帮我摆（{areaNames[area]}）</button>
+						<button type="button" class="g-btn is-small" on:click={clear}>装饰全收起（{areaNames[area]}）</button>
+					</div>
+				{/if}
 				<div class="shelf">
-					{#each tab === 'build' ? buildings.filter((b) => !placedOf(items, b.id)) : decors as one (one.id)}
-						{@const have = storedOf($save, items, one.id)}
+					{#each wares as { one, have } (one.id)}
 						<button type="button" class="ware" class:is-on={holding === one.id} disabled={!have && coins < one.coins} on:click={() => hold(one.id)}>
-							<img src={itemArt(one.id, Math.max(1, levelOf($save, one.id)))} alt="" />
+							<img src={itemArt(one.id, Math.max(1, levelOf($save, one.id)))} alt="" loading="lazy" />
 							<b>{one.name}</b>
 							<span>{#if have}仓库里 {have}{:else}<img src={artUrl('icon-coin')} alt="星币" />{one.coins}{/if}</span>
-							{#if 'charm' in one}<small>魅力 +{one.charm}%</small>{/if}
+							{#if 'charm' in one}<small>魅力 +{one.charm}%{one.pop ? ` · 住 ${one.pop} 人` : ''}</small>{/if}
 						</button>
 					{:else}
 						<p class="none">能建的都建好了，点甲板上的建筑可以升级。</p>
 					{/each}
 				</div>
-				{#if tab === 'build' && !freeSpot(items, 'dorm', size)}<p class="none">甲板满了，扩建或者收起一些装饰。</p>{/if}
+				{#if tab === 'build' && !freeSpot(items, 'dorm', ground)}<p class="none">甲板满了，扩建或者收起一些装饰。</p>{/if}
 			{:else if tab === 'road'}
 				<p class="none">点或拖着铺，点铺好的收回。还有 {storedOf($save, items, 'road')} 块，用完每块 {ROAD_COINS} 星币。通到停机坪的建筑多赚 {LINK_BONUS}%。</p>
 			{:else if tab === 'land'}
 				<p class="none">
-					现在是 {size} × {size}。
+					甲板现在是 {size} × {size}。
 					{#if sizes[nextLand]}
 						<button type="button" class="g-btn is-small is-gold" disabled={coins < landCost[nextLand]} on:click={widen}>扩到 {sizes[nextLand]} × {sizes[nextLand]} <img src={artUrl('icon-coin')} alt="星币" />{landCost[nextLand]}</button>
 					{:else}已经最大了。{/if}
+					{#if plots}<span>城区还能填 {plots} 块海，点海上的牌子，这一块 {plotCost} 星币。{#if area === 'deck'}<button type="button" class="g-btn is-small" on:click={() => look('city')}>去城区</button>{/if}</span>{/if}
 				</p>
+			{:else if tab === 'wish'}
+				<YardWish {items} onGive={giveWish} onSwap={swapWish} onDo={doWish} />
+			{:else if tab === 'book'}
+				<YardBook {standing} {onPlay} />
+			{:else if tab === 'set'}
+				<YardSet onChange={onSet} />
 			{/if}
+		{/if}
+		{#if (spot || person) && !holding}
+			<div class="who">
+				{#if spot && act}
+					<span>{users.length ? '这会儿在这儿：' : `现在没人，坐得下 ${act.seats.length} 个`}</span>
+					{#each users as w (w.who)}<button type="button" on:click={() => onPerson(new CustomEvent('person', { detail: w.who }))}><img src={artUrl(faceArt(w.who))} alt="" />{heroAt(w.who).name}{w.use?.on ? '' : '（在路上）'}</button>{/each}
+				{/if}
+				<button type="button" class="shut" on:click={() => { picked = lot = null; who = -1; sending = following = false; }}>关上</button>
+			</div>
 		{/if}
 	</div>
 </div>
@@ -387,7 +745,8 @@
 	}
 	.note {
 		position: absolute;
-		bottom: 14px;
+		z-index: 2;
+		bottom: 64px;
 		left: 50%;
 		width: max-content;
 		max-width: calc(100% - 120px);
@@ -399,10 +758,80 @@
 		transform: translateX(-50%);
 		pointer-events: none;
 	}
-	.stop {
+	.base[hidden] {
+		display: none;
+	}
+	.corner {
 		position: absolute;
-		bottom: 12px;
+		bottom: 10px;
 		left: 10px;
+		display: grid;
+		gap: 8px;
+		justify-items: start;
+	}
+	.g-row {
+		display: flex;
+		flex-wrap: wrap;
+		gap: 8px;
+	}
+	.areas {
+		display: flex;
+		overflow: hidden;
+		border: 3px solid var(--ink);
+		border-radius: 999px;
+		background: var(--paper);
+	}
+	.areas button {
+		min-height: 38px;
+		padding: 0 13px;
+		border: 0;
+		background: none;
+		color: var(--ink);
+		font: inherit;
+		font-size: 13px;
+		font-weight: 850;
+		cursor: pointer;
+	}
+	.areas button[aria-pressed='true'] {
+		background: var(--gold);
+	}
+	.tools {
+		display: flex;
+		flex-wrap: wrap;
+		gap: 8px;
+		padding: 10px 12px 0;
+	}
+	.who {
+		display: flex;
+		flex-wrap: wrap;
+		align-items: center;
+		gap: 6px;
+		padding: 8px 12px 0;
+		font-size: 12.5px;
+		font-weight: 700;
+	}
+	.who button {
+		display: inline-flex;
+		align-items: center;
+		gap: 5px;
+		min-height: 32px;
+		padding: 0 10px 0 3px;
+		border: 2px solid var(--ink);
+		border-radius: 999px;
+		background: var(--paper);
+		color: var(--ink);
+		font: inherit;
+		cursor: pointer;
+	}
+	.who img {
+		width: 24px;
+		height: 24px;
+		border-radius: 50%;
+		object-fit: cover;
+	}
+	.who .shut {
+		margin-left: auto;
+		padding: 0 12px;
 	}
 	.dock {
 		border-top: 3px solid var(--ink);
@@ -427,6 +856,12 @@
 		background: var(--paper);
 		color: var(--ink);
 		cursor: pointer;
+	}
+	.ware.is-low > img {
+		height: 48px;
+	}
+	.ware small {
+		font-size: 11.5px;
 	}
 	.ware.is-on {
 		background: #ffe9a8;
@@ -475,6 +910,17 @@
 		max-height: 92px;
 		object-fit: contain;
 	}
+	.info > .face {
+		justify-self: center;
+		width: 64px;
+		height: 64px;
+		border: 3px solid var(--ink);
+		border-radius: 50%;
+		object-fit: cover;
+	}
+	.info .g-bar {
+		max-width: 320px;
+	}
 	h3 {
 		margin: 0;
 		font-size: 16px;
@@ -494,6 +940,14 @@
 		gap: 8px;
 	}
 	@media (max-width: 599px) {
+		.dock .g-tabs {
+			gap: 4px;
+		}
+		.dock .g-tabs button {
+			padding: 0 2px;
+			border-width: 2px;
+			font-size: 13px;
+		}
 		.info {
 			grid-template-columns: 72px minmax(0, 1fr);
 		}

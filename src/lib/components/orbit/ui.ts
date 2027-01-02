@@ -30,6 +30,10 @@ export const covered = writable(false);
 /** One more each time a real task ends: a game that runs by the clock pauses. */
 export const taskNews = writable(0);
 
+/** 星港建设 is entered for one of its corners: the city, 开荒, or to take what the till holds. */
+export type YardCorner = '' | 'city' | 'reclaim' | 'collect';
+export const yardCorner = writable<YardCorner>('');
+
 export type Place =
 	| 'port'
 	| 'voyage'

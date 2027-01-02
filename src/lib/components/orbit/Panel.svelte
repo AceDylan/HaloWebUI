@@ -206,6 +206,7 @@
 <dialog
 	bind:this={box}
 	class="port"
+	class:is-wide={place === 'base'}
 	aria-label={placeNames[place]}
 	on:click={(e) => e.target === box && leave()}
 	on:cancel={(e) => {
@@ -421,6 +422,11 @@
 			border: 4px solid var(--ink);
 			border-radius: 28px;
 			box-shadow: 0 10px 0 rgba(42, 20, 64, 0.5);
+		}
+		/* the yard is a map: a big screen gets a big one */
+		dialog.is-wide {
+			width: min(1600px, 94vw);
+			height: min(1120px, 92dvh);
 		}
 	}
 	dialog::backdrop {

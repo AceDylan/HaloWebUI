@@ -30,6 +30,7 @@ const api = vi.hoisted(() => ({
 	getOrbitToday: vi.fn(),
 	getOrbitTotals: vi.fn(),
 	getOrbitCrew: vi.fn(),
+	getOrbitCity: vi.fn(async () => null),
 	getTaskInbox: vi.fn(),
 	getTaskInboxAsk: vi.fn(),
 	answerTaskInboxAsk: vi.fn()

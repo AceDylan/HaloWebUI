@@ -1,0 +1,86 @@
+<script lang="ts">
+	// 玩法图鉴: everything that can be used in 星港 and who has been sent to do it.
+	import { acts } from './acts';
+	import { artUrl } from './art';
+	import { itemArt } from './base-draw';
+	import { buildingOf, levelOf } from './base-data';
+	import { num, save } from './save';
+	import { bookDone, bookGoals, bookKinds, didKey, nameOfKind } from './wishes';
+
+	/** the kinds that stand somewhere now */
+	export let standing: ReadonlySet<string>;
+	export let onPlay: (kind: string) => void;
+
+	$: done = bookDone($save);
+	$: next = bookGoals.find((g) => done < g.at);
+	// what can be played now and was not yet, first
+	$: rows = bookKinds
+		.map((kind) => ({ kind, did: num($save, didKey(kind)), there: standing.has(kind) }))
+		.sort((a, b) => Number(b.there && !b.did) - Number(a.there && !a.did) || Number(b.there) - Number(a.there));
+	const art = (kind: string) => (kind.startsWith('city-') ? artUrl(`${kind}-3`) : itemArt(kind, Math.max(1, levelOf($save, kind))));
+	const nameOf = (kind: string) => buildingOf(kind)?.name ?? nameOfKind(kind);
+</script>
+
+<p class="sum"><b>玩过 {done} / {bookKinds.length} 种</b>{next ? `，到 ${next.at} 种得 ${next.coins} 星币` : '，全玩过了'}。点一样，叫人去玩。</p>
+<div class="rows">
+	{#each rows as r (r.kind)}
+		<button type="button" class:is-new={r.there && !r.did} disabled={!r.there} on:click={() => onPlay(r.kind)}>
+			<img src={art(r.kind)} alt="" loading="lazy" />
+			<b>{acts[r.kind].name}</b>
+			<small>{r.there ? (r.did ? `${nameOf(r.kind)} · ${r.did} 次` : `${nameOf(r.kind)} · 没玩过`) : `${nameOf(r.kind)} · 还没摆`}</small>
+		</button>
+	{/each}
+</div>
+
+<style>
+	.sum {
+		margin: 0;
+		padding: 10px 14px 0;
+		font-size: 13px;
+	}
+	.rows {
+		display: grid;
+		grid-auto-columns: 122px;
+		grid-auto-flow: column;
+		grid-template-rows: repeat(2, auto);
+		gap: 8px;
+		padding: 8px 12px 2px;
+		overflow-x: auto;
+		overscroll-behavior: contain;
+	}
+	button {
+		display: grid;
+		justify-items: center;
+		padding: 5px 4px;
+		border: 3px solid var(--ink);
+		border-radius: 16px;
+		background: var(--paper);
+		color: var(--ink);
+		font: inherit;
+		cursor: pointer;
+	}
+	button.is-new {
+		background: #ffe9a8;
+	}
+	button:disabled {
+		opacity: 0.5;
+		cursor: default;
+	}
+	img {
+		width: 64px;
+		height: 46px;
+		object-fit: contain;
+	}
+	b {
+		font-size: 12.5px;
+	}
+	small {
+		font-size: 11px;
+		text-align: center;
+	}
+	@media (max-height: 640px) {
+		.rows {
+			grid-template-rows: auto;
+		}
+	}
+</style>

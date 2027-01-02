@@ -1047,6 +1047,17 @@ export const saveOrbitState = async (
 	return (await res.json()).state as OrbitSave;
 };
 
+/** 数字城区 of 星港 (admin): by house, [finished, repairs among them, the last one (seconds), in the last
+ * 7 days, still waiting for a decision]. */
+export type CityRows = Record<string, number[]>;
+
+/** null: the host never counted. */
+export const getOrbitCity = async (token: string): Promise<CityRows | null> => {
+	const res = await fetch(`${WEBUI_API_BASE_URL}/hermes/orbit-city`, { headers: jsonHeaders(token) });
+	if (!res.ok) throw await detailOf(res);
+	return (await res.json()).city as CityRows | null;
+};
+
 /** What was done in HaloWebUI since a moment (utils/orbit_today.py): the day's missions read it. */
 export type RealCount = 'redraw' | 'draw' | 'ask' | 'discuss' | 'task' | 'paper' | 'voice' | 'old';
 export type TodayCounts = Partial<Record<RealCount, number>>;

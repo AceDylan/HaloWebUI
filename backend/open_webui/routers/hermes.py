@@ -45,6 +45,9 @@ newest redacted ERROR entries of errors.log) sit on the same section (plugin ``o
 GET /api/v1/hermes/orbit-crew?since= — which models really work, for 星港's 调度塔 (admin): the model
 gateway's calls (plugin ``model_calls.py``) beside the answers and features of HaloWebUI itself.
 
+GET /api/v1/hermes/orbit-city — how far the houses of 数字城区 in 星港 have grown (admin): numbers only,
+written beside the saves by the host's hub-city sync (utils/orbit_city.py).
+
 GET /api/v1/hermes/sessions — hermes sessions from another surface (Telegram,
 QQ, CLI); POST /api/v1/hermes/sessions/{id}/import turns one into a chat whose
 id is the hermes session id, so the chat continues that session. PATCH / DELETE
@@ -98,7 +101,7 @@ from open_webui.utils.hermes_sessions import (
     stop_background_runner,
     validate_session_id,
 )
-from open_webui.utils import hermes_admin, hermes_jobs, hermes_model_sync, hermes_routing, orbit_state, orbit_today
+from open_webui.utils import hermes_admin, hermes_jobs, hermes_model_sync, hermes_routing, orbit_city, orbit_state, orbit_today
 from open_webui.utils.task_inbox import (
     MAX_ENDED_PAGES,
     DEFAULT_DAYS as INBOX_DEFAULT_DAYS,
@@ -914,6 +917,12 @@ async def get_orbit_crew(request: Request, since: int = Query(ge=0), user=Depend
     except HermesSessionsError as e:
         offline = e.detail[:200]
     return {"calls": calls, "offline": offline, "halo": await asyncio.to_thread(orbit_today.crew, user.id, since)}
+
+
+@router.get("/orbit-city")
+async def get_orbit_city(user=Depends(get_admin_user)):
+    """星港「数字城区」八栋楼的真实进度：每栋 [完成, 其中修复, 最近一次, 近 7 天, 待处理]。没同步过时为 null。"""
+    return {"city": await asyncio.to_thread(orbit_city.read)}
 
 
 def _require_quota_credentials(

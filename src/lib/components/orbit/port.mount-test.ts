@@ -12,7 +12,7 @@ const day = () => {
 };
 const now = Date.now() / 1000;
 const empty = () => ({ n: {} as Record<string, number>, lo: {}, own: [] as string[], day: {} as Record<string, Record<string, number>>, pref: { mute: true }, doc: {} as Record<string, { v: string; at: number }>, at: 1 });
-const api = vi.hoisted(() => ({ getOrbitState: vi.fn(), saveOrbitState: vi.fn(), getRunnerVoyages: vi.fn(), listHermesJobs: vi.fn(), getOrbitToday: vi.fn(), getOrbitTotals: vi.fn(), getOrbitCrew: vi.fn(), gatewayVersions: vi.fn() }));
+const api = vi.hoisted(() => ({ getOrbitState: vi.fn(), saveOrbitState: vi.fn(), getRunnerVoyages: vi.fn(), listHermesJobs: vi.fn(), getOrbitToday: vi.fn(), getOrbitTotals: vi.fn(), getOrbitCrew: vi.fn(), getOrbitCity: vi.fn(), gatewayVersions: vi.fn() }));
 const studio = vi.hoisted(() => ({ getImageStudioItemPage: vi.fn(), setGalleryFavorite: vi.fn(), getGalleryAlbums: vi.fn(), getImageTaste: vi.fn() }));
 const nav = vi.hoisted(() => ({ goto: vi.fn() }));
 vi.mock('$lib/apis/hermes', () => api);
@@ -101,6 +101,7 @@ beforeEach(() => {
 	api.getOrbitToday.mockReset().mockResolvedValue({});
 	api.getOrbitTotals.mockReset().mockResolvedValue({});
 	api.getOrbitCrew.mockReset().mockRejectedValue(new Error('offline'));
+	api.getOrbitCity.mockReset().mockResolvedValue(null);
 	studio.getImageTaste.mockReset().mockResolvedValue({ themes: [] });
 	studio.getGalleryAlbums.mockReset().mockResolvedValue({ albums: [], unsorted: 0 });
 	studio.getImageStudioItemPage.mockReset().mockResolvedValue({ items: [], next: null });

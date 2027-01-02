@@ -1,121 +1,122 @@
 <script lang="ts">
-	// The living port: the deck, its people, the ships of real tasks. Looked at in the hall
-	// (`fixed`), walked over and built on in 星港建设.
+	// The living port: the deck and 数字城区, its people, the ships of real tasks. Looked at in the hall
+	// (`fixed`), walked over, built on and played with in 星港建设.
 	import { createEventDispatcher, onDestroy, onMount } from 'svelte';
 	import { hermesBackgroundRuns } from '$lib/stores';
+	import { acts } from './acts';
 	import { artUrl, fitCanvas } from './art';
-	import { cellKey, gridOf, levelOf, linkedOf, sizeOf, spanOf, type Item } from './base-data';
-	import { drawBase, fitZoom, hitItem, nowHour, toCell, type Flight, type Lens, type Walker } from './base-draw';
+	import { fits, groundOf, type Item, levelOf, spanOf } from './base-data';
+	import { aim, type Area, boundsOf, drawBase, type Flight, hitThing, iso, type Lens, placeOf, type Scene, toCell, toScreen } from './base-draw';
+	import { lotsNow } from './city-data';
+	import { cityRows } from './city-live';
 	import { roster, visitorsOf } from './crew-live';
+	import { centreOf, Folk, type FolkEvent, type Spot, spotKey, type Walker } from './folk';
+	import { blockAt, type LotId, plotOffers } from './ground';
 	import { faceArt, heroAt } from './heroes';
 	import { crew, pilotOf } from './orbit';
-	import { save } from './save';
+	import { coinsOf, save } from './save';
 	import { play } from './sfx';
-	import { calm } from './ui';
+	import { calm, covered, resting } from './ui';
+	import { wornOf } from './wear';
+	import { lifeOf, lookOf, petOut, skyOf } from './yard-look';
 
 	export let items: Item[];
 	export let fixed = false;
 	export let grid = false;
 	export let picked: Item | null = null;
+	export let lot: LotId | null = null;
+	/** whom one looks at, and whether the view goes along */
+	export let chosen = -1;
+	export let following = false;
 	/** what is about to be put down: follows a mouse */
 	export let holding = '';
+	export let flip = false;
 	/** painting a road: a drag lays tiles instead of moving the view */
 	export let paint = false;
 	export let badges: string[] = [];
+	/** land for sale: the price of the next block */
+	export let land = 0;
+	export let area: Area = 'deck';
 
-	const dispatch = createEventDispatcher<{ tap: { x: number; y: number; item: Item | null }; paint: { x: number; y: number } }>();
+	const dispatch = createEventDispatcher<{
+		tap: { x: number; y: number; item: Item | null; lot: LotId | null };
+		paint: { x: number; y: number };
+		person: number;
+		plot: string;
+		act: FolkEvent;
+	}>();
 
 	let canvas: HTMLCanvasElement;
-	let lens: Lens = { w: 1, h: 1, dpr: 1, zoom: 0, panX: 0, panY: 0, size: 8 };
+	let lens: Lens = { w: 1, h: 1, dpr: 1, zoom: 0, cx: 0, cy: 0 };
+	let goal: { zoom: number; cx: number; cy: number } | null = null;
 	let hover: { x: number; y: number } | null = null;
-	let walkers: Walker[] = [];
 	let flights: Flight[] = [];
 	let away: number[] = [];
 	let talk: { who: number; text: string; left: number; x: number; y: number } | null = null;
 	let frame = 0;
 	let seen = true;
+	const still = calm();
 
-	$: size = sizeOf($save);
-	$: linked = linkedOf(items);
-	$: free = gridOf(items);
+	$: ground = groundOf($save);
+	$: look = lookOf($save);
+	$: lots = $cityRows ? lotsNow($cityRows, $save) : [];
 	$: level = (id: string) => levelOf($save, id);
 	$: ghost = holding && hover ? ghostAt(holding, hover.x, hover.y) : null;
+	$: pet = petOut($save) ? (wornOf($save, 'pet')?.art ?? '') : '';
+	$: master = Number($save.pref.pilot) || 0;
+	$: ships = crew.map((_, who) => wornOf($save, 'ship', who)?.art ?? `ship-${who}`);
+	$: offers = land ? { blocks: plotOffers(ground), price: land, can: coinsOf($save) >= land } : null;
 
 	function ghostAt(kind: string, x: number, y: number) {
 		const n = spanOf(kind);
-		const item = { kind, x: Math.floor(x - (n - 1) / 2), y: Math.floor(y - (n - 1) / 2) };
-		const cells = Array.from({ length: n * n }, (_, i) => ({ x: item.x + (i % n), y: item.y + Math.floor(i / n) }));
-		return { item, ok: cells.every((c) => c.x >= 0 && c.y >= 0 && c.x < size && c.y < size && (!free.has(cellKey(c.x, c.y)) || free.get(cellKey(c.x, c.y)) === picked)) };
+		const item: Item = { kind, x: Math.floor(x - (n - 1) / 2), y: Math.floor(y - (n - 1) / 2), ...(flip ? { flip } : {}) };
+		return { item, ok: item.x >= 0 && item.y >= 0 && fits(picked ? items.filter((i) => i.kind !== picked?.kind || i.x !== picked.x || i.y !== picked.y) : items, item, ground) };
 	}
 
-	// ---- the crew: at work it is away, else it strolls, along roads if there are any ----
-	const open = (x: number, y: number) => {
-		if (x < 0 || y < 0 || x >= size || y >= size) return 0;
-		const item = free.get(cellKey(x, y));
-		return !item ? 1 : item.kind === 'road' ? 5 : 0;
-	};
+	// ---- the people ----
+	export const folk = new Folk((e) => {
+		if (e.type === 'use') {
+			const act = acts[e.spot.kind];
+			if (e.sent) {
+				speak(e.who, act.says[Math.floor(Math.random() * act.says.length)]);
+				if (act.sound) play(act.sound);
+			}
+		}
+		dispatch('act', e);
+	});
 	// the crew, and those of the other partners who are about today
 	// (as text: the same ones again must not send everybody back to where they came in)
 	$: guests = visitorsOf($roster).join();
 	$: about = [...crew.keys(), ...(guests ? guests.split(',').map(Number) : [])];
-	function settleIn() {
-		const spots: Array<{ x: number; y: number; w: number }> = [];
-		for (let y = 0; y < size; y++) for (let x = 0; x < size; x++) if (open(x, y)) spots.push({ x, y, w: open(x, y) });
-		walkers = about
-			.filter((who) => !away.includes(who))
-			.flatMap((who) => {
-				const old = walkers.find((w) => w.who === who);
-				if (old && open(Math.round(old.x), Math.round(old.y))) return [old];
-				const roads = spots.filter((s) => s.w > 1);
-				const from = roads.length ? roads : spots;
-				const at = from[Math.floor(Math.random() * from.length)];
-				return at ? [{ who, x: at.x, y: at.y, tx: at.x, ty: at.y, left: false, rest: 1 + (who % 5) * 2, hop: 0 }] : [];
-			});
-	}
-	function stroll(w: Walker, dt: number) {
-		w.hop = Math.max(0, w.hop - dt);
-		if (w.rest > 0) {
-			w.rest -= dt;
-			if (w.rest > 0) return;
-			const ways = [[1, 0], [-1, 0], [0, 1], [0, -1]]
-				.map(([dx, dy]) => ({ x: Math.round(w.x) + dx, y: Math.round(w.y) + dy }))
-				.flatMap((c) => Array(open(c.x, c.y)).fill(c));
-			const to = ways[Math.floor(Math.random() * ways.length)];
-			if (!to) return void (w.rest = 3);
-			w.tx = to.x;
-			w.ty = to.y;
-			w.left = to.x - w.x - (to.y - w.y) < 0;
-		}
-		const dx = w.tx - w.x;
-		const dy = w.ty - w.y;
-		const d = Math.hypot(dx, dy);
-		const go = 0.75 * dt;
-		if (d <= go) {
-			w.x = w.tx;
-			w.y = w.ty;
-			// at night they mostly sit
-			w.rest = Math.random() < 0.55 ? 0.01 : (nowHour() === 'night' ? 6 : 2) + Math.random() * 4;
-		} else {
-			w.x += (dx / d) * go;
-			w.y += (dy / d) * go;
-		}
+	$: night = skyOf($save) === 'night';
+	$: (folk.set({ items, ground, city: lots.length > 0, night, life: lifeOf($save) }), gather(about, away, flights));
+	$: (folk.own(master, !!pet), about, away);
+	function gather(list: number[], out: number[], flying: Flight[]) {
+		// one who flies home is here when the ship is down
+		const gone = [...out, ...flying.filter((f) => f.home).map((f) => f.who)];
+		const dock = folk.spots.find((s) => s.kind === 'dock');
+		folk.people(list.filter((who) => !gone.includes(who)), folk.walkers.length ? dock : undefined);
 	}
 
-	let before: string[] | null = null;
+	let before = false;
 	const off = hermesBackgroundRuns.subscribe((rows) => {
-		const now = rows.map((r) => ({ id: r.run_id, who: pilotOf(r.agent) })).filter((r) => r.who >= 0);
-		const out = [...new Set(now.map((r) => r.who))];
+		const out = [...new Set(rows.map((r) => pilotOf(r.agent)).filter((who) => who >= 0))];
 		if (before) {
-			for (const who of out) if (!away.includes(who)) flights = [...flights, { who, t: 0, home: false }];
-			for (const who of away) if (!out.includes(who)) flights = [...flights, { who, t: 1, home: true }];
+			for (const who of out) if (!away.includes(who)) flights = [...flights.filter((f) => f.who !== who), { who, t: 0, home: false }];
+			for (const who of away) if (!out.includes(who)) flights = [...flights.filter((f) => f.who !== who), { who, t: 1, home: true }];
 		}
-		before = now.map((r) => r.id);
+		before = true;
 		away = out;
 	});
-	$: (items, size, away, about, settleIn());
 
-	function say(w: Walker, px: number, py: number) {
-		const hero = heroAt(w.who);
+	export function speak(who: number, text: string) {
+		talk = { who, text, left: 4.5, x: -999, y: 0 };
+	}
+	/** What one says when spoken to: about the work of today first, then about what one is doing. */
+	export function chat(who: number) {
+		const w = folk.walkers.find((o) => o.who === who);
+		if (!w) return;
+		const hero = heroAt(who);
 		const live = $roster.find((c) => c.hero.id === hero.id);
 		const liveLine = live?.out
 			? `正跑着 ${live.out} 件后台任务，飞船在航线上呢！`
@@ -126,16 +127,60 @@
 					: live?.said.today
 						? `今天聊了 ${live.said.today} 轮，随时待命！`
 						: '';
-		const lines = liveLine ? [liveLine, ...hero.lines] : hero.lines;
-		const pick = liveLine && talk?.who !== w.who ? liveLine : lines[Math.floor(Math.random() * lines.length)];
-		talk = { who: w.who, text: pick, left: 4, x: px, y: py };
-		w.hop = 0.7;
-		play('tap', 1 + w.who * 0.12);
+		const doing = w.use?.on ? acts[w.use.spot.kind].says : [];
+		const lines = [...(liveLine ? [liveLine] : []), ...doing, ...hero.lines];
+		speak(who, liveLine && talk?.who !== who && !doing.length ? liveLine : lines[Math.floor(Math.random() * lines.length)]);
+		folk.cheer(who);
+		play('tap', 1 + (who % 6) * 0.12);
+	}
+	/** Somebody (`who`, else whoever is nearest) goes to use a thing at once. */
+	export function send(spot: Spot, who = -1): Walker | null {
+		const w = folk.walkers.find((o) => o.who === who);
+		return w ? (folk.go(w, spot, true) ? w : null) : folk.call(spot);
+	}
+	export const spotOf = (thing: Item | LotId) => folk.spots.find((s) => s.key === (typeof thing === 'string' ? `city-${thing}` : spotKey(thing)));
+
+	// ---- the view ----
+	function fitOf(what: Area) {
+		const a = aim(ground, what, lens.w, lens.h);
+		if (fixed) return a;
+		// tall and narrow: come closer, the rest is a drag away
+		const b = boundsOf(ground, what);
+		return { ...a, zoom: Math.max(a.zoom, Math.min(a.zoom * 1.45, (lens.h / (b.y1 - b.y0)) * 0.8)) };
+	}
+	function moveTo(next: { zoom: number; cx: number; cy: number }) {
+		if (still || !lens.zoom) lens = { ...lens, ...next };
+		else goal = next;
+	}
+	export function show(what: Area) {
+		area = what;
+		moveTo(fitOf(what));
+	}
+	/** Closer to a thing, with room for the card below. */
+	export function visit(spot: Spot) {
+		const c = centreOf(spot);
+		const p = iso(c.x, c.y);
+		moveTo({ zoom: Math.max(1.15, lens.zoom), cx: p.x, cy: p.y - 20 });
+	}
+	function clampView() {
+		const b = boundsOf(ground, 'all');
+		lens.cx = Math.max(b.x0, Math.min(b.x1, lens.cx));
+		lens.cy = Math.max(b.y0, Math.min(b.y1, lens.cy));
+	}
+	export function zoomBy(k: number, x = lens.w / 2, y = lens.h / 2) {
+		goal = null;
+		const least = aim(ground, 'all', lens.w, lens.h).zoom * 0.9;
+		const zoom = Math.max(least, Math.min(2.8, lens.zoom * k));
+		// the point under the finger stays there
+		lens.cx += (x - lens.w / 2) * (1 / lens.zoom - 1 / zoom);
+		lens.cy += (y - lens.h / 2) * (1 / lens.zoom - 1 / zoom);
+		lens.zoom = zoom;
+		clampView();
 	}
 
 	// ---- fingers ----
 	const fingers = new Map<number, { x: number; y: number }>();
-	let start: { x: number; y: number; panX: number; panY: number; moved: boolean; gap: number; zoom: number } | null = null;
+	let start: { x: number; y: number; cx: number; cy: number; moved: boolean; gap: number; zoom: number } | null = null;
 	const at = (e: PointerEvent | WheelEvent) => {
 		const box = canvas.getBoundingClientRect();
 		return { x: e.clientX - box.left, y: e.clientY - box.top };
@@ -144,26 +189,13 @@
 		const [a, b] = [...fingers.values()];
 		return b ? Math.hypot(a.x - b.x, a.y - b.y) : 0;
 	};
-	function clampView() {
-		const half = lens.size * 32 * lens.zoom;
-		lens.panX = Math.max(-half, Math.min(half, lens.panX));
-		lens.panY = Math.max(-half * 0.7, Math.min(half * 0.7, lens.panY));
-	}
-	export function zoomBy(k: number, x = lens.w / 2, y = lens.h / 2) {
-		const least = fitZoom(lens.w, lens.h, size) * 0.8;
-		const zoom = Math.max(least, Math.min(2.6, lens.zoom * k));
-		const real = zoom / lens.zoom;
-		lens.panX = x - lens.w / 2 - (x - lens.w / 2 - lens.panX) * real;
-		lens.panY = y - lens.h / 2 - (y - lens.h / 2 - lens.panY) * real;
-		lens.zoom = zoom;
-		clampView();
-	}
 	function down(e: PointerEvent) {
 		if (fixed) return;
 		canvas.setPointerCapture?.(e.pointerId);
 		const p = at(e);
 		fingers.set(e.pointerId, p);
-		start = { x: p.x, y: p.y, panX: lens.panX, panY: lens.panY, moved: false, gap: gapOf(), zoom: lens.zoom };
+		goal = null;
+		start = { x: p.x, y: p.y, cx: lens.cx, cy: lens.cy, moved: fingers.size > 1, gap: gapOf(), zoom: lens.zoom };
 	}
 	function move(e: PointerEvent) {
 		const p = at(e);
@@ -172,60 +204,117 @@
 		if (!start || !fingers.has(e.pointerId)) return;
 		fingers.set(e.pointerId, p);
 		if (fingers.size === 2 && start.gap) {
-			zoomBy((start.zoom * gapOf()) / start.gap / lens.zoom);
+			const [a, b] = [...fingers.values()];
+			zoomBy((start.zoom * gapOf()) / start.gap / lens.zoom, (a.x + b.x) / 2, (a.y + b.y) / 2);
 			start.moved = true;
 			return;
 		}
 		if (!start.moved && Math.hypot(p.x - start.x, p.y - start.y) < 8) return;
 		start.moved = true;
 		if (paint) return void dispatch('paint', { x: Math.floor(cell.x), y: Math.floor(cell.y) });
-		lens.panX = start.panX + p.x - start.x;
-		lens.panY = start.panY + p.y - start.y;
+		following = false;
+		lens.cx = start.cx - (p.x - start.x) / lens.zoom;
+		lens.cy = start.cy - (p.y - start.y) / lens.zoom;
 		clampView();
 	}
 	function up(e: PointerEvent) {
 		fingers.delete(e.pointerId);
 		const was = start;
-		if (!fingers.size) start = null;
+		// one finger of two lifted: the other goes on from where it is
+		const [left] = fingers.values();
+		start = left ? { ...left, cx: lens.cx, cy: lens.cy, moved: true, gap: 0, zoom: lens.zoom } : null;
 		if (!fixed && (!was || was.moved)) return;
 		tapAt(e);
 	}
 	function tapAt(e: PointerEvent) {
 		const p = at(e);
 		const cell = toCell(lens, p.x, p.y);
-		if (!holding) {
-			const near = walkers.find((w) => Math.hypot(w.x + 0.5 - cell.x, w.y + 0.5 - cell.y) < 0.8 || Math.hypot(w.x - 0.1 - cell.x, w.y - 0.1 - cell.y) < 0.6);
-			if (near) return say(near, p.x, p.y);
+		const [x, y] = [Math.floor(cell.x), Math.floor(cell.y)];
+		if (holding) {
+			const put = ghostAt(holding, cell.x, cell.y).item;
+			return void dispatch('tap', { x: put.x, y: put.y, item: null, lot: null });
 		}
-		const item = holding ? null : hitItem(lens, items, p.x, p.y, level);
-		const put = holding ? ghostAt(holding, cell.x, cell.y).item : null;
-		dispatch('tap', { x: put?.x ?? Math.floor(cell.x), y: put?.y ?? Math.floor(cell.y), item });
+		const block = blockAt(x, y);
+		if (offers?.blocks.includes(block)) return void dispatch('plot', block);
+		// those in front first
+		const near = [...folk.walkers]
+			.filter((w) => !w.use?.on || !acts[w.use.spot.kind].seats[w.use.seat].at)
+			.sort((a, b) => b.x + b.y - a.x - a.y)
+			.find((w) => {
+				const f = toScreen(lens, w.x + 0.5, w.y + 0.5);
+				const k = lens.zoom * look.people;
+				return Math.abs(p.x - f.x) < Math.max(14, 15 * k) && p.y > f.y - Math.max(36, 50 * k) && p.y < f.y + 8;
+			});
+		if (near) {
+			chat(near.who);
+			if (!fixed) dispatch('person', near.who);
+			return;
+		}
+		if (folk.pet && pet) {
+			const f = toScreen(lens, folk.pet.x + 0.5, folk.pet.y + 0.72);
+			if (Math.abs(p.x - f.x) < 18 && p.y > f.y - 34 && p.y < f.y + 8) {
+				folk.pet.hop = 1;
+				folk.cheer(folk.walkers.some((w) => w.who === master) ? master : (folk.walkers[0]?.who ?? -1));
+				return void play('meow');
+			}
+		}
+		const hit = hitThing(lens, { items, ground, lots, level, look }, p.x, p.y);
+		dispatch('tap', { x, y, item: hit.item ?? null, lot: hit.lot ?? null });
 	}
 
 	onMount(() => {
 		const ctx = canvas.getContext('2d', { alpha: false });
-		const slow = calm() ? 400 : fixed ? 32 : 0;
+		const touch = typeof matchMedia === 'function' && matchMedia('(hover: none) and (pointer: coarse)').matches;
+		const slow = still ? 400 : fixed || touch ? 32 : 0;
 		let last = performance.now();
+		let size = 0;
 		const loop = (now: number) => {
 			frame = requestAnimationFrame(loop);
-			if (now - last < slow || !seen || document.hidden) return;
+			if (now - last < slow || !seen || document.hidden || $covered || $resting) return;
 			const dt = Math.min(0.1, (now - last) / 1000);
 			last = now;
-			for (const w of walkers) stroll(w, dt);
+			folk.tick(dt);
 			for (const f of flights) f.t += (f.home ? -1 : 1) * dt * 0.32;
 			if (flights.some((f) => f.t > 1 || f.t < 0)) flights = flights.filter((f) => f.t >= 0 && f.t <= 1);
-			if (talk) {
-				talk.left -= dt;
-				if (talk.left <= 0) talk = null;
-			}
 			if (!ctx) return;
 			const box = fitCanvas(canvas, 2);
-			// tall and narrow: come closer, the rest is a drag away
-			const all = fitZoom(box.w, box.h, size);
-			const fit = fixed ? all : Math.max(all, Math.min(all * 1.45, (box.h / (size * 32 + 130)) * 0.8));
-			const fresh = !lens.zoom || lens.size !== size || (fixed && lens.zoom !== fit) || Math.abs(box.w - lens.w) > 60;
-			lens = { ...lens, ...box, size, ...(fresh ? { zoom: fit, panX: 0, panY: fixed ? 18 * fit : 24 * fit } : {}) };
-			drawBase(ctx, lens, { items, level, linked, walkers, flights, away, hour: nowHour(), grid: grid || !!holding, picked, ghost, badge: (id) => badges.includes(id) }, now / 1000);
+			const wide = Math.abs(box.w - lens.w) > 60 || (fixed && box.h !== lens.h);
+			lens.w = box.w;
+			lens.h = box.h;
+			lens.dpr = box.dpr;
+			if (!lens.zoom || wide || size !== ground.size) {
+				Object.assign(lens, fitOf(area));
+				goal = null;
+			}
+			size = ground.size;
+			const friend = following ? folk.walkers.find((w) => w.who === chosen) : undefined;
+			if (friend) {
+				const p = placeOf(friend);
+				goal = { zoom: Math.max(1.25, lens.zoom), cx: p.x, cy: p.y - 24 };
+			}
+			if (goal) {
+				const k = 1 - Math.exp(-dt * (friend ? 3.5 : 7));
+				lens.zoom += (goal.zoom - lens.zoom) * k;
+				lens.cx += (goal.cx - lens.cx) * k;
+				lens.cy += (goal.cy - lens.cy) * k;
+				if (!friend && Math.abs(goal.cx - lens.cx) + Math.abs(goal.cy - lens.cy) < 1 && Math.abs(goal.zoom - lens.zoom) < 0.005) goal = null;
+			}
+			if (talk) {
+				const w = folk.walkers.find((o) => o.who === talk?.who);
+				const left = talk.left - dt;
+				if (!w || left <= 0) talk = null;
+				else {
+					const p = toScreen(lens, w.x + 0.5, w.y + 0.5);
+					talk = { ...talk, left, x: p.x < -20 || p.x > lens.w + 20 || p.y < 0 || p.y > lens.h + 40 ? -999 : p.x, y: p.y - 46 * lens.zoom * look.people };
+				}
+			}
+			const scene: Scene = {
+				items: picked && ghost ? items.filter((i) => i.kind !== picked?.kind || i.x !== picked.x || i.y !== picked.y) : items,
+				ground, level, folk, pet, flights, hour: skyOf($save), grid: grid || !!holding, offers, picked, lot, chosen, ghost, lots, look, still,
+				ship: (who) => ships[who] ?? 'craft-0',
+				badge: (id) => badges.includes(id)
+			};
+			drawBase(ctx, lens, scene, now / 1000);
 		};
 		frame = requestAnimationFrame(loop);
 		const watch = typeof IntersectionObserver === 'function' ? new IntersectionObserver((rows) => (seen = rows.at(-1)?.isIntersecting ?? true)) : null;
@@ -249,8 +338,8 @@
 		on:pointerleave={() => (hover = null)}
 		on:wheel={(e) => { if (fixed) return; e.preventDefault(); const p = at(e); zoomBy(Math.exp(-e.deltaY * 0.0014), p.x, p.y); }}
 	></canvas>
-	{#if talk}
-		<div class="talk" style:left={`${Math.max(100, Math.min(lens.w - 100, talk.x))}px`} style:top={`${Math.max(84, talk.y - 46)}px`} role="status">
+	{#if talk && talk.x > -900}
+		<div class="talk" style:left={`${Math.max(108, Math.min(lens.w - 108, talk.x))}px`} style:top={`${Math.max(92, Math.min(lens.h - 20, talk.y - 8))}px`} role="status">
 			<img src={artUrl(faceArt(talk.who))} alt="" /><span><b>{heroAt(talk.who).name}</b>{talk.text}</span>
 		</div>
 	{/if}

@@ -71,6 +71,7 @@
 		orbitPanelOpen,
 		resolveOrbitApproval
 	} from '$lib/components/orbit/approval-bridge';
+	import { launchPath } from '$lib/components/orbit/launch';
 	import { getNotificationPreview } from '$lib/utils/notification-preview';
 	import { createTabVisibility } from '$lib/utils/tab-visibility';
 	import { listenForNotificationClicks, notify } from '$lib/utils/notify';
@@ -834,7 +835,7 @@
 			// It holds 置顶小窗 for us, and a task picked there opens here.
 			followHubTaskWindow(event);
 			const wanted = acceptHubOpen(event, $config?.hub_origin);
-			if (wanted) void goto(wanted);
+			if (wanted && !(wanted.startsWith('/port') && $user && launchPath(wanted))) void goto(wanted);
 			// It reloads after its own deploy, and this frame with it: only when we are idle too.
 			answerHubReload(event, $config?.hub_origin, {
 				idle: () => appUpdate()?.idle() ?? true,

@@ -4,7 +4,9 @@
  * The layout is one text in the save (`doc.base`), a token for each thing: `dock@3.4`. What has
  * been bought and how far a building is raised are counters, so two devices never lose them.
  */
-import type { OrbitSave, RunnerVoyage } from '$lib/apis/hermes';
+import type { CityRows, OrbitSave, RunnerVoyage } from '$lib/apis/hermes';
+import { lotsNow, plotsOf } from './city-data';
+import { canBuild, cellKey, CITY_SIZE, CITY_X, type Ground, groundFor, isWay, lotAt, SIDES } from './ground';
 import type { Fleet } from './orbit';
 import { pilotOf } from './orbit';
 import { masterBonus } from './mastery';
@@ -64,6 +66,8 @@ export interface Decor {
 	charm: number;
 	/** glows at night */
 	light?: string;
+	/** a home: not sold, 开荒 builds it, and so many live there */
+	pop?: number;
 }
 /** Pictures: static/port/deco-<id>.webp */
 export const decors: Decor[] = [
@@ -93,9 +97,31 @@ export const decors: Decor[] = [
 	{ id: 'rocketride', name: '摇摇火箭', coins: 8000, charm: 24 },
 	{ id: 'tower', name: '钟楼', coins: 12000, charm: 27, light: '#ffe28a' },
 	{ id: 'gate', name: '星门', coins: 18000, charm: 31, light: '#9f8bff' },
-	{ id: 'ferris', name: '大摩天轮', coins: 28000, charm: 36, light: '#ffb3d1' },
-	{ id: 'dragon', name: '盘龙灯塔', coins: 45000, charm: 42, light: '#ffcf6b' }
+	{ id: 'ferris', name: '水晶旋转木马', coins: 28000, charm: 36, light: '#ffb3d1' },
+	{ id: 'dragon', name: '花草神龙', coins: 45000, charm: 42, light: '#ffcf6b' },
+	// came over from 数字城市
+	{ id: 'palm', name: '椰子树', coins: 100, charm: 3 },
+	{ id: 'cat', name: '招财猫', coins: 150, charm: 4 },
+	{ id: 'cart', name: '热狗车', coins: 160, charm: 4, light: '#ffc38a' },
+	{ id: 'patch', name: '小菜园', coins: 180, charm: 4 },
+	{ id: 'icecream', name: '冰淇淋屋', coins: 260, charm: 6 },
+	{ id: 'beehive', name: '蜜蜂小屋', coins: 340, charm: 7 },
+	{ id: 'mushroom', name: '蘑菇屋', coins: 440, charm: 8, light: '#ffc38a' },
+	{ id: 'telescope', name: '星象镜', coins: 480, charm: 8 },
+	{ id: 'books', name: '书本塔', coins: 560, charm: 9 },
+	{ id: 'rocket', name: '火箭雕像', coins: 640, charm: 10 },
+	{ id: 'windmill', name: '风车', coins: 900, charm: 12 },
+	{ id: 'lighthouse', name: '小灯塔', coins: 1100, charm: 14, light: '#ffe28a' },
+	{ id: 'carousel', name: '旋转木马', coins: 1600, charm: 17, light: '#ffb36b' },
+	// homes, out of 开荒
+	{ id: 'cabin', name: '小木屋', coins: 0, charm: 3, pop: 2, light: '#ffc98a' },
+	{ id: 'cottage', name: '红顶小楼', coins: 0, charm: 5, pop: 5, light: '#ffc98a' },
+	{ id: 'villa', name: '蓝顶别墅', coins: 0, charm: 9, pop: 12, light: '#ffc98a' },
+	{ id: 'clock', name: '钟楼公馆', coins: 0, charm: 14, pop: 30, light: '#ffe28a' },
+	{ id: 'castle', name: '童话城堡', coins: 0, charm: 22, pop: 80, light: '#ffb3d1' },
+	{ id: 'sky', name: '天空城', coins: 0, charm: 36, pop: 200, light: '#c79bff' }
 ];
+export const homes = decors.filter((d) => d.pop);
 export const decorOf = (id: string) => decors.find((d) => d.id === id);
 export const ROAD_COINS = 6;
 export const ROADS_FREE = 14;
@@ -103,11 +129,14 @@ export const ROADS_FREE = 14;
 export const sizes = [8, 10, 12, 14, 16, 18];
 export const landCost = [0, 900, 2600, 6500, 20000, 60000];
 export const sizeOf = (save: OrbitSave) => sizes[Math.min(sizes.length - 1, num(save, 'base.land'))];
+export const groundOf = (save: OrbitSave): Ground => groundFor(sizeOf(save), plotsOf(save));
 
 export interface Item {
 	kind: string;
 	x: number;
 	y: number;
+	/** turned round */
+	flip?: boolean;
 }
 export const spanOf = (kind: string) => (buildingOf(kind) ? 2 : 1);
 export const levelOf = (save: OrbitSave, id: string) => (id === 'dock' ? Math.max(1, num(save, 'lv.dock')) : num(save, `lv.${id}`));
@@ -124,62 +153,91 @@ export const cellsOf = (item: Item) => {
 	const n = spanOf(item.kind);
 	return Array.from({ length: n * n }, (_, i) => ({ x: item.x + (i % n), y: item.y + Math.floor(i / n) }));
 };
-export const cellKey = (x: number, y: number) => y * 32 + x;
-export function gridOf(items: Item[]): Map<number, Item> {
+export function gridOf(items: readonly Item[]): Map<number, Item> {
 	const grid = new Map<number, Item>();
 	for (const item of items) for (const c of cellsOf(item)) grid.set(cellKey(c.x, c.y), item);
 	return grid;
 }
-export function fits(items: Item[], item: Item, size: number): boolean {
-	const n = spanOf(item.kind);
-	if (item.x < 0 || item.y < 0 || item.x + n > size || item.y + n > size) return false;
+export function fits(items: readonly Item[], item: Item, ground: Ground): boolean {
 	const grid = gridOf(items);
-	return cellsOf(item).every((c) => !grid.has(cellKey(c.x, c.y)));
+	return cellsOf(item).every((c) => canBuild(ground, c.x, c.y) && !grid.has(cellKey(c.x, c.y)));
 }
 
-export const writeLayout = (items: Item[]) => items.map((i) => `${i.kind}@${i.x}.${i.y}`).join(' ');
+export const writeLayout = (items: readonly Item[]) => items.map((i) => `${i.kind}@${i.x}.${i.y}${i.flip ? 'f' : ''}`).join(' ');
 
 /** What the save says, less what it cannot be: unknown, overlapping, off the land, never bought. */
 export function readLayout(save: OrbitSave): Item[] {
 	const text = docOf(save, 'base');
-	const size = sizeOf(save);
+	const ground = groundOf(save);
 	const used: Record<string, number> = {};
 	const out: Item[] = [];
 	const wanted = text
 		? text.split(' ').map((token) => {
-				const [, kind = '', x = '', y = ''] = /^([a-z]+)@(\d+)\.(\d+)$/.exec(token) ?? [];
-				return { kind, x: Number(x), y: Number(y) };
+				const [, kind = '', x = '', y = '', flip = ''] = /^([a-z]+)@(\d+)\.(\d+)(f?)$/.exec(token) ?? [];
+				return { kind, x: Number(x), y: Number(y), ...(flip ? { flip: true } : {}) };
 			})
 		: START;
 	for (const item of wanted) {
 		const most = buildingOf(item.kind) ? (levelOf(save, item.kind) > 0 ? 1 : 0) : ownedOf(save, item.kind);
-		if ((used[item.kind] ?? 0) >= most || !fits(out, item, size)) continue;
+		if ((used[item.kind] ?? 0) >= most || !fits(out, item, ground)) continue;
 		used[item.kind] = (used[item.kind] ?? 0) + 1;
 		out.push(item);
 	}
 	// the dock cannot be put away: ships would have nowhere to land
 	if (!used.dock) {
-		const spot = freeSpot(out, 'dock', size);
+		const spot = freeSpot(out, 'dock', ground);
 		if (spot) out.push(spot);
 	}
 	return out;
 }
 
-export function freeSpot(items: Item[], kind: string, size: number): Item | null {
+/** The free place on the deck that is nearest to its middle. */
+export function freeSpot(items: readonly Item[], kind: string, ground: Ground): Item | null {
+	const { size } = ground;
 	const mid = (size - spanOf(kind)) / 2;
 	const all: Item[] = [];
-	for (let y = 0; y < size; y++) for (let x = 0; x < size; x++) if (fits(items, { kind, x, y }, size)) all.push({ kind, x, y });
+	for (let y = 0; y < size; y++) for (let x = 0; x < size; x++) if (x + spanOf(kind) <= size && fits(items, { kind, x, y }, ground)) all.push({ kind, x, y });
 	return all.sort((a, b) => Math.hypot(a.x - mid, a.y - mid) - Math.hypot(b.x - mid, b.y - mid))[0] ?? null;
+}
+
+/** Puts what lies in the store about, beside the ways and round the buildings first. Every other cell
+ * stays free, so that one still gets to everything. */
+export function arranged(items: readonly Item[], kinds: readonly string[], ground: Ground, where: (x: number, y: number) => boolean): Item[] {
+	const out = [...items];
+	const grid = gridOf(items);
+	const homes_ = items.filter((i) => buildingOf(i.kind));
+	const cells: Array<{ x: number; y: number; w: number }> = [];
+	for (let y = 0; y < CITY_SIZE; y++)
+		for (let x = 0; x < CITY_X + CITY_SIZE; x++) {
+			if ((x + y) % 2 || !where(x, y) || !canBuild(ground, x, y) || grid.has(cellKey(x, y))) continue;
+			const way = SIDES.some(([dx, dy]) => grid.get(cellKey(x + dx, y + dy))?.kind === 'road' || isWay(ground, x + dx, y + dy));
+			const near = homes_.filter((h) => x >= h.x - CHARM_REACH && x <= h.x + 1 + CHARM_REACH && y >= h.y - CHARM_REACH && y <= h.y + 1 + CHARM_REACH).length;
+			cells.push({ x, y, w: near * 2 + (way ? 3 : 0) });
+		}
+	cells.sort((a, b) => b.w - a.w || a.x + a.y - b.x - b.y);
+	// one of each kind in turn: no row of five lamps
+	const left = new Map<string, number>();
+	for (const kind of kinds) left.set(kind, (left.get(kind) ?? 0) + 1);
+	const order = [...left.keys()].sort((a, b) => (decorOf(b)?.charm ?? 0) - (decorOf(a)?.charm ?? 0));
+	while (cells.length && left.size) {
+		for (const kind of order) {
+			const n = left.get(kind);
+			const cell = n && cells.shift();
+			if (!cell) continue;
+			out.push({ kind, x: cell.x, y: cell.y });
+			if (n > 1) left.set(kind, n - 1);
+			else left.delete(kind);
+		}
+	}
+	return out;
 }
 
 export const placedOf = (items: Item[], kind: string) => items.filter((i) => i.kind === kind).length;
 export const storedOf = (save: OrbitSave, items: Item[], kind: string) =>
 	buildingOf(kind) ? (levelOf(save, kind) > 0 && !placedOf(items, kind) ? 1 : 0) : Math.max(0, ownedOf(save, kind) - placedOf(items, kind));
 
-const SIDES = [[1, 0], [-1, 0], [0, 1], [0, -1]];
-
-/** Buildings a road leads to from the dock. */
-export function linkedOf(items: Item[]): Set<string> {
+/** Buildings a road leads to from the dock; the bridge and the streets of the city are roads. */
+export function linkedOf(items: readonly Item[], ground?: Ground): Set<string> {
 	const grid = gridOf(items);
 	const dock = items.find((i) => i.kind === 'dock');
 	const met = new Set<string>(dock ? ['dock'] : []);
@@ -191,11 +249,16 @@ export function linkedOf(items: Item[]): Set<string> {
 			const key = cellKey(c.x + dx, c.y + dy);
 			if (c.x + dx < 0 || c.y + dy < 0 || seen.has(key)) continue;
 			const item = grid.get(key);
-			if (!item) continue;
-			if (item.kind === 'road') {
+			const way = !item && !!ground && isWay(ground, c.x + dx, c.y + dy);
+			if (!item && !way) {
+				const lot = ground && lotAt(ground, c.x + dx, c.y + dy);
+				if (lot) met.add(`city-${lot}`);
+				continue;
+			}
+			if (way || item?.kind === 'road') {
 				seen.add(key);
 				queue.push({ x: c.x + dx, y: c.y + dy });
-			} else if (buildingOf(item.kind)) met.add(item.kind);
+			} else if (item && buildingOf(item.kind)) met.add(item.kind);
 		}
 	}
 	return met;
@@ -225,11 +288,26 @@ export interface Income {
 	rate: number;
 	by: Record<string, { rate: number; charm: number; linked: boolean }>;
 	linked: Set<string>;
+	/** 数字城区: by its floors, and by who lives in the homes one put up */
+	city: { floors: number; pop: number; charm: number; rate: number };
 }
+/** What stands between the houses of the city makes all of them earn more; the same again counts half. */
+export function cityCharm(items: readonly Item[]): number {
+	const seen: Record<string, number> = {};
+	let sum = 0;
+	for (const item of items) {
+		const d = decorOf(item.kind);
+		if (!d || item.x < CITY_X) continue;
+		sum += d.charm / 2 ** (seen[d.id] ?? 0);
+		seen[d.id] = (seen[d.id] ?? 0) + 1;
+	}
+	return Math.min(CHARM_MOST, Math.round(sum));
+}
+export const popOf = (items: readonly Item[]) => items.reduce((sum, i) => sum + (decorOf(i.kind)?.pop ?? 0), 0);
 export const shiftBonus = (fleet: Fleet) => Math.min(40, (fleet.today[0] + fleet.today[1] + fleet.today[2]) * 2);
 
-export function incomeOf(save: OrbitSave, items: Item[], fleet: Fleet): Income {
-	const linked = linkedOf(items);
+export function incomeOf(save: OrbitSave, items: Item[], fleet: Fleet, rows: CityRows | null = null): Income {
+	const linked = linkedOf(items, groundOf(save));
 	const by: Income['by'] = {};
 	let rate = 0;
 	for (const item of items) {
@@ -241,7 +319,11 @@ export function incomeOf(save: OrbitSave, items: Item[], fleet: Fleet): Income {
 		by[b.id] = { rate: own, charm, linked: on };
 		rate += own;
 	}
-	return { rate, by, linked };
+	const floors = rows ? lotsNow(rows, save).reduce((sum, l) => sum + l.floor, 0) : 0;
+	const pop = popOf(items);
+	const charm = cityCharm(items);
+	const city = { floors, pop, charm, rate: (floors * 2 + pop / 2) * (1 + charm / 100) };
+	return { rate: rate + city.rate, by, linked, city };
 }
 export const SAFE_HOURS = 12;
 export const waitingOf = (save: OrbitSave, rate: number, now = Date.now()) => {

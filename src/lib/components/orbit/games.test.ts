@@ -11,6 +11,7 @@ import { charmAt, decors, fits, forgeOf, incomeOf, linkedOf, readLayout, START, 
 import { firstMark, houseRoutes, lanesOf, powerOf, roomOf, routesOf, sectorsOf, waitingAt, worthOf, wayOf } from './cargo-data';
 import { dishes, menuOf, nightsOf, rushOf, upgradeCost, upgrades, worthOf as skilled } from './diner-data';
 import * as diner from './diner-engine';
+import { groundFor } from './ground';
 import { fleetOf } from './orbit';
 import { boardOf, litOf, solved, starsFor, turned } from './pipes';
 import { seeded } from './rand';
@@ -28,7 +29,7 @@ describe('星港建设', () => {
 		expect(readLayout(emptySave())).toEqual(START);
 		const s = saveWith({ 'lv.aqua': 1, 'deco.tree': 1 }, { doc: { base: { v: 'dock@0.0 aqua@2.0 aqua@4.0 tree@1.1 tree@6.6 lab@4.4 tree@9.9 what@1.1', at: 1 } } });
 		expect(writeLayout(readLayout(s))).toBe('dock@0.0 aqua@2.0 tree@6.6');
-		expect(fits(START, { kind: 'aqua', x: 3, y: 3 }, 8)).toBe(false);
+		expect(fits(START, { kind: 'aqua', x: 3, y: 3 }, groundFor(8))).toBe(false);
 		// a dock is always there, whatever the text says
 		expect(readLayout(saveWith({}, { doc: { base: { v: 'road@1.1', at: 1 } } })).some((i) => i.kind === 'dock')).toBe(true);
 	});

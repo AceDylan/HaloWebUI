@@ -10,6 +10,7 @@ import { getFolders } from '$lib/apis/folders';
 import { getTaskInbox, hermesJobAction, listHermesJobs, type HermesJob, type OrbitSave, type TaskInboxItem } from '$lib/apis/hermes';
 import { getKeptCompares, keepComparePick, type KeptCompare } from '$lib/apis/image-studio';
 import { addNewMemory, deleteMemoryById, getMemories, setMemoryPinned } from '$lib/apis/memories';
+import { deleteNoteById, getNotes } from '$lib/apis/notes';
 import { removeWork, saved } from '$lib/apis/personal';
 import { getVideoPage } from '$lib/apis/video-studio';
 import { OUTCOME_LABEL } from '$lib/components/discuss/model';
@@ -26,7 +27,7 @@ import type { WaitingKind } from './orbit';
 import { noteRescue, rescuing } from './rescue';
 import { add, addToday, change, closeSave, openSave, save, today } from './save';
 
-export type ErrandKind = 'ask' | 'cron' | 'outcome' | 'compare' | 'film' | 'sort' | 'memory' | 'draft' | 'bookmark' | 'archive';
+export type ErrandKind = 'ask' | 'cron' | 'outcome' | 'compare' | 'film' | 'sort' | 'memory' | 'draft' | 'bookmark' | 'archive' | 'note';
 export interface ErrandOption {
 	id: string;
 	label: string;
@@ -71,6 +72,14 @@ const ms = (at: number) => (at > 1e11 ? at : at * 1000);
 // ---- where they come from ----
 const ONLY_LOOK = async (): Promise<ErrandDone> => ({ said: '' });
 
+/** What came back and was not looked at yet, the newest first: 星海餐厅 serves it at closing time. */
+export const unseen = writable<Array<{ id: string; title: string; href: string }>>([]);
+const unseenOf = (ended: readonly TaskInboxItem[], now = Date.now()) =>
+	ended.flatMap((item) => {
+		const href = item.unread && now - ms(item.timestamp) < DAY ? taskHref(item) : '';
+		return href ? [{ id: item.id, title: clip(item.title, 40), href }] : [];
+	});
+
 const askKeyOf = (item: TaskInboxItem) => `ask:${item.id}:${item.run_id ?? item.timestamp}`;
 async function askErrand(item: TaskInboxItem): Promise<Errand | null> {
 	const ask = await readTaskAsk(item);
@@ -93,7 +102,8 @@ async function askErrand(item: TaskInboxItem): Promise<Errand | null> {
 	};
 }
 async function asks(): Promise<Errand[]> {
-	const { attention } = await getTaskInbox(token());
+	const { attention, ended } = await getTaskInbox(token());
+	unseen.set(unseenOf(ended ?? []));
 	return (await Promise.all(attention.slice(0, 6).map((item) => askErrand(item).catch(() => null)))).filter((one): one is Errand => !!one);
 }
 
@@ -127,15 +137,21 @@ export async function settleCron(job: HermesJob, option: string): Promise<Errand
 	}
 	if (option === 'pause') {
 		await hermesJobAction(token(), job.id, 'pause');
+		nests.update((list) => list.filter((one) => one.id !== job.id));
 		return { said: '停下了，要它再跑就去「定时任务」打开。', undo: () => hermesJobAction(token(), job.id, 'resume') };
 	}
 	const go = handToHermes(cronTrouble(job));
 	if (!go) throw new Error('没能把这件事带到对话里');
 	return { said: '', go };
 }
+/** Runs that failed are nests on the maps of 星际塔防 until they go through, or are stopped. */
+export const nests = writable<Array<{ id: string; name: string }>>([]);
+export const NESTS_MOST = 3;
 async function crons(): Promise<Errand[]> {
+	const failed = (await listHermesJobs(token())).filter(cronFailed);
+	nests.set(failed.slice(0, NESTS_MOST).map((job) => ({ id: job.id, name: clip(job.name, 24) })));
 	// one that was sent off again has to come back first
-	return (await listHermesJobs(token())).filter((job) => cronFailed(job) && !rescuing(job.id)).slice(0, 4).map((job) => {
+	return failed.filter((job) => !rescuing(job.id)).slice(0, 4).map((job) => {
 		const o = scheduleOutcomes(job);
 		return {
 			key: cronErrandKey(job),
@@ -332,6 +348,37 @@ async function bookmarks(now: number): Promise<Errand[]> {
 		}));
 }
 
+/** A note nobody touched for long. */
+async function notes(now: number): Promise<Errand[]> {
+	const rows = (await getNotes(token())) as { id: string; title?: string; updated_at?: number }[];
+	return rows
+		.filter((one) => one.updated_at && now - ms(one.updated_at) > 60 * DAY && now - stillAt(one.id) > 90 * DAY)
+		.sort((a, b) => (a.updated_at ?? 0) - (b.updated_at ?? 0))
+		.slice(0, 1)
+		.map((one) => ({
+			key: `note:${one.id}`,
+			kind: 'note' as const,
+			icon: 'icon-paper',
+			from: '搁了很久的笔记',
+			title: clip(one.title ?? '', 80) || '没有标题的笔记',
+			detail: `最后一次改是 ${new Date(ms(one.updated_at ?? 0)).toLocaleDateString('zh-CN')}`,
+			options: [
+				{ id: 'keep', label: '还有用', tone: 'mint' as const },
+				{ id: 'drop', label: '不要了', tone: 'coral' as const, confirm: '删掉这篇笔记，找不回来。' }
+			],
+			href: `/workspace/notes?item=${encodeURIComponent(one.id)}`,
+			hrefText: '接着写',
+			act: async (option: string) => {
+				if (option === 'keep') {
+					noteStill([one.id]);
+					return { said: '好，继续留着。' };
+				}
+				await deleteNoteById(token(), one.id);
+				return { said: '笔记删掉了。' };
+			}
+		}));
+}
+
 /** What the call does is turn it over: asked of one that was brought back elsewhere, it is turned back. */
 async function setArchived(id: string, wanted: boolean) {
 	const now = (await archiveChatById(token(), id)) as { archived?: boolean } | null;
@@ -417,7 +464,7 @@ export function loadErrands(who: string, admin: boolean, maxAgeMs = 3 * MINUTES)
 	askedAt = Date.now();
 	const now = Date.now();
 	const none = Promise.resolve<Errand[]>([]);
-	const sources = [admin ? asks() : none, admin ? crons() : none, outcomes(), compares(), memories(now), sorts(), drafts(now), bookmarks(now), archives(now), films(now)];
+	const sources = [admin ? asks() : none, admin ? crons() : none, outcomes(), compares(), memories(now), sorts(), drafts(now), notes(now), bookmarks(now), archives(now), films(now)];
 	const mine: Promise<void> = Promise.allSettled(sources)
 		.then((found) => {
 			if (who !== owner) return;
@@ -436,6 +483,8 @@ export function forgetErrands() {
 	asking = null;
 	stock.set([]);
 	stocked.set(false);
+	unseen.set([]);
+	nests.set([]);
 }
 
 // ---- who gets which, and when ----

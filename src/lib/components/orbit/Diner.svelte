@@ -46,9 +46,10 @@
 	import { dayKey } from './rand';
 	import { add, addToday, atLeast, buy, change, earn, num, own, prefer, save, write } from './save';
 	import { buzz, play } from './sfx';
-	import { clockText, holdClose, taskNews, type Place } from './ui';
+	import { clockText, holdClose, portGo, taskNews, type Place } from './ui';
 	import Errand from './Errand.svelte';
 	import ErrandButton from './ErrandButton.svelte';
+	import { unseen } from './errands';
 	import TakeoutBar from './TakeoutBar.svelte';
 
 	export let fleet: Fleet;
@@ -184,6 +185,12 @@
 			add(s, 'dn.served', 2);
 		});
 	}
+	/** a result nobody has looked at yet: off to it, and the table is cleared */
+	function serve(one: { id: string; href: string }) {
+		unseen.update((list) => list.filter((other) => other.id !== one.id));
+		leave();
+		$portGo?.(one.href);
+	}
 	function leave() {
 		lateTable = false;
 		e = null;
@@ -316,6 +323,12 @@
 					<p>招待好 {result.happy} 位{result.lost ? `，等不及走了 ${result.lost} 位` : '，一位都没走'} · 上菜 {result.e.served} 道 · 最长连上 {result.e.bestCombo}</p>
 					{#if opened}<p><b>夜市等级 {opened} 开了</b>：客人更多更急，菜价也更高。</p>{/if}
 					<p class="gain"><img src={artUrl('icon-coin')} alt="星币" />+{result.coins}<small>营业额 {result.e.coins}，扣掉食材和房租</small></p>
+					{#if $unseen.length && $portGo}
+						<div class="unseen" data-halo-diner-unseen>
+							<small>今天端上来还没动的</small>
+							{#each $unseen.slice(0, 3) as one (one.id)}<button type="button" class="g-btn is-small" on:click={() => serve(one)}>{one.title}</button>{/each}
+						</div>
+					{/if}
 					<div class="g-acts">
 						<button type="button" class="g-btn is-gold" on:click={() => (leave(), (atDoor = true))}>再开一晚</button>
 						<button type="button" class="g-btn" on:click={leave}>收拾厨房</button>
@@ -903,6 +916,20 @@
 	}
 	.stars i.is-on {
 		color: #f2a51a;
+	}
+	.unseen {
+		display: flex;
+		flex-wrap: wrap;
+		justify-content: center;
+		gap: 6px;
+		margin: 0 0 10px;
+	}
+	.unseen small {
+		flex: 1 0 100%;
+	}
+	.unseen button {
+		max-width: 100%;
+		white-space: normal;
 	}
 	.gain {
 		display: flex;

@@ -6,7 +6,7 @@ import type { HermesJob, OrbitSave, RunnerVoyage } from '$lib/apis/hermes';
 vi.mock('$lib/apis/hermes', () => ({}));
 
 import { artUrl } from './art';
-import { bookOf, bookText, brew, brewable, cards, draw, kinds, meets, secrets, STARTERS, themeOf } from './alchemy-data';
+import { bookOf, bookText, brew, brewable, cards, draw, kinds, meets, pictureOf, rowKey, secrets, STARTERS, themeOf, verdictsOf } from './alchemy-data';
 import { charmAt, decors, fits, forgeOf, incomeOf, linkedOf, readLayout, START, waitingOf, writeLayout, type Item } from './base-data';
 import { firstMark, houseRoutes, lanesOf, powerOf, roomOf, routesOf, sectorsOf, waitingAt, worthOf, wayOf } from './cargo-data';
 import { dishes, menuOf, nightsOf, rushOf, upgradeCost, upgrades, worthOf as skilled } from './diner-data';
@@ -94,6 +94,15 @@ describe('星际塔防', () => {
 		for (let i = 0; i < 600; i++) for (const one of [r, again]) tower.step(one, 1 / 30);
 		expect(again.foes.map((f) => [f.id, f.hp])).toEqual(r.foes.map((f) => [f.id, f.hp]));
 		expect(again.energy).toBe(r.energy);
+	});
+	it('meets a sturdier swarm for every nest, until it is gone', () => {
+		const first = (nests: number) => {
+			const r = tower.start({ mode: 'quick', map: 1, seed: 9, pilot: 0, pilotLevel: 1, waves: 8, energy: 200, research: {}, nests });
+			tower.callWave(r);
+			for (let i = 0; i < 200 && !r.foes.length; i++) tower.step(r, 1 / 30);
+			return r.foes[0].max;
+		};
+		expect(first(2) / first(0)).toBeCloseTo(1 + 2 * tower.NEST_HP, 5);
 	});
 	it('has a way through every map', () => {
 		for (const [i, m] of maps.entries()) {
@@ -233,6 +242,17 @@ describe('灵感炼金', () => {
 		expect(got.filter((r) => r === 2).length).toBeLessThan(160);
 		expect(got.filter((r) => r === 2).length).toBeGreaterThan(50);
 		expect(draw(rand, true).rare).toBeGreaterThan(0);
+	});
+	it('keeps with a recipe how its picture turned out, and finds that picture by the words', () => {
+		const book = [['who-1', 'place-3'], ['who-2', 'style-1']];
+		const said = new Map([[rowKey(book[1]), '-' as const]]);
+		const kept = saveWith({}, { doc: { recipes: { v: bookText(book, said), at: 1 } } });
+		expect(bookOf(kept)).toEqual(book);
+		expect([...verdictsOf(kept)]).toEqual([['who-2,style-1', '-']]);
+		const b = brew(book[0]);
+		const one = (id: string, prompt: string, createdAt: number) => ({ id, prompt, createdAt });
+		expect(pictureOf(b, [one('a', b.prompt, 1), one('b', `横版，${b.prompt} 色调再暖一点`, 2), one('c', brew(book[1]).prompt, 3)])?.id).toBe('b');
+		expect(pictureOf(b, [one('c', brew(book[1]).prompt, 3)])).toBeNull();
 	});
 	it('keeps recipes as text', () => {
 		const book = [STARTERS.slice(0, 1).concat('style-1', 'light-1'), ['place-4', 'style-0', 'magic-0']];

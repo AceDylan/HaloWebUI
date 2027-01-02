@@ -4,14 +4,17 @@
 	import { levelOf, steady } from './base-data';
 	import { masterBonus } from './mastery';
 	import Defend from './Defend.svelte';
+	import { nests } from './errands';
 	import { crew, pilotLevel, type Fleet } from './orbit';
 	import { dayKey, hash } from './rand';
 	import { add, addToday, atLeast, buy, change, earn, keepRound, keptRound, num, prefer, save } from './save';
 	import { play } from './sfx';
 	import { maps, power, quickMap, QUICK_WAVES, RESEARCH_MAX, researchCost, researchOf, skills, starKey, tiers, towers, type Mode, type TowerId } from './tower-data';
-	import type { Round, Setup } from './tower-engine';
+	import { NEST_HP, type Round, type Setup } from './tower-engine';
+	import type { Place } from './ui';
 
 	export let fleet: Fleet;
+	export let go: (to: Place) => void;
 
 	let tab: 'map' | 'lab' = 'map';
 	let setup: Setup | null = null;
@@ -50,6 +53,7 @@
 			pilotLevel: pilotLevel(fleet.tasks[pilot]),
 			waves: mode === 'quick' ? QUICK_WAVES : mode === 'campaign' ? maps[at].waves : 0,
 			energy: 170 + guard * 12,
+			nests: $nests.length,
 			research: Object.fromEntries(towers.map((t) => [t.id, num($save, `tw.${t.id}`)])) as Partial<Record<TowerId, number>>
 		};
 		no++;
@@ -106,6 +110,13 @@
 						<img src={artUrl('icon-shield')} alt="" />
 						<div><h3>上一局还在</h3><small>{maps[kept.setup.map].name} · 第 {kept.wave} 波 · 核心 {kept.core}</small></div>
 						<button type="button" class="g-btn is-mint" on:click={resume}>接着守</button>
+					</section>
+				{/if}
+				{#if $nests.length}
+					<section class="g-card go" data-halo-tower-nests={$nests.length}>
+						<img src={artUrl('foe-0')} alt="" />
+						<div><h3>{$nests.length} 个虫巢</h3><small>上次没跑成的定时任务：{$nests.map((one) => one.name).join('、')}。虫群因此壮了 {Math.round($nests.length * NEST_HP * 100)}%，跑成了才会消失。</small></div>
+						<button type="button" class="g-btn is-sky" on:click={() => go('cargo')}>去修</button>
 					</section>
 				{/if}
 				<section class="g-card">

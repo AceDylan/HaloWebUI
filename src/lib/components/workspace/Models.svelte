@@ -173,6 +173,31 @@
 
 	let searchValue = '';
 
+	/** the ones shown under 长期吃灰 that are still on */
+	$: idleOn = dexFilter === 'dormant' ? filteredModels.filter((m) => m.is_active && canWriteModel(m)) : [];
+	let stoppingIdle = false;
+	async function stopIdle() {
+		if (stoppingIdle || !idleOn.length) return;
+		const list = [...idleOn];
+		if (!window.confirm(`把这 ${list.length} 个很久没用的助手停用？\n\n${list.map((m) => getModelChatDisplayName(m)).join('、')}\n\n停用后聊天里选不到它们，随时能在这里一个个打开。`)) return;
+		stoppingIdle = true;
+		let stopped = 0;
+		for (const m of list) {
+			try {
+				// what the call does is turn it over: one that was off after all is turned back
+				const now = await toggleModelById(localStorage.token, m.id);
+				if (now?.is_active) await toggleModelById(localStorage.token, m.id);
+				stopped++;
+			} catch {
+				// Somebody else's: it stays as it is, and is counted below.
+			}
+		}
+		stoppingIdle = false;
+		if (stopped) toast.success(`停用了 ${stopped} 个${stopped < list.length ? `，${list.length - stopped} 个没停成` : ''}`);
+		else toast.error('一个都没停成，可能没有改它们的权限');
+		await refreshWorkspaceModelList();
+	}
+
 	const refreshWorkspaceModelList = async () => {
 		await refreshModels(localStorage.token, { force: true, reason: 'workspace-models' });
 		models = await getWorkspaceModels(localStorage.token);
@@ -384,6 +409,11 @@
 			<div class="workspace-count-pill">
 				{filteredModels.length} {$i18n.t('Assistants')}
 			</div>
+			{#if idleOn.length}
+				<button type="button" class="workspace-chip" disabled={stoppingIdle} on:click={stopIdle} data-halo-dex-stop-idle>
+					{stoppingIdle ? '正在停用…' : `把这 ${idleOn.length} 个一起停用`}
+				</button>
+			{/if}
 
 			<div class="workspace-toolbar">
 					<div class="workspace-search workspace-toolbar-search">

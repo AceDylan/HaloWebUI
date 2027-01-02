@@ -21,6 +21,7 @@ const chats = vi.hoisted(() => ({ getChatList: vi.fn(), updateChatFolderIdById: 
 const folders = vi.hoisted(() => ({ getFolders: vi.fn() }));
 const memories = vi.hoisted(() => ({ getMemories: vi.fn(), deleteMemoryById: vi.fn(), addNewMemory: vi.fn(), setMemoryPinned: vi.fn() }));
 const bookmarks = vi.hoisted(() => ({ getBookmarks: vi.fn(), removeBookmark: vi.fn(), addBookmark: vi.fn() }));
+const notes = vi.hoisted(() => ({ getNotes: vi.fn(), deleteNoteById: vi.fn() }));
 const personal = vi.hoisted(() => ({ saved: vi.fn(), removeWork: vi.fn() }));
 const videos = vi.hoisted(() => ({ getVideoPage: vi.fn() }));
 vi.mock('$lib/apis/hermes', () => hermes);
@@ -30,6 +31,7 @@ vi.mock('$lib/apis/chats', () => chats);
 vi.mock('$lib/apis/folders', () => folders);
 vi.mock('$lib/apis/memories', () => memories);
 vi.mock('$lib/apis/bookmarks', () => bookmarks);
+vi.mock('$lib/apis/notes', () => notes);
 vi.mock('$lib/apis/personal', () => personal);
 vi.mock('$lib/apis/video-studio', () => videos);
 
@@ -56,7 +58,7 @@ const question = { id: 'hermes:1', bucket: 'attention', kind: 'hermes', source: 
 beforeEach(async () => {
 	localStorage.clear();
 	localStorage.token = 'tok';
-	for (const mock of [hermes, discuss, studio, chats, folders, memories, bookmarks, personal, videos]) for (const fn of Object.values(mock)) (fn as any).mockReset();
+	for (const mock of [hermes, discuss, studio, chats, folders, memories, bookmarks, notes, personal, videos]) for (const fn of Object.values(mock)) (fn as any).mockReset();
 	hermes.getOrbitState.mockResolvedValue({ n: {}, lo: {}, own: [], day: {}, pref: { mute: true }, doc: {}, at: 1 });
 	hermes.saveOrbitState.mockImplementation(async (_t: string, s: unknown) => s);
 	hermes.getTaskInbox.mockResolvedValue({ attention: [] });
@@ -67,6 +69,7 @@ beforeEach(async () => {
 	folders.getFolders.mockResolvedValue([]);
 	memories.getMemories.mockResolvedValue([]);
 	bookmarks.getBookmarks.mockResolvedValue([]);
+	notes.getNotes.mockResolvedValue([]);
 	chats.getArchivedChatCount.mockResolvedValue(0);
 	chats.getArchivedChatList.mockResolvedValue([]);
 	personal.saved.mockResolvedValue([]);
@@ -166,6 +169,37 @@ describe('真事卡', () => {
 		q('[data-halo-errand-undo]').click();
 		await sleep();
 		expect(chats.archiveChatById).toHaveBeenCalledTimes(3);
+	});
+	it('asks about a note left alone for long, and deletes it only after asking again', async () => {
+		notes.getNotes.mockResolvedValue([{ id: 'n1', title: '搬家清单', updated_at: now() - 90 * DAY }, { id: 'n2', title: '昨天写的', updated_at: now() - DAY }]);
+		const card = await deal();
+		expect(card.textContent).toContain('搬家清单');
+		q('[data-halo-errand-option=drop]').click();
+		await sleep();
+		expect(notes.deleteNoteById).not.toHaveBeenCalled();
+		q('[data-halo-errand-sure]').click();
+		await sleep();
+		expect(notes.deleteNoteById).toHaveBeenCalledWith('tok', 'n1');
+	});
+	it('tells 星际塔防 of failed runs until they go through, and 星海餐厅 of what nobody looked at', async () => {
+		const { get } = await import('svelte/store');
+		const job = { id: 'j1', name: '早报', enabled: true, state: 'scheduled', deliver: 'local', last_status: 'error', last_error: '超时' };
+		hermes.getTaskInbox.mockResolvedValue({
+			attention: [],
+			ended: [
+				{ ...question, id: 'e1', bucket: 'ended', unread: true, title: '周报写好了' },
+				{ ...question, id: 'e2', bucket: 'ended', unread: false, title: '看过的' },
+				{ ...question, id: 'e3', bucket: 'ended', unread: true, title: '前天的', timestamp: now() - 2 * DAY }
+			]
+		});
+		hermes.listHermesJobs.mockResolvedValue([job]);
+		await saving.openSave('err-u');
+		await errands.loadErrands('err-u', true, 0);
+		expect(get(errands.nests)).toEqual([{ id: 'j1', name: '早报' }]);
+		expect(get(errands.unseen).map((one) => one.title)).toEqual(['周报写好了']);
+		hermes.listHermesJobs.mockResolvedValue([{ ...job, last_status: 'ok', last_error: null }]);
+		await errands.loadErrands('err-u', true, 0);
+		expect(get(errands.nests)).toEqual([]);
 	});
 	it('does not show again today what was passed over, and nothing more once told to rest', async () => {
 		discuss.getDiscussionLookBack.mockResolvedValue({ item: { id: 'd1', ask_id: 'a1', title: '', question: '选哪台 NAS', preview: '选了四盘位', updated_at: now() - 40 * DAY } });

@@ -262,4 +262,25 @@ export function bookOf(save: OrbitSave): string[][] {
 		.map((row) => row.split(',').filter((id) => cardOf(id)))
 		.filter((ids) => brewable(ids));
 }
-export const bookText = (book: string[][]) => book.slice(0, BOOK_MOST).map((ids) => ids.join(',')).join('|');
+/** How the picture of a recipe turned out: `+` or `-`, at the end of its row. */
+export type Verdict = '+' | '-';
+export const rowKey = (ids: readonly string[]) => ids.join(',');
+export const verdictsOf = (save: OrbitSave) =>
+	new Map(
+		docOf(save, 'recipes')
+			.split('|')
+			.flatMap((row): [string, Verdict][] => {
+				const ids = row.split(',');
+				const last = ids.pop();
+				return last === '+' || last === '-' ? [[rowKey(ids.filter((id) => cardOf(id))), last]] : [];
+			})
+	);
+export const bookText = (book: string[][], verdicts?: ReadonlyMap<string, Verdict>) =>
+	book.slice(0, BOOK_MOST).map((ids) => [...ids, ...(verdicts?.has(rowKey(ids)) ? [verdicts.get(rowKey(ids))] : [])].join(',')).join('|');
+
+const plain = (text = '') => text.toLowerCase().replace(/[\s\p{P}\p{S}]+/gu, '');
+/** The newest picture drawn from a recipe's own words; words of one's own may stand around them. */
+export function pictureOf<T extends { prompt: string; createdAt: number }>(b: Brew, pictures: readonly T[]): T | null {
+	const core = plain(b.prompt.replace(/。主体清晰，构图完整，画面里没有文字和水印。$/, ''));
+	return pictures.filter((one) => plain(one.prompt).includes(core)).sort((x, y) => y.createdAt - x.createdAt)[0] ?? null;
+}

@@ -77,6 +77,22 @@ const mount = async () => {
 };
 
 describe('TaskInboxModal', () => {
+	it('hands out what waits one by one in 星港, only when there is more than one', async () => {
+		const ask = (id: string) => ({ id, bucket: 'attention', source: 'web', kind: 'hermes', title: id, status: 'waiting', status_label: '等你回答', timestamp: 1 });
+		const { user } = await import('$lib/stores');
+		user.set({ id: 'u1', role: 'admin' } as any);
+		const box = (attention: unknown[]) => ({ days: 7, attention, running: [], ended: [], counts: { attention: attention.length, running: 0, ended: 0 } });
+		api.getTaskInbox.mockResolvedValue(box([ask('a'), ask('b')]));
+		await mount();
+		await until(() => !!document.querySelector('[data-halo-inbox-one-by-one]'));
+		app.$destroy();
+		target.remove();
+		api.getTaskInbox.mockResolvedValue(box([ask('a')]));
+		await mount();
+		await until(() => document.body.textContent?.includes('等你回答') === true);
+		expect(document.querySelector('[data-halo-inbox-one-by-one]')).toBeFalsy();
+	});
+
 	it('keeps the current history when loading more fails, and retries the same window', async () => {
 		const row = (id: string) => ({ id, bucket: 'ended', source: 'web', kind: 'team', title: id, status: 'done' });
 		const first = { days: 7, attention: [], running: [], ended: [row('first')], counts: { attention: 0, running: 0, ended: 1 }, has_more_ended: true };

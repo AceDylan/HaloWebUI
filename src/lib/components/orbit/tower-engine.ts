@@ -38,6 +38,8 @@ export interface Setup {
 	research: Partial<Record<TowerId, number>>;
 	/** how hard: an index into tiers */
 	tier?: number;
+	/** scheduled tasks whose last run failed: each makes the swarm sturdier while it stands */
+	nests?: number;
 	/** turrets there are, so that no chip comes for one there is not */
 	arsenal?: TowerId[];
 }
@@ -169,7 +171,8 @@ export function start(setup: Setup): Round {
 	};
 }
 const chipped = (round: Round, id: ChipId) => round.chips?.[id] ?? 0;
-const toughness = (round: Round) => waveHp(round.wave, round.setup.mode === 'campaign' ? maps[round.setup.map].mul : 1) * (tiers[round.setup.tier ?? 0] ?? tiers[0]).hp;
+export const NEST_HP = 0.08;
+const toughness = (round: Round) => waveHp(round.wave, round.setup.mode === 'campaign' ? maps[round.setup.map].mul : 1) * (tiers[round.setup.tier ?? 0] ?? tiers[0]).hp * (1 + NEST_HP * (round.setup.nests ?? 0));
 /** Chance kept as a number in the round, so a round picked up again goes on as it would have. */
 function chance(round: Round): number {
 	round.chance = (round.chance * 48271) % 2147483647;

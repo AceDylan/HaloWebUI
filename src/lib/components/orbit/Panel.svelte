@@ -201,7 +201,7 @@
 				{:then room}
 					{#if place === 'base'}
 						<svelte:component this={room.default} {fleet} voyages={admin ? $voyages : []} {go} />
-					{:else if place === 'diner'}
+					{:else if place === 'diner' || place === 'tower'}
 						<svelte:component this={room.default} {fleet} {go} />
 					{:else if place === 'alchemy'}
 						<svelte:component this={room.default} {use} canReturn={!!onUse} />

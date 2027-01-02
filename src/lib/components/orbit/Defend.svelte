@@ -9,7 +9,7 @@
 	import { boardFor, drawRound, type Look } from './tower-draw';
 	import { callWave, canMerge, choose, costOf, extraOffer, merge, place, refund, sell, settle, shift, skill, start, step, type Round, type Setup, type Tower } from './tower-engine';
 	import Errand from './Errand.svelte';
-	import { errandsFor, stock } from './errands';
+	import { errandsFor, nests, stock, stocked } from './errands';
 	import { offPlays } from './off';
 	import { bosses } from './voyage-data';
 	import { holdClose, resting, taskNews } from './ui';
@@ -86,6 +86,8 @@
 		}
 		hud = read();
 	}
+	/** one mended meanwhile is gone from the map; a new one waits for the next round */
+	$: if ($stocked && $nests.length < (round.setup.nests ?? 0)) round.setup.nests = $nests.length;
 	function errandOver() {
 		errand = false;
 		if (owed) {
@@ -249,6 +251,7 @@
 		<span class="g-money"><img src={artUrl('icon-battery')} alt="能量" />{hud.energy}</span>
 		<span class="g-money core" class:is-low={hud.core < 7}><img src={artUrl('icon-heart')} alt="核心" />{hud.core}</span>
 		<b>第 {hud.wave}{setup.waves ? ` / ${setup.waves}` : ''} 波</b>
+		{#if round.setup.nests}<span class="g-tag" title="上次没跑成的定时任务，修好就没了" data-halo-nests={round.setup.nests}>虫巢 {round.setup.nests}</span>{/if}
 		<div class="foes">{#each traitsOf(hud.coming) as f}<img src={artUrl(f.art)} alt={f.text} title={f.text} />{/each}</div>
 		<button type="button" class="g-btn is-small" aria-pressed={fast} on:click={() => { fast = !fast; play('tap'); }}>{fast ? '两倍速' : '一倍速'}</button>
 		<button type="button" class="g-round" aria-label="暂停" on:click={() => pause()}><svg viewBox="0 0 20 20" aria-hidden="true"><path d="M7 5v10M13 5v10" /></svg></button>

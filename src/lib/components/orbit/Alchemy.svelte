@@ -5,7 +5,7 @@
 	import { user } from '$lib/stores';
 	import { copyToClipboard } from '$lib/utils';
 	import { handOff, HANDOFF_PATH } from '$lib/utils/handoff';
-	import type { GalleryImage } from '$lib/utils/image-studio-storage';
+	import { fallbackToOriginal, imageThumbUrl, type GalleryImage } from '$lib/utils/image-studio-storage';
 	import { artUrl } from './art';
 	import {
 		bookOf,
@@ -24,18 +24,23 @@
 		PACK_CARDS,
 		PACK_COINS,
 		PAID_BREWS,
+		pictureOf,
 		rareNames,
+		rowKey,
 		SECRET_COINS,
 		secrets,
 		STARTERS,
 		THEME_COINS,
 		themeOf,
+		verdictsOf,
 		type Brew,
 		type Card,
-		type Kind
+		type Kind,
+		type Verdict
 	} from './alchemy-data';
 	import { levelOf, steady } from './base-data';
 	import { masterBonus } from './mastery';
+	import { allPictures } from './pictures';
 	import { shuffle } from './rand';
 	import { add, addToday, change, coinsOf, earn, num, own, save, stockOf, today, write } from './save';
 	import { buzz, play } from './sfx';
@@ -67,7 +72,25 @@
 	$: ready = brewable(ids);
 	$: free = Math.max(0, FREE_PULLS + steady(levelOf($save, 'lab')) - today($save, 'pull'));
 	$: dust = stockOf($save, 'dust');
+	$: verdicts = verdictsOf($save);
+	/** the ones that came out well first, those that did not last */
+	const rankOf = (row: string[], said: ReadonlyMap<string, Verdict>) => ({ '+': 0, '-': 2 })[said.get(rowKey(row)) as Verdict] ?? 1;
 	$: book = bookOf($save);
+	$: shelf = [...book].sort((a, b) => rankOf(a, verdicts) - rankOf(b, verdicts));
+	/** what was drawn lately, to put the picture of a recipe next to it; read when the book is opened */
+	let pictures: GalleryImage[] = [];
+	let looking = false;
+	$: if (tab === 'book' && !looking) {
+		looking = true;
+		void allPictures([]).then((list) => (pictures = list));
+	}
+	function judge(row: string[], verdict: Verdict) {
+		const said = new Map(verdicts);
+		if (said.get(rowKey(row)) === verdict) said.delete(rowKey(row));
+		else said.set(rowKey(row), verdict);
+		change((s) => write(s, 'recipes', bookText(book, said)));
+		play(verdict === '+' ? 'gem' : 'tap');
+	}
 	$: foundCount = secrets.filter((s) => $save.own.includes(`secret.${s.id}`)).length;
 	$: themeDone = today($save, 'theme') > 0;
 	$: saved = !!result && book.some((row) => bookText([row]) === bookText([result!.brew.ids]));
@@ -169,7 +192,7 @@
 	function keep(b: Brew) {
 		const row = bookText([b.ids]);
 		const rest = book.filter((r) => bookText([r]) !== row);
-		change((s) => write(s, 'recipes', bookText(rest.length === book.length ? [b.ids, ...rest] : rest)));
+		change((s) => write(s, 'recipes', bookText(rest.length === book.length ? [b.ids, ...rest] : rest, verdicts)));
 		play('tap');
 	}
 	const reopen = (list: string[]) => (result = { brew: brew(list), coins: 0, fresh: [], theme: false });
@@ -251,15 +274,25 @@
 	{:else}
 		<div class="wrap">
 			<section class="g-card">
-				<div class="cap"><h3>收着的配方</h3><small>跟着账号走，换设备也在</small></div>
+				<div class="cap"><h3>收着的配方</h3><small>画出来的成品会自己贴上来，标个满不满意，好的排前面</small></div>
 				{#if book.length}
 					<div class="recipes">
-						{#each book as row (row.join())}
+						{#each shelf as row (row.join())}
 							{@const b = brew(row)}
+							{@const drawn = pictureOf(b, pictures)}
+							{@const said = verdicts.get(rowKey(row))}
+							<div class="shelf" class:is-bad={said === '-'}>
 							<button type="button" class="recipe" on:click={() => reopen(row)}>
-								<span class="fan">{#each b.ids.slice(0, 3) as id}<img src={artUrl(`card-${id}`)} alt="" />{/each}</span>
+								{#if drawn}<img class="drawn" src={imageThumbUrl(drawn.url)} alt="画出来的成品" on:error={(e) => fallbackToOriginal(e, drawn?.url ?? '')} data-halo-recipe-drawn />{:else}<span class="fan">{#each b.ids.slice(0, 3) as id}<img src={artUrl(`card-${id}`)} alt="" />{/each}</span>{/if}
 								<span><b>{b.name}</b><small>{'★'.repeat(b.stars)} · {b.ids.map((id) => cardOf(id)?.name).join('、')}</small></span>
 							</button>
+							{#if drawn || said}
+								<div class="said" role="group" aria-label={`${b.name}画得怎么样`}>
+									<button type="button" class="g-btn is-small" class:is-mint={said === '+'} aria-pressed={said === '+'} on:click={() => judge(row, '+')}>满意</button>
+									<button type="button" class="g-btn is-small" class:is-coral={said === '-'} aria-pressed={said === '-'} on:click={() => judge(row, '-')}>不满意</button>
+								</div>
+							{/if}
+							</div>
 						{/each}
 					</div>
 				{:else}<p>还没有收藏。炼成一张配方后点「收进配方本」。</p>{/if}
@@ -578,6 +611,27 @@
 	.secrets small {
 		display: block;
 		line-height: 1.35;
+	}
+	.shelf {
+		display: grid;
+		align-content: start;
+		gap: 6px;
+		min-width: 0;
+	}
+	.shelf.is-bad .recipe {
+		opacity: 0.6;
+	}
+	.drawn {
+		flex: none;
+		width: 72px;
+		height: 72px;
+		border: 2px solid var(--ink);
+		border-radius: 11px;
+		object-fit: cover;
+	}
+	.said {
+		display: flex;
+		gap: 6px;
 	}
 	.fan {
 		display: flex;

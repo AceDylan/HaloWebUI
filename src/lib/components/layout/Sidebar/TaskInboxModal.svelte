@@ -1,5 +1,6 @@
 <script lang="ts">
 	import { launch } from '$lib/components/orbit/launch';
+	import { askErrand } from '$lib/components/orbit/ui';
 	import { playOn } from '$lib/components/orbit/on';
 	import { book, stampOfTask, stamps } from '$lib/components/orbit/records';
 	import { STAMP_KINDS } from '$lib/components/orbit/stamps';
@@ -414,6 +415,21 @@
 							<ellipse cx="12" cy="12" rx="9.5" ry="4" transform="rotate(-24 12 12)" />
 						</svg>
 						<span>星港</span>
+					</button>
+				{/if}
+				{#if $playOn && $user?.role === 'admin' && (inbox?.attention.length ?? 0) > 1}
+					<button
+						type="button"
+						class="rounded-full px-2.5 py-1 text-xs font-medium text-gray-500 transition hover:bg-gray-100 hover:text-gray-900 dark:text-gray-400 dark:hover:bg-gray-850 dark:hover:text-gray-100"
+						title="一张卡一件，办完一件再来一件"
+						data-halo-inbox-one-by-one
+						on:click={() => {
+							show = false;
+							askErrand.set(true);
+							launch('port');
+						}}
+					>
+						逐件处理
 					</button>
 				{/if}
 				<TaskWindowButton

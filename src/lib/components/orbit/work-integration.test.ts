@@ -333,6 +333,10 @@ describe('Wave 5 gameplay upgrades: work encounters, themed diner nights, near-s
 		expect(workEncounterOf('git push origin feat/x')?.title).toBe('发版跃迁门');
 		expect(workEncounterOf('排查报错日志')?.title).toBe('故障抢修舱');
 		expect(workEncounterOf('梳理代码架构')?.title).toBe('深空星图库');
+		expect(workEncounterOf('用 git 提交')?.title).toBe('发版跃迁门');
+		expect(workEncounterOf('Reading src/lib/index.ts')?.title).toBe('深空星图库');
+		// a word is not in the middle of another one
+		expect(workEncounterOf('a special digital thread')).toBeNull();
 
 		const nodes = expeditionNodesOf('run-w5', 30, '正在跑 vitest 单测');
 		expect(nodes.length).toBeGreaterThanOrEqual(2);

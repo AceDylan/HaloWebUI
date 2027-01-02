@@ -121,9 +121,10 @@ interface WorkEncounter {
 	safe: Omit<ExpeditionChoice, 'branch'>;
 }
 
+// whole words: 「ci」 is in 「special」, 「git」 in 「digital」 and 「read」 in 「thread」
 const WORK_ENCOUNTERS: Array<{ re: RegExp; encounter: WorkEncounter }> = [
 	{
-		re: /vitest|pytest|单测|测试|lint|检查|tsc|ruff|验收|spec/i,
+		re: /\b(vitest|pytest|lint\w*|tsc|ruff|specs?|test\w*)\b|单测|测试|检查|验收/i,
 		encounter: {
 			kind: 'derelict',
 			flavor: '测试验证中',
@@ -135,7 +136,7 @@ const WORK_ENCOUNTERS: Array<{ re: RegExp; encounter: WorkEncounter }> = [
 		}
 	},
 	{
-		re: /git|push|deploy|ci|build|上线|部署|合并|分支|提交|pr\b/i,
+		re: /\b(git|push\w*|deploy\w*|ci|build\w*|prs?)\b|上线|部署|合并|分支|提交/i,
 		encounter: {
 			kind: 'signal',
 			flavor: '推送/部署中',
@@ -147,7 +148,7 @@ const WORK_ENCOUNTERS: Array<{ re: RegExp; encounter: WorkEncounter }> = [
 		}
 	},
 	{
-		re: /fix|bug|修复|排查|error|报错|故障|日志|回滚|debug/i,
+		re: /\b(fix\w*|bugs?|errors?|debug\w*)\b|修复|排查|报错|故障|日志|回滚/i,
 		encounter: {
 			kind: 'asteroid',
 			flavor: '排障修复中',
@@ -159,7 +160,7 @@ const WORK_ENCOUNTERS: Array<{ re: RegExp; encounter: WorkEncounter }> = [
 		}
 	},
 	{
-		re: /搜索|search|read|梳理|分析|调研|文档|查阅|grep|inspect/i,
+		re: /\b(search\w*|read|reads|reading|grep|inspect\w*)\b|搜索|梳理|分析|调研|文档|查阅/i,
 		encounter: {
 			kind: 'merchant',
 			flavor: '检索调研中',

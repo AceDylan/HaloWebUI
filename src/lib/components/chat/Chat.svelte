@@ -7402,6 +7402,8 @@
 		getContext={liveVoiceContext}
 		onEnsureChat={ensureLiveChat}
 		onTurn={appendLiveTurn}
+		model={selectedModels.find(Boolean) ?? ''}
+		chatTitle={$temporaryChatEnabled ? '' : $chatTitle}
 		onClose={() => showLiveVoice.set(false)}
 	/>
 {/if}

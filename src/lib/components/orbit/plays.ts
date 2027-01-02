@@ -484,7 +484,7 @@ export const plays: PlayOf[] = [
 		kind: 'radio',
 		name: '星际无线电对讲舱',
 		icon: 'icon-mic',
-		when: '语音通话时显示通话状态，挂断后一键复制通话纪要。',
+		when: '挂断后倒带一次，理出说定了什么、要做什么、还没说完的；要做的能直接派出去或记进日志。',
 		page: 'chat',
 		href: '/',
 		told: (s) =>
@@ -510,12 +510,12 @@ export const plays: PlayOf[] = [
 		kind: 'deck',
 		name: '指令卡组工坊',
 		icon: 'icon-pack',
-		when: '在「提示词」页随手抽一条来试，没有自己的也有现成的。',
+		when: '在「提示词」页把常说的话铸成提示词，抽到的牌直接打进新对话；一个月没用的放到待回炉。',
 		page: 'prompts',
 		href: '/workspace/prompts',
 		told: (s) =>
 			times(s, 'deck')
-				? `工坊抽卡试跑 ${times(s, 'deck')} 次`
+				? `出牌 ${times(s, 'deck')} 次${num(s, 'deck.cast') ? ` · 铸成 ${num(s, 'deck.cast')} 张` : ''}`
 				: ''
 	}
 ];

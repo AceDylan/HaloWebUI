@@ -278,7 +278,7 @@
 
 			{#if $playOn && $user?.id}
 				{#await import('$lib/components/orbit/PromptDeckBar.svelte') then { default: PromptDeckBar }}
-					<PromptDeckBar {prompts} owner={$user.id} />
+					<PromptDeckBar prompts={$_prompts ?? prompts} owner={$user.id} onChanged={init} />
 				{:catch}<!-- optional play layer -->{/await}
 			{/if}
 

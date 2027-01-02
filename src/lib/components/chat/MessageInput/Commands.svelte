@@ -4,6 +4,7 @@
 	import Knowledge from './Commands/Knowledge.svelte';
 	import Models from './Commands/Models.svelte';
 	import SkillsPanel from './Commands/Skills.svelte';
+	import { markPromptUsed } from '$lib/apis/prompts/use';
 
 	const dispatch = createEventDispatcher();
 
@@ -72,6 +73,8 @@
 							onSelect={async (event) => {
 								const { type, data } = event;
 								if (type === 'prompt') {
+									if (!data.isHermesCommand && !data.isDefaultSuggestion)
+										markPromptUsed(localStorage.token, data.id);
 									dispatch('select', { type: 'prompt', data });
 									await insertTextHandler(data.content);
 								}

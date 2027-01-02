@@ -440,6 +440,27 @@ class PromptsTable:
             log.exception("PromptsTable.update_prompt_meta_by_id failed (prompt_id=%s)", prompt_id)
             return None
 
+    def mark_used(self, prompt_id: str, now: Optional[int] = None) -> bool:
+        """Counts one use in meta.used ({"n", "at"}). Not an edit: updated_at stays."""
+        try:
+            with get_db() as db:
+                prompt = (
+                    db.query(Prompt)
+                    .filter_by(id=self._coerce_prompt_id(db, prompt_id))
+                    .first()
+                )
+                if not prompt:
+                    return False
+                meta = dict(prompt.meta) if isinstance(prompt.meta, dict) else {}
+                used = meta.get("used") if isinstance(meta.get("used"), dict) else {}
+                count = used.get("n") if type(used.get("n")) is int else 0
+                prompt.meta = {**meta, "used": {"n": count + 1, "at": int(now or time.time())}}
+                db.commit()
+                return True
+        except Exception:
+            log.exception("PromptsTable.mark_used failed (prompt_id=%s)", prompt_id)
+            return False
+
     def toggle_prompt_by_id(
         self, prompt_id: str, is_active: bool
     ) -> Optional[PromptModel]:

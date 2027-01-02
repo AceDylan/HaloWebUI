@@ -209,7 +209,7 @@ describe('新开的七处', () => {
 			['小队演武', '新组一队'],
 			['星牌秘境', '牌册'],
 			['星海餐厅', '开门'],
-			['星际物流', '每颗星球|这里只读取'],
+			['星际物流', '平时只看它跑了几次'],
 			['灵感炼金', '今天的主题'],
 			['舰长手册', '本周悬赏'],
 			['装扮间', '任务进行时']
@@ -251,7 +251,7 @@ describe('新开的七处', () => {
 		expect(text).toContain('Gemini 生图 9 次里挑中 7 次');
 		expect(text.indexOf('Gemini 生图')).toBeLessThan(text.indexOf('GPT 生图'));
 		expect(text).toContain('画「萌宠」多半挑 Gemini 生图');
-		expect(document.querySelectorAll('[data-halo-play]').length).toBe(37);
+		expect(document.querySelectorAll('[data-halo-play]').length).toBe(40);
 		expect(q('[data-halo-play="hunt"]').textContent).toContain('审过 2 部，一起找到 5 处，只有你看出来 1 处');
 		expect(q('[data-halo-play="check"]').textContent).toContain('今天的星币领完了，照样能玩');
 		expect(q('[data-halo-play="bet"]').textContent).not.toContain('今天还有');

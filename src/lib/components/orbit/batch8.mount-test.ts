@@ -3,6 +3,7 @@
 // PilotLicenseBar, PromptDeckBar, and Taste integration.
 import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { ComponentType, SvelteComponent } from 'svelte';
+import { get } from 'svelte/store';
 import { installDominoDom } from '$lib/test-support/domino-dom';
 
 installDominoDom('http://localhost/');
@@ -33,6 +34,28 @@ vi.mock('$lib/apis/image-studio', async (original) => ({
 	...((await original()) as object),
 	getImageTaste: vi.fn(async () => ({ themes: [] }))
 }));
+
+const callApi = vi.hoisted(() => ({
+	getCallNotes: vi.fn<any[], Promise<unknown>>(async () => ({
+		agreed: [{ text: '周五之前发', line: 2 }],
+		todo: [{ text: '把发票发给老王', line: 1 }, { text: '定会议室', line: null }],
+		open: [{ text: '会议室用三楼还是五楼', line: 3 }]
+	}))
+}));
+vi.mock('$lib/apis/call-notes', () => callApi);
+const notesApi = vi.hoisted(() => ({
+	createNewNote: vi.fn<any[], Promise<unknown>>(async (_t, form) => ({ id: 'note-1', title: 't', content: form.content, meta: { version: 1 } })),
+	updateNoteById: vi.fn<any[], Promise<unknown>>(async (_t, id, form) => ({ id, title: 't', content: form.content, meta: { version: 2 } }))
+}));
+vi.mock('$lib/apis/notes', async (original) => ({ ...((await original()) as object), ...notesApi }));
+
+const useApi = vi.hoisted(() => ({ getSaid: vi.fn<any[], Promise<unknown[]>>(async () => []), markPromptUsed: vi.fn() }));
+vi.mock('$lib/apis/prompts/use', () => useApi);
+const promptsApi = vi.hoisted(() => ({
+	createNewPrompt: vi.fn<any[], Promise<unknown>>(async () => ({ id: 'new' })),
+	deletePromptById: vi.fn<any[], Promise<unknown>>(async () => true)
+}));
+vi.mock('$lib/apis/prompts', async (original) => ({ ...((await original()) as object), ...promptsApi }));
 
 const sleep = (ms = 35) => new Promise((r) => setTimeout(r, ms));
 
@@ -192,35 +215,70 @@ describe('batch 8 mount tests', () => {
 		expect(q('[data-halo-ad-done]')?.textContent).toContain('+30 星币');
 	});
 
-	it('RadioDeckBar renders live signal bars, copies call summary, and signs off', async () => {
+	it('RadioDeckBar shows the band during a call, and rewinds its tape only afterwards', async () => {
+		const lines = [
+			{ id: 4, role: 'user', text: '周五之前要把发票发给老王，别忘了带上合同编号' },
+			{ id: 5, role: 'assistant', text: '好的，周五之前发，我记下了合同编号' },
+			{ id: 7, role: 'user', text: '会议室的事还没定，是用三楼还是五楼' },
+			{ id: 8, role: 'user', text: '那就先这样，回头再说' }
+		];
+		const onJump = vi.fn();
+		const onLeave = vi.fn(async () => undefined);
 		app = new RadioDeckBar({
 			target: document.body,
-			props: {
-				sessionKey: 'live-100',
-				status: 'listening',
-				muted: false,
-				active: true,
-				level: 0.45,
-				elapsedSec: 68,
-				userLines: 2,
-				assistantLines: 2,
-				jobsTotal: 1,
-				jobsDone: 1,
-				owner: 'batch8-u'
-			}
+			props: { sessionKey: 'live-100', status: 'listening', active: true, level: 0.45, elapsedSec: 68, lines, jobsTotal: 1, jobsDone: 1, owner: 'batch8-u', model: 'm-gpt', onJump, onLeave }
 		});
 		await sleep();
 		expect(q('[data-halo-radio-deck]')?.getAttribute('data-halo-radio-deck')).toBe('RX-72.4');
 		expect(q('[data-halo-rd-bars]')?.getAttribute('data-halo-rd-bars')).toBe('4');
+		expect(q('[data-halo-rd-rewind]')).toBeFalsy();
+
+		app.$set({ status: 'ended', active: false });
+		await sleep(15);
+		expect(callApi.getCallNotes).not.toHaveBeenCalled();
+		q<HTMLButtonElement>('[data-halo-rd-rewind]').click();
+		await sleep(15);
+		expect(callApi.getCallNotes).toHaveBeenCalledTimes(1);
+		expect(callApi.getCallNotes.mock.calls[0].slice(0, 2)).toEqual(['tok', 'm-gpt']);
+		expect(q('[data-halo-rd-done]')?.textContent).toContain('+35 星币');
+
+		// back to the very words, by the id of the line on screen
+		q<HTMLButtonElement>('[data-halo-rd-part="open"] button').click();
+		expect(onJump).toHaveBeenCalledWith(7);
+
+		// written down twice: one private note that grows
+		const write = () => [...document.querySelectorAll<HTMLButtonElement>('[data-halo-rd-part="todo"] button')].find((b) => b.textContent === '记进日志');
+		write()!.click();
+		await sleep(15);
+		write()!.click();
+		await sleep(15);
+		expect(write()).toBeFalsy();
+		expect(notesApi.createNewNote).toHaveBeenCalledTimes(1);
+		expect(notesApi.createNewNote.mock.calls[0][1]).toMatchObject({ content: '- [ ] 把发票发给老王', access_control: {} });
+		expect(notesApi.updateNoteById.mock.calls[0].slice(1)).toEqual(['note-1', { title: 't', content: '- [ ] 把发票发给老王\n- [ ] 定会议室', expected_version: 1 }]);
 
 		q<HTMLButtonElement>('[data-halo-rd-copy]').click();
 		await sleep(15);
-		expect(clipboard.copyToClipboard).toHaveBeenCalledTimes(1);
 		expect(clipboard.copyToClipboard.mock.calls[0][0]).toContain('01:08');
+		expect(clipboard.copyToClipboard.mock.calls[0][0]).toContain('- [ ] 把发票发给老王');
 
-		q<HTMLButtonElement>('[data-halo-rd-claim]').click();
+		[...document.querySelectorAll<HTMLButtonElement>('[data-halo-rd-part="todo"] button')].find((b) => b.textContent === '派出去')!.click();
 		await sleep(15);
-		expect(q('[data-halo-rd-done]')?.textContent).toContain('+35 星币');
+		q<HTMLButtonElement>('[data-halo-rd-send]').click();
+		await sleep(15);
+		expect(onLeave).toHaveBeenCalled();
+		expect(nav.goto).toHaveBeenCalledWith('/');
+		expect(JSON.parse(sessionStorage.getItem('halo.handoff')!)).toMatchObject({ to: 'chat', send: false });
+		expect(JSON.parse(sessionStorage.getItem('halo.handoff')!).text).toContain('把发票发给老王');
+	});
+
+	it('leaves no tape behind a short call', async () => {
+		app = new RadioDeckBar({
+			target: document.body,
+			props: { sessionKey: 'live-101', status: 'ended', active: false, lines: [{ id: 1, role: 'user', text: '几点了' }], owner: 'batch8-u' }
+		});
+		await sleep();
+		expect(q('[data-halo-radio-deck]')).toBeFalsy();
 	});
 
 	it('PilotLicenseBar evaluates 30-day usage, copies monthly card, and stamps once per month', async () => {
@@ -247,12 +305,12 @@ describe('batch 8 mount tests', () => {
 		expect(get(saveMod.save).n['license.max_lv']).toBe(3);
 	});
 
-	it('PromptDeckBar draws a prompt card, copies content, and claims coins', async () => {
+	it('PromptDeckBar plays a drawn card into a new chat, with what was filled in', async () => {
 		app = new PromptDeckBar({
 			target: document.body,
 			props: {
 				prompts: [
-					{ id: 'p1', name: '故障定位', command: '/debug', content: '分析 {{日志}} 根因', is_active: true }
+					{ id: 'p1', user_id: 'batch8-u', name: '故障定位', command: '/debug', content: '分析 {{日志}} 根因', is_active: true, attachments: [{ id: 'f1', name: 'a.log', mime: 'text/plain' }] }
 				],
 				owner: 'batch8-u'
 			}
@@ -260,12 +318,58 @@ describe('batch 8 mount tests', () => {
 		await sleep();
 		q<HTMLButtonElement>('[data-halo-pd-draw]').click();
 		await sleep(15);
-		expect(q('[data-halo-pd-card="p1"]')?.textContent).toContain('日志');
-
-		q<HTMLButtonElement>('[data-halo-pd-copy]').click();
+		const input = q<HTMLInputElement>('[data-halo-pd-card="p1"] input');
+		input.value = 'nginx 起不来';
+		input.dispatchEvent(new Event('input'));
 		await sleep(15);
-		expect(clipboard.copyToClipboard).toHaveBeenCalledWith('分析 {{日志}} 根因');
-		expect(q('[data-halo-pd-done]')?.textContent).toContain('+25 星币');
+		q<HTMLButtonElement>('[data-halo-pd-play]').click();
+		await sleep(15);
+		expect(JSON.parse(sessionStorage.getItem('halo.handoff')!)).toMatchObject({ to: 'chat', text: '分析 nginx 起不来 根因', files: [{ id: 'f1', type: 'file' }], send: false });
+		expect(useApi.markPromptUsed).toHaveBeenCalledWith('tok', 'p1');
+		expect(nav.goto).toHaveBeenCalledWith('/');
+		expect(saveMod.num(get(saveMod.save), 'perk.deck')).toBe(1);
+	});
+
+	it('PromptDeckBar casts what one keeps typing, and melts an old card only when told twice', async () => {
+		useApi.getSaid.mockResolvedValueOnce([
+			{ text: '合并上线 按发布流程', count: 5, at: 1, opening: false },
+			{ text: '翻译成英文并润色', count: 4, at: 1, opening: true }
+		]);
+		const day = Math.floor(Date.now() / 86400_000);
+		saveMod.save.set({ n: { 'deck.since': day - 40 }, lo: {}, own: [], day: {}, pref: {}, doc: {}, at: 0 });
+		hermesApi.getOrbitState.mockResolvedValueOnce({ n: { 'deck.since': day - 40 } as never, lo: {}, own: [], day: {}, pref: {}, doc: {}, at: 0 });
+		const old = Math.floor(Date.now() / 1000) - 50 * 86400;
+		const onChanged = vi.fn();
+		app = new PromptDeckBar({
+			target: document.body,
+			props: {
+				owner: 'batch8-u',
+				onChanged,
+				prompts: [
+					{ id: 'old', user_id: 'batch8-u', name: '旧的', content: 'x', updated_at: old },
+					{ id: 'played', user_id: 'batch8-u', name: '在用', content: 'x', updated_at: old, meta: { used: { n: 2, at: Math.floor(Date.now() / 1000) } } },
+					{ id: 'theirs', user_id: 'someone', name: '别人的', content: 'x', updated_at: old }
+				]
+			}
+		});
+		await sleep();
+		const rows = () => [...document.querySelectorAll('[data-halo-pd-said]')];
+		expect(rows().map((row) => row.textContent)).toEqual([expect.stringContaining('打了 5 次'), expect.stringContaining('打了 4 次')]);
+		[...rows()[1].querySelectorAll('button')].find((b) => b.textContent === '铸成提示词')!.click();
+		await sleep(15);
+		expect(promptsApi.createNewPrompt).toHaveBeenCalledWith('tok', { name: '翻译成英文并润色', content: '翻译成英文并润色：\n', access_control: {} });
+		expect(onChanged).toHaveBeenCalledTimes(1);
+		expect(rows()).toHaveLength(1);
+
+		const stale = q('[data-halo-pd-stale]');
+		expect(stale.textContent).toContain('待回炉 1 张');
+		const melt = () => [...q('[data-halo-pd-stale]').querySelectorAll('button')].find((b) => /删掉/.test(b.textContent ?? ''))!;
+		melt().click();
+		await sleep(15);
+		expect(promptsApi.deletePromptById).not.toHaveBeenCalled();
+		melt().click();
+		await sleep(15);
+		expect(promptsApi.deletePromptById).toHaveBeenCalledWith('tok', 'old');
 	});
 
 	it('Taste renders all 6 batch 8 ops stats and play cards', async () => {

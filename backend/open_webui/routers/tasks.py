@@ -951,3 +951,69 @@ async def create_chat_handoff(
         "updated_at": new_chat.updated_at,
         "omitted": omitted,
     }
+
+
+class CallLine(BaseModel):
+    role: str
+    text: str = ""
+
+
+class CallNotesForm(BaseModel):
+    # The chat's model; the background text model writes the notes when one is set.
+    model: str
+    lines: list[CallLine]
+
+
+@router.post("/call_notes")
+async def create_call_notes(
+    request: Request, form_data: CallNotesForm, user=Depends(get_verified_user)
+):
+    """通话录音带 (utils/call_notes.py): what was settled, what is to be done and what was left open
+    in a voice call. Nothing is stored: the page shows it, and the person decides what goes where."""
+    from open_webui.utils.call_notes import MAX_LINES, call_notes_messages, call_rows, parse_call_notes
+    from open_webui.utils.folder_assignment import parse_completion_text
+    from open_webui.utils.hermes_agent import is_hermes_agent_model
+
+    if len(form_data.lines) > MAX_LINES:
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="这次通话太长，整理不了")
+    rows = call_rows([line.model_dump() for line in form_data.lines])
+    if not rows:
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="通话里没有可以整理的话")
+
+    models = await _get_request_models(request, user)
+    model_id = get_task_model_id(
+        _resolve_task_model_id(request, models, form_data.model),
+        request.app.state.config.TASK_MODEL,
+        request.app.state.config.TASK_MODEL_EXTERNAL,
+        models,
+        _get_ambiguous_model_aliases(request),
+    )
+    if is_hermes_agent_model(models.get(model_id) or model_id) or is_dedicated_image_generation_model(
+        models.get(model_id)
+    ):
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="当前模型不能整理通话，请在管理设置里配置一个文本任务模型",
+        )
+
+    try:
+        res = await generate_chat_completion(
+            request,
+            form_data={
+                "model": model_id,
+                "messages": call_notes_messages(rows),
+                "stream": False,
+                "metadata": {"task": str(TASKS.CALL_NOTES)},
+            },
+            user=user,
+        )
+    except Exception as e:
+        log.warning(f"call notes failed: {e}")
+        raise HTTPException(status_code=status.HTTP_502_BAD_GATEWAY, detail="整理失败，请稍后再试")
+
+    notes = parse_call_notes(
+        parse_completion_text(res if isinstance(res, dict) else None), len(form_data.lines)
+    )
+    if notes is None:
+        raise HTTPException(status_code=status.HTTP_502_BAD_GATEWAY, detail="没整理出来，再试一次")
+    return notes

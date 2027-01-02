@@ -117,8 +117,11 @@ it('puts what was lit in 星港 behind what is already written', async () => {
 	// taken once: a reload does not add it again
 	destroy();
 	document.body.innerHTML = '';
+	localStorage.setItem(LOCAL, JSON.stringify({ noteId: null, version: 0, key: 'k', title: '', content: '早上写的', day: '', dirty: true }));
 	await open();
-	expect(text().value.match(/今天做过的事/g)).toHaveLength(1);
+	await vi.waitFor(() => expect(text().value).toBe('早上写的'));
+	await new Promise((resolve) => setTimeout(resolve, 20));
+	expect(text().value).toBe('早上写的');
 });
 
 it('asks which one to keep when another device changed the draft', async () => {

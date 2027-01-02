@@ -50,6 +50,9 @@
 	export let onTurn: (turn: LiveTurn) => Promise<void> | void;
 	export let onEnsureChat: (() => Promise<string | null> | string | null) | undefined = undefined;
 	export let onClose: () => void;
+	/** The chat's model and title, for the tape after the call (RadioDeckBar). */
+	export let model = '';
+	export let chatTitle = '';
 
 	type Approval = {
 		ref: string;
@@ -154,8 +157,18 @@
 	$: runningJobsCount = transcript.feed.filter(
 		(item) => item.kind === 'job' && item.job.state === 'running'
 	).length;
-	$: radioUserLines = transcript.lines.filter((line) => line.role === 'user').length;
-	$: radioAssistantLines = transcript.lines.filter((line) => line.role === 'assistant').length;
+	$: radioLines = transcript.feed.flatMap((item) =>
+		item.kind === 'line' ? [{ id: item.id, role: item.role, text: item.text }] : []
+	);
+	// RadioDeckBar 说这通电话值得留一盘录音带：正常挂断后先不收起，看完再关。
+	let radioTape = false;
+	let spotlit: number | null = null;
+	const showLine = (id: number) => {
+		spotlit = id;
+		listEl
+			?.querySelector(`[data-live-line="${id}"]`)
+			?.scrollIntoView({ block: 'center', behavior: 'smooth' });
+	};
 	$: radioJobs = transcript.feed.filter((item) => item.kind === 'job');
 	$: radioJobsDone = radioJobs.filter(
 		(item) => item.kind === 'job' && item.job.state === 'done'
@@ -345,7 +358,7 @@
 					if (session === next) session = null;
 					if (reason) {
 						endedReason = reason;
-					} else {
+					} else if (!radioTape) {
 						void saving.then(onClose);
 					}
 				}
@@ -663,9 +676,15 @@
 
 				{#each transcript.feed as item (item.kind === 'line' ? `l-${item.id}` : `j-${item.id}`)}
 					{#if item.kind === 'line'}
-						<div class="flex {item.role === 'user' ? 'justify-end' : 'justify-start'}">
+						<div
+							class="flex {item.role === 'user' ? 'justify-end' : 'justify-start'}"
+							data-live-line={item.id}
+						>
 							<div
-								class="max-w-[85%] whitespace-pre-wrap break-words rounded-2xl px-3.5 py-2 text-sm leading-relaxed {item.role ===
+								class="max-w-[85%] whitespace-pre-wrap break-words rounded-2xl px-3.5 py-2 text-sm leading-relaxed {spotlit ===
+								item.id
+									? 'outline outline-2 outline-amber-400'
+									: ''} {item.role ===
 								'user'
 									? 'bg-gray-100 text-gray-900 dark:bg-gray-800 dark:text-gray-100'
 									: 'bg-primary-500/10 text-gray-900 ring-1 ring-primary-500/15 dark:bg-primary-500/15 dark:text-gray-100 dark:ring-primary-400/20'}"
@@ -843,11 +862,15 @@
 					active={Boolean(session) && status !== 'ended'}
 					level={activeLevel}
 					elapsedSec={elapsedSeconds}
-					userLines={radioUserLines}
-					assistantLines={radioAssistantLines}
+					lines={radioLines}
 					jobsTotal={radioJobs.length}
 					jobsDone={radioJobsDone}
 					owner={$user.id}
+					{model}
+					chat={liveChat ? { id: $chatId, title: chatTitle } : null}
+					onJump={showLine}
+					onLeave={() => saving.then(onClose)}
+					bind:tape={radioTape}
 				/>
 			{:catch}<!-- optional play layer -->{/await}
 		{/if}

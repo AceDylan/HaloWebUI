@@ -121,3 +121,4 @@ class TASKS(str, Enum):
     FOLLOW_UP_GENERATION = "follow_up_generation"
     FOLDER_ASSIGNMENT = "folder_assignment"
     CHAT_HANDOFF = "chat_handoff"
+    CALL_NOTES = "call_notes"

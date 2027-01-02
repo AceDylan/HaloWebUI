@@ -143,6 +143,17 @@ const pool: Bounty[] = [
 	{ key: 'gate', need: 25, text: '星门讨伐打赢 25 场', place: 'gate', art: 'gear-3' },
 	{ key: 'gatefault', need: 5, text: '讨伐 5 只故障首领', place: 'gate', art: 'boss-fault-slow' }
 ];
+/** Two of the five are real work. Nothing here that only an admin has (a 定时任务 put right counts for
+ * the first), since the five are the same for everybody. */
+const realPool: Bounty[] = [
+	{ key: 'errand.done', need: 10, text: '用真事卡办成 10 件事', place: 'port', art: 'icon-ticket' },
+	{ key: 'mem.day', need: 5, text: '盘点 5 条它记着的事', place: 'port', art: 'icon-chest' },
+	{ key: 'check-n', need: 3, text: '抽查 3 份精答的出处', place: 'taste', art: 'icon-book' },
+	{ key: 'blind-n', need: 5, text: '蒙着名字挑 5 次', place: 'taste', art: 'icon-mirror' },
+	{ key: 'quiz-n', need: 5, text: '真题擂台出题 5 次', place: 'squad', art: 'squad-1' },
+	{ key: 'vid', need: 2, text: '从头审完 2 部视频', place: 'taste', art: 'feat-film' }
+];
+const REAL = 2;
 export const BOUNTIES = 5;
 export const BOUNTY_PRIZE: Prize = { coins: 500, candy: 0, shards: 25 };
 export const BOUNTY_ALL: Prize = { coins: 1500, candy: 3, shards: 80 };
@@ -152,7 +163,10 @@ export function bountiesOf(week: string): Bounty[] {
 	// 星门讨伐 opened in the middle of a week whose five were already hung out
 	const open = week < '2027-01-04' ? pool.filter((b) => b.place !== 'gate') : pool;
 	const seen = new Set<Place>();
-	return shuffle(open, rand).filter((b) => !seen.has(b.place) && seen.add(b.place)).slice(0, BOUNTIES);
+	const games = shuffle(open, rand).filter((b) => !seen.has(b.place) && seen.add(b.place));
+	// the real ones came in the middle of a week, too
+	if (week < '2027-01-04') return games.slice(0, BOUNTIES);
+	return [...shuffle(realPool, rand).slice(0, REAL), ...games.slice(0, BOUNTIES - REAL)];
 }
 const DAY_MS = 86_400_000;
 export const weekOf = (now = Date.now()) => mondayOf(now / 1000);

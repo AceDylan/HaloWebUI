@@ -1,6 +1,6 @@
 <script lang="ts">
 	import type { OrbitSave, RunnerVoyage } from '$lib/apis/hermes';
-	import { onDestroy, onMount } from 'svelte';
+	import { onDestroy, onMount, tick } from 'svelte';
 	import { getGalleryAlbums, type GalleryAlbum } from '$lib/apis/image-studio';
 	import { cards, ownedOf } from './alchemy-data';
 	import { artUrl } from './art';
@@ -30,7 +30,11 @@
 		type Loot,
 		type Mission
 	} from './orbit';
+	import Errand from './Errand.svelte';
+	import { errandsFor, loadErrands, nothingLeft, stock, stocked } from './errands';
+	import { offPlays } from './off';
 	import PilotFace from './PilotFace.svelte';
+	import PlayOff from './PlayOff.svelte';
 	import { dayKey } from './rand';
 	import { change, num, save, today } from './save';
 	import { buzz, play } from './sfx';
@@ -41,12 +45,12 @@
 	import { maps } from './tower-data';
 	import { chapters } from './voyage-data';
 	import { loadToday, todayCounts } from './today';
-	import { calm, placeNames, type Place } from './ui';
+	import { askErrand, calm, placeNames, type Place } from './ui';
 	import { loadVoyages } from './voyages';
 	import Waits from './Waits.svelte';
 	import { gainsOf, waitCount, waitsOf, waitsShown, type Gains } from './waits';
 	import { wornOf } from './wear';
-	import { hermesBackgroundRuns } from '$lib/stores';
+	import { hermesBackgroundRuns, user } from '$lib/stores';
 	import { pendingTakeoutCount } from './takeout-data';
 
 	export let voyages: RunnerVoyage[];
@@ -79,6 +83,7 @@
 	let gone = false;
 	onMount(() => {
 		void Promise.all([loadTotals(30_000), tasks ? loadVoyages(30_000) : null, tasks ? loadCrew(30_000) : null]).finally(() => (known = true));
+		if ($user?.id) void loadErrands($user.id, tasks);
 		getGalleryAlbums(localStorage.token).then(
 			(found) => !gone && (albums = found.albums),
 			() => undefined // the rest of the port does without it
@@ -125,6 +130,18 @@
 		all = { count, loot: gainsOf(before, $save) };
 		play('chest');
 		buzz(40);
+	}
+
+	let errand = false;
+	/** the one of today's three that is an errand asks for it by name: then also with 真事卡 turned off */
+	$: waitingErrands = errandsFor($save, $stock);
+	$: errands = $offPlays.has('errand') ? [] : waitingErrands;
+	$: if ($askErrand && $stocked) void deal();
+	async function deal() {
+		await tick();
+		askErrand.set(false);
+		if (waitingErrands.length) errand = true;
+		else if (missions.some((m) => m.errand)) nothingLeft();
 	}
 
 	const day = dayKey();
@@ -223,6 +240,14 @@
 
 <div class="wrap">
 	{#if waitsShown(waits)}<Waits list={waits} {go} take={takeAll} />{/if}
+	{#if errands.length}
+		<section class="g-card errands" aria-label="真事卡" data-halo-port-errands>
+			<img src={artUrl('icon-ticket')} alt="" />
+			<div><b>有 {errands.length} 件真事等你一句话</b><small>{errands[0].from}：{errands[0].title.slice(0, 40)}</small></div>
+			<button type="button" class="g-btn is-small is-sky" on:click={() => { errand = true; play('tap'); }}>顺手办了</button>
+			<PlayOff id="errand" />
+		</section>
+	{/if}
 	<button type="button" class="g-card dress hand" on:click={() => go('mastery')} data-halo-port-mastery>
 		<img src={artUrl('icon-hat')} alt="" />
 		<span><b>舰长手册 · {captainOf(captain).name} {captain} 级</b><small>{captainNext(captain) ? `再升 ${(captainNext(captain)?.at ?? 0) - captain} 级是「${captainNext(captain)?.name}」。` : ''}每种玩法都有一百级，每周五张悬赏</small></span>
@@ -259,7 +284,7 @@
 							<img src={artUrl('icon-coin')} alt="星币" />{MISSION_COINS}
 						</button>
 					{:else}
-						<button type="button" class="g-btn is-small" on:click={() => (m.game ? go(m.game) : leaveTo(m))}>去做</button>
+						<button type="button" class="g-btn is-small" on:click={() => (m.errand ? askErrand.set(true) : m.game ? go(m.game) : leaveTo(m))}>去做</button>
 					{/if}
 				</div>
 			{/each}
@@ -336,6 +361,7 @@
 </div>
 </div>
 
+{#if errand}<Errand more back="回大厅" on:close={() => (errand = false)} />{/if}
 {#if opened || bulk || all}
 	{@const loot = opened ? opened.loot : (bulk?.loot ?? all?.loot)}
 	<div class="g-veil">
@@ -369,6 +395,28 @@
 {/if}
 
 <style>
+	.errands {
+		display: flex;
+		align-items: center;
+		gap: 10px;
+		background: #dff2ff;
+	}
+	.errands > img {
+		width: 40px;
+	}
+	.errands div {
+		flex: 1;
+		min-width: 0;
+	}
+	.errands b,
+	.errands small {
+		display: block;
+	}
+	.errands small {
+		overflow: hidden;
+		text-overflow: ellipsis;
+		white-space: nowrap;
+	}
 	.hero {
 		position: relative;
 		height: clamp(230px, 42dvh, 380px);

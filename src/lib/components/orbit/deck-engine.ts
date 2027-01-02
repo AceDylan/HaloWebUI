@@ -116,6 +116,8 @@ export interface Run {
 	u: number;
 	drops: number;
 	again: number;
+	/** how many worlds a 真事卡 has brought something in */
+	helped?: number;
 	revived: boolean;
 	won: boolean;
 	over: boolean;
@@ -852,6 +854,16 @@ function prizeOf(run: Run, kind: Fight['kind']): Room {
 	return { kind: 'prize', from: kind, gold, offers: offersOf(run, offerCount(run), kind, rand), relic: kind === 'elite' ? rollRelic(run, [1, 2, 3]) : '', snack: food ? pick(snacks, rand).id : '' };
 }
 /** What the room still has is left there when one goes on. */
+/** Once in every world a 真事卡 brings one of two things to take along; not on the climb of the day, which is the
+ * same for everyone. */
+export const mayHelp = (run: Run) => run.mode === 'climb' && !run.room && !run.fight && !run.ask && !run.over && (run.helped ?? 0) <= run.act;
+export function helped(run: Run) {
+	if (!mayHelp(run)) return;
+	run.helped = run.act + 1;
+	const found = rollRelics(run, 2, [1, 2, 3]);
+	if (found.length) run.room = { kind: 'gift', why: 'chest', relics: found };
+	else gainGold(run, 60);
+}
 export function takePrize(run: Run, what: 'gold' | 'relic' | 'snack') {
 	const room = run.room;
 	if (room?.kind !== 'prize') return;

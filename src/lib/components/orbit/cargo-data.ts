@@ -1,9 +1,11 @@
 /**
  * 星际物流: every real scheduled task is a planet served by one line, and each time it has run a
- * ship has left for it. Read only: nothing here can change a task. What was collected is a count
- * of runs in the save, so what piled up while away is the difference.
+ * ship has left for it. What was collected is a count of runs in the save, so what piled up while
+ * away is the difference. One that did not go through lies halfway; what can be done about it is
+ * in BlackBox.svelte, and only there a task is touched.
  */
 import type { HermesJob, OrbitSave } from '$lib/apis/hermes';
+import { scheduleOutcomes } from '$lib/components/workspace/schedule-outcomes';
 import { hash } from './rand';
 import { steady } from './base-data';
 import { masterBonus } from './mastery';
@@ -42,6 +44,11 @@ export const spotOf = (slot: number) => (slot < 12 ? onMap(slot * 30 + 15, 40) :
 export const relaySpot = (sector: number) => onMap(sector * 90 + 60, 21);
 
 const time = (text: string | null | undefined) => (text ? Date.parse(text) || 0 : 0);
+/** The last run did not go through, or what it found did not arrive. */
+function lost(job: HermesJob) {
+	const o = scheduleOutcomes(job);
+	return o.execution === 'failed' || o.delivery === 'failed';
+}
 export function routesOf(jobs: HermesJob[], now = Date.now()): Route[] {
 	const taken = new Set<number>();
 	return [...jobs]
@@ -66,7 +73,7 @@ export function routesOf(jobs: HermesJob[], now = Date.now()): Route[] {
 				hours: Math.min(168, Math.max(0.25, gap)),
 				done,
 				on: job.enabled && job.state !== 'completed',
-				late: job.last_status === 'error',
+				late: job.last_status === 'error' || lost(job),
 				running: job.state === 'running',
 				last,
 				next,
@@ -158,6 +165,8 @@ export function waitingAt(s: OrbitSave, r: Route): number {
 }
 /** 0 at the port … 1 at the planet, there and back between two runs */
 export function wayOf(r: Route, now = Date.now()): { at: number; back: boolean } {
+	// it lies where it broke down
+	if (r.on && r.late && !r.running) return { at: 0.5, back: false };
 	if (!r.on || !r.last || r.next <= r.last) return { at: 0, back: false };
 	const t = Math.min(1, Math.max(0, (now - r.last) / (r.next - r.last)));
 	return t < 0.5 ? { at: t * 2, back: false } : { at: 2 - t * 2, back: true };

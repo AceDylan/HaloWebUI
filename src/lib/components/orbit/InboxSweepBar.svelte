@@ -2,7 +2,7 @@
 	// 任务收件箱 · 舰桥清舱值班 (TaskInboxModal.svelte):
 	// Read-only Inbox Zero duty gauge inside the Task Inbox modal. Celebrates clearing all attention
 	// and unread items and grants a once-daily duty reward.
-	import { onMount } from 'svelte';
+	import { onMount, tick } from 'svelte';
 	import './play-bar.css';
 	import { artUrl } from './art';
 	import { offPlays } from './off';
@@ -44,7 +44,12 @@
 	$: claimed = sweepClaimedToday($save);
 	// an inbox that was empty all day is no work done: something has to have waited in it
 	$: waited = today($save, SWEEP_SEEN) > 0;
-	$: if (ready && owner && currentPending > 0 && !waited) change((s) => addToday(s, SWEEP_SEEN));
+	$: if (ready && owner && currentPending > 0 && !waited) void noteWaiting();
+	/** After this round of updates: a change within it would not reach what was worked out before it. */
+	async function noteWaiting() {
+		await tick();
+		if (!today($save, SWEEP_SEEN)) change((s) => addToday(s, SWEEP_SEEN));
+	}
 	$: stats = sweepStatsOf($save);
 
 	function claim() {

@@ -39,7 +39,13 @@ export type PerkKind =
 	| 'digchat'
 	| 'radio'
 	| 'license'
-	| 'deck';
+	| 'deck'
+	| 'errand'
+	| 'memory'
+	| 'drill'
+	| 'quiz'
+	| 'fleet'
+	| 'mend';
 
 /** Marks live in the day's counters, which the save keeps for 14 days, as the crates' do; `own` has
  * one list for everything that was ever bought. Nothing older than this pays. */
@@ -79,7 +85,13 @@ const A_DAY: Record<PerkKind, number> = {
 	digchat: 2,
 	radio: 2,
 	license: 1,
-	deck: 2
+	deck: 2,
+	errand: 6,
+	memory: 2,
+	drill: 3,
+	quiz: 3,
+	fleet: 3,
+	mend: 4
 };
 
 export const BLIND_COINS = 30;
@@ -116,6 +128,12 @@ export const DIGCHAT_COINS = 30;
 export const RADIO_COINS = 35;
 export const LICENSE_COINS = 50;
 export const DECK_COINS = 25;
+export const ERRAND_COINS = 30;
+export const MEMORY_COINS = 40;
+export const DRILL_COINS = 30;
+export const QUIZ_COINS = 30;
+export const FLEET_COINS = 40;
+export const MEND_COINS = 60;
 
 export const markOf = (kind: string, id: string) => `${kind}.${hash(id).toString(36)}`;
 export const marked = (s: OrbitSave, kind: string, id: string) => Object.values(s.day).some((row) => row[markOf(kind, id)]);

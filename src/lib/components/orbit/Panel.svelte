@@ -8,7 +8,8 @@
 	import { alloyOf, fleetOf, type Mission } from './orbit';
 	import { change, closeSave, coinsOf, freshSave, openSave, prefer, save, saveSynced } from './save';
 	import { closeSound, play, setMuted } from './sfx';
-	import { backToRound, holdClose, placeNames, resting, type Place } from './ui';
+	import { loadErrands } from './errands';
+	import { backToRound, holdClose, placeNames, portGo, resting, type Place } from './ui';
 	import { startMission } from './today';
 	import { loadVoyages, recallVoyages, voyages, voyagesOffline } from './voyages';
 	import TaskStrip from './TaskStrip.svelte';
@@ -72,7 +73,11 @@
 
 	onMount(() => {
 		box.showModal();
-		void openSave(owner).finally(() => (ready = true));
+		portGo.set((href) => void openChat(href));
+		void openSave(owner).finally(() => {
+			ready = true;
+			if (owner) void loadErrands(owner, admin);
+		});
 		news();
 		return () => box?.close();
 	});
@@ -80,6 +85,7 @@
 		holdClose.set(null);
 		resting.set(false);
 		backToRound.set(null);
+		portGo.set(null);
 		closeSave(owner);
 		closeSound();
 	});
@@ -114,6 +120,7 @@
 		backToRound.set(null);
 		box.showModal();
 		void freshSave();
+		void loadErrands(owner, admin);
 		news();
 	}
 	function end() {

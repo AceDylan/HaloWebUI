@@ -26,12 +26,14 @@ vi.mock('$lib/utils/clipboard', async (original) => ({
 const hermesApi = vi.hoisted(() => ({
 	getOrbitState: vi.fn(async () => ({ n: { 'coin.in': 300 }, lo: {}, own: [], day: {}, pref: {}, doc: {}, at: 0 })),
 	saveOrbitState: vi.fn(async (_t: string, s: unknown) => s),
+	hermesJobAction: vi.fn(async (_t: string, _id: string, _action: string) => ({})),
 	getRunnerVoyages: vi.fn(async () => ({ voyages: [], later: {} }))
 }));
 vi.mock('$lib/apis/hermes', async (original) => ({
 	...((await original()) as object),
 	getOrbitState: hermesApi.getOrbitState,
 	saveOrbitState: hermesApi.saveOrbitState,
+	hermesJobAction: hermesApi.hermesJobAction,
 	getRunnerVoyages: hermesApi.getRunnerVoyages
 }));
 vi.mock('$lib/apis/image-studio', async (original) => ({
@@ -156,8 +158,11 @@ describe('ShipInspectBar mount', () => {
 });
 
 describe('CronFleetBar mount', () => {
-	it('displays fleet score, failing route alert handoff, and daily patrol check-in', async () => {
+	it('sends a failed one off again only after one more yes, and pays the rescue when it came home', async () => {
 		const onHandoff = vi.fn();
+		const onChanged = vi.fn();
+		hermesApi.hermesJobAction.mockClear();
+		const failed = { id: 'c2', name: '天气早报', enabled: true, state: 'active', deliver: 'local', last_status: 'error', last_error: 'HTTP 502', last_run_at: '2027-01-02T01:00:00Z', repeat: { completed: 4 } };
 		const target = document.createElement('div');
 		document.body.appendChild(target);
 		app = new CronFleetBar({
@@ -165,9 +170,10 @@ describe('CronFleetBar mount', () => {
 			props: {
 				owner: 'batch5-u',
 				onHandoff,
+				onChanged,
 				jobs: [
 					{ id: 'c1', name: '每日备份', enabled: true, state: 'active', last_status: 'ok', repeat: { completed: 20 } },
-					{ id: 'c2', name: '天气早报', enabled: true, state: 'active', last_status: 'error', last_error: 'HTTP 502', repeat: { completed: 4 } }
+					failed
 				]
 			}
 		});
@@ -180,9 +186,21 @@ describe('CronFleetBar mount', () => {
 		expect(onHandoff).toHaveBeenCalledTimes(1);
 		expect(onHandoff.mock.calls[0][0]).toContain('天气早报');
 
-		(target.querySelector('[data-halo-cron-checkin]') as HTMLButtonElement).click();
+		const again = () => target.querySelector('[data-halo-cron-do="c2:run"]') as HTMLButtonElement | null;
+		again()!.click();
 		await sleep();
-		expect(target.querySelector('[data-halo-cron-checked]')).toBeTruthy();
+		expect(hermesApi.hermesJobAction).not.toHaveBeenCalled();
+		expect(target.textContent).toContain('只保存在 Hermes');
+		again()!.click();
+		await sleep();
+		expect(hermesApi.hermesJobAction.mock.calls[0].slice(1)).toEqual(['c2', 'run']);
+		expect(onChanged).toHaveBeenCalledTimes(1);
+		expect(again()).toBeNull();
+		expect(target.querySelector('[data-halo-cron-said]')?.textContent).toContain('+30 星币');
+
+		app.$set({ jobs: [{ ...failed, last_status: 'ok', last_error: null, last_run_at: '2027-01-02T03:00:00Z' }] });
+		await sleep();
+		expect(target.querySelector('[data-halo-cron-said]')?.textContent).toContain('「天气早报」救回来了，救援奖 +40 星币');
 	});
 });
 
@@ -207,7 +225,7 @@ describe('QuoteCatchBar mount', () => {
 		});
 		await sleep();
 
-		expect(target.querySelector('[data-halo-quote-result]')?.textContent).toContain('采纳 1 条');
+		expect(target.querySelector('[data-halo-quote-result]')?.textContent).toContain('1 条在结论里');
 		(target.querySelector('[data-halo-quote-claim]') as HTMLButtonElement).click();
 		await sleep();
 		expect(target.querySelector('[data-halo-quote-done]')).toBeTruthy();

@@ -7,7 +7,8 @@
 	import { launch } from './launch';
 	import { MISSION_ALL_COINS, MISSION_COINS, missionDone, missionFar, missionMark, missionsNow, missionStreak, takeMission, type Mission } from './orbit';
 	import { dayKey } from './rand';
-	import { offerVideoDay } from './review-day';
+	import { offerVideoDay, offerWaiting } from './review-day';
+	import { askErrand } from './ui';
 	import { change, closeSave, openSave, save, today } from './save';
 	import { buzz, play, setMuted } from './sfx';
 	import { loadToday, startMission, todayCounts } from './today';
@@ -32,12 +33,16 @@
 	const look = () => {
 		if (document.hidden) return;
 		day = dayKey();
-		void loadToday(60_000).then(() => offerVideoDay(tasks));
+		void loadToday(60_000).then(offer);
+	};
+	const offer = async () => {
+		await offerWaiting(tasks);
+		await offerVideoDay(tasks);
 	};
 	onMount(() => {
 		void Promise.all([openSave(owner), loadToday(20_000)]).finally(() => {
 			ready = true;
-			void offerVideoDay(tasks);
+			void offer();
 		});
 		document.addEventListener('visibilitychange', look);
 		return () => {
@@ -56,7 +61,11 @@
 		play('coin');
 		buzz(30);
 	}
-	const go = (m: Mission) => (m.game ? launch(m.game) : startMission(m));
+	const go = (m: Mission) => {
+		if (!m.errand) return m.game ? launch(m.game) : startMission(m);
+		askErrand.set(true);
+		void launch('port');
+	};
 </script>
 
 {#if ready}

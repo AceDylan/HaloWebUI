@@ -3,11 +3,14 @@
 	import { createEventDispatcher, onDestroy, onMount } from 'svelte';
 	import { artUrl, fitCanvas } from './art';
 	import { crew } from './orbit';
-	import { keepRound } from './save';
+	import { keepRound, save } from './save';
 	import { buzz, play } from './sfx';
 	import { chips, COLS, foeName, foeRows, GOLD_FOE, LEVEL_MOST, maps, ROWS, skills, towerOf, towers, traitNames, type ChipId, type TowerId } from './tower-data';
 	import { boardFor, drawRound, type Look } from './tower-draw';
-	import { callWave, canMerge, choose, costOf, merge, place, refund, sell, settle, shift, skill, start, step, type Round, type Setup, type Tower } from './tower-engine';
+	import { callWave, canMerge, choose, costOf, extraOffer, merge, place, refund, sell, settle, shift, skill, start, step, type Round, type Setup, type Tower } from './tower-engine';
+	import Errand from './Errand.svelte';
+	import { errandsFor, stock } from './errands';
+	import { offPlays } from './off';
 	import { bosses } from './voyage-data';
 	import { holdClose, resting, taskNews } from './ui';
 
@@ -71,8 +74,25 @@
 		warn = text;
 		warnLeft = 1.6;
 	};
+	/** a 真事卡 between two waves, once for every chip; what it brings is one chip more */
+	let errand = false;
+	let owed = false;
+	let extra = false;
 	function take(id: ChipId) {
-		if (choose(round, id)) buzz(25);
+		if (choose(round, id)) {
+			buzz(25);
+			if (!round.offer && !extra && !$offPlays.has('errand') && errandsFor($save, $stock).length) errand = true;
+			if (!round.offer) extra = false;
+		}
+		hud = read();
+	}
+	function errandOver() {
+		errand = false;
+		if (owed) {
+			extraOffer(round);
+			extra = !!round.offer;
+		}
+		owed = false;
 		hud = read();
 	}
 	function hold(id: TowerId) {
@@ -154,7 +174,7 @@
 		look = look;
 	}
 	function onKey(e: KeyboardEvent) {
-		if (result || $resting) return;
+		if (result || errand || $resting) return;
 		if (e.code === 'KeyP') paused ? (paused = false) : pause();
 		else if (/^Digit[1-6]$/.test(e.code)) {
 			const one = towers[Number(e.code.slice(5)) - 1];
@@ -176,7 +196,7 @@
 			const real = Math.min(0.1, (now - last) / 1000);
 			last = now;
 			if ($resting) return;
-			if (!paused && !result) {
+			if (!paused && !result && !errand) {
 				rest += real * (fast ? 2 : 1);
 				for (let i = 0; rest >= 1 / 60 && i < 8; i++) {
 					rest -= 1 / 60;
@@ -268,7 +288,9 @@
 		</div>
 	</div>
 
-	{#if result}
+	{#if errand}
+		<Errand boon="多挑一枚芯片" back="接着守" on:done={() => (owed = true)} on:close={errandOver} />
+	{:else if result}
 		<div class="g-veil">
 			<div class="g-sheet">
 				<img class="girl" src={artUrl(`pilot-${setup.pilot}`)} alt={crew[setup.pilot].name} />

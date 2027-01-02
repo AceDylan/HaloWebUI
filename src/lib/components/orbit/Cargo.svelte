@@ -1,11 +1,13 @@
 <script lang="ts">
-	// 星际物流. It asks the server which scheduled tasks there are and how often each has run, and
-	// nothing else: no button here reaches a task.
+	// 星际物流. It asks the server which scheduled tasks there are and how often each has run. Of one
+	// that did not go through the ship lies halfway, and its black box is where one helps it on.
 	import { onMount } from 'svelte';
 	import { listHermesJobs, type HermesJob } from '$lib/apis/hermes';
 	import { user } from '$lib/stores';
 	import { artUrl } from './art';
 	import { levelOf } from './base-data';
+	import BlackBox from './BlackBox.svelte';
+	import { rescueText, settleRescues } from './rescue';
 	import {
 		CELL_MOST,
 		cellCost,
@@ -61,7 +63,7 @@
 	$: worth = Object.fromEntries(routes.map((r) => [r.id, worthOf($save, r, power, sectors)]));
 	$: waiting = Object.fromEntries(routes.map((r) => [r.id, waitingAt($save, r)]));
 	$: total = Math.round(routes.reduce((sum, r) => sum + waiting[r.id] * worth[r.id], 0));
-	$: one = routes.find((r) => r.id === picked) ?? [...routes].sort((a, b) => waiting[b.id] * worth[b.id] - waiting[a.id] * worth[a.id])[0] ?? null;
+	$: one = routes.find((r) => r.id === picked) ?? (state === 'live' ? routes.find((r) => r.on && r.late) : null) ?? [...routes].sort((a, b) => waiting[b.id] * worth[b.id] - waiting[a.id] * worth[a.id])[0] ?? null;
 	$: coins = coinsOf($save);
 	$: alloy = alloyOf(fleet, $save);
 	$: shipped = num($save, 'cargo.sent');
@@ -80,6 +82,11 @@
 		try {
 			jobs = await listHermesJobs(localStorage.token);
 			state = jobs.length ? 'live' : 'house';
+			const news = settleRescues(jobs);
+			if (news.length) {
+				tell(news.map(rescueText).join('；'), 6000);
+				play(news.some((one) => one.ok) ? 'win' : 'lose');
+			}
 			// only what the map needs: a task's prompt has no business in this copy
 			const slim = jobs.map(({ id, name, schedule_display, repeat, enabled, state: st, created_at, next_run_at, last_run_at, last_status }) => ({ id, name, schedule_display, repeat, enabled, state: st, created_at, next_run_at, last_run_at, last_status }));
 			localStorage.setItem(keptKey, JSON.stringify(slim));
@@ -102,11 +109,17 @@
 			clearTimeout(noteTimer);
 		};
 	});
-	const tell = (text: string) => {
+	const tell = (text: string, ms = 2600) => {
 		note = text;
 		clearTimeout(noteTimer);
-		noteTimer = setTimeout(() => (note = ''), 2600);
+		noteTimer = setTimeout(() => (note = ''), ms);
 	};
+	function helpedOn(said: string) {
+		tell(said, 5000);
+		void load();
+	}
+	/** the task itself, as it was read just now: what lies in the copy on this device is not enough to act on */
+	$: lost = state === 'live' && one?.real && one.late ? (jobs.find((job) => routesOf([job], now)[0]?.id === one?.id) ?? null) : null;
 
 	function collect(list: Route[]) {
 		const got = list.filter((r) => waiting[r.id] > 0);
@@ -182,13 +195,13 @@
 					{#each routes as r (r.id)}
 						{@const p = spotOf(r.slot)}
 						{@const s = shipAt(r, now)}
-						<button type="button" class="planet" class:is-off={!r.on} class:is-on={one?.id === r.id} style:left={`${p.x}%`} style:top={`${p.y}%`} aria-label={`${r.name}，${waiting[r.id]} 船货`} on:click={() => { if (waiting[r.id]) collect([r]); else play('tap'); picked = r.id; }}>
+						<button type="button" class="planet" class:is-off={!r.on} class:is-on={one?.id === r.id} class:is-lost={r.late && r.on} style:left={`${p.x}%`} style:top={`${p.y}%`} aria-label={`${r.name}，${waiting[r.id]} 船货`} on:click={() => { if (waiting[r.id]) collect([r]); else play('tap'); picked = r.id; }}>
 							<img src={artUrl(`planet-${r.slot % 12}`)} alt="" />
 							{#if waiting[r.id]}<em><img src={artUrl('icon-box')} alt="" />{waiting[r.id]}</em>{/if}
 							{#if r.late}<u title="上次没跑成">!</u>{/if}
 							<small>{r.name}</small>
 						</button>
-						{#if r.on}<img class="ship" src={artUrl(`cargo-${ships[shipOf($save, r.id)].art}`)} alt="" style:left={`${s.x}%`} style:top={`${s.y}%`} style:--f={s.left ? -1 : 1} />{/if}
+						{#if r.on}<img class="ship" class:is-lost={r.late && !r.running} src={artUrl(`cargo-${ships[shipOf($save, r.id)].art}`)} alt="" style:left={`${s.x}%`} style:top={`${s.y}%`} style:--f={s.left ? -1 : 1} />{/if}
 					{/each}
 					<img class="port" src={artUrl(`bld-cargo-${levelOf($save, 'cargo') >= 4 ? 1 : 0}`)} alt="星港" />
 				</div>
@@ -199,6 +212,7 @@
 					<div class="sum"><div><b>{titleOf(shipped)}</b><small>送出 {shipped.toLocaleString('en-US')} 船 · 每天约 {perDay.toLocaleString('en-US')} 星币</small></div>
 						<button type="button" class="g-btn is-gold is-small" disabled={!total} on:click={() => collect(routes)}>{#if total}<img src={artUrl('icon-coin')} alt="" />全部收货 +{total}{:else}货都收完了{/if}</button></div>
 				</section>
+				{#if lost}{#key `${lost.id}${lost.last_run_at}`}<BlackBox job={lost} onDone={helpedOn} />{/key}{/if}
 				{#if one}
 					{@const lv = lineLevel($save, one.id)}
 					{@const ship = shipOf($save, one.id)}
@@ -216,7 +230,7 @@
 				{:else}
 					<section class="g-card"><p>正在问定时任务都跑了几次…</p></section>
 				{/if}
-				<small class="foot">{state === 'old' ? '没连上定时任务，按上次看到的算。' : ''}{!routes.length || routes[0].real ? '每颗星球是一个真的定时任务，它每跑一次就送出一船货，你不在的时候也照样攒。' : '现在用的是星港自己的航线，有了定时任务以后，每个任务会变成一颗星球。'}这里只读取执行次数，不会改动、暂停或触发任何定时任务。</small>
+				<small class="foot">{state === 'old' ? '没连上定时任务，按上次看到的算。' : ''}{!routes.length || routes[0].real ? '每颗星球是一个真的定时任务，它每跑一次就送出一船货，你不在的时候也照样攒。' : '现在用的是星港自己的航线，有了定时任务以后，每个任务会变成一颗星球。'}平时只看它跑了几次；哪条没跑成，船会停在半路，点开星球就能当场处理。</small>
 			</aside>
 		{:else if tab === 'fleet'}
 			<section class="g-card">
@@ -310,6 +324,12 @@
 	}
 	.planet.is-on > img {
 		filter: drop-shadow(0 0 5px #ffe28a);
+	}
+	.planet.is-lost > img {
+		filter: saturate(0.55) drop-shadow(0 0 7px #ff7d5c);
+	}
+	.ship.is-lost {
+		filter: grayscale(0.7) brightness(0.85) drop-shadow(0 -4px 5px rgba(60, 40, 60, 0.9));
 	}
 	.planet.is-off > img {
 		filter: grayscale(1) brightness(0.7);

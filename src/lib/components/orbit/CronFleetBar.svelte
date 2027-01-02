@@ -1,31 +1,33 @@
 <script lang="ts">
 	// 定时任务 · 星际巡航仪表与故障巡检仪 (/workspace/schedules):
-	// Read-only fleet health gauge, per-route reliability medals, 1-tap failure triage prompt
-	// (copy or prefill chat — never auto-sends), and a once-daily captain patrol check-in.
-	import { onMount } from 'svelte';
+	// Fleet health gauge, per-route reliability medals, and for each line that did not go through what
+	// 星际物流 has for it: once more, stopped for now, or looked into (copy or prefill chat, never sent).
+	import { onMount, tick } from 'svelte';
 	import './play-bar.css';
 	import { toast } from 'svelte-sonner';
+	import type { HermesJob } from '$lib/apis/hermes';
 	import { copyToClipboard } from '$lib/utils';
 	import { artUrl } from './art';
 	import { offPlays } from './off';
 	import PlayOff from './PlayOff.svelte';
-	import {
-		analyzeCronFleet,
-		buildCronTriagePrompt,
-		claimPatrolReward,
-		patrolCheckedToday,
-		patrolStatsOf,
-		type CronJobLike
-	} from './cron-fleet';
-	import { change, closeSave, openSave, save } from './save';
+	import { analyzeCronFleet, buildCronTriagePrompt, type CronJobLike } from './cron-fleet';
+	import { countSettled, cronErrandKey, cronOptions, settleCron, type ErrandDone, type ErrandOption } from './errands';
+	import { rescueText, rescuing, settleRescues } from './rescue';
+	import { closeSave, openSave, save } from './save';
 	import { buzz, play, setMuted } from './sfx';
 
 	export let jobs: CronJobLike[] = [];
 	export let owner = '';
 	export let onHandoff: ((prompt: string) => void) | undefined = undefined;
+	/** a task was run or stopped here: the page reads them again */
+	export let onChanged: (() => void) | undefined = undefined;
 
 	let ready = false;
-	let paid = 0;
+	let busy = '';
+	let sure = '';
+	let sureText = '';
+	let said = '';
+	let undo: ErrandDone['undo'];
 
 	onMount(() => {
 		if (!owner) {
@@ -37,20 +39,58 @@
 	});
 
 	$: fleet = analyzeCronFleet(jobs);
-	$: checkedToday = patrolCheckedToday($save);
-	$: stats = patrolStatsOf($save);
 	$: triagePrompt = buildCronTriagePrompt(fleet.alerts);
-
-	function checkIn() {
-		if (checkedToday || !owner || fleet.total === 0) return;
-		let earned = 0;
-		change((s) => {
-			earned = claimPatrolReward(s, fleet);
-		});
-		paid = earned;
+	$: if (ready && owner) void hear(jobs);
+	/** the ships sent off again: home, or not */
+	async function hear(list: CronJobLike[]) {
+		await tick();
+		const news = settleRescues(list as HermesJob[]);
+		if (!news.length) return;
+		said = news.map(rescueText).join('；');
+		undo = undefined;
+		cheer(news.some((one) => one.coins > 0));
+	}
+	function cheer(paid: boolean) {
 		setMuted($save.pref.mute === true);
-		play(earned ? 'coin' : 'snap');
+		play(paid ? 'coin' : 'snap');
 		buzz(20);
+	}
+	const jobOf = (id: string) => jobs.find((job) => job.id === id) as HermesJob;
+	async function press(id: string, option: ErrandOption) {
+		const key = `${id}:${option.id}`;
+		if (busy) return;
+		if (option.confirm && sure !== key) {
+			sure = key;
+			sureText = option.confirm;
+			return;
+		}
+		busy = key;
+		try {
+			const job = jobOf(id);
+			const mark = cronErrandKey(job);
+			const done = await settleCron(job, option.id);
+			const coins = countSettled('cron', mark);
+			said = `${done.said}${coins ? ` +${coins} 星币` : ''}`;
+			undo = done.undo;
+			cheer(coins > 0);
+			onChanged?.();
+		} catch (error) {
+			toast.error((error as Error)?.message || '没办成，请再点一次');
+		} finally {
+			busy = '';
+			sure = '';
+		}
+	}
+	async function takeBack() {
+		const back = undo;
+		undo = undefined;
+		try {
+			await back?.();
+			said = '撤回来了';
+			onChanged?.();
+		} catch (error) {
+			toast.error((error as Error)?.message || '没能撤销');
+		}
 	}
 
 	async function copyTriage() {
@@ -73,25 +113,15 @@
 				<div class="plb-line">
 					<b>定时航线巡检</b>
 					<span class="plb-tag {fleet.alerts.length ? 'is-bad' : 'is-good'}" data-halo-cron-score>
-						出勤 {fleet.healthScore}%
+						上次跑成 {fleet.healthScore}%
 					</span>
 					<span class="plb-note">
-						{fleet.statusText} · 累计准点 {fleet.totalRuns} 航次
+						{fleet.statusText} · 一共跑过 {fleet.totalRuns} 次
 					</span>
 				</div>
+				{#if said}<small role="status" data-halo-cron-said>{said}{#if undo}<button type="button" class="plb-btn is-link" on:click={takeBack}>撤销</button>{/if}</small>{/if}
 			</div>
-
-			<div class="plb-row">
-				{#if checkedToday}
-					<span class="plb-done" role="status" data-halo-cron-checked>
-						✓ 今日已巡舱{#if paid}<em>+{paid} 星币</em>{:else if stats.days > 0}<small>（累计 {stats.days} 天）</small>{/if}
-					</span>
-				{:else}
-					<button type="button" class="plb-btn is-gold" data-halo-cron-checkin on:click={checkIn}>
-						巡舱打卡
-					</button>
-				{/if}
-			</div>
+			<PlayOff id="cron-fleet" />
 		</div>
 
 		{#if fleet.topRoutes.length > 0}
@@ -107,11 +137,20 @@
 		{#if fleet.alerts.length > 0}
 			<div class="plb-item" role="status" data-halo-cron-alerts>
 				<div class="plb-grow">
-					<b>{fleet.alerts.length} 条异常航线待排查：</b>
+					<b>{fleet.alerts.length} 条航线没跑成：</b>
 					{#each fleet.alerts.slice(0, 3) as a (a.id)}
-						<span class="cf-alert-item">
-							{a.name}{#if a.errorText}（{a.errorText.slice(0, 48)}{a.errorText.length > 48 ? '…' : ''}）{/if}
-						</span>
+						<div class="cf-alert">
+							<span>{a.name}{#if a.errorText}（{a.errorText.slice(0, 48)}{a.errorText.length > 48 ? '…' : ''}）{/if}</span>
+							{#if rescuing(a.id)}<small>又发了一船，等它到港</small>{/if}
+							{#if !a.paused}
+								{#each cronOptions(jobOf(a.id)).filter((one) => one.id !== 'hand' && !(one.id === 'run' && rescuing(a.id))) as option (option.id)}
+									<button type="button" class="plb-btn" class:is-gold={sure === `${a.id}:${option.id}`} disabled={!!busy} on:click={() => press(a.id, option)} data-halo-cron-do={`${a.id}:${option.id}`}>
+										{busy === `${a.id}:${option.id}` ? '正在办…' : sure === `${a.id}:${option.id}` ? '确定' : option.label}
+									</button>
+								{/each}
+							{/if}
+							{#if sure.startsWith(`${a.id}:`)}<small class="cf-sure" role="status">{sureText}<button type="button" class="plb-btn is-link" on:click={() => (sure = '')}>再想想</button></small>{/if}
+						</div>
 					{/each}
 				</div>
 				<div class="plb-row">
@@ -141,6 +180,21 @@
 		overflow: hidden;
 		text-overflow: ellipsis;
 		white-space: nowrap;
+	}
+	.cf-alert {
+		display: flex;
+		flex-wrap: wrap;
+		align-items: center;
+		gap: 4px 8px;
+		margin-top: 5px;
+	}
+	.cf-alert > span {
+		flex: 1 1 14em;
+		min-width: 0;
+		overflow-wrap: anywhere;
+	}
+	.cf-sure {
+		flex-basis: 100%;
 	}
 	.cf-route em {
 		flex: none;

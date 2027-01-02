@@ -19,10 +19,7 @@ import {
 } from './ship-inspect';
 import {
 	analyzeCronFleet,
-	buildCronTriagePrompt,
-	claimPatrolReward,
-	patrolCheckedToday,
-	patrolStatsOf
+	buildCronTriagePrompt
 } from './cron-fleet';
 import {
 	buildUnadoptedFollowup,
@@ -56,7 +53,6 @@ import { plays } from './plays';
 import {
 	CLAPPER_COINS,
 	INSPECT_COINS,
-	PATROL_COINS,
 	QUOTE_COINS,
 	SCOUT_COINS,
 	TOWER_COINS
@@ -142,7 +138,7 @@ describe('ship-inspect (协作台验船安检)', () => {
 });
 
 describe('cron-fleet (定时任务巡航巡检)', () => {
-	it('computes health score, tiers, triage prompts, and once-daily patrol check-in', () => {
+	it('computes health score, tiers, and triage prompts', () => {
 		const fleet = analyzeCronFleet([
 			{ id: 'j1', name: '早报推送', enabled: true, state: 'active', last_status: 'ok', repeat: { completed: 35 } },
 			{ id: 'j2', name: '磁盘巡检', enabled: true, state: 'active', last_status: 'error', last_error: 'SSH timeout', repeat: { completed: 12 } },
@@ -161,14 +157,6 @@ describe('cron-fleet (定时任务巡航巡检)', () => {
 		const prompt = buildCronTriagePrompt(fleet.alerts);
 		expect(prompt).toContain('磁盘巡检');
 		expect(prompt).toContain('SSH timeout');
-
-		const s = emptySave();
-		const now = Date.UTC(2027, 0, 1, 10, 0, 0);
-		expect(patrolCheckedToday(s, now)).toBe(false);
-		expect(claimPatrolReward(s, fleet, now)).toBe(PATROL_COINS);
-		expect(patrolCheckedToday(s, now)).toBe(true);
-		expect(claimPatrolReward(s, fleet, now)).toBe(0);
-		expect(patrolStatsOf(s)).toEqual({ days: 1, alerts: 1 });
 	});
 });
 

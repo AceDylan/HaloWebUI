@@ -47,6 +47,8 @@
 	import { add, addToday, atLeast, buy, change, earn, num, own, prefer, save, write } from './save';
 	import { buzz, play } from './sfx';
 	import { clockText, holdClose, taskNews, type Place } from './ui';
+	import Errand from './Errand.svelte';
+	import ErrandButton from './ErrandButton.svelte';
 	import TakeoutBar from './TakeoutBar.svelte';
 
 	export let fleet: Fleet;
@@ -170,7 +172,20 @@
 		paused = false;
 		finish();
 	}
+	/** a 真事卡 after closing time, once an evening: one more table comes in */
+	let errand = false;
+	let lateTable = false;
+	$: tip = result ? Math.max(25, Math.round(result.coins * 0.15)) : 0;
+	function seatLate() {
+		if (lateTable) return;
+		lateTable = true;
+		change((s) => {
+			earn(s, tip);
+			add(s, 'dn.served', 2);
+		});
+	}
 	function leave() {
+		lateTable = false;
 		e = null;
 		result = null;
 	}
@@ -291,6 +306,7 @@
 				</section>
 			{/each}
 		</div>
+		{#if errand}<Errand boon={`多来一桌，+${tip} 星币`} back="收工" on:done={seatLate} on:close={() => (errand = false)} />{/if}
 		{#if result}
 			<div class="g-veil">
 				<div class="g-sheet">
@@ -303,6 +319,7 @@
 					<div class="g-acts">
 						<button type="button" class="g-btn is-gold" on:click={() => (leave(), (atDoor = true))}>再开一晚</button>
 						<button type="button" class="g-btn" on:click={leave}>收拾厨房</button>
+						{#if !lateTable}<ErrandButton boon={`多来一桌，+${tip} 星币`} onOpen={() => (errand = true)} />{/if}
 					</div>
 				</div>
 			</div>

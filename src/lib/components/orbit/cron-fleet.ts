@@ -2,13 +2,9 @@
  * 定时任务 · 星际巡航仪表与故障巡检仪 (CronFleet):
  * Pure read-only status analysis over existing Hermes schedule rows on `/workspace/schedules`.
  * Computes fleet attendance score, per-route reliability medals (青铜/白银/黄金/星耀), surfaces
- * failing routes with a 1-tap diagnostic prompt for Hermes (copy or handoff — never auto-sends),
- * and grants a once-daily captain's patrol check-in perk.
+ * failing routes with a 1-tap diagnostic prompt for Hermes (copy or handoff — never auto-sends).
+ * What is done about a failing one pays (rescue.ts, errands.ts); looking in alone does not.
  */
-import type { OrbitSave } from '$lib/apis/hermes';
-import { marked, PATROL_COINS, takePerk } from './perk';
-import { dayKey } from './rand';
-import { add, num } from './save';
 
 export interface CronJobLike {
 	id: string;
@@ -148,32 +144,4 @@ export function buildCronTriagePrompt(alerts: CronRouteBadge[]): string {
 		return `${i + 1}. 定时任务「${a.name}」(id: ${a.id})${err}`;
 	});
 	return `请帮我排查以下 ${alerts.length} 个最近运行出错的 Hermes 定时任务，先只读查日志定位根因并给出修复建议：\n${lines.join('\n')}`;
-}
-
-export const patrolMarkId = (now = Date.now()) => `patrol-${dayKey(now)}`;
-export const patrolCheckedToday = (s: OrbitSave, now = Date.now()) =>
-	marked(s, 'patrol', patrolMarkId(now));
-
-/** Claim today's schedule fleet patrol check-in (call inside `change`). */
-export function claimPatrolReward(
-	s: OrbitSave,
-	fleet: CronFleetSummary,
-	now = Date.now()
-): number {
-	if (fleet.total === 0) return 0;
-	const id = patrolMarkId(now);
-	const fresh = !marked(s, 'patrol', id);
-	const paid = takePerk(s, 'patrol', id, PATROL_COINS);
-	if (fresh) {
-		add(s, 'patrol.days');
-		if (fleet.failing > 0) add(s, 'patrol.alerts');
-	}
-	return paid;
-}
-
-export function patrolStatsOf(s: OrbitSave) {
-	return {
-		days: num(s, 'patrol.days') || num(s, 'perk.patrol'),
-		alerts: num(s, 'patrol.alerts')
-	};
 }

@@ -234,6 +234,15 @@ function offer(round: Round, held = round.held ?? 0) {
 	round.offer = out.length ? out : null;
 	if (round.offer) round.sounds.push('gem');
 }
+/** One chip more to pick, beside those of every third wave: what a 真事卡 brings. */
+export function extraOffer(round: Round) {
+	if (round.offer || round.state !== 'play') return;
+	const { held, dealt } = round;
+	round.dealt = 0;
+	offer(round, CHIP_EVERY);
+	round.held = held;
+	round.dealt = dealt;
+}
 export function choose(round: Round, id: ChipId): boolean {
 	if (!round.offer?.includes(id)) return false;
 	round.chips = { ...round.chips, [id]: chipped(round, id) + 1 };

@@ -2,11 +2,13 @@
 	// 星门讨伐: four partners, turn by turn, through the star gates. How strong they are goes by
 	// training and gear, and by how they really do in the model gateway; the gateway's own failures of
 	// the week stand here as bosses.
-	import { onDestroy, onMount } from 'svelte';
+	import { onDestroy, onMount, tick } from 'svelte';
 	import type { FaultKind } from '$lib/apis/hermes';
 	import { user } from '$lib/stores';
 	import { artUrl } from './art';
 	import { crewBook, crewOf, dutyWaiting, faultNames, liveOf, loadCrew, roster } from './crew-live';
+	import FaultRepair from './FaultRepair.svelte';
+	import { beyondRepair, fixedNow, fixes, heldFixes, type Blame, type Mend } from './gate-repair';
 	import GateBag from './GateBag.svelte';
 	import GateCrew from './GateCrew.svelte';
 	import GateFight from './GateFight.svelte';
@@ -18,6 +20,8 @@
 	import { loadTotals } from './records';
 	import { masterBonus, weekOf } from './mastery';
 	import { dayKey, hash } from './rand';
+	import Errand from './Errand.svelte';
+	import ErrandButton from './ErrandButton.svelte';
 	import { add, addToday, atLeast, change, num, prefer, save, today } from './save';
 	import { buzz, play } from './sfx';
 	import { styleOf } from './styles';
@@ -102,9 +106,35 @@
 
 	$: level = Math.max(3, topLevel($save) + 2);
 	$: faults = ($crewBook?.calls?.faults ?? [])
-		.map((fault) => ({ ...fault, done: num($save, faultKey(fault.kind, fault.model)) >= fault.at }))
-		.sort((a, b) => Number(a.done) - Number(b.done) || b.at - a.at);
-	$: open = faults.filter((fault) => !fault.done);
+		.map((fault) => ({ ...fault, done: num($save, faultKey(fault.kind, fault.model)) >= fault.at, fixed: fixedNow(fault, mended) }))
+		.sort((a, b) => Number(a.fixed) - Number(b.fixed) || Number(a.done) - Number(b.done) || b.at - a.at);
+	$: open = faults.filter((fault) => !fault.done && !fault.fixed);
+	/** what was put right, as the save has it */
+	let mended = fixes();
+	/** the fault one looks into, and the plan one fights with */
+	let repairing: Blame | null = null;
+	let repairPlan: Mend | null = null;
+	let carried: { fault: Blame; mend: Mend } | null = null;
+	let praised = '';
+	$: if ($crewBook?.calls && !praised) void praise($crewBook.calls.faults);
+	async function praise(list: Blame[]) {
+		praised = ' ';
+		await tick();
+		const held = heldFixes(list);
+		if (held.names.length) praised = `${held.names.join('、')} 修好以后一天没再犯${held.coins ? `，+${held.coins} 星币` : ''}`;
+	}
+	function repair(fault: Blame, plan: Mend | null = null) {
+		repairing = fault;
+		repairPlan = plan;
+		play('tap');
+	}
+	function takeAlong(mend: Mend | null) {
+		const fault = repairing;
+		if (!fault) return;
+		carried = mend ? { fault, mend } : null;
+		repairing = null;
+		plot(faultTrip(fault.kind, fault.model, fault.at));
+	}
 	const KINDS = Object.keys(faultNames) as FaultKind[];
 	const drill = KINDS[hash(`drill.${dayKey()}`) % KINDS.length];
 	$: drilled = today($save, 'gt.drill') > 0;
@@ -197,6 +227,16 @@
 		result = null;
 	}
 	const done = () => (trip = result = null);
+	/** a 真事卡 after a fight that was won: one for each */
+	const THANKS = 30;
+	let errand = false;
+	let thanked = false;
+	$: if (!result) thanked = false;
+	function thank() {
+		if (thanked) return;
+		thanked = true;
+		change((s) => add(s, 'gt.dust.in', THANKS));
+	}
 
 	$: waiting = dutyWaiting($save, $crewBook, admin ? $voyages : []).reduce((n, one) => n + one.points, 0);
 	$: canRise = fighters.some((f) => awake.has(f.id) && riseReady($save, f.id));
@@ -275,14 +315,19 @@
 			{:else if tab === 'fault'}
 				<section class="g-card">
 					<div class="head"><h3>网关故障</h3><span class="g-tag">近 7 天</span></div>
+					{#if praised.trim()}<p class="g-note" role="status">{praised}</p>{/if}
 					{#if faults.length}
 						<div class="faults">
 							{#each faults as fault (`${fault.kind}.${fault.model}.${fault.channel}`)}
 								{@const who = crewOf(heroFor(fault.model), $roster)}
-								<div class="fault" class:is-done={fault.done}>
+								<div class="fault" class:is-done={fault.fixed || (fault.done && !!beyondRepair[fault.kind])}>
 									<img src={artUrl(`boss-fault-${fault.kind}`)} alt="" loading="lazy" />
 									<div><b>{faultNames[fault.kind].name}</b><small>{who?.hero.name}（{fault.model}）{faultNames[fault.kind].what}，{fault.n} 次，{ago(fault.at)}</small><small class="do">{faultNames[fault.kind].do}</small></div>
-									{#if fault.done}<span class="got">讨伐过了</span>{:else}<button type="button" class="g-btn is-small is-coral" on:click={() => plot(faultTrip(fault.kind, fault.model, fault.at))} data-halo-gate-fault={fault.kind}>讨伐</button>{/if}
+									{#if fault.fixed}<span class="got">修好了</span>
+									{:else if fault.done && beyondRepair[fault.kind]}<span class="got">打过了</span>
+									{:else if fault.done}<span class="still"><small>打过了，故障还在</small><button type="button" class="g-btn is-small is-gold" on:click={() => repair(fault)} data-halo-gate-mend={fault.kind}>修线路</button></span>
+									{:else if admin}<button type="button" class="g-btn is-small is-coral" on:click={() => repair(fault)} data-halo-gate-fault={fault.kind}>讨伐</button>
+									{:else}<button type="button" class="g-btn is-small is-coral" on:click={() => plot(faultTrip(fault.kind, fault.model, fault.at))} data-halo-gate-fault={fault.kind}>讨伐</button>{/if}
 								</div>
 							{/each}
 						</div>
@@ -308,6 +353,8 @@
 		</div>
 	</div>
 
+	{#if repairing}{#key `${repairing.kind}.${repairing.model}.${repairing.at}`}<FaultRepair fault={repairing} plan={repairPlan} beaten={num($save, faultKey(repairing.kind, repairing.model)) >= repairing.at} on:close={() => (repairing = null)} on:fight={(e) => takeAlong(e.detail)} on:fixed={() => (mended = fixes())} />{/key}{/if}
+	{#if errand}<Errand boon={`${THANKS} 星尘`} back="回来" on:done={thank} on:close={() => (errand = false)} />{/if}
 	{#if result && trip}
 		<div class="g-veil"><div class="g-sheet" role="dialog" aria-label={result.won ? '打赢了' : '没打过'} data-halo-gate-result={result.won ? 'won' : 'lost'}>
 			<img class="prize" src={artUrl(result.won ? 'icon-chest-open' : `hero-${team[0]}-0`)} alt="" />
@@ -328,11 +375,13 @@
 			{#if result.ups.length}<p><b>{result.ups.map((up) => `${heroOf(up.id).name} 升到 ${up.level} 级`).join('，')}</b></p>{/if}
 			{#if !result.won}<p>建议战力 {n(powerFor(trip.stage.level))}，现在 {n(power)}。带上克制的属性（{fearsOf(trip.stage).map((el) => elements[el].name).join('、')}）先打失衡，或者去补给练一练。</p>{/if}
 			<div class="g-acts">
+				{#if result.won && trip.at === 'fault' && carried && carried.fault.kind === trip.kind && carried.fault.model === trip.model}<button type="button" class="g-btn is-gold" on:click={() => { const one = carried; done(); if (one) repair(one.fault, one.mend); carried = null; }} data-halo-gate-carry>照计划修线路</button>{/if}
 				{#if result.won && nextGate}<button type="button" class="g-btn is-gold" on:click={onward}>下一关</button>{/if}
 				{#if !result.won}<button type="button" class="g-btn is-gold" on:click={setOff}>再来一次</button>
 				{:else if trip.at === 'mine' && !result.sweep}<button type="button" class="g-btn is-gold" on:click={setOff}>再打一次</button>{/if}
 				{#if result.sweep && trip.at === 'mine' && mined(trip.kind) < MINE_FULL}<button type="button" class="g-btn is-gold" on:click={() => trip?.at === 'mine' && sweep(trip.kind)}>再扫一次（剩 {MINE_FULL - mined(trip.kind)}）</button>{/if}
 				<button type="button" class="g-btn" on:click={done}>好</button>
+				{#if result.won && !thanked}<ErrandButton boon={`${THANKS} 星尘`} onOpen={() => (errand = true)} />{/if}
 			</div>
 		</div></div>
 	{:else if trip}
@@ -632,6 +681,12 @@
 	.tower .g-btn,
 	.got {
 		flex: none;
+	}
+	.still {
+		display: grid;
+		flex: none;
+		justify-items: end;
+		gap: 3px;
 	}
 	.got {
 		font-size: 12.5px;

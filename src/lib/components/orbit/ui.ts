@@ -9,6 +9,12 @@ export const holdClose = writable<(() => void) | null>(null);
 export const resting = writable(false);
 export const backToRound = writable<(() => void) | null>(null);
 
+/** Out of the port to a page, from wherever one is in it; a round under way waits (Panel.svelte). */
+export const portGo = writable<((href: string) => void) | null>(null);
+
+/** The hall is entered for a 真事卡: it deals one as soon as it knows what waits. */
+export const askErrand = writable(false);
+
 /** One more each time a real task ends: a game that runs by the clock pauses. */
 export const taskNews = writable(0);
 

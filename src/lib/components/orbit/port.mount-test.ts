@@ -12,7 +12,7 @@ const day = () => {
 };
 const now = Date.now() / 1000;
 const empty = () => ({ n: {} as Record<string, number>, lo: {}, own: [] as string[], day: {} as Record<string, Record<string, number>>, pref: { mute: true }, doc: {} as Record<string, { v: string; at: number }>, at: 1 });
-const api = vi.hoisted(() => ({ getOrbitState: vi.fn(), saveOrbitState: vi.fn(), getRunnerVoyages: vi.fn(), listHermesJobs: vi.fn(), getOrbitToday: vi.fn(), getOrbitTotals: vi.fn(), getOrbitCrew: vi.fn() }));
+const api = vi.hoisted(() => ({ getOrbitState: vi.fn(), saveOrbitState: vi.fn(), getRunnerVoyages: vi.fn(), listHermesJobs: vi.fn(), getOrbitToday: vi.fn(), getOrbitTotals: vi.fn(), getOrbitCrew: vi.fn(), gatewayVersions: vi.fn() }));
 const studio = vi.hoisted(() => ({ getImageStudioItemPage: vi.fn(), setGalleryFavorite: vi.fn(), getGalleryAlbums: vi.fn(), getImageTaste: vi.fn() }));
 const nav = vi.hoisted(() => ({ goto: vi.fn() }));
 vi.mock('$lib/apis/hermes', () => api);
@@ -550,7 +550,16 @@ describe('调度塔 and 星门讨伐', () => {
 		expect(document.body.textContent).toContain('插件没有回应');
 		expect(q('.is-asleep')).toBeFalsy();
 	});
-	it('makes a boss of a real failure, fights it to the end and does not offer it again', async () => {
+	it('makes a boss of a real failure, fights it with a plan, and puts the line right after one more yes', async () => {
+		const main = { route: 'r-main', provider: 'main', key_name: 'k1', target: 'gpt-6.2-sol', override: null, version: 1, priority: 0, manual: true, shared: ['gpt-pro'], reason: '' };
+		const spare = { ...main, route: 'r-spare', provider: 'flow', key_name: 'k2', priority: 3, shared: [] };
+		api.gatewayVersions.mockReset().mockImplementation(async (_t: string, action: string) =>
+			action === 'list' ? { version: 7, rows: [{ alias: 'gpt-chat', target: 'gpt-6.2-sol', seen: [], mismatch: false }], history: [] }
+				: action === 'route_list' ? { routes: [main, spare] }
+				: action === 'route_test' ? { ms: 321 }
+				: { ...main, priority: 4 }
+		);
+		const asked = (action: string) => api.gatewayVersions.mock.calls.filter((call) => call[1] === action).map((call) => call[2]);
 		api.getOrbitState.mockResolvedValue({ ...empty(), n: { 'coin.in': 500, 'gt.x.claude': 9000, 'gt.x.codex': 9000, 'gt.x.agy': 9000, 'gt.x.gpt': 9000 }, pref: { mute: true, 'gt.auto': true, 'gt.speed': 3 } });
 		(globalThis as any).matchMedia = () => ({ matches: true, addEventListener: () => {}, removeEventListener: () => {} });
 		try {
@@ -561,7 +570,17 @@ describe('调度塔 and 星门讨伐', () => {
 			await sleep(20);
 			expect(q('.fault').textContent).toContain('GPT（gpt-chat）被限流，9 次');
 			q('[data-halo-gate-fault=limit]').click();
+			await sleep(40);
+			expect(q('[data-halo-repair=limit]').textContent).toContain('main · k1');
+			expect(asked('route_test')).toHaveLength(0);
+			q('[data-halo-repair-scout]').click();
+			await sleep(30);
+			expect(q('[data-halo-repair]').textContent).toContain('321 毫秒');
+			q('[data-halo-repair-back]').click();
 			await sleep(20);
+			q('[data-halo-repair-fight]').click();
+			await sleep(20);
+			expect(asked('route_priority')).toHaveLength(0);
 			q('[data-halo-gate-go]').click();
 			await vi.waitFor(() => expect(q('[data-halo-gate-result]')).toBeTruthy(), 45_000);
 			expect(q('[data-halo-gate-result]').dataset.haloGateResult).toBe('won');
@@ -570,9 +589,18 @@ describe('调度塔 and 星门讨伐', () => {
 			const s = get(save);
 			expect([s.n['gt.faults'], s.n['gt.won'], s.n['gt.fx.limit.gpt-chat']]).toEqual([1, 1, Math.floor(now) - 600]);
 			expect(s.doc['gate.bag'].v.split(';')).toHaveLength(2);
+			q('[data-halo-gate-carry]').click();
+			await sleep(20);
+			expect(q('[data-halo-repair]').textContent).toContain('从 0 改成 4');
+			expect(q('[data-halo-repair]').textContent).toContain('gpt-pro 也会跟着变');
+			expect(asked('route_priority')).toHaveLength(0);
+			q('[data-halo-repair-sure]').click();
+			await sleep(40);
+			expect(asked('route_priority')).toEqual([expect.objectContaining({ route: 'r-main', version: 7, expected_priority: 0, priority: 4 })]);
+			expect(q('[data-halo-repair]').textContent).toContain('+60');
 			await press('好');
 			expect(q('[data-halo-gate-fault=limit]')).toBeFalsy();
-			expect(q('.fault').textContent).toContain('讨伐过了');
+			expect(q('.fault').textContent).toContain('修好了');
 		} finally {
 			delete (globalThis as any).matchMedia;
 		}

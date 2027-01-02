@@ -37,6 +37,16 @@ const times = (s: OrbitSave, kind: PerkKind) => num(s, `perk.${kind}`);
 
 export const plays: PlayOf[] = [
 	{
+		id: 'errand',
+		kind: 'errand',
+		name: '真事卡',
+		icon: 'icon-ticket',
+		when: '玩到歇口气的时候，递来一件真等着你的小事：回一句话、挑一张图、归一条对话。',
+		page: 'chat',
+		href: '',
+		told: (s) => (times(s, 'errand') ? `办过 ${times(s, 'errand')} 件` : '')
+	},
+	{
 		id: 'blind-image',
 		kind: 'blind',
 		name: '蒙眼选图',
@@ -202,13 +212,13 @@ export const plays: PlayOf[] = [
 	},
 	{
 		id: 'cron-fleet',
-		kind: 'patrol',
-		name: '巡航巡检',
+		kind: 'fleet',
+		name: '物流救船',
 		icon: 'bld-cargo-0',
-		when: '定时任务页上看谁按时跑、谁老出错，出错的一键生成排查单。',
+		when: '定时任务没跑成，船就停在半路：在定时任务页或星际物流里再发一船、先停航，或者派人去查。',
 		page: 'schedules',
 		href: '/workspace/schedules',
-		told: (s) => (times(s, 'patrol') ? `累计巡舱 ${times(s, 'patrol')} 天` : '')
+		told: (s) => (times(s, 'fleet') ? `救回 ${times(s, 'fleet')} 船` : times(s, 'patrol') ? `巡过 ${times(s, 'patrol')} 天` : '')
 	},
 	{
 		id: 'quote-catch',

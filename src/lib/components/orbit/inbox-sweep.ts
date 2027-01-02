@@ -69,7 +69,7 @@ export function analyzeInboxSweep(
 
 /** the day's counter that says something waited in the inbox today */
 export const SWEEP_SEEN = 'sweep.seen';
-export const sweepMarkId = (now = Date.now()) => `sweep-${dayKey(now)}`;
+export const sweepMarkId = (now = Date.now()) => `sweep-${dayKey(0, new Date(now))}`;
 export const sweepClaimedToday = (s: OrbitSave, now = Date.now()) =>
 	marked(s, 'sweep', sweepMarkId(now));
 

@@ -4,8 +4,10 @@
 	import { artUrl } from './art';
 	import DeckCard from './DeckCard.svelte';
 	import DeckFight from './DeckFight.svelte';
+	import Errand from './Errand.svelte';
+	import ErrandButton from './ErrandButton.svelte';
 	import { cardOf, fxOf, goneOf, relicOf, snackOf } from './deck-data';
-	import { answer, buyCard, buyDrop, buyRelic, buySnack, choices, eat, enter, goDeeper, has, LANES, leaveRoom, lookAgain, rest, restHeal, ROWS, snackRoom, styleNow, takeGift, takeOffer, takePrize, waysOn, type NodeKind, type Run } from './deck-engine';
+	import { answer, buyCard, buyDrop, buyRelic, buySnack, choices, eat, enter, goDeeper, has, helped, LANES, leaveRoom, lookAgain, mayHelp, rest, restHeal, ROWS, snackRoom, styleNow, takeGift, takeOffer, takePrize, waysOn, type NodeKind, type Run } from './deck-engine';
 	import { choose, storyOf } from './deck-events';
 	import { buzz, play } from './sfx';
 
@@ -17,6 +19,14 @@
 	let fighting = !!run.fight;
 	let showDeck = false;
 	let asking = false;
+	/** a 真事卡 on the way: done, a chest stands there */
+	let errand = false;
+	let owed = false;
+	function errandOver() {
+		errand = false;
+		if (owed) did(() => helped(run), 'chest');
+		owed = false;
+	}
 	let road: HTMLElement;
 
 	$: world = styleNow(run);
@@ -92,8 +102,10 @@
 			{#each Object.entries(names) as [kind, name]}{#if kind !== 'boss'}<span><img src={artUrl(artFor(kind === 'elite' ? 'elite' : kind === 'shop' ? 'shop' : kind === 'rest' ? 'rest' : kind === 'chest' ? 'chest' : kind === 'event' ? 'event' : 'fight'))} alt="" />{name}</span>{/if}{/each}
 			<button type="button" class="quit" on:click={() => (asking = true)}>不爬了，结算</button>
 		</div>
+		{#if onMap && mayHelp(run)}<div class="g-acts"><ErrandButton boon="挑一件宝物" onOpen={() => (errand = true)} /></div>{/if}
 	</div>
 
+	{#if errand}<Errand boon="挑一件宝物" back="接着爬" on:done={() => (owed = true)} on:close={errandOver} />{/if}
 	{#if run.ask}
 		<div class="g-veil"><div class="g-sheet wide" role="dialog" aria-label={askText[run.ask.what]}>
 			<h3>{askText[run.ask.what]}{run.ask.n > 1 ? `（还要挑 ${run.ask.n} 张）` : ''}</h3>

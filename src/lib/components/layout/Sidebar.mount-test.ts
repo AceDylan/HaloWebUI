@@ -61,7 +61,8 @@ vi.mock('lucide-svelte', async () => {
 		FolderInput: PassThrough,
 		Check: PassThrough,
 		MessageSquareWarning: PassThrough,
-		Medal: PassThrough
+		Medal: PassThrough,
+		Rocket: PassThrough
 	};
 });
 

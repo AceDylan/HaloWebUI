@@ -3,6 +3,9 @@
 	import { artUrl, fitCanvas } from './art';
 	import { crew } from './orbit';
 	import { buzz, play } from './sfx';
+	import Errand from './Errand.svelte';
+	import ErrandButton from './ErrandButton.svelte';
+	import { change, earn } from './save';
 	import { clockText, holdClose, resting, taskNews } from './ui';
 	import { bosses, chapters, chipOf, lordOf, skyArt, mutators, pilots, WEAPON_MAX, weaponOf } from './voyage-data';
 	import { draw, lensFor, loadSprites, type Sprites } from './voyage-draw';
@@ -78,6 +81,15 @@
 		return { x: x / d, y: y / d };
 	}
 
+	/** a 真事卡 once the ship is back: one for each flight, for a part more of what it brought */
+	let errand = false;
+	let thanked = false;
+	$: thanks = result ? Math.max(20, Math.round(result.coins * 0.15)) : 0;
+	function thank() {
+		if (thanked) return;
+		thanked = true;
+		change((s) => earn(s, thanks));
+	}
 	function finish() {
 		if (result) return;
 		result = { ...settle(run, bonus), run };
@@ -332,6 +344,7 @@
 		</div>
 	{/if}
 
+	{#if errand}<Errand boon={`这一趟多领 ${thanks} 星币`} back="回来" on:done={thank} on:close={() => (errand = false)} />{/if}
 	{#if result}
 		<div class="g-veil">
 			<div class="g-sheet end">
@@ -351,6 +364,7 @@
 				<div class="g-acts">
 					<button type="button" class="g-btn is-gold" on:click={() => dispatch('again')}>再来一局</button>
 					<button type="button" class="g-btn" on:click={() => dispatch('leave')}>回机库</button>
+					{#if !thanked}<ErrandButton boon={`多领 ${thanks} 星币`} onOpen={() => (errand = true)} />{/if}
 				</div>
 			</div>
 		</div>

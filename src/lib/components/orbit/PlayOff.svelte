@@ -9,7 +9,7 @@
 
 	function hide() {
 		setOff(id, true);
-		toast(`以后不再出「${name}」，想它了去星港「我的眼光」打开`, { action: { label: '撤销', onClick: () => setOff(id, false) } });
+		toast.info(`以后不再出「${name}」，想它了去星港「我的眼光」打开`, { action: { label: '撤销', onClick: () => setOff(id, false) } });
 	}
 </script>
 

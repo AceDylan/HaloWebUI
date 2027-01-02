@@ -1,7 +1,10 @@
 <script lang="ts">
 	import { onDestroy, onMount } from 'svelte';
 	import { artUrl, fitCanvas } from './art';
+	import Errand from './Errand.svelte';
+	import { errandsFor, stock } from './errands';
 	import FishTank from './FishTank.svelte';
+	import { offPlays } from './off';
 	import {
 		baits,
 		caughtOf,
@@ -69,6 +72,15 @@
 	let smallLeft = 0;
 	let tip = '';
 	let tipLeft = 0;
+	/** 漂流瓶: a 真事卡 that came up with the catch. Not before a few fish, then now and then. */
+	const BOTTLE_AFTER = 4;
+	let bottle: '' | 'found' | 'open' = '';
+	let sinceBottle = 0;
+	function bob() {
+		if (++sinceBottle < BOTTLE_AFTER || Math.random() > 0.4 || $offPlays.has('errand') || !errandsFor($save, $stock).length) return;
+		sinceBottle = 0;
+		bottle = 'found';
+	}
 	let looked: Species | null = null;
 	let now = new Date();
 	let frame = 0;
@@ -156,10 +168,11 @@
 			play('coin');
 			buzz(30);
 		}
+		bob();
 	}
 
 	function down(e: PointerEvent) {
-		if (!pond || big || sheet) return;
+		if (!pond || big || sheet || bottle === 'open') return;
 		canvas.setPointerCapture?.(e.pointerId);
 		push();
 	}
@@ -178,7 +191,7 @@
 		release(pond);
 	}
 	function onKey(e: KeyboardEvent) {
-		if (e.code !== 'Space' || sheet || e.target instanceof HTMLButtonElement) return;
+		if (e.code !== 'Space' || sheet || bottle === 'open' || e.target instanceof HTMLButtonElement) return;
 		e.preventDefault();
 		if (e.repeat) return;
 		if (big) big = null;
@@ -217,7 +230,7 @@
 			tipLeft = Math.max(0, tipLeft - dt);
 			smallLeft = Math.max(0, smallLeft - dt);
 			if (!ctx || !pond || !art) return;
-			if (!sheet && !big) tick(pond, dt, held);
+			if (!sheet && !big && bottle !== 'open') tick(pond, dt, held);
 			hear();
 			if (pond.phase !== phase) phase = pond.phase;
 			if (phase === 'fight' && held && t - reelAt > 130) {
@@ -301,6 +314,11 @@
 		</button>
 		{#if combo > 1}<span class="chip is-combo">连钓 {combo}</span>{/if}
 	</div>
+
+	{#if bottle === 'found' && !big && phase !== 'fight' && phase !== 'bite'}
+		<button type="button" class="bottle" on:click={() => { held = false; bottle = 'open'; play('tap'); }} data-halo-fishing-bottle><img src={artUrl('icon-paper')} alt="" />漂来一只瓶子，里面有张字条</button>
+	{/if}
+	{#if bottle === 'open'}<Errand boon="一份蓝虾饵" back="接着钓" on:done={() => change((s) => add(s, 'shrimp.in'))} on:close={() => (bottle = '')} />{/if}
 
 	{#if small && smallLeft > 0 && !big}
 		<div class="toast" role="status">
@@ -466,6 +484,28 @@
 </div>
 
 <style>
+	.bottle {
+		position: absolute;
+		top: 10px;
+		left: 10px;
+		z-index: 3;
+		display: inline-flex;
+		align-items: center;
+		gap: 6px;
+		min-height: 42px;
+		padding: 4px 14px 4px 8px;
+		border: 3px solid var(--ink);
+		border-radius: 999px;
+		background: #dff2ff;
+		color: var(--ink);
+		font: inherit;
+		font-size: 13px;
+		font-weight: 800;
+		cursor: pointer;
+	}
+	.bottle img {
+		width: 26px;
+	}
 	.pond {
 		position: relative;
 		flex: 1;

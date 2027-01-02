@@ -167,7 +167,7 @@
 			{/if}
 			{#if calls}
 				<section class="g-card">
-					<div class="head"><h3>近 7 天的故障</h3>{#if calls.faults.length}<button type="button" class="g-btn is-small is-coral" on:click={() => go('gate')}>去讨伐</button>{/if}</div>
+					<div class="head"><h3>近 7 天的故障</h3>{#if calls.faults.length}<button type="button" class="g-btn is-small is-coral" on:click={() => go('gate')} title="讨伐里能当场试这条线路，换型号或者往后排">去讨伐、修线路</button>{/if}</div>
 					{#if calls.faults.length}
 						<ul class="feed">{#each calls.faults as f (`${f.kind}.${f.model}.${f.channel}`)}<li><img src={artUrl(`boss-fault-${f.kind}`)} alt="" /><div><b>{faultNames[f.kind].name}<small>{f.model}</small></b><small>{faultNames[f.kind].what}，{f.n} 次 · {ago(f.at)}。{faultNames[f.kind].do}</small></div></li>{/each}</ul>
 					{:else}<p class="none">一次失败都没有。</p>{/if}

@@ -3,7 +3,7 @@
 	// Converts real 30-day usage into a pilot license rank, flagship model badge, light-year
 	// token distance and a 1-click copyable monthly card. The month is stamped when one looks at it;
 	// it brings no coins, since there is nothing to do for it.
-	import { onMount } from 'svelte';
+	import { onMount, tick } from 'svelte';
 	import './play-bar.css';
 	import FoldButton from './FoldButton.svelte';
 	import { foldOf } from './fold';
@@ -14,8 +14,8 @@
 	import PlayOff from './PlayOff.svelte';
 	import {
 		buildLicenseCardCopy,
-
 		evaluatePilotLicense,
+		licenseStatsOf,
 		monthKeyOf,
 		stampLicense,
 		type UsageModelRow
@@ -44,8 +44,11 @@
 	$: monthKey = monthKeyOf();
 	$: months = licenseStatsOf($save).months;
 	$: license = evaluatePilotLicense({ messageCount, totalTokens, models, resolveName });
-	$: if (ready && owner && messageCount > 0 && !$save.own.includes(`lic.${monthKey}`))
-		change((s) => stampLicense(s, monthKey, license.level));
+	$: if (ready && owner && messageCount > 0 && !$save.own.includes(`lic.${monthKey}`)) void stamp();
+	async function stamp() {
+		await tick();
+		if (!$save.own.includes(`lic.${monthKey}`)) change((s) => stampLicense(s, monthKey, license.level));
+	}
 
 	async function copyCard() {
 		const text = buildLicenseCardCopy(license, monthKey, messageCount, totalTokens);

@@ -13,15 +13,28 @@
 	export let combos: DistrictComboState[] = [];
 	export let onPlay: (kind: string) => void;
 
+	type BookFilter = 'all' | 'fresh' | 'standing';
+	let filter: BookFilter = 'all';
+
 	$: done = bookDone($save);
 	$: next = bookGoals.find((g) => done < g.at);
 	$: combosOn = combos.filter((c) => c.active).length;
 	// what can be played now and was not yet, first
-	$: rows = bookKinds
+	$: allRows = bookKinds
 		.map((kind) => ({ kind, did: num($save, didKey(kind)), there: standing.has(kind) }))
 		.sort((a, b) => Number(b.there && !b.did) - Number(a.there && !a.did) || Number(b.there) - Number(a.there));
+	$: freshRows = allRows.filter((r) => r.there && !r.did);
+	$: standingRows = allRows.filter((r) => r.there);
+	$: rows = filter === 'fresh' ? freshRows : filter === 'standing' ? standingRows : allRows;
 	const art = (kind: string) => (kind.startsWith('city-') ? artUrl(`${kind}-3`) : itemArt(kind, Math.max(1, levelOf($save, kind))));
 	const nameOf = (kind: string) => buildingOf(kind)?.name ?? nameOfKind(kind);
+
+	function playRandom() {
+		const pool = freshRows.length ? freshRows : standingRows;
+		if (!pool.length) return;
+		const pick = pool[Math.floor(Math.random() * pool.length)];
+		if (pick) onPlay(pick.kind);
+	}
 </script>
 
 {#if combos.length}
@@ -38,10 +51,26 @@
 		{/each}
 	</div>
 {/if}
-<p class="sum"><b>玩过 {done} / {bookKinds.length} 种</b>{next ? `，到 ${next.at} 种得 ${next.coins} 星币` : '，全玩过了'}。点一样，叫人去玩。</p>
+<div class="book-top">
+	<p class="sum"><b>玩过 {done} / {bookKinds.length} 种</b>{next ? `，到 ${next.at} 种得 ${next.coins} 星币` : '，全玩过了'}。点一样，叫人去玩。</p>
+	<div class="book-tools">
+		<div class="book-tabs" role="group" aria-label="筛选玩法">
+			<button type="button" class="tab" class:is-on={filter === 'all'} data-halo-book-filter="all" on:click={() => (filter = 'all')}>全部</button>
+			{#if freshRows.length > 0}
+				<button type="button" class="tab" class:is-on={filter === 'fresh'} data-halo-book-filter="fresh" on:click={() => (filter = 'fresh')}>未玩过 {freshRows.length}</button>
+			{/if}
+			<button type="button" class="tab" class:is-on={filter === 'standing'} data-halo-book-filter="standing" on:click={() => (filter = 'standing')}>已摆出 {standingRows.length}</button>
+		</div>
+		{#if standingRows.length > 0}
+			<button type="button" class="rand" data-halo-book-random on:click={playRandom}>
+				{freshRows.length > 0 ? '随机尝鲜' : '随机逛逛'}
+			</button>
+		{/if}
+	</div>
+</div>
 <div class="rows">
 	{#each rows as r (r.kind)}
-		<button type="button" class:is-new={r.there && !r.did} disabled={!r.there} on:click={() => onPlay(r.kind)}>
+		<button type="button" class="card" class:is-new={r.there && !r.did} disabled={!r.there} on:click={() => onPlay(r.kind)}>
 			<img src={art(r.kind)} alt="" loading="lazy" />
 			<b>{acts[r.kind].name}</b>
 			<small>{r.there ? (r.did ? `${nameOf(r.kind)} · ${r.did} 次` : `${nameOf(r.kind)} · 没玩过`) : `${nameOf(r.kind)} · 还没摆`}</small>
@@ -105,6 +134,46 @@
 		text-align: left;
 		line-height: 1.25;
 	}
+	.book-top {
+		display: flex;
+		flex-wrap: wrap;
+		align-items: center;
+		justify-content: space-between;
+		gap: 6px 10px;
+		padding: 10px 14px 0;
+	}
+	.book-top .sum {
+		padding: 0;
+	}
+	.book-tools {
+		display: flex;
+		flex-wrap: wrap;
+		align-items: center;
+		gap: 6px;
+	}
+	.book-tabs {
+		display: inline-flex;
+		gap: 4px;
+	}
+	.tab,
+	.rand {
+		min-height: 28px;
+		padding: 0 9px;
+		border: 2px solid var(--ink);
+		border-radius: 999px;
+		background: var(--paper);
+		color: var(--ink);
+		font: inherit;
+		font-size: 11.5px;
+		font-weight: 800;
+		cursor: pointer;
+	}
+	.tab.is-on {
+		background: #dceeff;
+	}
+	.rand {
+		background: var(--gold);
+	}
 	.rows {
 		display: grid;
 		grid-auto-columns: 122px;
@@ -115,7 +184,7 @@
 		overflow-x: auto;
 		overscroll-behavior: contain;
 	}
-	button {
+	.card {
 		display: grid;
 		justify-items: center;
 		padding: 5px 4px;
@@ -126,10 +195,10 @@
 		font: inherit;
 		cursor: pointer;
 	}
-	button.is-new {
+	.card.is-new {
 		background: #ffe9a8;
 	}
-	button:disabled {
+	.card:disabled {
 		opacity: 0.5;
 		cursor: default;
 	}

@@ -339,3 +339,46 @@ export function pendingTakeoutCount(
 	}
 	return count;
 }
+
+export interface TakeoutMilestone {
+	id: string;
+	key: string;
+	name: string;
+	need: number;
+	coins: number;
+	candy: number;
+	shards: number;
+}
+
+export const TAKEOUT_MILESTONES: readonly TakeoutMilestone[] = [
+	{ id: 'm4', key: 'tk.m4', name: '星系尝鲜', need: 4, coins: 160, candy: 1, shards: 4 },
+	{ id: 'm8', key: 'tk.m8', name: '银河食客', need: 8, coins: 340, candy: 2, shards: 10 },
+	{ id: 'm12', key: 'tk.m12', name: '十二星美食家', need: 12, coins: 640, candy: 3, shards: 18 }
+];
+
+export function takeoutMilestonesOf(s: OrbitSave) {
+	const count = collectedSpecialties(s).length;
+	return TAKEOUT_MILESTONES.map((milestone) => ({
+		milestone,
+		count,
+		done: count >= milestone.need,
+		claimed: Array.isArray(s.own) && s.own.includes(milestone.key)
+	}));
+}
+
+/** To be called inside `change`. Pays a takeout specialty collection milestone once. */
+export function claimTakeoutMilestone(s: OrbitSave, milestone: TakeoutMilestone): boolean {
+	if (collectedSpecialties(s).length < milestone.need) return false;
+	if (Array.isArray(s.own) && s.own.includes(milestone.key)) return false;
+	own(s, milestone.key);
+	earn(s, milestone.coins);
+	if (milestone.candy) add(s, 'candy.in', milestone.candy);
+	if (milestone.shards) add(s, 'shard.in', milestone.shards);
+	return true;
+}
+
+/** Transparent readout of today's consecutive takeout delivery multiplier (+0%..+30%). */
+export function takeoutStreakBoostOf(s: OrbitSave): { deliveries: number; pct: number } {
+	const deliveries = today(s, 'takeout');
+	return { deliveries, pct: Math.min(3, deliveries) * 10 };
+}

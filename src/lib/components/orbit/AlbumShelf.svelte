@@ -32,11 +32,16 @@
 
 	$: album = albums.find((a) => a.id === picked);
 	$: waiting = album ? pagesWaiting($save, album.id, album.count) : 0;
+	$: waitingAlbums = albums
+		.map((a) => ({ a, pages: pagesWaiting($save, a.id, a.count) }))
+		.filter((row) => row.pages > 0);
+	$: totalWaitingPages = waitingAlbums.reduce((sum, r) => sum + r.pages, 0);
 	$: frame = album && frameOfAlbum(album.id);
 	$: framed = !!frame && ownsWear($save, frame);
 	// a page just filled stays open until it is rewarded
 	$: page = album ? pagesFull(album.count) - (waiting && album.count % PAGE_CARDS === 0 ? 1 : 0) : 0;
 	$: cards = album ? album.recent.slice(0, album.count - page * PAGE_CARDS).reverse() : [];
+	$: blankSlots = album ? [...Array(PAGE_CARDS).keys()].filter((i) => !cards[i]) : [];
 
 	async function read() {
 		try {
@@ -81,15 +86,37 @@
 		play('chest');
 		buzz(40);
 	}
+	function claimAllWaiting() {
+		if (waitingAlbums.length < 2) return;
+		setMuted($save.pref.mute === true);
+		change((s) => {
+			for (const { a } of waitingAlbums) takePages(s, a.id, a.count);
+		});
+		play('chest');
+		buzz(45);
+	}
 	function draw(slot: number) {
 		if (!album) return;
 		const [title, prompt] = ideaFor(album.id, page, slot);
 		onDraw({ id: '', url: '', title, prompt, model: '', size: '', createdAt: 0 });
 	}
+	function drawAnyBlank() {
+		if (!blankSlots.length) return;
+		const slot = blankSlots[Math.floor(Math.random() * blankSlots.length)];
+		draw(slot);
+	}
 </script>
 
 {#if albums.length}
 	<section class="shelf" aria-label="画册" data-halo-albums>
+		{#if waitingAlbums.length >= 2}
+			<div class="all-bar">
+				<button type="button" class="claim-all" data-halo-albums-claim-all on:click={claimAllWaiting}>
+					<img src={artUrl('icon-coin')} alt="" />
+					一键全领 {waitingAlbums.length} 本画册（+{totalWaitingPages * PAGE_COINS} 星币）
+				</button>
+			</div>
+		{/if}
 		<div class="row">
 			{#each albums as a (a.id)}
 				{@const ring = frameOfAlbum(a.id)}
@@ -119,8 +146,18 @@
 					{:else if framed}
 						<small class="got">「{frame?.name}」已经在装扮间里了</small>
 					{/if}
-					{#if (onAlchemy && album.recent[0]) || (onTreasure && album.count >= 3)}
+					{#if (onAlchemy && album.recent[0]) || (onTreasure && album.count >= 3) || blankSlots.length > 0}
 						<span class="play-links">
+							{#if blankSlots.length > 0}
+								<button
+									type="button"
+									class="play-link"
+									data-halo-album-draw-any
+									on:click={drawAnyBlank}
+								>
+									随机画一格
+								</button>
+							{/if}
 							{#if onAlchemy && album.recent[0]}
 								<button
 									type="button"
@@ -164,6 +201,29 @@
 <style>
 	.shelf {
 		margin-bottom: 16px;
+	}
+	.all-bar {
+		display: flex;
+		justify-content: flex-end;
+		margin-bottom: 8px;
+	}
+	.claim-all {
+		display: inline-flex;
+		align-items: center;
+		gap: 5px;
+		min-height: 34px;
+		padding: 0 12px 0 7px;
+		border-radius: 11px;
+		background: #ffc83d;
+		box-shadow: inset 0 0 0 2px #2a1440;
+		color: #2a1440;
+		font-size: 12px;
+		font-weight: 800;
+		cursor: pointer;
+	}
+	.claim-all img {
+		width: 18px;
+		height: 18px;
 	}
 	.row {
 		display: grid;

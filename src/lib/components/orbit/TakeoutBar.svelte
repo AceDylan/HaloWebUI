@@ -14,6 +14,7 @@
 	import { buzz, play } from './sfx';
 	import {
 		buildTakeoutOrder,
+		claimTakeoutMilestone,
 		collectedSpecialties,
 		getPackedTakeout,
 		isTakeoutSettled,
@@ -22,8 +23,11 @@
 		packTakeoutOrder,
 		settleTakeoutInSave,
 		TAKEOUT_SPECIALTIES,
+		takeoutMilestonesOf,
 		takeoutRevision,
+		takeoutStreakBoostOf,
 		type PackedTakeout,
+		type TakeoutMilestone,
 		type TakeoutOrder,
 		type TakeoutPrepMode,
 		type TakeoutRoute,
@@ -92,7 +96,20 @@
 	$: alreadyDone = active ? isTakeoutSettled($save, active.id) : false;
 	$: freshFish = active ? larderFishFor($save, active) : null;
 	$: specialties = collectedSpecialties($save);
+	$: readyMilestone = takeoutMilestonesOf($save).find((m) => m.done && !m.claimed)?.milestone ?? null;
+	$: streakBoost = takeoutStreakBoostOf($save);
 	$: hasCargo = num($save, 'cargo.sent') > 0;
+
+	function claimMilestone(m: TakeoutMilestone) {
+		let ok = false;
+		change((s) => {
+			ok = claimTakeoutMilestone(s, m);
+		});
+		if (!ok) return;
+		note = `达成特产图鉴「${m.name}」：+${m.coins} 星币 · +${m.candy} 星糖 · +${m.shards} 碎片`;
+		play('win');
+		buzz(35);
+	}
 
 	function selectOrder(id: string) {
 		selectedOrderId = id;
@@ -161,6 +178,7 @@
 				<b>
 					{home.has(active.id) ? `${active.pilotName} 从${active.planet}回来了` : active.runId ? `${active.pilotName} 正在前往${active.planet}` : `${active.pilotName} 的今日便当单 · ${active.planet}`}
 					{#if active.rare}<em class="tk-rare">稀有加急</em>{/if}
+					{#if streakBoost.pct > 0}<em class="tk-boost" data-halo-takeout-boost>今日连送 +{streakBoost.pct}%</em>{/if}
 				</b>
 				<small>
 					特产：{active.specialty.name} ·
@@ -170,6 +188,11 @@
 						已收集 {specialties.length}/{TAKEOUT_SPECIALTIES.length}
 					{/if}
 					{#if hasCargo} · 物流航线加成生效{/if}
+					{#if readyMilestone}
+						<button type="button" class="tk-ms-btn" data-halo-takeout-milestone={readyMilestone.id} on:click={() => readyMilestone && claimMilestone(readyMilestone)}>
+							领「{readyMilestone.name}」+{readyMilestone.coins}
+						</button>
+					{/if}
 				</small>
 			</div>
 			<img class="tk-planet" src={artUrl(`planet-${active.planetIdx}`)} alt="" />
@@ -353,6 +376,26 @@
 		font-size: 10.5px;
 		font-style: normal;
 		font-weight: 800;
+	}
+	.tk-boost {
+		padding: 0 6px;
+		border-radius: 999px;
+		background: #46d39a;
+		color: #103224;
+		font-size: 10.5px;
+		font-style: normal;
+		font-weight: 800;
+	}
+	.tk-ms-btn {
+		margin-left: 6px;
+		padding: 1px 8px;
+		border: 2px solid var(--ink);
+		border-radius: 999px;
+		background: var(--gold);
+		color: var(--ink);
+		font-size: 11px;
+		font-weight: 850;
+		cursor: pointer;
 	}
 	.tk-needs {
 		display: flex;

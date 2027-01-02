@@ -5,6 +5,11 @@
 	import { slide } from 'svelte/transition';
 	import { artUrl } from './art';
 	import { launch } from './launch';
+	import {
+		claimMissionStreakMilestone,
+		missionStreakMilestonesOf,
+		type MissionStreakMilestone
+	} from './mission-streak';
 	import { MISSION_ALL_COINS, MISSION_COINS, missionDone, missionFar, missionMark, missionsNow, missionStreak, takeMission, type Mission } from './orbit';
 	import { dayKey } from './rand';
 	import { offerVideoDay, offerWaiting } from './review-day';
@@ -29,6 +34,9 @@
 	$: waiting = missions.filter((_, i) => done[i] && !claimed[i]).length;
 	$: next = missions.find((_, i) => !done[i] && !claimed[i]);
 	$: streak = missionStreak($save);
+	$: streakMilestones = missionStreakMilestonesOf($save, streak);
+	$: readyStreakMilestone = streakMilestones.find((m) => m.done && !m.claimed)?.milestone ?? null;
+	$: nextStreakMilestone = streakMilestones.find((m) => !m.done)?.milestone ?? null;
 
 	const look = () => {
 		if (document.hidden) return;
@@ -61,6 +69,16 @@
 		play('coin');
 		buzz(30);
 	}
+	function claimStreak(m: MissionStreakMilestone) {
+		let ok = false;
+		change((s) => {
+			ok = claimMissionStreakMilestone(s, m, streak);
+		});
+		if (!ok) return;
+		setMuted($save.pref.mute === true);
+		play('win');
+		buzz(35);
+	}
 	const go = (m: Mission) => {
 		if (!m.errand) return m.game ? launch(m.game) : startMission(m);
 		askErrand.set(true);
@@ -84,6 +102,16 @@
 			{#if waiting}
 				<button type="button" class="claim" on:click={claim}><img src={artUrl('icon-coin')} alt="" />领 {waiting * MISSION_COINS}</button>
 			{/if}
+			{#if readyStreakMilestone}
+				<button
+					type="button"
+					class="streak-claim"
+					data-halo-today-streak-claim={readyStreakMilestone.id}
+					on:click={() => readyStreakMilestone && claimStreak(readyStreakMilestone)}
+				>
+					连签奖 +{readyStreakMilestone.coins}
+				</button>
+			{/if}
 		</div>
 		{#if wide}
 			<ul transition:slide={{ duration: calm() ? 0 : 180 }}>
@@ -97,7 +125,12 @@
 					</li>
 				{/each}
 				<li class="foot">
-					<span>每件 {MISSION_COINS} 星币，三件都做完再得 {MISSION_ALL_COINS} 和一颗星糖；同一件多做不多得。</span>
+					<span>
+						每件 {MISSION_COINS} 星币，三件都做完再得 {MISSION_ALL_COINS} 和一颗星糖；同一件多做不多得。
+						{#if streak > 0 && nextStreakMilestone}
+							<em class="streak-hint" data-halo-today-streak>当前连签 {streak}/{nextStreakMilestone.need} 天（满可领「{nextStreakMilestone.name}」+{nextStreakMilestone.coins}）</em>
+						{/if}
+					</span>
 					<button type="button" class="foot-port" data-halo-today-port on:click={() => void launch('port')}>打开星港 ›</button>
 				</li>
 			</ul>
@@ -205,6 +238,27 @@
 	}
 	.claim img {
 		width: 22px;
+	}
+	.streak-claim {
+		flex: none;
+		min-height: 34px;
+		padding: 0 10px;
+		border-radius: 11px;
+		background: #46d39a;
+		box-shadow: inset 0 0 0 2px #2a1440;
+		color: #103224;
+		font-size: 12px;
+		font-weight: 800;
+	}
+	.streak-hint {
+		display: block;
+		margin-top: 2px;
+		font-style: normal;
+		font-weight: 650;
+		color: var(--color-primary-600, #2563eb);
+	}
+	:global(.dark) .streak-hint {
+		color: #93c5fd;
 	}
 	ul {
 		margin: 0;

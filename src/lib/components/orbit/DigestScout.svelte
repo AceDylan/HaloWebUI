@@ -20,6 +20,7 @@
 		extractDigestPoints,
 		MAX_SCOUT_PICKS,
 		scoutRewarded,
+		scoutStatsOf,
 		type DigestJobLike
 	} from './digest-scout';
 	import { change, closeSave, openSave, save } from './save';
@@ -56,7 +57,18 @@
 	$: points = done ? extractDigestPoints(job.text || '') : [];
 	$: picked = points.filter((p) => pickedIds.includes(p.id));
 	$: rewarded = scoutRewarded($save, job.id);
+	$: scoutStats = scoutStatsOf($save);
 	$: heading = job.title || job.source || '';
+
+	function pickTop() {
+		if (pickedIds.length >= Math.min(MAX_SCOUT_PICKS, points.length)) {
+			pickedIds = [];
+		} else {
+			pickedIds = points.slice(0, MAX_SCOUT_PICKS).map((p) => p.id);
+		}
+		setMuted($save.pref.mute === true);
+		play('tap');
+	}
 
 	function toggle(id: string) {
 		if (pickedIds.includes(id)) {
@@ -102,6 +114,9 @@
 			<div class="plb-text">
 				<b>{running ? '情报破译中' : '情报拆包'}</b>
 				<span class="plb-tag">{sourceInfo.label}</span>
+				{#if scoutStats.runs > 0}
+					<span class="plb-tag" data-halo-scout-stats>累计拆包 {scoutStats.runs} 篇 · 标星 {scoutStats.picks} 条</span>
+				{/if}
 			</div>
 			{#if done && rewarded}
 				<span class="plb-done" role="status" data-halo-scout-done>
@@ -125,7 +140,12 @@
 				{/each}
 			</ol>
 		{:else if done && points.length > 0}
-			<p class="plb-note">挑 1–{MAX_SCOUT_PICKS} 条最值钱的干货标星，方便带去追问或复制精选（已选 {picked.length}/{MAX_SCOUT_PICKS}）：</p>
+			<div class="plb-row ds-note-row">
+				<p class="plb-note plb-grow">挑 1–{MAX_SCOUT_PICKS} 条最值钱的干货标星，方便带去追问或复制精选（已选 {picked.length}/{MAX_SCOUT_PICKS}）：</p>
+				<button type="button" class="plb-btn" data-halo-scout-top3 on:click={pickTop}>
+					{picked.length >= Math.min(MAX_SCOUT_PICKS, points.length) ? '清空所选' : `挑前 ${Math.min(MAX_SCOUT_PICKS, points.length)} 条`}
+				</button>
+			</div>
 			<div class="plb-list" role="group" aria-label="精选要点">
 				{#each points as pt (pt.id)}
 					{@const on = pickedIds.includes(pt.id)}

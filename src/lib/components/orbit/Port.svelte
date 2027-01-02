@@ -30,6 +30,7 @@
 		type Loot,
 		type Mission
 	} from './orbit';
+	import DayLog from './DayLog.svelte';
 	import Errand from './Errand.svelte';
 	import { errandsFor, loadErrands, nothingLeft, stock, stocked } from './errands';
 	import { offPlays } from './off';
@@ -132,6 +133,10 @@
 		buzz(40);
 	}
 
+	/** 今天的航线: in the evening, once something was done today and it is not written down yet */
+	const EVENING = 18;
+	let charting = false;
+	$: done4log = tasks && !$offPlays.has('daylog') && !today($save, 'daylog') && new Date(now).getHours() >= EVENING ? voyages.filter((one) => one.at * 1000 >= new Date(now).setHours(0, 0, 0, 0)).length : 0;
 	let errand = false;
 	/** the one of today's three that is an errand asks for it by name: then also with 真事卡 turned off */
 	$: waitingErrands = errandsFor($save, $stock);
@@ -248,6 +253,14 @@
 			<PlayOff id="errand" />
 		</section>
 	{/if}
+	{#if done4log}
+		<section class="g-card errands" aria-label="今天的航线" data-halo-port-daylog>
+			<img src={artUrl('planet-6')} alt="" />
+			<div><b>今天的航线</b><small>今天做完了 {done4log} 件，挑几件写进日志</small></div>
+			<button type="button" class="g-btn is-small is-gold" on:click={() => { charting = true; play('tap'); }}>看看</button>
+			<PlayOff id="daylog" />
+		</section>
+	{/if}
 	<button type="button" class="g-card dress hand" on:click={() => go('mastery')} data-halo-port-mastery>
 		<img src={artUrl('icon-hat')} alt="" />
 		<span><b>舰长手册 · {captainOf(captain).name} {captain} 级</b><small>{captainNext(captain) ? `再升 ${(captainNext(captain)?.at ?? 0) - captain} 级是「${captainNext(captain)?.name}」。` : ''}每种玩法都有一百级，每周五张悬赏</small></span>
@@ -361,6 +374,7 @@
 </div>
 </div>
 
+{#if charting && $user?.id}<DayLog owner={$user.id} on:close={() => (charting = false)} />{/if}
 {#if errand}<Errand more back="回大厅" on:close={() => (errand = false)} />{/if}
 {#if opened || bulk || all}
 	{@const loot = opened ? opened.loot : (bulk?.loot ?? all?.loot)}

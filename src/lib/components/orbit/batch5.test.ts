@@ -87,6 +87,12 @@ describe('auto-tower (塔台预判)', () => {
 		expect(prof.fitRate).toBe(50);
 		expect(prof.byMode.find((m) => m.mode === 'answer')?.count).toBe(1);
 		expect(prof.byMode.find((m) => m.mode === 'hermes')?.count).toBe(1);
+
+		// what is rated after the first correction is told apart from what came before
+		expect([prof.before, prof.since]).toEqual([50, null]);
+		s.n['tower.taught'] = 1;
+		submitTowerFeedback(s, 'rt-3', 'fit', 'answer');
+		expect([towerProfileOf(s).before, towerProfileOf(s).since]).toEqual([50, 100]);
 	});
 });
 

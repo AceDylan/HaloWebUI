@@ -59,7 +59,7 @@ beforeEach(async () => {
 	for (const mock of [hermes, discuss, studio, chats, folders, memories, bookmarks, personal, videos]) for (const fn of Object.values(mock)) (fn as any).mockReset();
 	hermes.getOrbitState.mockResolvedValue({ n: {}, lo: {}, own: [], day: {}, pref: { mute: true }, doc: {}, at: 1 });
 	hermes.saveOrbitState.mockImplementation(async (_t: string, s: unknown) => s);
-	hermes.getTaskInbox.mockResolvedValue({ items: [] });
+	hermes.getTaskInbox.mockResolvedValue({ attention: [] });
 	hermes.listHermesJobs.mockResolvedValue([]);
 	discuss.getDiscussionLookBack.mockResolvedValue({ item: null });
 	studio.getKeptCompares.mockResolvedValue({ rows: [] });
@@ -82,7 +82,7 @@ afterEach(() => {
 
 describe('真事卡', () => {
 	it('sends an answer only after it was shown as a whole, and counts it once', async () => {
-		hermes.getTaskInbox.mockResolvedValue({ items: [question] });
+		hermes.getTaskInbox.mockResolvedValue({ attention: [question] });
 		hermes.getTaskInboxAsk.mockResolvedValue({ type: 'question', run_id: 'run1', runner: 'Claude', where: 'chat', question: 'QUESTION:\n1. 旧配置怎么处理？\n   - A. 保留（推荐）：随时能退回\n   - B. 清理：省 200 MB' });
 		const done = vi.fn();
 		const card = await deal({ boon: '多挑一枚芯片' });
@@ -106,7 +106,7 @@ describe('真事卡', () => {
 		expect(get(errands.stock)).toHaveLength(0);
 	});
 	it('only leads to a command that waits for a yes, and never answers it', async () => {
-		hermes.getTaskInbox.mockResolvedValue({ items: [question] });
+		hermes.getTaskInbox.mockResolvedValue({ attention: [question] });
 		hermes.getTaskInboxAsk.mockResolvedValue({ type: 'approval', ref: 'x', command: 'rm -rf build', cut: false, description: '', choices: [{ key: 'once', label: '批准一次' }] });
 		const card = await deal();
 		expect(card.textContent).not.toContain('批准一次');

@@ -521,7 +521,7 @@ export const queryDoc = async (
 
 export const queryCollection = async (
 	token: string,
-	collection_names: string,
+	collection_names: string[],
 	query: string,
 	k: number | null = null
 ) => {

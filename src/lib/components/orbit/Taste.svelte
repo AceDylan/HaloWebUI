@@ -3,6 +3,8 @@
 	// work, with where to find it and what is left of it today.
 	import { onMount } from 'svelte';
 	import { goto } from '$app/navigation';
+	import { toast } from 'svelte-sonner';
+	import { forgetAutoCorrection, listAutoCorrections, type AutoCorrection } from '$lib/apis/auto';
 	import { getImageTaste, type ImageTaste } from '$lib/apis/image-studio';
 	import {
 		config,
@@ -15,7 +17,7 @@
 	} from '$lib/stores';
 	import { knownModels, libraryDestinations, teamsDestination } from '$lib/utils/destinations';
 	import { artUrl } from './art';
-	import { towerProfileOf } from './auto-tower';
+	import { towerModeLabel, towerProfileOf } from './auto-tower';
 	import { FAVOURITE, nameOfModel, tasteList, type TasteOf } from './blind';
 	import { INTEL_TAGS, intelProfileOf } from './intel-officer';
 	import { MUTABLE, offPlays, setOff } from './off';
@@ -40,7 +42,21 @@
 			(found) => (themes = found.themes),
 			() => undefined // the boards say enough
 		);
+		listAutoCorrections(localStorage.token).then(
+			(found) => (learned = found),
+			() => undefined // what it learned is only not shown
+		);
 	});
+	/** what 自动分流 goes by: the requests one moved to another mode */
+	let learned: AutoCorrection[] = [];
+	async function forget(one: AutoCorrection) {
+		try {
+			await forgetAutoCorrection(localStorage.token, one.id);
+			learned = learned.filter((other) => other.id !== one.id);
+		} catch (error) {
+			toast.error((error as Error)?.message || '没删掉，请再试一次');
+		}
+	}
 
 	// only what this account can open
 	$: list = knownModels($models as Parameters<typeof knownModels>[0], $modelsStatus);
@@ -131,6 +147,14 @@
 		<div class="two">
 			<section class="g-card" aria-label="塔台调度档案" data-halo-taste-tower>
 				<h3>自动分流 · 塔台调度档案</h3>
+				{#if learned.length}
+					<p class="intel-stat">它学了你 <b>{learned.length}</b> 次纠正，判断时会参考最近的几条{#if towerProfile.since !== null}：学之前派得准 <b>{towerProfile.before ?? 0}%</b>，学之后 <b>{towerProfile.since}%</b>{/if}。</p>
+					<ul class="taught" data-halo-taste-learned>
+						{#each learned as one (one.id)}
+							<li><span>{one.question}</span><small>{towerModeLabel(one.mode)} → {towerModeLabel(one.right)}</small><button type="button" class="hush" aria-label={`忘掉这条：${one.question}`} on:click={() => forget(one)}>忘掉</button></li>
+						{/each}
+					</ul>
+				{/if}
 				{#if towerProfile.guesses > 0 || towerProfile.fit + towerProfile.miss > 0}
 					<p class="intel-stat">
 						{#if towerProfile.guesses > 0}
@@ -231,6 +255,31 @@
 </div>
 
 <style>
+	.taught {
+		display: grid;
+		gap: 5px;
+		max-height: 190px;
+		margin: 6px 0;
+		padding: 0;
+		overflow: auto;
+		list-style: none;
+	}
+	.taught li {
+		display: flex;
+		align-items: center;
+		gap: 8px;
+		font-size: 13px;
+	}
+	.taught span {
+		flex: 1;
+		min-width: 0;
+		overflow: hidden;
+		text-overflow: ellipsis;
+		white-space: nowrap;
+	}
+	.taught small {
+		flex: none;
+	}
 	.does {
 		display: grid;
 		flex: none;

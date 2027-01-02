@@ -93,9 +93,8 @@ async function askErrand(item: TaskInboxItem): Promise<Errand | null> {
 	};
 }
 async function asks(): Promise<Errand[]> {
-	const { items } = await getTaskInbox(token());
-	const waiting = items.filter((item) => item.bucket === 'attention').slice(0, 6);
-	return (await Promise.all(waiting.map((item) => askErrand(item).catch(() => null)))).filter((one): one is Errand => !!one);
+	const { attention } = await getTaskInbox(token());
+	return (await Promise.all(attention.slice(0, 6).map((item) => askErrand(item).catch(() => null)))).filter((one): one is Errand => !!one);
 }
 
 /** What one hands to Hermes to find out why a task did not go through. */

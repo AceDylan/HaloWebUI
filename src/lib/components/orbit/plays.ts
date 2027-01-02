@@ -24,6 +24,7 @@ export interface PlayOf {
 		| 'schedules'
 		| 'toolbox'
 		| 'files'
+		| 'knowledge'
 		| 'prompts';
 	/** Where it can be met; empty: it comes up by itself in the work. */
 	href: string;
@@ -36,6 +37,39 @@ export interface PlayOf {
 const times = (s: OrbitSave, kind: PerkKind) => num(s, `perk.${kind}`);
 
 export const plays: PlayOf[] = [
+	{
+		id: 'drill',
+		kind: 'drill',
+		name: '知识库探矿',
+		icon: 'icon-drill',
+		when: '打开一个知识库，写一句你真会问的，看它找出哪几段；哪份文件白传了、还缺什么资料，一眼看清。',
+		page: 'knowledge',
+		href: '/workspace/knowledge',
+		told: (s) => (times(s, 'drill') ? `探过 ${times(s, 'drill')} 次` : '')
+	},
+	{
+		id: 'memory-sort',
+		kind: 'memory',
+		name: '记忆盘点',
+		icon: 'icon-chest',
+		when: '设置的「记忆」里，把它记了很久的事一手五张看一遍：还对、过时了、很重要。',
+		page: 'chat',
+		href: '/settings/account',
+		told: (s) => {
+			const [kept, old] = [num(s, 'mem.kept'), num(s, 'mem.old')];
+			return kept + old ? `看过 ${kept + old} 条，清掉 ${old} 条过时的` : '';
+		}
+	},
+	{
+		id: 'daylog',
+		kind: 'daylog',
+		name: '今天的航线',
+		icon: 'planet-6',
+		when: '晚上回星港，今天做完的事排成一条航线，点亮几颗就写成日志草稿。',
+		page: 'schedules',
+		href: '',
+		told: (s) => (times(s, 'daylog') ? `写过 ${times(s, 'daylog')} 天` : '')
+	},
 	{
 		id: 'errand',
 		kind: 'errand',
@@ -187,7 +221,7 @@ export const plays: PlayOf[] = [
 		kind: 'tower',
 		name: '塔台预判',
 		icon: 'icon-map',
-		when: '自动分流还在想交给谁时，先猜一下；派完说一声准不准。',
+		when: '自动分流还在想交给谁时，先猜一下；派错了就指一个对的，它会记住，同类的事下次少派错。',
 		page: 'chat',
 		href: '/auto',
 		told: (s) =>

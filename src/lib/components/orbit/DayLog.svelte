@@ -1,0 +1,159 @@
+<script lang="ts">
+	// 今天的航线: what was really done today as planets on a chart. The lit ones, each with a word of
+	// one's own if one likes, go on to the journal page as a draft; nothing is saved from here.
+	import { createEventDispatcher, onMount } from 'svelte';
+	import { doneText, doneThings, leaveForJournal, startOfDay, startOfWeek, type DoneThing } from '$lib/utils/day-done';
+	import { artUrl } from './art';
+	import { planets } from './cargo-data';
+	import { DAYLOG_COINS, takePerk } from './perk';
+	import { dayKey, hash } from './rand';
+	import { addToday, change } from './save';
+	import { buzz, play } from './sfx';
+	import { portGo } from './ui';
+
+	export let owner: string;
+	const dispatch = createEventDispatcher<{ close: void }>();
+	const sunday = new Date().getDay() === 0;
+	let week = false;
+	let things: DoneThing[] | null = null;
+	let lit = new Set<string>();
+	let notes: Record<string, string> = {};
+	let trouble = '';
+	let run = 0;
+
+	async function load(whole: boolean) {
+		const mine = ++run;
+		week = whole;
+		things = null;
+		trouble = '';
+		try {
+			const found = await doneThings(localStorage.token, whole ? startOfWeek() : startOfDay());
+			if (mine === run) things = found;
+		} catch {
+			if (mine === run) trouble = '没读到今天做过的事，等会儿再来';
+		}
+	}
+	onMount(() => {
+		void load(false);
+		return () => run++;
+	});
+	function light(id: string) {
+		if (!lit.delete(id)) lit.add(id);
+		lit = lit;
+		play(lit.has(id) ? 'gem' : 'tap');
+		buzz(12);
+	}
+	$: chosen = (things ?? []).filter((one) => lit.has(one.id));
+	function send() {
+		if (!chosen.length) return;
+		if (!leaveForJournal(owner, doneText(chosen, notes, week))) return void (trouble = '没能带过去，这台设备的存储满了');
+		change((s) => {
+			takePerk(s, 'daylog', dayKey(), DAYLOG_COINS);
+			addToday(s, 'daylog');
+		});
+		play('win');
+		dispatch('close');
+		$portGo?.('/workspace/notes');
+	}
+	function keyed(e: KeyboardEvent) {
+		if (e.key !== 'Escape') return;
+		e.preventDefault();
+		dispatch('close');
+	}
+</script>
+
+<!-- svelte-ignore a11y-no-static-element-interactions -->
+<div class="g-veil" on:keydown={keyed}><div class="g-sheet log" role="dialog" aria-label="今天的航线" data-halo-daylog>
+	<button type="button" class="g-x close" aria-label="关闭" on:click={() => dispatch('close')}>×</button>
+	<h3>{week ? '这周的航线' : '今天的航线'}</h3>
+	<p><small>每颗星是一件真做完的事。点亮值得记的，写进日志草稿。</small></p>
+	{#if sunday}<div class="g-tabs"><button type="button" aria-pressed={!week} on:click={() => load(false)}>今天</button><button type="button" aria-pressed={week} on:click={() => load(true)}>这周</button></div>{/if}
+	{#if trouble}<p class="bad" role="alert">{trouble}</p>{/if}
+	{#if things?.length}
+		<ul>
+			{#each things as one (one.id)}
+				<li class:is-lit={lit.has(one.id)}>
+					<button type="button" aria-pressed={lit.has(one.id)} on:click={() => light(one.id)}>
+						<img src={artUrl(`planet-${hash(one.id) % planets.length}`)} alt="" loading="lazy" />
+						<span><b>{one.title}</b><small>{one.by}{one.minutes ? ` · ${one.minutes} 分钟` : ''}</small></span>
+					</button>
+					{#if lit.has(one.id)}<input type="text" maxlength="200" placeholder="补一句，不补也行" aria-label={`给「${one.title}」补一句`} bind:value={notes[one.id]} />{/if}
+				</li>
+			{/each}
+		</ul>
+	{:else if things}<p>{week ? '这周' : '今天'}还没有做完的事，晚点再来。</p>
+	{:else if !trouble}<p><small>正在看今天都去了哪…</small></p>{/if}
+	<div class="g-acts"><button type="button" class="g-btn is-gold" disabled={!chosen.length} on:click={send} data-halo-daylog-send>写进日志{chosen.length ? `（${chosen.length}）` : ''}</button></div>
+</div></div>
+
+<style>
+	.log {
+		position: relative;
+	}
+	.close {
+		position: absolute;
+		top: 8px;
+		right: 8px;
+	}
+	ul {
+		display: grid;
+		gap: 7px;
+		max-height: 52dvh;
+		margin: 10px 0 0;
+		padding: 2px;
+		overflow: auto;
+		list-style: none;
+		text-align: left;
+	}
+	li {
+		border: 2px solid var(--ink);
+		border-radius: 14px;
+		background: #e7e3f2;
+	}
+	li.is-lit {
+		background: #fff3c4;
+	}
+	li button {
+		display: flex;
+		align-items: center;
+		gap: 9px;
+		width: 100%;
+		min-height: 48px;
+		padding: 5px 10px;
+		border: 0;
+		background: none;
+		color: inherit;
+		font: inherit;
+		text-align: left;
+		cursor: pointer;
+	}
+	li img {
+		flex: none;
+		width: 36px;
+		filter: grayscale(0.9) brightness(0.75);
+	}
+	li.is-lit img {
+		filter: drop-shadow(0 0 5px #ffc83d);
+	}
+	li b,
+	li small {
+		display: block;
+		overflow-wrap: anywhere;
+	}
+	input {
+		box-sizing: border-box;
+		width: calc(100% - 20px);
+		margin: 0 10px 9px;
+		padding: 7px 9px;
+		border: 2px solid var(--soft);
+		border-radius: 10px;
+		background: var(--paper);
+		color: var(--ink);
+		font: inherit;
+		font-size: 16px;
+	}
+	.bad {
+		color: #b3261e;
+		font-weight: 700;
+	}
+</style>

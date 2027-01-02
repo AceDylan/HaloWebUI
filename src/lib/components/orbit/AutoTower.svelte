@@ -4,6 +4,8 @@
 	// and collects 1-tap fit/miss feedback into orbit_state for 我的眼光 (Taste.svelte).
 	import { onMount } from 'svelte';
 	import './play-bar.css';
+	import { toast } from 'svelte-sonner';
+	import { correctAutoRoute, type AutoRoute } from '$lib/apis/auto';
 	import { artUrl } from './art';
 	import { offPlays } from './off';
 	import PlayOff from './PlayOff.svelte';
@@ -22,7 +24,7 @@
 		type AutoTowerMode,
 		type AutoTowerVerdict
 	} from './auto-tower';
-	import { change, closeSave, openSave, save } from './save';
+	import { add, change, closeSave, openSave, save } from './save';
 	import { buzz, play, setMuted } from './sfx';
 
 	export let routeId: string;
@@ -30,6 +32,8 @@
 	export let mode: string | null | undefined = null;
 	export let owner = '';
 	export let compact = false;
+	/** moved already, here or on another device */
+	export let corrected: AutoRoute['corrected'] = null;
 
 	let ready = false;
 	let guess: AutoTowerMode | null = null;
@@ -88,6 +92,28 @@
 		buzz(14);
 	}
 
+	/** 该换方式: which one it should have been */
+	let choosing = false;
+	let moving = '';
+	let moved: AutoRoute['corrected'] = null;
+	$: to = moved ?? corrected;
+	async function move(m: AutoTowerMode) {
+		if (moving || !actualMode) return;
+		moving = m;
+		try {
+			const made = await correctAutoRoute(localStorage.token, routeId, m);
+			moved = { mode: m, at: Date.now() / 1000, as: made.id };
+			// rated first: what was judged before the first lesson counts as before it
+			rate('miss');
+			if (owner && ready) change((s) => add(s, 'tower.taught'));
+			choosing = false;
+		} catch (error) {
+			toast.error((error as Error)?.message || '没换成，请再试一次');
+		} finally {
+			moving = '';
+		}
+	}
+
 	function rate(v: AutoTowerVerdict) {
 		if (!dispatched || !actualMode || verdict || !routeId) return;
 		verdict = v;
@@ -144,9 +170,20 @@
 				{/if}
 
 				<div class="plb-row">
-					{#if verdict}
+					{#if to}
+						<span class="plb-done" role="status" data-halo-tower-moved={to.mode}>记住了，这题该交给{towerModeLabel(to.mode)}{#if paid}<em class="plb-coin">+{paid} 星币</em>{/if}</span>
+						{#if to.as}<a class="plb-btn" href={`/auto?request=${encodeURIComponent(to.as)}`}>看它做的 →</a>{/if}
+					{:else if choosing}
+						<span class="plb-note">该交给谁？它会马上再做一遍，原来那份不动。</span>
+						<div class="plb-row" role="group" aria-label="该交给谁">
+							{#each TOWER_MODES.filter((item) => item.key !== actualMode) as item (item.key)}
+								<button type="button" class="plb-pick" title={item.hint} disabled={!!moving} data-halo-tower-move={item.key} on:click={() => move(item.key)}><img src={artUrl(item.icon)} alt="" /><span>{moving === item.key ? '正在交给它…' : item.short}</span></button>
+							{/each}
+							<button type="button" class="plb-btn is-link" disabled={!!moving} on:click={() => { choosing = false; rate('miss'); }}>只记一笔</button>
+						</div>
+					{:else if verdict}
 						<span class="plb-done" role="status" data-halo-tower-rated={verdict}>
-							{verdict === 'fit' ? '已记：这次派得准' : '已记：下次可换方式'}
+							{verdict === 'fit' ? '已记：这次派得准' : '已记：这次派得不准'}
 							{#if !result && paid}<em class="plb-coin">+{paid} 星币</em>{/if}
 							{#if profile.guesses > 0}
 								<small> · 塔台默契 {profile.hitRate}%</small>
@@ -158,7 +195,7 @@
 							<button type="button" class="plb-pick" data-halo-tower-rate="fit" on:click={() => rate('fit')}>
 								派得准
 							</button>
-							<button type="button" class="plb-pick" data-halo-tower-rate="miss" on:click={() => rate('miss')}>
+							<button type="button" class="plb-pick" data-halo-tower-rate="miss" on:click={() => (choosing = true)}>
 								该换方式
 							</button>
 						</div>

@@ -21,6 +21,7 @@ from open_webui.utils.auto_routing import (
     MODES,
     PATHS,
     classifier_candidates,
+    correction_hints,
     heuristic_selection,
     normalize_selection,
     preferred_routing_model,
@@ -137,7 +138,8 @@ def public(row, user, targets=None):
         "title": data["input"]["question"][:80], "routing_model": data.get("routing_model"),
         "origin_chat_id": (data.get("origin") or {}).get("chatId"), "decision": data.get("decision"),
         "read_only": bool(data.get("read_only")), "local_inspect": bool(data.get("local_inspect")),
-        "degraded": data.get("degraded"), "blocked": bool(data.get("blocked"))}
+        "degraded": data.get("degraded"), "blocked": bool(data.get("blocked")),
+        "corrected": data.get("corrected")}
     if targets is not None:
         info = targets.get((mode, target)) if target else None
         if target:
@@ -241,6 +243,15 @@ async def select(request, user, form, file_info, *, remote=False):
         and has_hermes_model
         and form.local_inspect is not False
     )
+    corrections = []
+    if form.mode == "auto":
+        try:
+            corrections = correction_hints(
+                await asyncio.to_thread(AutoRoutes.corrected, user.id, 12),
+                [m for m, there in (("hermes", hermes_available), ("answer", True),
+                                    ("discuss", discussion_available), ("team", teams_available)) if there])
+        except Exception:  # it only chooses a little worse without them
+            log.debug("auto: could not read the corrections", exc_info=True)
     trace = None
     failed_models = set()
     used_classifier_model = None
@@ -260,7 +271,7 @@ async def select(request, user, form, file_info, *, remote=False):
         messages = selection_messages(
             form.question, form.context, file_info,
             teams_available=teams_available, hermes_available=hermes_available,
-            local_inspect_available=local_inspect_available,
+            local_inspect_available=local_inspect_available, corrections=corrections,
         )
         for idx, candidate in enumerate(candidates):
             async def classify(model_id=candidate):
@@ -304,7 +315,8 @@ async def select(request, user, form, file_info, *, remote=False):
             async def assisted(decider):
                 state, questions = decision_request(form.question, form.context, file_info,
                     teams_available=teams_available, discussion_available=discussion_available,
-                    hermes_available=hermes_available, local_inspect_available=local_inspect_available)
+                    hermes_available=hermes_available, local_inspect_available=local_inspect_available,
+                    corrections=corrections)
                 answers_map, reason = await decider.judge(state, questions, optional=DECISION_OPTIONAL)
                 picked = selection_from_answers(answers_map, reason, decider.name)
                 return picked, {"mode": picked["mode"], "execution_requested": picked["execution_requested"],
@@ -622,6 +634,15 @@ async def history(offset: int = Query(0, ge=0), limit: int = Query(30, ge=1, le=
             "next": f"{page[-1]['created_at']}:{page[-1]['id']}" if len(rows) > limit and page else None}
 
 
+@router.get("/corrections")
+async def corrections(user=Depends(get_verified_user)):
+    """What the choice has learned from this user: each request that was moved, newest first."""
+    rows = await asyncio.to_thread(AutoRoutes.corrected, user.id)
+    return {"items": [{"id": row["id"], "question": row["data"]["input"]["question"][:200], "mode": row["mode"],
+                       "right": row["data"]["corrected"]["mode"], "at": row["data"]["corrected"].get("at") or row["created_at"]}
+                      for row in rows]}
+
+
 @router.get("/target/{mode}/{target_id}")
 async def target_route(mode: Literal["answer", "discuss", "team"], target_id: str, user=Depends(get_verified_user)):
     row = AutoRoutes.for_target(user.id, mode, target_id)
@@ -682,6 +703,35 @@ async def retry(request: Request, id: str, form: RetryForm, user=Depends(get_ver
         Chats.upsert_message_to_chat_by_id_and_message_id(origin["chatId"], origin["messageId"],
             {"auto_route": {"id": created["id"]}}, set_current=False)
     return created
+
+
+class CorrectForm(BaseModel):
+    mode: Literal["hermes", "answer", "discuss", "team"]
+
+
+@router.post("/{id}/correct")
+async def correct(request: Request, id: str, form: CorrectForm, user=Depends(get_verified_user)):
+    """It went to the wrong one: remembered for the next choices, and given to the right one at once.
+
+    That is a request of its own, not one in the chat it came from: what was answered there stays as
+    it is, and so does a task already under way. Pressing twice gives the same one back."""
+    row = _own(id, user)
+    if row["status"] != "dispatched":
+        raise HTTPException(409, "还没派出去，等它派完再换")
+    if row["mode"] == form.mode:
+        raise HTTPException(400, "这次本来就是交给它的")
+    inputs = {**row["data"]["input"], "mode": form.mode, "client_key": f"correct:{id}:{form.mode}", "auto_start": False}
+    created = await start(request, user, CreateForm(**inputs))
+    AutoRoutes.set_corrected(id, user.id, {"mode": form.mode, "at": int(time.time()), "as": created["id"]})
+    return created
+
+
+@router.delete("/{id}/correct")
+async def forget_correction(id: str, user=Depends(get_verified_user)):
+    """Forgotten: the next choices no longer see it. What was given to the other one goes on."""
+    _own(id, user)
+    AutoRoutes.set_corrected(id, user.id, None)
+    return {"ok": True}
 
 
 @router.post("/{id}/cancel")

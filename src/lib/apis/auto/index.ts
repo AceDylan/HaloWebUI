@@ -29,7 +29,10 @@ export type AutoRoute = {
 	degraded?: AutoMode | 'auto' | null;
 	/** Real files had to be checked and nothing available could: reported, not answered from memory. */
 	blocked?: boolean;
+	/** Moved to another mode afterwards: to which, and the request made for it. */
+	corrected?: { mode: AutoMode; at: number; as?: string } | null;
 };
+export type AutoCorrection = { id: string; question: string; mode: AutoMode; right: AutoMode; at: number };
 export type AutoInput = {
 	question: string;
 	client_key: string;
@@ -49,9 +52,9 @@ export class AutoApiError extends Error {
 		super(message);
 	}
 }
-async function call<T>(token: string, path = '', body?: object): Promise<T> {
+async function call<T>(token: string, path = '', body?: object, method = body === undefined ? 'GET' : 'POST'): Promise<T> {
 	const res = await fetch(`${WEBUI_API_BASE_URL}/auto/${path}`, {
-		method: body === undefined ? 'GET' : 'POST',
+		method,
 		headers: { Authorization: `Bearer ${token}`, 'Content-Type': 'application/json' },
 		...(body === undefined ? {} : { body: JSON.stringify(body) })
 	});
@@ -82,6 +85,12 @@ export const cancelAutoRoute = (token: string, id: string) =>
 /** Route a failed / interrupted / cancelled request again (the chat's card follows the new one). */
 export const retryAutoRoute = (token: string, id: string, mode: 'auto' | AutoMode = 'auto') =>
 	call<AutoRoute>(token, `${encodeURIComponent(id)}/retry`, { mode });
+/** It went to the wrong one: kept for the next choices, and given to this one as a request of its own. */
+export const correctAutoRoute = (token: string, id: string, mode: AutoMode) =>
+	call<AutoRoute>(token, `${encodeURIComponent(id)}/correct`, { mode });
+export const listAutoCorrections = async (token: string) => (await call<{ items: AutoCorrection[] }>(token, 'corrections')).items;
+export const forgetAutoCorrection = (token: string, id: string) =>
+	call<{ ok: boolean }>(token, `${encodeURIComponent(id)}/correct`, undefined, 'DELETE');
 export const targetAutoRoute = (token: string, mode: AutoMode, id: string) =>
 	call<AutoRoute | null>(token, `target/${mode}/${encodeURIComponent(id)}`);
 export const MODE_LABEL: Record<AutoMode, string> = {

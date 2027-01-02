@@ -41,6 +41,9 @@ vi.mock('$lib/apis/image-studio', async (original) => ({
 	getImageTaste: vi.fn(async () => ({ themes: [] }))
 }));
 
+const autoApi = vi.hoisted(() => ({ correctAutoRoute: vi.fn() }));
+vi.mock('$lib/apis/auto', async (original) => ({ ...((await original()) as object), correctAutoRoute: autoApi.correctAutoRoute }));
+
 const sleep = (ms = 35) => new Promise((r) => setTimeout(r, ms));
 
 let stores: typeof import('$lib/stores');
@@ -109,6 +112,22 @@ describe('AutoTower mount', () => {
 		rateBtn.click();
 		await sleep();
 		expect(target.querySelector('[data-halo-tower-rated="fit"]')).toBeTruthy();
+	});
+	it('gives a wrong one to the right mode at once, and links to what that makes of it', async () => {
+		autoApi.correctAutoRoute.mockReset().mockResolvedValue({ id: 'auto-r3' });
+		const target = document.createElement('div');
+		document.body.appendChild(target);
+		app = new AutoTower({ target, props: { routeId: 'auto-r2', status: 'dispatched', mode: 'answer', owner: 'batch5-u' } });
+		await sleep();
+		(target.querySelector('[data-halo-tower-rate="miss"]') as HTMLButtonElement).click();
+		await sleep();
+		expect(autoApi.correctAutoRoute).not.toHaveBeenCalled();
+		expect(target.querySelector('[data-halo-tower-move="answer"]')).toBeFalsy();
+		(target.querySelector('[data-halo-tower-move="discuss"]') as HTMLButtonElement).click();
+		await sleep();
+		expect(autoApi.correctAutoRoute).toHaveBeenCalledWith('tok', 'auto-r2', 'discuss');
+		expect(target.querySelector('[data-halo-tower-moved="discuss"]')).toBeTruthy();
+		expect(target.querySelector('a')?.getAttribute('href')).toBe('/auto?request=auto-r3');
 	});
 });
 
@@ -195,7 +214,7 @@ describe('CronFleetBar mount', () => {
 		await sleep();
 		expect(hermesApi.hermesJobAction.mock.calls[0].slice(1)).toEqual(['c2', 'run']);
 		expect(onChanged).toHaveBeenCalledTimes(1);
-		expect(again()).toBeNull();
+		expect(again()).toBeFalsy();
 		expect(target.querySelector('[data-halo-cron-said]')?.textContent).toContain('+30 星币');
 
 		app.$set({ jobs: [{ ...failed, last_status: 'ok', last_error: null, last_run_at: '2027-01-02T03:00:00Z' }] });

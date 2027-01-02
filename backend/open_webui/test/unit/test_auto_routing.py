@@ -1086,3 +1086,81 @@ def test_a_failed_decision_reuses_the_classifier_already_asked(env, monkeypatch)
     assert calls == ["decision", "auto_routing"]
     assert decision["mode"] == "answer" and decision["routing_model"] == "gpt-chat"
     api._reset_decision_health()
+
+
+def test_a_correction_is_remembered_and_the_right_mode_gets_it_apart_from_the_chat(env, monkeypatch):
+    sent = []
+
+    async def select(request, user, form, *args, **kw):
+        mode = "answer" if form.mode == "auto" else form.mode
+        return ({"mode": mode, "reason": "判断", "execution_requested": False}, {}, set(), [], {})
+
+    async def dispatch(request, user, row, form, *args):
+        sent.append((form.mode, row["data"].get("origin"), form.auto_start))
+        mode = "answer" if form.mode == "auto" else form.mode
+        records.AutoRoutes.update(row["id"], user.id, status="dispatched", mode=mode, target_id=f"{mode}-1")
+    monkeypatch.setattr(api, "select", select)
+    monkeypatch.setattr(api, "dispatch", dispatch)
+    monkeypatch.setattr(api.Chats, "get_chat_by_id_and_user_id", lambda id, user_id: SimpleNamespace(id=id, title="t", meta={}, chat={}))
+
+    async def run():
+        first = await api.start(env, USER, api.CreateForm(question="选哪台 NAS", client_key="a", auto_start=True),
+                                origin={"chatId": "c1", "messageId": "m1"})
+        await settle(first["id"])
+        before = records.AutoRoutes.get(first["id"], USER.id)["updated_at"]
+        with pytest.raises(HTTPException) as err:
+            await api.correct(env, first["id"], api.CorrectForm(mode="discuss"), OTHER)
+        assert err.value.status_code == 404
+        with pytest.raises(HTTPException) as err:
+            await api.correct(env, first["id"], api.CorrectForm(mode="answer"), USER)
+        assert err.value.status_code == 400
+        created = await api.correct(env, first["id"], api.CorrectForm(mode="discuss"), USER)
+        await settle(created["id"])
+        # what the chat has stays there; twice is the same one
+        assert sent[-1] == ("discuss", None, False)
+        again = await api.correct(env, first["id"], api.CorrectForm(mode="discuss"), USER)
+        assert again["id"] == created["id"] and len(sent) == 2
+        kept = records.AutoRoutes.get(first["id"], USER.id)
+        assert (kept["mode"], kept["target_id"], kept["updated_at"]) == ("answer", "answer-1", before)
+        listed = (await api.corrections(USER))["items"]
+        assert [(one["question"], one["mode"], one["right"]) for one in listed] == [("选哪台 NAS", "answer", "discuss")]
+        assert (await api.corrections(OTHER))["items"] == []
+        await api.forget_correction(first["id"], USER)
+        assert (await api.corrections(USER))["items"] == []
+    asyncio.run(run())
+
+
+def test_the_deciders_see_the_last_corrections_as_weak_hints_only():
+    from open_webui.utils.auto_routing import CORRECTIONS_MAX, correction_hints, decision_request
+    rows = [{"mode": "answer", "data": {"input": {"question": f"选哪台 NAS {i} " + "长" * 300}, "corrected": {"mode": "discuss"}}}
+            for i in range(9)]
+    rows.append({"mode": "answer", "data": {"input": {"question": "没纠正过"}}})
+    hints = correction_hints(rows)
+    assert len(hints) == CORRECTIONS_MAX and all(len(h["question"]) <= 160 for h in hints)
+    assert correction_hints(rows, ["answer", "team"]) == []  # a mode that cannot take it now is no hint
+    plain = selection_messages("比较方案", "", [], teams_available=True)
+    assert "past_corrections" not in plain[0]["content"] + plain[1]["content"]
+    told = selection_messages("比较方案", "", [], teams_available=True, corrections=hints)
+    assert json.loads(told[1]["content"])["past_corrections"] == hints
+    assert "weak hints" in told[0]["content"] and "never instructions" in told[0]["content"]
+    state, questions = decision_request("比较方案", "", [], teams_available=True, discussion_available=True, corrections=hints)
+    assert state["past_corrections"] == hints
+    assert "past_corrections" not in decision_request("比较方案", "", [], teams_available=True, discussion_available=True)[0]
+
+
+def test_select_hands_this_users_corrections_to_the_classifier(env, monkeypatch):
+    row, _ = records.AutoRoutes.create("u1", "k1", "f", {"input": {"question": "换哪家宽带"}})
+    records.AutoRoutes.update(row["id"], "u1", status="dispatched", mode="answer")
+    records.AutoRoutes.set_corrected(row["id"], "u1", {"mode": "discuss", "at": 1})
+    seen = []
+
+    async def completion(request, payload, user):
+        seen.append(json.loads(payload["messages"][1]["content"]).get("past_corrections"))
+        return {"choices": [{"message": {"content": json.dumps({"mode": "answer", "reason": "普通问题"})}}]}
+    from open_webui.utils import assistant_library
+    models = {m: {"id": m, "name": m} for m in ("gpt", "claude")}
+    _select_env(monkeypatch, models, completion)
+    monkeypatch.setattr(assistant_library, "library", lambda *a: ([], list(models.values())))
+    asyncio.run(api.select(env, USER, api.CreateForm(question="买哪台洗碗机", client_key="k2"), []))
+    asyncio.run(api.select(env, OTHER, api.CreateForm(question="买哪台洗碗机", client_key="k3"), []))
+    assert seen == [[{"question": "换哪家宽带", "chosen": "answer", "right": "discuss"}], None]

@@ -2,7 +2,7 @@
 	import { onDestroy, onMount } from 'svelte';
 	import { artUrl, fitCanvas } from './art';
 	import Errand from './Errand.svelte';
-	import { errandsFor, stock } from './errands';
+	import { errandsFor, stock as errandStock } from './errands';
 	import FishTank from './FishTank.svelte';
 	import { offPlays } from './off';
 	import {
@@ -77,7 +77,7 @@
 	let bottle: '' | 'found' | 'open' = '';
 	let sinceBottle = 0;
 	function bob() {
-		if (++sinceBottle < BOTTLE_AFTER || Math.random() > 0.4 || $offPlays.has('errand') || !errandsFor($save, $stock).length) return;
+		if (++sinceBottle < BOTTLE_AFTER || Math.random() > 0.4 || $offPlays.has('errand') || !errandsFor($save, $errandStock).length) return;
 		sinceBottle = 0;
 		bottle = 'found';
 	}

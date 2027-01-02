@@ -10,8 +10,8 @@ export const offPlays = derived(save, offOf);
 
 /** The ids (plays.ts) of those that come up by themselves, and so can be told to stay away. */
 export const MUTABLE = new Set([
-	'archive-dig', 'auto-tower', 'bingo', 'cargo-audit', 'chat-sort', 'cron-fleet', 'digest-scout', 'errand', 'fault-doctor',
-	'inbox-sweep', 'intel', 'memory-vault', 'mission-debrief', 'pilot-license', 'plan-audit', 'prep-polish',
+	'archive-dig', 'auto-tower', 'bingo', 'cargo-audit', 'chat-sort', 'cron-fleet', 'daylog', 'digest-scout', 'errand', 'fault-doctor',
+	'inbox-sweep', 'intel', 'memory-sort', 'memory-vault', 'mission-debrief', 'pilot-license', 'plan-audit', 'prep-polish',
 	'prompt-deck', 'prompt-forge', 'quote-catch', 'radio-deck', 'selection-verify', 'ship-inspect', 'tool-chain',
 	'toolbox-craft', 'video-clapper', 'voyage-log', 'web-scout', 'xrev'
 ]);

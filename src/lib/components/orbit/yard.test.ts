@@ -7,7 +7,7 @@ import type { CityRows, OrbitSave } from '$lib/apis/hermes';
 vi.mock('$lib/apis/hermes', () => ({}));
 
 import { acts } from './acts';
-import { arranged, buildings, decorOf, decors, fits, groundOf, incomeOf, type Item, linkedOf, readLayout, sizes, START, writeLayout } from './base-data';
+import { arranged, buildings, decorOf, decors, fits, groundOf, incomeOf, type Item, linkedOf, readLayout, sizes, START, streetsOf, writeLayout } from './base-data';
 import { buyPlot, grantWish, lots, lotsNow, openGifts, plotPrice, plotsOf, wishesOf, writeWishes } from './city-data';
 import { doorsOf, Folk, type FolkEvent, spotsOf, stepper } from './folk';
 import { CITY_X, cellKey, groundFor, isWay, lotAt, originOf, pathTo, plotOffers } from './ground';
@@ -79,6 +79,10 @@ describe('甲板和数字城区', () => {
 		const off = saveWith({ 'deco.tree': 1 }, { doc: { base: { v: `dock@3.3 tree@${sea.x}.${sea.y}`, at: 1 } } });
 		expect(readLayout(off)).toHaveLength(1);
 		expect(readLayout({ ...off, own: ['plot.0-0'] }), 'an island one cannot reach by land is still land').toHaveLength(2);
+	});
+	it('knows a road laid by hand in the city from one on the deck', () => {
+		const items: Item[] = [{ kind: 'road', x: 5, y: 4 }, { kind: 'road', x: CITY_X + 9, y: 9 }, { kind: 'lamp', x: CITY_X + 10, y: 9 }];
+		expect([...streetsOf(items)]).toEqual([cellKey(CITY_X + 9, 9)]);
 	});
 	it('counts the bridge and the streets as roads', () => {
 		const road: Item[] = [5, 6, 7].map((x) => ({ kind: 'road', x, y: 4 }));

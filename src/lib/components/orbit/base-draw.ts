@@ -2,7 +2,7 @@
  * the people who use what stands there. */
 import { type Act, acts, type Fx, type Stance } from './acts';
 import { artUrl, canvasOf, INK, loadArt } from './art';
-import { buildingOf, decorOf, GRAND_AT, gridOf, type Item, spanOf } from './base-data';
+import { buildingOf, decorOf, GRAND_AT, gridOf, type Item, spanOf, streetsOf } from './base-data';
 import type { LotNow } from './city-data';
 import { hourOf, type Hour } from './fishing-data';
 import { centreOf, type Folk, type Spot, spotKey, type Walker } from './folk';
@@ -236,8 +236,10 @@ function deckOf(size: number, items: Item[], tint: string): HTMLCanvasElement {
 
 /** The island of the city and the bridge to it, painted once for the land there is. */
 let island: { key: string; canvas: HTMLCanvasElement; x: number; y: number; w: number; h: number; top: Path2D } | null = null;
-function islandOf(g: Ground, tint: DeckTint) {
-	const key = `${tint}.${g.bridge.from}.${g.bridge.to}.${[...g.land].sort().join()}`;
+function islandOf(g: Ground, tint: DeckTint, items: readonly Item[]) {
+	const laid = streetsOf(items);
+	const way = (x: number, y: number) => isWay(g, x, y) || laid.has(cellKey(x, y));
+	const key = `${tint}.${g.bridge.from}.${g.bridge.to}.${[...g.land].sort().join()}.${[...laid].join()}`;
 	if (island?.key === key) return island;
 	const tiles: Array<[number, number]> = [];
 	for (let y = 0; y < CITY_SIZE; y++) for (let x = CITY_X; x < CITY_X + CITY_SIZE; x++) if (cityTile(g.land, x, y)) tiles.push([x, y]);
@@ -291,7 +293,7 @@ function islandOf(g: Ground, tint: DeckTint) {
 		for (let d = SIDE_H; d >= 1; d -= 2) paint(over(tiles, 3, d), d > SIDE_H - 8 ? '#a585dd' : '#c7a7ee', d === SIDE_H ? 5 : 0);
 		paint(over(tiles, 3), grassA, 5);
 		for (const [x, y] of tiles) {
-			const road = isWay(g, x, y);
+			const road = way(x, y);
 			paint(over([[x, y]], road ? 0.8 : 0.5), road ? ((x + y) % 2 ? '#f7e6c6' : '#f1dcb6') : (x + y) % 2 ? grassA : grassB);
 			if (road) continue;
 			const p = iso(x, y);
@@ -306,9 +308,9 @@ function islandOf(g: Ground, tint: DeckTint) {
 		ctx.lineWidth = 2;
 		ctx.beginPath();
 		for (const [x, y] of tiles) {
-			if (!isWay(g, x, y)) continue;
+			if (!way(x, y)) continue;
 			for (const [dx, dy, ax, ay, bx, by] of [[1, 0, 1, 0, 1, 1], [0, 1, 1, 1, 0, 1], [-1, 0, 0, 1, 0, 0], [0, -1, 0, 0, 1, 0]]) {
-				if (!cityTile(g.land, x + dx, y + dy) || isWay(g, x + dx, y + dy)) continue;
+				if (!cityTile(g.land, x + dx, y + dy) || way(x + dx, y + dy)) continue;
 				const [from, to] = [iso(x + ax, y + ay), iso(x + bx, y + by)];
 				ctx.moveTo(from.x, from.y);
 				ctx.lineTo(to.x, to.y);
@@ -680,7 +682,7 @@ export function drawBase(ctx: CanvasRenderingContext2D, lens: Lens, scene: Scene
 	const [vx0, vx1, vy0, vy1] = [(-o.x) / zoom - 110, (lens.w - o.x) / zoom + 110, (-o.y) / zoom - 30, (lens.h - o.y) / zoom + 210];
 	const seen = (x: number, y: number) => x > vx0 && x < vx1 && y > vy0 && y < vy1;
 
-	const land = islandOf(ground, look.deck);
+	const land = islandOf(ground, look.deck, scene.items);
 	ctx.drawImage(land.canvas, land.x, land.y, land.w, land.h);
 	const plate = deckOf(size, scene.items, deckTints[look.deck].tile);
 	ctx.drawImage(plate, -plate.width / 4, -20, plate.width / 2, plate.height / 2);

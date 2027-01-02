@@ -232,6 +232,8 @@ export function arranged(items: readonly Item[], kinds: readonly string[], groun
 	return out;
 }
 
+/** Roads laid by hand in the city: part of its ground, like the streets between the blocks. */
+export const streetsOf = (items: readonly Item[]) => new Set(items.filter((i) => i.kind === 'road' && i.x >= CITY_X).map((i) => cellKey(i.x, i.y)));
 export const placedOf = (items: Item[], kind: string) => items.filter((i) => i.kind === kind).length;
 export const storedOf = (save: OrbitSave, items: Item[], kind: string) =>
 	buildingOf(kind) ? (levelOf(save, kind) > 0 && !placedOf(items, kind) ? 1 : 0) : Math.max(0, ownedOf(save, kind) - placedOf(items, kind));

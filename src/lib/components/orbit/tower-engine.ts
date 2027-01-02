@@ -664,3 +664,33 @@ export function settle(round: Round, bonus = 0) {
 	const base = mode === 'campaign' ? cleared * 9 + (won ? 60 + map * 22 + stars * 20 : 0) : mode === 'quick' ? cleared * 10 + (won ? 50 : 0) : cleared * 14 + round.bosses * 25;
 	return { won, stars, waves: cleared, coins: Math.round(base * (tiers[round.setup.tier ?? 0] ?? tiers[0]).pay * (1 + bonus)) };
 }
+
+/** Find a same-kind, same-level partner tower on the board that can merge into `into`. */
+export function mergePartnerOf(round: Round, into: Tower): Tower | null {
+	return round.towers.find((t) => canMerge(t, into)) ?? null;
+}
+
+/** Total number of mergeable same-kind, same-level pairs currently on the board. */
+export function mergePairsCount(round: Round): number {
+	const counts = new Map<string, number>();
+	for (const t of round.towers) {
+		if (t.lv >= LEVEL_MOST) continue;
+		const key = `${t.k}.${t.lv}`;
+		counts.set(key, (counts.get(key) ?? 0) + 1);
+	}
+	let pairs = 0;
+	for (const n of counts.values()) pairs += Math.floor(n / 2);
+	return pairs;
+}
+
+/** Merge the highest-priority mergeable pair on the board in one tap, returning the upgraded tower. */
+export function mergeBestPair(round: Round): Tower | null {
+	const sorted = [...round.towers]
+		.filter((t) => t.lv < LEVEL_MOST)
+		.sort((a, b) => b.lv - a.lv || towerOf(b.k).cost - towerOf(a.k).cost || a.id - b.id);
+	for (const into of sorted) {
+		const from = round.towers.find((t) => canMerge(t, into));
+		if (from && merge(round, from, into)) return into;
+	}
+	return null;
+}

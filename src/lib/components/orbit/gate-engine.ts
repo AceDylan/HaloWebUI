@@ -608,3 +608,20 @@ export function playOut(f: Fight, limit = 600): Fight {
 	return f;
 }
 export const setName = (id: StyleId) => sets.find((one) => one.id === id)?.name ?? '';
+
+export type BreakPreview = 'break' | 'weak' | 'none';
+
+/** Predict whether the active partner's basic or skill hits the aimed foe's weakness and breaks toughness right away. */
+export function breakPreviewOf(
+	who: Unit | null | undefined,
+	foe: Unit | null | undefined,
+	kind: 'basic' | 'skill',
+	moveAt: 'foe' | 'mate' | 'all' | 'team'
+): BreakPreview {
+	if (!who || !foe || !foe.foe || foe.hp <= 0 || foe.broken || !foe.toughMax) return 'none';
+	if (moveAt === 'mate' || moveAt === 'team') return 'none';
+	if (!weakOf(foe).includes(who.el)) return 'none';
+	const base = kind === 'basic' ? 10 : 20;
+	const drop = base * (1 + (who.brk ?? 0) / 100);
+	return drop >= foe.tough ? 'break' : 'weak';
+}

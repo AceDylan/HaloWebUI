@@ -12,6 +12,7 @@ import {
 	buildingRealAction,
 	buildJobOutputNote,
 	buildOpsDispatch,
+	buildQuickCargoJob,
 	buildWeeklyAwardNote,
 	canResendJobOutput,
 	cargoControlState,
@@ -460,5 +461,47 @@ describe('port-ops pure helpers', () => {
 		expect(note.title).toBe('2027-01-02 定时产出：早报巡检');
 		expect(note.content).toContain('每天 08:00');
 		expect(note.content).toContain('一切正常');
+	});
+
+	it('Batch 7: validates and builds quick real Hermes scheduled job payloads for Cargo', () => {
+		expect(buildQuickCargoJob({ name: '', prompt: 'check', frequency: 'daily', time: '09:00' })).toEqual({
+			error: '先给这条新航线起个名字'
+		});
+		expect(buildQuickCargoJob({ name: '早报', prompt: '   ', frequency: 'daily', time: '09:00' })).toEqual({
+			error: '写一句定时要执行的内容'
+		});
+		expect(buildQuickCargoJob({ name: '高频', prompt: 'ping', frequency: 'every', every: 2, unit: 'm' })).toHaveProperty('error');
+
+		const daily = buildQuickCargoJob({
+			name: '每日巡检',
+			prompt: '检查线上健康',
+			frequency: 'daily',
+			time: '08:30',
+			deliver: 'telegram:9988'
+		});
+		expect(daily).toEqual({
+			fields: {
+				name: '每日巡检',
+				schedule: '30 8 * * *',
+				prompt: '检查线上健康',
+				deliver: 'telegram:9988'
+			}
+		});
+
+		const interval = buildQuickCargoJob({
+			name: '每两小时同步',
+			prompt: '同步记录',
+			frequency: 'every',
+			every: 2,
+			unit: 'h'
+		});
+		expect(interval).toEqual({
+			fields: {
+				name: '每两小时同步',
+				schedule: 'every 2h',
+				prompt: '同步记录',
+				deliver: 'local'
+			}
+		});
 	});
 });

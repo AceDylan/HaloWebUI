@@ -6,6 +6,7 @@
 import type {
 	HermesJob,
 	HermesJobExecution,
+	HermesJobFields,
 	HermesJobOutput,
 	RunnerVoyage,
 	TaskInboxItem
@@ -15,6 +16,7 @@ import type { PromptRecord } from '$lib/apis/prompts';
 import type { Team, TeamPage } from '$lib/apis/teams';
 import { getModelRequestId } from '$lib/utils/chat-model-request';
 import { handOff, HANDOFF_PATH, takeHandoff, type HandoffTarget } from '$lib/utils/handoff';
+import { buildSchedule, defaultScheduleForm, type ScheduleFrequency } from '$lib/utils/schedule-text';
 import { copyToClipboard } from '$lib/utils';
 import { shortOf } from './blind';
 import type { Lot } from './city-data';
@@ -753,5 +755,43 @@ export function buildJobOutputNote(
 			'',
 			content.trim()
 		].join('\n')
+	};
+}
+
+// ---- Batch 7: in-game quick creation of real Hermes scheduled jobs (Cargo.svelte) ----
+
+export interface QuickCargoJobInput {
+	name: string;
+	prompt: string;
+	frequency: Extract<ScheduleFrequency, 'daily' | 'weekdays' | 'every'>;
+	time?: string;
+	every?: number;
+	unit?: 'm' | 'h';
+	deliver?: string;
+}
+
+/** Validate and build a real HermesJobFields payload from Cargo's quick-create route form. */
+export function buildQuickCargoJob(
+	input: QuickCargoJobInput
+): { fields: HermesJobFields } | { error: string } {
+	const name = input.name.trim().slice(0, 60);
+	if (!name) return { error: '先给这条新航线起个名字' };
+	const prompt = input.prompt.trim().slice(0, 4000);
+	if (!prompt) return { error: '写一句定时要执行的内容' };
+	const built = buildSchedule({
+		...defaultScheduleForm(),
+		frequency: input.frequency,
+		time: input.time ?? '09:00',
+		every: input.every ?? 2,
+		unit: input.unit ?? 'h'
+	});
+	if ('error' in built) return { error: built.error };
+	return {
+		fields: {
+			name,
+			schedule: built.schedule,
+			prompt,
+			deliver: (input.deliver ?? 'local').trim() || 'local'
+		}
 	};
 }

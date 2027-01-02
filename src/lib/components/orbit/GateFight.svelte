@@ -4,7 +4,7 @@
 	import { createEventDispatcher, onDestroy, onMount, tick } from 'svelte';
 	import { artUrl } from './art';
 	import { elements, type Sheet, type Stage, twists } from './gate-data';
-	import { act, autoMove, autoUlt, type Beat, burst, canSkill, copyOf, type Fight, foesOf, lowest, orderOf, preyOf, ready, run, sealed, startFight, teamOf, tellOf, type Unit, unitOf, weakOf } from './gate-engine';
+	import { act, autoMove, autoUlt, breakPreviewOf, type Beat, burst, canSkill, copyOf, type Fight, foesOf, lowest, orderOf, preyOf, ready, run, sealed, startFight, teamOf, tellOf, type Unit, unitOf, weakOf } from './gate-engine';
 	import { kits } from './gate-kits';
 	import { heroOf, type HeroId } from './heroes';
 	import { change, prefer, save } from './save';
@@ -235,7 +235,48 @@
 	$: kit = who ? kitOf(who) : null;
 	$: myTurn = !busy && !auto && !!who;
 	$: skillAt = kit ? kit.skill.at : 'foe';
+	$: aimedFoe = foes.find((u) => u.uid === foeAt && u.hp > 0) ?? null;
+	$: basicBreak = who && kit ? breakPreviewOf(who, aimedFoe, 'basic', kit.basic.at) : 'none';
+	$: skillBreak = who && kit ? breakPreviewOf(who, aimedFoe, 'skill', kit.skill.at) : 'none';
 	$: nameOf = (uid: number) => view.find((u) => u.uid === uid)?.name ?? '';
+
+	function onKey(e: KeyboardEvent) {
+		const tag = (e.target as HTMLElement | null)?.tagName;
+		if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT') return;
+		if (asking || about) {
+			if (e.key === 'Escape') {
+				e.preventDefault();
+				e.stopPropagation();
+				asking = false;
+				about = null;
+			}
+			return;
+		}
+		if (e.metaKey || e.ctrlKey || e.altKey) return;
+		if (e.code === 'KeyQ' && myTurn) {
+			e.preventDefault();
+			strike('basic');
+		} else if (e.code === 'KeyE' && myTurn && who && points >= 1 && !sealed(who)) {
+			e.preventDefault();
+			strike('skill');
+		} else if (e.code === 'KeyA') {
+			e.preventDefault();
+			change((s) => prefer(s, 'gt.auto', !auto));
+		} else if (e.code === 'Tab' && myTurn) {
+			const alive = foes.filter((u) => u.hp > 0);
+			if (alive.length > 1) {
+				e.preventDefault();
+				const idx = alive.findIndex((u) => u.uid === foeAt);
+				aim(alive[(idx + 1) % alive.length]);
+			}
+		} else if (/^Digit[1-4]$/.test(e.code)) {
+			const target = mates[Number(e.code.slice(5)) - 1];
+			if (target && target.energy >= target.full && target.hp > 0) {
+				e.preventDefault();
+				unleash(target);
+			}
+		}
+	}
 	$: faceOf = (uid: number) => {
 		const u = view.find((one) => one.uid === uid);
 		return u ? (u.foe ? artUrl(u.art) : artUrl(`hface-${u.id}`)) : '';
@@ -252,6 +293,8 @@
 		holdClose.set(null);
 	});
 </script>
+
+<svelte:window on:keydown={onKey} />
 
 <div class="fight" style:--bg={`url(${artUrl(stage.bg)})`} data-halo-gate-fight={f.over || (busy ? 'busy' : 'ready')}>
 	<div class="top">
@@ -345,10 +388,20 @@
 			<span class="pts" aria-label={`战技点 ${points} / ${f.pointsMax}`}>{#each [...Array(f.pointsMax).keys()] as i}<i class:is-on={i < points}></i>{/each}<small>战技点</small></span>
 			{#if kit && who}
 				<button type="button" class="g-btn is-sky move" disabled={!myTurn} on:click={() => strike('basic')} data-halo-gate-basic>
-					<b>{kit.basic.name}<em>+1 点</em></b><small>{kit.basic.about}</small>
+					<b>
+						{kit.basic.name}<em>+1 点</em>
+						{#if basicBreak === 'break'}<u class="brk-tag is-break" data-halo-gate-break="basic">可击破!</u>
+						{:else if basicBreak === 'weak'}<u class="brk-tag is-weak" data-halo-gate-weak="basic">克制</u>{/if}
+					</b>
+					<small>{kit.basic.about}</small>
 				</button>
 				<button type="button" class="g-btn is-gold move" disabled={!myTurn || points < 1 || sealed(who)} on:click={() => strike('skill')} data-halo-gate-skill>
-					<b>{kit.skill.name}<em>{sealed(who) ? '被封印' : '-1 点'}</em></b><small>{kit.skill.at === 'mate' && mateAt >= 0 ? `给 ${nameOf(mateAt)}：` : ''}{kit.skill.about}</small>
+					<b>
+						{kit.skill.name}<em>{sealed(who) ? '被封印' : '-1 点'}</em>
+						{#if skillBreak === 'break'}<u class="brk-tag is-break" data-halo-gate-break="skill">可击破!</u>
+						{:else if skillBreak === 'weak'}<u class="brk-tag is-weak" data-halo-gate-weak="skill">克制</u>{/if}
+					</b>
+					<small>{kit.skill.at === 'mate' && mateAt >= 0 ? `给 ${nameOf(mateAt)}：` : ''}{kit.skill.about}</small>
 				</button>
 			{:else}
 				<p class="idle">{auto ? '自动战斗中' : '轮到对面了'}</p>
@@ -1020,6 +1073,25 @@
 			opacity: 0;
 			transform: translateX(-12%);
 		}
+	}
+	.brk-tag {
+		display: inline-block;
+		margin-left: 4px;
+		padding: 0 5px;
+		border: 1.5px solid var(--ink);
+		border-radius: 999px;
+		font-size: 10px;
+		font-weight: 900;
+		text-decoration: none;
+		vertical-align: 1px;
+	}
+	.brk-tag.is-break {
+		background: #ff6b57;
+		color: #fff;
+	}
+	.brk-tag.is-weak {
+		background: #fff2a6;
+		color: var(--ink);
 	}
 	@media (prefers-reduced-motion: reduce) {
 		.unit,

@@ -21,6 +21,7 @@ const hermesApi = vi.hoisted(() => ({
 	saveOrbitState: vi.fn(),
 	getRunnerVoyages: vi.fn(),
 	listHermesJobs: vi.fn(),
+	createHermesJob: vi.fn(),
 	hermesJobAction: vi.fn(),
 	getHermesJobOutputs: vi.fn(),
 	getHermesJobExecutions: vi.fn(),
@@ -225,6 +226,20 @@ beforeEach(async () => {
 	hermesApi.saveOrbitState.mockReset().mockImplementation(async (_t: string, s: unknown) => s);
 	hermesApi.getRunnerVoyages.mockReset().mockResolvedValue({ live: true, running: [], voyages: [] });
 	hermesApi.listHermesJobs.mockReset().mockResolvedValue([]);
+	hermesApi.createHermesJob.mockReset().mockImplementation(async (_t: string, fields: any) => ({
+		id: 'job-created-1',
+		name: fields.name,
+		prompt: fields.prompt,
+		schedule_display: fields.schedule,
+		repeat: { interval_hours: 24 },
+		deliver: fields.deliver || 'local',
+		enabled: true,
+		state: 'scheduled',
+		created_at: now,
+		last_run_at: null,
+		next_run_at: now + 3600,
+		last_status: null
+	}));
 	hermesApi.hermesJobAction.mockReset().mockResolvedValue({ ok: true });
 	hermesApi.getHermesJobOutputs.mockReset().mockResolvedValue([
 		{ name: '2027-01-02_08-00.md', size: 128, content: '巡检全部正常', truncated: false }
@@ -2133,5 +2148,115 @@ describe('星港真功能操控与反向直达 mount tests', () => {
 		q<HTMLButtonElement>('[data-halo-deck-end]').click();
 		await sleep();
 		expect(run.fight?.phase).not.toBe('me');
+	});
+
+	it('Cargo opens quick-create form, validates inputs, and creates a real Hermes scheduled job in place', async () => {
+		const { default: Cargo } = await import('./Cargo.svelte');
+		app = new Cargo({
+			target: document.body,
+			props: { fleet: { tasks: [1, 1, 1], total: 3, today: [0, 0, 0], rank: 0, alloy: 9 }, leaveFor: vi.fn() }
+		});
+		await waitFor(() => q('[data-halo-cargo-new-open]'));
+		q<HTMLButtonElement>('[data-halo-cargo-new-open]').click();
+		await waitFor(() => q('[data-halo-cargo-new-form]'));
+
+		// Empty submit shows validation error without calling API
+		q<HTMLButtonElement>('[data-halo-cargo-new-submit]').click();
+		await waitFor(() => q('[data-halo-cargo-new-err]'));
+		expect(hermesApi.createHermesJob).not.toHaveBeenCalled();
+
+		// Fill name + prompt and submit -> creates real job & reloads star map
+		const nameEl = q<HTMLInputElement>('[data-halo-cargo-new-name]');
+		nameEl.value = '每日磁盘检查';
+		nameEl.dispatchEvent(new Event('input'));
+		const promptEl = q<HTMLTextAreaElement>('[data-halo-cargo-new-prompt]');
+		promptEl.value = '检查磁盘剩余空间是否大于 5GB';
+		promptEl.dispatchEvent(new Event('input'));
+		await sleep();
+
+		q<HTMLButtonElement>('[data-halo-cargo-new-submit]').click();
+		await waitFor(() => !q('[data-halo-cargo-new-form]'));
+		expect(hermesApi.createHermesJob).toHaveBeenCalledWith('tok', {
+			name: '每日磁盘检查',
+			schedule: '0 9 * * *',
+			prompt: '检查磁盘剩余空间是否大于 5GB',
+			deliver: 'local'
+		});
+	});
+
+	it('Defend shows one-tap fast merge button for mergeable towers and toggles auto-wave', async () => {
+		const towerEngine = await import('./tower-engine');
+		const setup = { mode: 'quick' as const, map: 0, seed: 5, pilot: 0, pilotLevel: 1, waves: 8, energy: 400, research: {} };
+		const kept = towerEngine.start(setup);
+		const spots: Array<[number, number]> = [];
+		for (let y = 0; y < 10 && spots.length < 2; y++) {
+			for (let x = 0; x < 10 && spots.length < 2; x++) {
+				if (towerEngine.canStand(kept, x, y)) spots.push([x, y]);
+			}
+		}
+		towerEngine.place(kept, 'cannon', spots[0][0], spots[0][1]);
+		towerEngine.place(kept, 'cannon', spots[1][0], spots[1][1]);
+
+		const { default: Defend } = await import('./Defend.svelte');
+		app = new Defend({
+			target: document.body,
+			props: { setup, open: ['cannon', 'laser'], kept }
+		});
+		await waitFor(() => q('[data-halo-tower-merge-fast]'));
+		expect(q('[data-halo-tower-merge-fast]')?.textContent).toContain('快合 (1)');
+		q<HTMLButtonElement>('[data-halo-tower-merge-fast]').click();
+		await sleep();
+		expect(kept.towers).toHaveLength(1);
+		expect(kept.towers[0].lv).toBe(2);
+
+		// Toggle auto-wave switch
+		const autoBtn = q<HTMLButtonElement>('[data-halo-tower-autowave]');
+		expect(autoBtn.getAttribute('aria-pressed')).toBe('false');
+		autoBtn.click();
+		await sleep();
+		expect(q<HTMLButtonElement>('[data-halo-tower-autowave]').getAttribute('aria-pressed')).toBe('true');
+	});
+
+	it('GateFight previews weakness break directly on Basic and Skill buttons', async () => {
+		const { gateStage, sheetOf } = await import('./gate-data');
+		const saveMod = await import('./save');
+		const s = baseSave();
+		s.pref['gt.auto'] = false;
+		saveMod.save.set(s);
+
+		const stage = gateStage(0, 0, 0);
+		// Ensure the wave-1 enemy is weak to Claude's element (fire) and has 15 toughness (basic=weak, skill=break)
+		const patchedStage = {
+			...stage,
+			waves: [stage.waves[0].map((f: any) => ({ ...f, weak: ['fire' as const], tough: 30 }))]
+		};
+		const { default: GateFight } = await import('./GateFight.svelte');
+		app = new GateFight({
+			target: document.body,
+			props: {
+				stage: patchedStage,
+				seed: 7,
+				team: [{ sheet: { ...sheetOf('claude', { level: 10, rise: 0 }, []), spd: 260, brk: 60 }, name: 'Claude' }]
+			}
+		});
+		await waitFor(() => q('[data-halo-gate-break="skill"]'), 3000);
+		expect(q('[data-halo-gate-weak="basic"]')?.textContent).toContain('克制');
+		expect(q('[data-halo-gate-break="skill"]')?.textContent).toContain('可击破');
+	});
+
+	it('Diner renders the one-tap serve-all button inside active kitchen service', async () => {
+		const { default: Diner } = await import('./Diner.svelte');
+		app = new Diner({
+			target: document.body,
+			props: { fleet: { tasks: [1, 1, 1], total: 3, today: [0, 0, 0], rank: 0, alloy: 0 }, go: vi.fn() }
+		});
+		const openBtn = Array.from(document.querySelectorAll('button')).find((b) =>
+			b.textContent?.includes('开门营业')
+		) as HTMLButtonElement;
+		openBtn.click();
+		await waitFor(() => document.querySelector('.nights button'));
+		(document.querySelector('.nights button') as HTMLButtonElement).click();
+		await waitFor(() => q('[data-halo-diner-serve-all]'));
+		expect(q('[data-halo-diner-serve-all]')?.textContent).toContain('一键齐上');
 	});
 });

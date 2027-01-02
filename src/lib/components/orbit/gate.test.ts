@@ -8,7 +8,7 @@ import { artOf, feats } from './feats';
 import {
 	BAG_MOST, bagOf, capAt, dustOf, elements, elList, faultKey, faultSpoils, faultStage, fighters, type Gear, GEAR_MOST, gatesDone, gateSpoils, gateStage, gateStars, grownOf, mines, mineStage, noSpoils, openGate, openTier, packGear, planOf, powerFor, putBag, putPlan, raiseGear, rise, riseReady, rollGear, ROUNDS, sets, sheetOf, slots, soulsOf, type Stage, stageId, STAGES, STARTERS, stow, topLevel, towerStage, twists, unpackGear, wornBy, worlds
 } from './gate-data';
-import { act, autoMove, autoUlt, burst, canSkill, type Fight, foesOf, give, hit, orderOf, playOut, ready, run, startFight, teamOf, type Unit } from './gate-engine';
+import { act, autoMove, autoUlt, breakPreviewOf, burst, canSkill, type Fight, foesOf, give, hit, orderOf, playOut, ready, run, startFight, teamOf, type Unit } from './gate-engine';
 import { kits } from './gate-kits';
 import { heroes, type HeroId } from './heroes';
 import { masterOf } from './mastery';
@@ -243,5 +243,24 @@ describe('training and gear', () => {
 	it('names a failure so that the save takes it', () => {
 		for (const model of ['Pro/BAAI/bge-reranker-v2-m3', 'gpt-image', '很长的 中文名字 '.repeat(9)]) expect(faultKey('limit', model)).toMatch(/^[a-z0-9][a-z0-9._-]{0,47}$/);
 		expect(Object.keys(twists)).toContain('none');
+	});
+	it('previews weakness and one-hit toughness break accurately for basic and skill moves', () => {
+		const stage = gateStage(0, 0, 0);
+		const f = startFight(stage, team(['claude', 'gpt', 'codex', 'agy'], 10), 12);
+		const claude = f.units.find((u) => !u.foe && u.id === 'claude')!;
+		const foe = f.units.find((u) => u.foe)!;
+		foe.weak = [claude.el];
+		foe.toughMax = 30;
+		foe.tough = 15;
+		foe.broken = false;
+		claude.brk = 0;
+		expect(breakPreviewOf(claude, foe, 'basic', 'foe')).toBe('weak');
+		expect(breakPreviewOf(claude, foe, 'skill', 'foe')).toBe('break');
+		expect(breakPreviewOf(claude, foe, 'skill', 'mate')).toBe('none');
+		foe.weak = [];
+		expect(breakPreviewOf(claude, foe, 'skill', 'foe')).toBe('none');
+		foe.weak = [claude.el];
+		foe.broken = true;
+		expect(breakPreviewOf(claude, foe, 'skill', 'foe')).toBe('none');
 	});
 });

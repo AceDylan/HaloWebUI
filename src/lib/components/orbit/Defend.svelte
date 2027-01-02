@@ -7,7 +7,7 @@
 	import { buzz, play } from './sfx';
 	import { chips, COLS, foeName, foeRows, GOLD_FOE, LEVEL_MOST, maps, ROWS, skills, towerOf, towers, traitNames, type ChipId, type TowerId } from './tower-data';
 	import { boardFor, drawRound, type Look } from './tower-draw';
-	import { callWave, canMerge, choose, costOf, extraOffer, merge, place, refund, rerollOffer, sell, setTarget, settle, shift, skill, start, step, type Round, type Setup, type Tower } from './tower-engine';
+	import { callWave, canMerge, choose, costOf, extraOffer, merge, mergeBestPair, mergePairsCount, mergePartnerOf, place, refund, rerollOffer, sell, setTarget, settle, shift, skill, start, step, type Round, type Setup, type Tower } from './tower-engine';
 	import { activeTowerSynergies, nextTargetMode, targetModeName, targetModeOf, towerSupportOf } from './tower-synergy';
 	import Errand from './Errand.svelte';
 	import { errandsFor, nests, stock, stocked } from './errands';
@@ -29,6 +29,7 @@
 	let paused = !!kept;
 	let why = kept ? '上次打到这里' : '';
 	let fast = false;
+	let autoWave = false;
 	let result: (ReturnType<typeof settle> & { round: Round }) | null = null;
 	let frame = 0;
 	let warn = '';
@@ -50,7 +51,8 @@
 		rerolls: round.rerolls ?? 0,
 		synergies: activeTowerSynergies(round.towers),
 		chips: chips.filter((c) => round.chips?.[c.id]).map((c) => ({ ...c, n: round.chips?.[c.id] ?? 0 })),
-		costs: Object.fromEntries(towers.map((t) => [t.id, costOf(round, t.id)])) as Record<TowerId, number>
+		costs: Object.fromEntries(towers.map((t) => [t.id, costOf(round, t.id)])) as Record<TowerId, number>,
+		mergePairs: mergePairsCount(round)
 	});
 	$: activeSupport = towerSupportOf(setup.support);
 	let hud = read();
@@ -113,6 +115,23 @@
 	function rerollChips() {
 		if (!rerollOffer(round)) return play('no');
 		play('snap');
+		hud = read();
+	}
+	function mergePicked() {
+		if (!picked) return;
+		const partner = mergePartnerOf(round, picked);
+		if (!partner || !merge(round, partner, picked)) return play('no');
+		buzz(25);
+		say(`${towerOf(picked.k).name} 升到 ${picked.lv} 级！`);
+		look = look;
+		hud = read();
+	}
+	function fastMerge() {
+		const upgraded = mergeBestPair(round);
+		if (!upgraded) return play('no');
+		buzz(25);
+		look = { ...look, holding: '', picked: upgraded };
+		say(`${towerOf(upgraded.k).name} 合成到 ${upgraded.lv} 级！`);
 		hud = read();
 	}
 	function hold(id: TowerId) {
@@ -224,6 +243,16 @@
 				}
 				if (rest > 0.05) rest = 0;
 				warnLeft -= real;
+				if (
+					autoWave &&
+					round.wave > 0 &&
+					round.state === 'play' &&
+					!round.offer &&
+					!round.queue.length &&
+					(!round.setup.waves || round.wave < round.setup.waves)
+				) {
+					callWave(round);
+				}
 			}
 			for (const sound of round.sounds) {
 				play(sound);
@@ -260,6 +289,7 @@
 	const traitsOf = (list: number[]) =>
 		list.map((k) => (k < 0 ? { art: `boss-${-1 - k}`, text: bosses[-1 - k].name } : { art: `foe-${k}`, text: foeName(k) + (k === GOLD_FOE.k ? `：${traitNames.gold}` : foeRows.find((f) => f.k === k)?.trait ? `：${traitNames[foeRows.find((f) => f.k === k)?.trait ?? 'rush']}` : '') }));
 	$: picked = look.picked && round.towers.includes(look.picked) ? look.picked : null;
+	$: pickedPartner = (hud, picked ? mergePartnerOf(round, picked) : null);
 </script>
 
 <svelte:window on:keydown={onKey} on:blur={() => paused || pause()} />
@@ -271,6 +301,17 @@
 		<b>第 {hud.wave}{setup.waves ? ` / ${setup.waves}` : ''} 波</b>
 		{#if round.setup.nests}<span class="g-tag" title="上次没跑成的定时任务，修好就没了" data-halo-nests={round.setup.nests}>虫巢 {round.setup.nests}</span>{/if}
 		<div class="foes">{#each traitsOf(hud.coming) as f}<img src={artUrl(f.art)} alt={f.text} title={f.text} />{/each}</div>
+		<button
+			type="button"
+			class="g-btn is-small"
+			class:is-mint={autoWave}
+			aria-pressed={autoWave}
+			data-halo-tower-autowave
+			title="上一波出怪完毕后自动叫下一波并领取提前奖励"
+			on:click={() => { autoWave = !autoWave; play('tap'); }}
+		>
+			{autoWave ? '自动叫波:开' : '自动叫波'}
+		</button>
 		<button type="button" class="g-btn is-small" aria-pressed={fast} on:click={() => { fast = !fast; play('tap'); }}>{fast ? '两倍速' : '一倍速'}</button>
 		<button type="button" class="g-round" aria-label="暂停" on:click={() => pause()}><svg viewBox="0 0 20 20" aria-hidden="true"><path d="M7 5v10M13 5v10" /></svg></button>
 	</div>
@@ -297,6 +338,11 @@
 					<b>{k.name} · {picked.lv} 级</b>
 					<small>{picked.lv >= LEVEL_MOST ? `${k.ups.join('，')}。已经满级` : `拖到另一座 ${picked.lv} 级${k.name}上合成，伤害翻倍${picked.lv < 3 ? `；3 级：${k.ups[0]}` : `；5 级：${k.ups[1]}`}`}</small>
 				</div>
+				{#if pickedPartner}
+					<button type="button" class="g-btn is-small is-gold" data-halo-tower-merge-one on:click={mergePicked}>
+						合成 → {picked.lv + 1} 级
+					</button>
+				{/if}
 				{#if picked.k !== 'frost'}
 					<button type="button" class="g-btn is-small is-sky" data-halo-tower-target={targetModeOf(picked.k, picked.target)} on:click={cycleTarget}>
 						集火：{targetModeName(picked.k, picked.target)}
@@ -315,6 +361,11 @@
 			</div>
 		{/if}
 		<div class="acts">
+			{#if !picked && hud.mergePairs > 0}
+				<button type="button" class="g-btn is-small is-gold" data-halo-tower-merge-fast on:click={fastMerge}>
+					快合 ({hud.mergePairs})
+				</button>
+			{/if}
 			<button type="button" class="ult" class:is-ready={hud.charge >= 1} disabled={hud.charge < 1} title={skills[setup.pilot].note} aria-label={`技能：${skills[setup.pilot].name}`} on:click={useSkill}>
 				<img src={artUrl(`face-${setup.pilot}`)} alt="" /><i style:transform={`scaleY(${1 - hud.charge})`}></i><b>{hud.charge >= 1 ? '技能' : `${Math.floor(hud.charge * 100)}%`}</b>
 			</button>

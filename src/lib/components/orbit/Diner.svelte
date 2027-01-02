@@ -41,7 +41,7 @@
 		type Night,
 		type Upgrade
 	} from './diner-data';
-	import { carry, cook, OPEN_SECONDS, settle, start, step, wantsOf, type Evening, type Pan } from './diner-engine';
+	import { carry, cook, OPEN_SECONDS, readyCarryCount, serveAllReady, settle, start, step, urgentDishesOf, wantsOf, type Evening, type Pan } from './diner-engine';
 	import { speciesOf } from './fishing-data';
 	import { roster, visitorsOf } from './crew-live';
 	import { heroAt } from './heroes';
@@ -259,6 +259,28 @@
 		}
 		e = e;
 	}
+	function serveAll() {
+		if (!e || paused || result) return;
+		const { served: sCount, thrown } = serveAllReady(e);
+		if (!sCount && !thrown) return play('no');
+		if (sCount) buzz(sCount > 1 ? [15, 15, 25] : 15);
+		e = e;
+	}
+	function onKey(ev: KeyboardEvent) {
+		if (!e || paused || result || errand) return;
+		const tag = (ev.target as HTMLElement | null)?.tagName;
+		if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT') return;
+		if (ev.code === 'Space') {
+			ev.preventDefault();
+			if (!ev.repeat) serveAll();
+		} else if (/^Digit[1-6]$/.test(ev.code)) {
+			const dish = panel[Number(ev.code.slice(5)) - 1];
+			if (dish) {
+				ev.preventDefault();
+				onDish(dish.id);
+			}
+		}
+	}
 	function collect() {
 		const got = waiting;
 		if (got < 1) return;
@@ -297,9 +319,12 @@
 	};
 	const canUpgrade = (id: string) => upgrades.filter((u) => u.id === id)[0];
 	$: panel = e?.setup.menu.map(dishOf) ?? [];
+	$: readyCount = e ? readyCarryCount(e) : 0;
+	$: urgentDishes = e ? urgentDishesOf(e) : new Set<string>();
 </script>
 
 <svelte:document on:visibilitychange={hide} />
+<svelte:window on:keydown={onKey} />
 
 {#if e}
 	<div class="hall" style:background-image={`linear-gradient(${look.wash}, ${look.wash}), url(${artUrl('diner')})`}>
@@ -308,6 +333,16 @@
 			<span class="g-money"><img src={artUrl('icon-coin')} alt="营业额" />{e.coins}</span>
 			{#if e.fever > 0}<span class="fever-pill" data-halo-diner-fever>满堂红 {Math.ceil(e.fever)}s</span>{/if}
 			{#if e.combo > 1}{#key e.combo}<span class="combo">连上 ×{e.combo}</span>{/key}{/if}
+			<button
+				type="button"
+				class="g-btn is-small is-gold serve-all"
+				data-halo-diner-serve-all
+				disabled={paused || !readyCount}
+				title="把所有已熟且有客人的菜一键端出，并清理糊锅（空格键）"
+				on:click={serveAll}
+			>
+				一键齐上{#if readyCount} ({readyCount}){/if}
+			</button>
 			<button type="button" class="g-round" aria-label="暂停" on:click={() => pause()}><svg viewBox="0 0 20 20" aria-hidden="true"><path d="M7 5v10M13 5v10" /></svg></button>
 		</div>
 		<div class="seats" class:is-many={e.setup.seats > 5} style:--n={e.setup.seats}>
@@ -346,8 +381,9 @@
 					<div class="cards">
 						{#each panel.filter((d) => d.stove === i) as d (d.id)}
 							{@const want = wantsOf(e, d.id).length}
-							<button type="button" class:is-wanted={want > 0} disabled={mine.length >= e.setup.slots[i]} on:click={() => onDish(d.id)}>
-								<img src={artUrl(`dish-${d.id}`)} alt="" /><b>{d.name}</b>{#if want}<em>{want}</em>{/if}
+							{@const urgent = urgentDishes.has(d.id)}
+							<button type="button" class:is-wanted={want > 0} class:is-urgent={urgent} disabled={mine.length >= e.setup.slots[i]} on:click={() => onDish(d.id)}>
+								<img src={artUrl(`dish-${d.id}`)} alt="" /><b>{d.name}</b>{#if want}<em>{want}</em>{/if}{#if urgent}<u class="urg-tag" data-halo-diner-urgent={d.id}>急</u>{/if}
 							</button>
 						{/each}
 					</div>
@@ -1042,6 +1078,27 @@
 	}
 	.cards button.is-wanted {
 		background: #d5f7e4;
+	}
+	.cards button.is-urgent {
+		background: #ffd8cf;
+		box-shadow: 0 3px 0 #b3261e;
+	}
+	.urg-tag {
+		position: absolute;
+		top: -6px;
+		left: -5px;
+		padding: 0 5px;
+		border: 2px solid var(--ink);
+		border-radius: 999px;
+		background: #ff5a50;
+		color: #fff;
+		font-size: 10px;
+		font-weight: 900;
+		text-decoration: none;
+		line-height: 1.4;
+	}
+	.serve-all {
+		white-space: nowrap;
 	}
 	.cards button:disabled {
 		opacity: 0.55;

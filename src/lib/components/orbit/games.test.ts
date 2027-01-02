@@ -112,6 +112,32 @@ describe('星际塔防', () => {
 			expect(m.rocks.filter(([x, y]) => tower.roadCells(i).has(y * FIELD + x)), m.name).toEqual([]);
 		}
 	});
+	it('counts mergeable tower pairs and merges highest-level pair in one tap', () => {
+		const r = tower.start({ mode: 'quick', map: 0, seed: 3, pilot: 0, pilotLevel: 1, waves: 8, energy: 999, research: {} });
+		const spots: Array<[number, number]> = [];
+		for (let y = 0; y < FIELD && spots.length < 4; y++) {
+			for (let x = 0; x < FIELD && spots.length < 4; x++) {
+				if (tower.canStand(r, x, y)) spots.push([x, y]);
+			}
+		}
+		const a = tower.place(r, 'cannon', spots[0][0], spots[0][1])!;
+		const b = tower.place(r, 'cannon', spots[1][0], spots[1][1])!;
+		const c = tower.place(r, 'laser', spots[2][0], spots[2][1])!;
+		const d = tower.place(r, 'laser', spots[3][0], spots[3][1])!;
+		c.lv = 2;
+		d.lv = 2;
+		expect(tower.mergePartnerOf(r, a)).toBe(b);
+		expect(tower.mergePairsCount(r)).toBe(2);
+		// mergeBestPair upgrades the higher-level Lv.2 laser pair first -> Lv.3
+		const first = tower.mergeBestPair(r);
+		expect(first?.k).toBe('laser');
+		expect(first?.lv).toBe(3);
+		expect(tower.mergePairsCount(r)).toBe(1);
+		const second = tower.mergeBestPair(r);
+		expect(second?.k).toBe('cannon');
+		expect(second?.lv).toBe(2);
+		expect(tower.mergeBestPair(r)).toBeNull();
+	});
 });
 
 describe('星海餐厅', () => {
@@ -150,6 +176,27 @@ describe('星海餐厅', () => {
 	it('names a fish for each dish that needs one', async () => {
 		const { species } = await import('./fishing-data');
 		for (const d of dishes) if (d.fish) expect(species.some((s) => s.id === d.fish), d.name).toBe(true);
+	});
+	it('identifies urgent dishes and serves all ready pans + clears burnt pans in one tap', () => {
+		const e = diner.start(setup());
+		const [d0, d1] = e.setup.menu;
+		e.sittings = [
+			{ id: 1, guest: 0, seat: 0, order: [{ dish: d0, done: false }], left: 20, patience: 30, paid: 0, bye: 0, happy: true },
+			{ id: 2, guest: 1, seat: 1, order: [{ dish: d1, done: false }], left: 5, patience: 30, paid: 0, bye: 0, happy: true }
+		];
+		expect([...diner.urgentDishesOf(e)]).toEqual([d1]);
+		e.pans = [
+			{ id: 10, stove: 0, dish: d0, done: 1, stood: 0, burnt: false },
+			{ id: 11, stove: 0, dish: d1, done: 1, stood: 0, burnt: false },
+			{ id: 12, stove: 0, dish: d0, done: 1, stood: 10, burnt: true },
+			{ id: 13, stove: 0, dish: d0, done: 0.4, stood: 0, burnt: false }
+		];
+		expect(diner.readyCarryCount(e)).toBe(3);
+		const res = diner.serveAllReady(e);
+		expect(res).toEqual({ served: 2, thrown: 1 });
+		expect(e.served).toBe(2);
+		expect(e.pans).toHaveLength(1);
+		expect(e.pans[0].id).toBe(13);
 	});
 });
 

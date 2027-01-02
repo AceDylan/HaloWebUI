@@ -3,6 +3,7 @@
 	// that did not go through the ship lies halfway, and its black box is where one helps it on.
 	import { onMount } from 'svelte';
 	import {
+		createHermesJob,
 		getHermesJobExecutions,
 		getHermesJobOutputs,
 		hermesJobAction,
@@ -15,12 +16,13 @@
 	import { user } from '$lib/stores';
 	import { copyToClipboard } from '$lib/utils';
 	import { formatError } from '$lib/utils/format-error';
-	import { deliverText } from '$lib/utils/schedule-text';
+	import { deliverText, deliveryOptions } from '$lib/utils/schedule-text';
 	import { artUrl } from './art';
 	import { levelOf } from './base-data';
 	import BlackBox from './BlackBox.svelte';
 	import {
 		buildJobOutputNote,
+		buildQuickCargoJob,
 		canResendJobOutput,
 		cargoControlState,
 		normalizeJobExecutions,
@@ -98,6 +100,18 @@
 	let confirmResendId = '';
 	let resendBusy = false;
 	let resendDone = '';
+	let creating = false;
+	let newName = '';
+	let newPrompt = '';
+	let newFreq: 'daily' | 'weekdays' | 'every' = 'daily';
+	let newTime = '09:00';
+	let newEvery = 2;
+	let newUnit: 'm' | 'h' = 'h';
+	let newDeliver = 'local';
+	let createBusy = false;
+	let createError = '';
+	$: admin = $user?.role === 'admin';
+	$: deliverChoices = deliveryOptions(jobs, newDeliver);
 
 	$: routes = jobs.length ? routesOf(jobs, now) : state === 'wait' ? [] : houseRoutes(now);
 	$: mark(routes);
@@ -338,6 +352,45 @@
 		}
 	}
 
+	async function createRoute() {
+		if (!admin || createBusy) return;
+		const built = buildQuickCargoJob({
+			name: newName,
+			prompt: newPrompt,
+			frequency: newFreq,
+			time: newTime,
+			every: newEvery,
+			unit: newUnit,
+			deliver: newDeliver
+		});
+		if ('error' in built) {
+			createError = built.error;
+			play('no');
+			return;
+		}
+		createBusy = true;
+		createError = '';
+		try {
+			const created = await createHermesJob(localStorage.token, built.fields);
+			creating = false;
+			newName = '';
+			newPrompt = '';
+			tell(`新航线「${created?.name || built.fields.name}」已开通，星球已上线！`, 4200);
+			play('win');
+			buzz(28);
+			await load();
+			if (created?.id) {
+				const mapped = routesOf([created], now)[0];
+				if (mapped) picked = mapped.id;
+			}
+		} catch (error) {
+			createError = formatError(error, '没开通成功，已保留当前输入，请稍后再试');
+			play('no');
+		} finally {
+			createBusy = false;
+		}
+	}
+
 	function collect(list: Route[]) {
 		const got = list.filter((r) => waiting[r.id] > 0);
 		if (!got.length) return;
@@ -450,7 +503,19 @@
 			<aside>
 				<section class="g-card">
 					<div class="sum"><div><b>{titleOf(shipped)}</b><small>送出 {shipped.toLocaleString('en-US')} 船 · 每天约 {perDay.toLocaleString('en-US')} 星币</small></div>
-						<button type="button" class="g-btn is-gold is-small" disabled={!total} on:click={() => collect(routes)}>{#if total}<img src={artUrl('icon-coin')} alt="" />全部收货 +{total}{:else}货都收完了{/if}</button></div>
+						<div class="sum-acts">
+							{#if admin}
+								<button
+									type="button"
+									class="g-btn is-small is-sky"
+									data-halo-cargo-new-open
+									on:click={() => { creating = !creating; createError = ''; play('tap'); }}
+								>
+									{creating ? '收起新建' : '+ 新航线'}
+								</button>
+							{/if}
+							<button type="button" class="g-btn is-gold is-small" disabled={!total} on:click={() => collect(routes)}>{#if total}<img src={artUrl('icon-coin')} alt="" />全部收货 +{total}{:else}货都收完了{/if}</button>
+						</div></div>
 					<div class="net" data-halo-cargo-network>
 						{#if network.allGreen}
 							<span class="g-tag is-green">全网绿灯 +{Math.round(ALL_GREEN_BONUS * 100)}%</span>
@@ -464,6 +529,75 @@
 						{/each}
 					</div>
 				</section>
+				{#if creating && admin}
+					<section class="g-card new-route" data-halo-cargo-new-form>
+						<div class="new-head">
+							<h3>开辟新航线（新建定时任务）</h3>
+							<small>建好后立刻变成星图上的一颗星球</small>
+						</div>
+						<input
+							type="text"
+							maxlength="60"
+							placeholder="航线名称，如：每日日报提醒"
+							aria-label="新航线名称"
+							data-halo-cargo-new-name
+							bind:value={newName}
+						/>
+						<textarea
+							rows="2"
+							placeholder="每次到点要让 Hermes 做什么…"
+							aria-label="定时任务内容"
+							data-halo-cargo-new-prompt
+							bind:value={newPrompt}
+						></textarea>
+						<div class="new-sched">
+							<select aria-label="频率" data-halo-cargo-new-freq bind:value={newFreq}>
+								<option value="daily">每天</option>
+								<option value="weekdays">工作日</option>
+								<option value="every">每隔</option>
+							</select>
+							{#if newFreq === 'every'}
+								<input
+									type="number"
+									min={newUnit === 'm' ? 5 : 1}
+									max="99"
+									aria-label="间隔数"
+									data-halo-cargo-new-every
+									bind:value={newEvery}
+								/>
+								<select aria-label="间隔单位" data-halo-cargo-new-unit bind:value={newUnit}>
+									<option value="h">小时</option>
+									<option value="m">分钟</option>
+								</select>
+							{:else}
+								<input
+									type="time"
+									aria-label="执行时间"
+									data-halo-cargo-new-time
+									bind:value={newTime}
+								/>
+							{/if}
+						</div>
+						<select aria-label="结果投递" data-halo-cargo-new-deliver bind:value={newDeliver}>
+							{#each deliverChoices as opt (opt.value)}
+								<option value={opt.value}>{opt.label}</option>
+							{/each}
+						</select>
+						{#if createError}<p class="job-err" role="alert" data-halo-cargo-new-err>{createError}</p>{/if}
+						<div class="job-out-acts">
+							<button
+								type="button"
+								class="g-btn is-small is-gold"
+								disabled={createBusy}
+								data-halo-cargo-new-submit
+								on:click={() => void createRoute()}
+							>
+								{createBusy ? '开通中…' : '开通这条定时航线'}
+							</button>
+							<button type="button" class="g-btn is-small" disabled={createBusy} on:click={() => (creating = false)}>取消</button>
+						</div>
+					</section>
+				{/if}
 				{#if lost}{#key `${lost.id}${lost.last_run_at}`}<BlackBox job={lost} onDone={helpedOn} />{/key}{/if}
 				{#if one}
 					{@const lv = lineLevel($save, one.id)}
@@ -1076,6 +1210,44 @@
 		flex-wrap: wrap;
 		gap: 6px;
 		margin-top: 7px;
+	}
+	.sum-acts {
+		display: flex;
+		flex-wrap: wrap;
+		align-items: center;
+		justify-content: flex-end;
+		gap: 6px;
+	}
+	.new-route {
+		display: grid;
+		gap: 7px;
+		background: #eef7ff;
+	}
+	.new-head small {
+		display: block;
+		color: var(--soft);
+	}
+	.new-route input,
+	.new-route textarea,
+	.new-route select {
+		box-sizing: border-box;
+		width: 100%;
+		min-height: 34px;
+		padding: 5px 8px;
+		border: 2px solid var(--ink);
+		border-radius: 10px;
+		background: var(--paper);
+		color: var(--ink);
+		font: inherit;
+		font-size: 13px;
+	}
+	.new-sched {
+		display: flex;
+		gap: 6px;
+	}
+	.new-sched > * {
+		flex: 1 1 0;
+		min-width: 0;
 	}
 	@media (min-width: 640px) {
 		.is-map {

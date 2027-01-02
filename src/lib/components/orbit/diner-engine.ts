@@ -292,3 +292,35 @@ export function settle(e: Evening) {
 	const coins = Math.round(e.coins * 0.55 * (1 + stars * 0.1));
 	return { stars, coins, happy: e.happy, lost: e.lost };
 }
+
+/** Dishes still needed by guests whose patience has dropped below 35%. */
+export function urgentDishesOf(e: Evening): Set<string> {
+	const out = new Set<string>();
+	for (const s of e.sittings) {
+		if (s.bye || s.left >= s.patience * 0.35) continue;
+		for (const o of s.order) if (!o.done) out.add(o.dish);
+	}
+	return out;
+}
+
+/** How many pans can be immediately carried out (ready & wanted) or cleared (burnt). */
+export function readyCarryCount(e: Evening): number {
+	return e.pans.filter((p) => p.burnt || (p.done >= 1 && wantsOf(e, p.dish).length > 0)).length;
+}
+
+/** One-tap rush helper: serves every ready wanted dish (most impatient guest first) and clears burnt pans. */
+export function serveAllReady(e: Evening): { served: number; thrown: number } {
+	let served = 0;
+	let thrown = 0;
+	const ready = e.pans
+		.filter((p) => !p.burnt && p.done >= 1)
+		.sort((a, b) => (wantsOf(e, a.dish)[0]?.left ?? Infinity) - (wantsOf(e, b.dish)[0]?.left ?? Infinity));
+	for (const pan of ready) {
+		if (!e.pans.includes(pan)) continue;
+		if (carry(e, pan) === 'served') served++;
+	}
+	for (const pan of [...e.pans]) {
+		if (pan.burnt && carry(e, pan) === 'thrown') thrown++;
+	}
+	return { served, thrown };
+}

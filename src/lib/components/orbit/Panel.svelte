@@ -3,14 +3,22 @@
 	import { goto } from '$app/navigation';
 	import { user } from '$lib/stores';
 	import type { GalleryImage } from '$lib/utils/image-studio-storage';
+	import {
+		answerOrbitApproval,
+		orbitApproval,
+		orbitPanelOpen,
+		releaseOrbitApproval,
+		setOrbitApprovalMinimized
+	} from './approval-bridge';
 	import { artUrl } from './art';
 	import { loadCrew } from './crew-live';
 	import { alloyOf, fleetOf, type Mission } from './orbit';
 	import { change, closeSave, coinsOf, openSave, prefer, save, saveSynced } from './save';
-	import { closeSound, play, setMuted } from './sfx';
-	import { holdClose, placeNames, type Place } from './ui';
+	import { buzz, closeSound, play, setMuted } from './sfx';
+	import { holdClose, placeNames, taskNews, type Place } from './ui';
 	import { startMission } from './today';
 	import { loadVoyages, recallVoyages, voyages, voyagesOffline } from './voyages';
+	import PortApprovalSheet from './PortApprovalSheet.svelte';
 	import TaskStrip from './TaskStrip.svelte';
 	import Port from './Port.svelte';
 	import Voyage from './Voyage.svelte';
@@ -51,6 +59,7 @@
 
 	let box: HTMLDialogElement;
 	let ready = false;
+	let alchemySeed: GalleryImage | null = null;
 	const admin = $user?.role === 'admin';
 	// what was known last time, so that levels and alloy do not start from nothing
 	if (admin) recallVoyages(owner);
@@ -68,28 +77,55 @@
 		void loadCrew(10_000);
 	};
 
+	let lastApprovalId = '';
+	$: if ($orbitApproval && !$orbitApproval.minimized && $orbitApproval.request.request_id !== lastApprovalId) {
+		lastApprovalId = $orbitApproval.request.request_id;
+		$holdClose?.();
+		taskNews.update((n) => n + 1);
+		play('snap');
+		buzz([45, 35, 45]);
+	} else if (!$orbitApproval) {
+		lastApprovalId = '';
+	}
+
 	onMount(() => {
 		box.showModal();
+		orbitPanelOpen.set(true);
 		void openSave(owner).finally(() => (ready = true));
 		news();
-		return () => box?.close();
+		return () => {
+			orbitPanelOpen.set(false);
+			releaseOrbitApproval();
+			box?.close();
+		};
 	});
 	onDestroy(() => {
+		orbitPanelOpen.set(false);
+		releaseOrbitApproval();
 		holdClose.set(null);
 		closeSave(owner);
 		closeSound();
 	});
 
 	function leave() {
+		if ($orbitApproval && !$orbitApproval.minimized) return;
 		if ($holdClose) $holdClose();
 		else box.close();
 	}
 	function go(to: Place) {
 		if ($holdClose) return $holdClose();
 		play('tap');
+		if (to !== 'alchemy') alchemySeed = null;
 		place = to;
 	}
+	function sendToAlchemy(image: GalleryImage) {
+		if ($holdClose) return $holdClose();
+		alchemySeed = image;
+		play('tap');
+		place = 'alchemy';
+	}
 	function openChat(target: string) {
+		releaseOrbitApproval();
 		holdClose.set(null);
 		box.close();
 		if (!target) return;
@@ -112,6 +148,10 @@
 	aria-label={placeNames[place]}
 	on:click={(e) => e.target === box && leave()}
 	on:cancel={(e) => {
+		if ($orbitApproval && !$orbitApproval.minimized) {
+			e.preventDefault();
+			return;
+		}
 		if (!$holdClose) return;
 		e.preventDefault();
 		$holdClose();
@@ -161,7 +201,7 @@
 			{:else if place === 'fishing'}
 				<Fishing />
 			{:else if place === 'treasure'}
-				<Treasure {images} {use} canReturn={!!onUse} />
+				<Treasure {images} {use} canReturn={!!onUse} onAlchemy={sendToAlchemy} />
 			{:else}
 				{#await enter(roomOf)}
 					<div class="g-wait"><img src={artUrl('icon-chest')} alt="" /><span>正在过去…</span></div>
@@ -171,7 +211,7 @@
 					{:else if place === 'diner'}
 						<svelte:component this={room.default} {fleet} {go} />
 					{:else if place === 'alchemy'}
-						<svelte:component this={room.default} {use} canReturn={!!onUse} />
+						<svelte:component this={room.default} {use} canReturn={!!onUse} {images} seedImage={alchemySeed} />
 					{:else if place === 'mastery' || place === 'gate'}
 						<svelte:component this={room.default} {go} />
 					{:else if place === 'crew'}
@@ -190,6 +230,15 @@
 				{:catch}
 					<div class="g-wait"><img src={artUrl('icon-chest')} alt="" /><span>没打开，多半是网站刚更新过。刷新页面再来。</span></div>
 				{/await}
+			{/if}
+			{#if $orbitApproval && !$orbitApproval.minimized}
+				<PortApprovalSheet
+					request={$orbitApproval.request}
+					chatId={$orbitApproval.chatId}
+					onAnswer={(choice) => void answerOrbitApproval(choice)}
+					onMinimize={() => setOrbitApprovalMinimized(true)}
+					onOpenChat={openChat}
+				/>
 			{/if}
 		</main>
 	</div>

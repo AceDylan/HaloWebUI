@@ -310,6 +310,32 @@ export function settleTakeoutInSave(
 	};
 }
 
+/**
+ * Settle any packed takeout orders linked to a batch of crates (pier open, "全部收下", etc.).
+ * Safe to call alongside takeCrates inside `change((s) => ...)`; double claims are prevented by
+ * `marked(s, 'tk', orderId)`.
+ */
+export function settleTakeoutsForCrates(
+	s: OrbitSave,
+	crates: ReadonlyArray<{ id: string; run?: string; later?: string[] }>,
+	opts: { hasCargoLines?: boolean } = {}
+): TakeoutSettlement[] {
+	const out: TakeoutSettlement[] = [];
+	const seen = new Set<string>();
+	for (const crate of crates) {
+		const ids = [crate.id, crate.run, ...(crate.later ?? [])].filter((id): id is string => Boolean(id));
+		for (const id of ids) {
+			if (seen.has(id)) continue;
+			seen.add(id);
+			const packed = getPackedTakeout(id);
+			if (!packed || packed.settled) continue;
+			const settled = settleTakeoutInSave(s, packed, opts);
+			if (settled) out.push(settled);
+		}
+	}
+	return out;
+}
+
 /** Count active running background tasks whose bento order is not yet packed or settled. */
 export function pendingTakeoutCount(
 	save: OrbitSave,

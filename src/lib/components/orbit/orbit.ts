@@ -92,6 +92,9 @@ export const flightBonus = (fleet: Fleet, who: number) => Math.min(0.5, fleet.to
 // ---- crates: a finished task sends one ----
 export interface Crate {
 	id: string;
+	/** latest run id of the same voyage when resumed after retries/follow-ups */
+	run?: string;
+	later?: string[];
 	who: number;
 	at: number;
 	title: string;
@@ -119,6 +122,8 @@ const crateOf = (v: RunnerVoyage): Crate => {
 	const work = v.tool_calls ?? 0;
 	return {
 		id: v.id,
+		run: v.run,
+		later: v.later,
 		who: pilotOf(v.agent),
 		at: v.at,
 		title: (v.title ?? '').trim() || '一次没留下名字的航程',

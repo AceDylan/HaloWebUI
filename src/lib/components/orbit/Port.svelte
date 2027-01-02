@@ -47,7 +47,7 @@
 	import { gainsOf, waitCount, waitsOf, waitsShown, type Gains } from './waits';
 	import { wornOf } from './wear';
 	import { hermesBackgroundRuns } from '$lib/stores';
-	import { pendingTakeoutCount } from './takeout-data';
+	import { pendingTakeoutCount, settleTakeoutsForCrates, type TakeoutSettlement } from './takeout-data';
 
 	export let voyages: RunnerVoyage[];
 	export let fleet: Fleet;
@@ -68,8 +68,8 @@
 		clearInterval(clock);
 		clearTimeout(lineLeft);
 	});
-	let opened: { crate: Crate; loot: Loot } | null = null;
-	let bulk: { count: number; loot: Loot } | null = null;
+	let opened: { crate: Crate; loot: Loot; takeouts: TakeoutSettlement[] } | null = null;
+	let bulk: { count: number; loot: Loot; takeouts: TakeoutSettlement[] } | null = null;
 	let all: { count: number; loot: Gains } | null = null;
 
 	/** medals, stamps and weeks are told once what they are counted from was read: a partial answer
@@ -182,23 +182,29 @@
 		buzz(30);
 	}
 
-	function bring(list: Crate[]): Loot {
+	function bring(list: Crate[]): { loot: Loot; takeouts: TakeoutSettlement[] } {
 		let sum!: Loot;
-		change((s) => (sum = takeCrates(s, list)));
+		let takeouts: TakeoutSettlement[] = [];
+		change((s) => {
+			sum = takeCrates(s, list);
+			takeouts = settleTakeoutsForCrates(s, list);
+		});
 		play('chest');
 		buzz(40);
-		return sum;
+		return { loot: sum, takeouts };
 	}
 	function openOne() {
 		const crate = crates[0];
 		if (!crate) return;
 		bulk = null;
-		opened = { crate, loot: bring([crate]) };
+		const got = bring([crate]);
+		opened = { crate, loot: got.loot, takeouts: got.takeouts };
 	}
 	function openAll() {
 		const list = crates;
 		opened = null;
-		bulk = { count: list.length, loot: bring(list) };
+		const got = bring(list);
+		bulk = { count: list.length, loot: got.loot, takeouts: got.takeouts };
 	}
 
 	function claim(i: number) {
@@ -338,6 +344,7 @@
 
 {#if opened || bulk || all}
 	{@const loot = opened ? opened.loot : (bulk?.loot ?? all?.loot)}
+	{@const takeouts = opened ? opened.takeouts : (bulk?.takeouts ?? [])}
 	<div class="g-veil">
 		<div class="g-sheet" role="dialog" aria-label={all ? '收下的奖励' : '补给箱'}>
 			<img class="prize" src={artUrl('icon-chest-open')} alt="" />
@@ -357,6 +364,11 @@
 					{#if loot.shards}<span><img src={artUrl('icon-star')} alt="" />星牌碎片 ×{loot.shards}</span>{/if}
 					{#if loot.candy}<span><img src={artUrl('icon-candy')} alt="星糖" />+{loot.candy}</span>{/if}
 				</div>
+			{/if}
+			{#if takeouts.length}
+				<p class="takeout-note" data-halo-port-takeout-settled>
+					便当送达：{takeouts.map((t) => `「${t.specialty.name}」+${t.coins} 星币`).join('；')}
+				</p>
 			{/if}
 			<div class="g-acts">
 				{#if opened && crates.length}
@@ -727,5 +739,14 @@
 	}
 	.loot img {
 		width: 42px;
+	}
+	.takeout-note {
+		margin: 10px 0 0;
+		padding: 6px 10px;
+		border: 2px solid var(--ink);
+		border-radius: 12px;
+		background: #fff3cc;
+		font-size: 12.5px;
+		font-weight: 800;
 	}
 </style>

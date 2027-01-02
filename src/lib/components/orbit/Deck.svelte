@@ -11,6 +11,7 @@
 	import { bank, dailyOf, heatOpen, setOut, type Result, type Run } from './deck-engine';
 	import { crewOf, dutyNames, onDuty, roster, weekOf } from './crew-live';
 	import { heroes, heroOf } from './heroes';
+	import { deckLiveOf } from './live-boosts';
 	import { dayKey } from './rand';
 	import { add, change, earn, keepRound, keptRound, num, own, prefer, save, stockOf } from './save';
 	import { buzz, play } from './sfx';
@@ -41,6 +42,7 @@
 	$: heat = Math.min(most, Number($save.pref[`dk.heat${who}`] ?? most));
 	$: mate = mateOf(String($save.pref['dk.mate'] ?? 'halo')) ?? mates[0];
 	$: withMate = mateLevel($save, mate) ? mate : mates[0];
+	$: liveDeck = deckLiveOf($roster, who, withMate.id);
 	$: line = mates.map((m) => ({ m, one: crewOf(m.id, $roster) })).map(({ m, one }) => ({ m, duty: one.duty, did: onDuty(one) ? weekOf(one) + 1 : one.duty === 'rest' ? -1 : 0 })).sort((a, b) => b.did - a.did);
 	$: day = dayKey();
 	$: daily = dailyOf(day);
@@ -61,7 +63,16 @@
 		sure = null;
 		if (kept) settleRun(kept);
 		result = null;
-		run = setOut($save, { hero: who, mate: withMate.id, heat, mode, day, seed: Math.floor(Math.random() * 4294967296) });
+		run = setOut($save, {
+			hero: who,
+			mate: withMate.id,
+			heat,
+			mode,
+			day,
+			seed: Math.floor(Math.random() * 4294967296),
+			liveHp: liveDeck.heroHp,
+			liveGold: liveDeck.mateGold
+		});
 		kept = null;
 		keep();
 		play('level');
@@ -172,7 +183,7 @@
 							<b>{h.name} <span class="g-tag">Lv.{lv[i].level}</span></b>
 							<span class="g-bar"><i style:width={`${(lv[i].into / lv[i].need) * 100}%`} style:background={h.color}></i></span>
 							<small>{heroNotes[i]}</small>
-							<small>生命 {LIVES[i] + heroLife(lv[i].level)} · 通关 {num($save, `dk.won.${i}`)} 次</small>
+							<small>生命 {LIVES[i] + heroLife(lv[i].level)}{who === i && liveDeck.heroHp ? `（+${liveDeck.heroHp} 在岗）` : ''} · 通关 {num($save, `dk.won.${i}`)} 次</small>
 						</button>
 					{/each}
 				</div>
@@ -186,9 +197,12 @@
 						</div>
 						<small>{heat ? `${heats.slice(Math.max(0, heat - 3), heat).join('；')}${heat > 3 ? `；以及前 ${heat - 3} 条` : ''}。奖励 +${heat * 12}%` : most ? '奖励照常。' : '通关一次，就打开危险 1，一共 20 级。'}</small>
 					</section>
-					<section class="g-card mate">
+					<section class="g-card mate" data-halo-deck-live-mate>
 						<img src={artUrl(`hface-${withMate.id}`)} alt="" />
-						<div><b>同行：{heroOf(withMate.id).name} <span class="g-tag">{mateLevel($save, withMate)} 级</span></b><small>{withMate.about(mateLevel($save, withMate))}</small></div>
+						<div>
+							<b>同行：{heroOf(withMate.id).name} <span class="g-tag">{mateLevel($save, withMate)} 级</span></b>
+							<small>{withMate.about(mateLevel($save, withMate))}{#if liveDeck.mateReason} · <b>{liveDeck.mateReason}</b>{/if}</small>
+						</div>
 						<button type="button" class="g-btn is-small" on:click={() => (tab = 'mates')}>换人</button>
 					</section>
 				</div>

@@ -1,9 +1,11 @@
 <script lang="ts">
 	// The games are what one does while anything runs (background runners, 精答, 讨论, 生图, 视频,
-	// 协作, 普通对话, or a pending command approval): show what is running, pause clock games when
-	// anything finishes or needs attention, and jump straight back with one tap.
+	// 协作, 普通对话, or a pending command approval): show what is running (compact mini ticker inside
+	// a game, full chips in the hall), pause clock games when anything finishes or needs attention,
+	// and handle live command approvals right inside 星港 without abandoning the current round.
 	import { onDestroy } from 'svelte';
 	import { hermesActiveRuns, hermesBackgroundRuns, workActivity } from '$lib/stores';
+	import { orbitApproval, setOrbitApprovalMinimized } from './approval-bridge';
 	import { artUrl } from './art';
 	import { buzz, play } from './sfx';
 	import {
@@ -18,21 +20,21 @@
 	/** Accepts either a bare chatId or an in-app href ("/answer/...", "/teams/...", "/c/..."). */
 	export let onOpen: (target: string) => void;
 	export let onFinished: () => void = () => {};
-	/** in a game: only the news, not the running state */
+	/** in a game: compact single-line live ticker instead of multi-row chips */
 	export let quiet = false;
 
 	let notices: WatchNotice[] = [];
 	let live: WatchItem[] = [];
 	let initialized = false;
+	let expanded = false;
 	let now = Date.now() / 1000;
-	const clock = setInterval(() => (now = Date.now() / 1000), 15_000);
 
 	let runners = $hermesBackgroundRuns ?? [];
 	let work = $workActivity ?? [];
 	let activeRuns = $hermesActiveRuns ?? [];
 
 	function sync() {
-		const next = collectWatchItems(runners, work, activeRuns);
+		const next = collectWatchItems(runners, work, activeRuns, now);
 		if (!initialized) {
 			initialized = true;
 			live = next;
@@ -46,7 +48,8 @@
 					text: item.title ? `命令等你审批：${item.title.slice(0, 26)}` : '有一条命令等你审批',
 					action: '去审批',
 					href: item.href,
-					icon: item.icon
+					icon: item.icon,
+					requestId: item.requestId
 				}));
 			if (urgent.length) {
 				notices = urgent;
@@ -55,6 +58,7 @@
 		}
 		const fresh = diffWatch(live, next);
 		live = next;
+		if (!live.length) expanded = false;
 		// Clear approval/waiting banners once the item is no longer waiting.
 		const stillWaiting = new Set(next.filter((i) => i.state === 'waiting').map((i) => `wait:${i.key}`));
 		notices = notices.filter((n) => !n.urgent || stillWaiting.has(n.key));
@@ -68,6 +72,11 @@
 		taskNews.update((n) => n + 1);
 		if (added.some((n) => n.kind === 'runner')) onFinished();
 	}
+
+	const clock = setInterval(() => {
+		now = Date.now() / 1000;
+		live = collectWatchItems(runners, work, activeRuns, now);
+	}, 15_000);
 
 	const offRunners = hermesBackgroundRuns.subscribe((rows) => {
 		runners = rows ?? [];
@@ -92,26 +101,95 @@
 	const dismiss = (key: string) => {
 		notices = notices.filter((n) => n.key !== key);
 	};
+
+	const canApproveInPlace = (requestId?: string) =>
+		!!$orbitApproval && (!requestId || $orbitApproval.request.request_id === requestId);
+
+	const openInPlace = () => {
+		play('tap');
+		setOrbitApprovalMinimized(false);
+	};
+
+	$: head = live.find((item) => item.state === 'waiting' || (item.quietMinutes ?? 0) > 0) ?? live[0] ?? null;
+	$: anyAlert = live.some((item) => item.state === 'waiting' || (item.quietMinutes ?? 0) > 0);
 </script>
+
+{#if $orbitApproval?.minimized}
+	<div class="news is-urgent" role="status" data-halo-port-notice="approval-minimized">
+		<img src={artUrl('icon-shield')} alt="" />
+		<span>命令审批已收起：{$orbitApproval.request.command?.slice(0, 26) || '等你处理'}</span>
+		<button type="button" class="g-btn is-small is-gold" data-halo-port-approve-here on:click={openInPlace}>原地审批</button>
+	</div>
+{/if}
 
 {#each notices as row (row.key)}
 	<div class="news" class:is-urgent={row.urgent} role="status" data-halo-port-notice={row.kind}>
 		<img src={artUrl(row.icon)} alt="" />
 		<span>{row.text}</span>
-		{#if row.href}
+		{#if row.kind === 'approval' && canApproveInPlace(row.requestId)}
+			<button type="button" class="g-btn is-small is-gold" data-halo-port-approve-here on:click={openInPlace}>原地审批</button>
+		{:else if row.href}
 			<button type="button" class="g-btn is-small {row.urgent ? 'is-gold' : 'is-mint'}" on:click={() => onOpen(row.href)}>{row.action}</button>
 		{/if}
 		<button type="button" class="g-x" aria-label="知道了" on:click={() => dismiss(row.key)}>×</button>
 	</div>
 {/each}
+
 {#if !quiet && live.length}
 	<div class="now" data-halo-port-live>
 		{#each live.slice(0, 4) as row (row.key)}
-			<button type="button" class:is-wait={row.state === 'waiting'} on:click={() => row.href && onOpen(row.href)}>
+			<button
+				type="button"
+				class:is-wait={row.state === 'waiting' || (row.quietMinutes ?? 0) > 0}
+				title={row.activity || runningCaption(row, now)}
+				on:click={() =>
+					row.kind === 'approval' && canApproveInPlace(row.requestId)
+						? openInPlace()
+						: row.href && onOpen(row.href)}
+			>
 				<img src={artUrl(row.icon)} alt="" />
 				<span>{runningCaption(row, now)}</span>
 			</button>
 		{/each}
+	</div>
+{:else if quiet && head}
+	<div class="mini-wrap" data-halo-port-mini>
+		<button
+			type="button"
+			class="mini-bar"
+			class:is-alert={anyAlert}
+			aria-expanded={expanded}
+			data-halo-port-mini-toggle
+			on:click={() => (expanded = !expanded)}
+		>
+			<img src={artUrl(head.icon)} alt="" />
+			<span class="mini-text">
+				<b>{runningCaption(head, now)}</b>
+				{#if head.activity}<small>{head.activity}</small>{/if}
+			</span>
+			{#if live.length > 1}<em class="mini-more">+{live.length - 1}</em>{/if}
+			<span class="mini-act">{expanded ? '收起' : '任务'}</span>
+		</button>
+		{#if expanded}
+			<ul class="mini-list" data-halo-port-mini-list>
+				{#each live.slice(0, 5) as row (row.key)}
+					<li class:is-alert={row.state === 'waiting' || (row.quietMinutes ?? 0) > 0}>
+						<img src={artUrl(row.icon)} alt="" />
+						<div class="mini-row">
+							<b>{runningCaption(row, now)}</b>
+							{#if row.activity || row.title}
+								<small>{row.activity || row.title}</small>
+							{/if}
+						</div>
+						{#if row.kind === 'approval' && canApproveInPlace(row.requestId)}
+							<button type="button" class="g-btn is-small is-gold" data-halo-port-approve-here on:click={openInPlace}>原地审批</button>
+						{:else if row.href}
+							<button type="button" class="g-btn is-small" on:click={() => onOpen(row.href)}>去看看</button>
+						{/if}
+					</li>
+				{/each}
+			</ul>
+		{/if}
 	</div>
 {/if}
 
@@ -157,6 +235,109 @@
 	}
 	.now button.is-wait {
 		background: #fff0cc;
+	}
+	.mini-wrap {
+		position: relative;
+		border-bottom: 2.5px solid var(--ink);
+		background: #f5ecff;
+	}
+	.mini-bar {
+		display: flex;
+		width: 100%;
+		align-items: center;
+		gap: 7px;
+		min-height: 34px;
+		padding: 3px 10px;
+		border: 0;
+		background: transparent;
+		color: var(--ink);
+		font-size: 12px;
+		text-align: left;
+		cursor: pointer;
+	}
+	.mini-bar.is-alert {
+		background: #ffeec2;
+	}
+	.mini-bar img,
+	.mini-list img {
+		width: 22px;
+		height: 22px;
+		flex: none;
+		border-radius: 50%;
+		border: 2px solid var(--ink);
+		object-fit: cover;
+	}
+	.mini-text {
+		display: flex;
+		flex: 1;
+		min-width: 0;
+		align-items: baseline;
+		gap: 6px;
+	}
+	.mini-text b {
+		flex: none;
+		font-weight: 850;
+		white-space: nowrap;
+	}
+	.mini-text small {
+		min-width: 0;
+		overflow: hidden;
+		text-overflow: ellipsis;
+		white-space: nowrap;
+	}
+	.mini-more {
+		flex: none;
+		padding: 0 6px;
+		border: 1.5px solid var(--ink);
+		border-radius: 999px;
+		background: var(--gold);
+		font-size: 11px;
+		font-style: normal;
+		font-weight: 900;
+	}
+	.mini-act {
+		flex: none;
+		padding: 1px 7px;
+		border: 1.5px solid var(--ink);
+		border-radius: 999px;
+		background: var(--paper);
+		font-size: 11px;
+		font-weight: 800;
+	}
+	.mini-list {
+		margin: 0;
+		padding: 6px 10px 8px;
+		list-style: none;
+		border-top: 2px dashed rgba(42, 20, 64, 0.2);
+		background: var(--paper);
+	}
+	.mini-list li {
+		display: flex;
+		align-items: center;
+		gap: 8px;
+		padding: 5px 4px;
+	}
+	.mini-list li + li {
+		border-top: 1.5px dashed rgba(42, 20, 64, 0.14);
+	}
+	.mini-list li.is-alert {
+		background: #fff7dd;
+		border-radius: 10px;
+	}
+	.mini-row {
+		flex: 1;
+		min-width: 0;
+	}
+	.mini-row b,
+	.mini-row small {
+		display: block;
+		overflow: hidden;
+		text-overflow: ellipsis;
+		white-space: nowrap;
+	}
+	.mini-row b {
+		font-size: 12.5px;
+		font-weight: 850;
 	}
 	img {
 		width: 28px;

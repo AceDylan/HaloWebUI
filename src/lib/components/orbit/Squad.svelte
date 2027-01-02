@@ -4,7 +4,10 @@
 	import { artUrl, fitCanvas, INK } from './art';
 	import { levelOf } from './base-data';
 	import { pic } from './base-draw';
+	import { roster } from './crew-live';
+	import { squadLiveOf } from './live-boosts';
 	import { masterBonus } from './mastery';
+	import { loadTotals, totals } from './records';
 	import { add, addToday, atLeast, change, earn, keepRound, keptRound, num, own, prefer, save } from './save';
 	import { buzz, play } from './sfx';
 	import { BENCH, bondBonus, bondLevel, BOND_STEPS, COLS, jobs, LEVEL_MAX, LIVES, members, pals, rankOf, ranks, REROLL, ROUNDS, ROWS, runes, XP_COST, xpFor, type RuneId } from './squad-data';
@@ -37,6 +40,7 @@
 	$: album = members.map((_, i) => num($save, `sq.m.${i}`));
 	$: arena = levelOf($save, 'arena');
 	$: won = members.map((_, i) => num($save, `sq.x.${i}`));
+	$: liveSquad = squadLiveOf($roster, $totals.teams ?? 0);
 	// fifteen rounds won before there were ranks are the first of them
 	$: beaten = Math.min(ranks.length, Math.max(num($save, 'sq.rank'), best >= ROUNDS ? 1 : 0));
 	$: rank = Math.max(1, Math.min(beaten + 1, ranks.length, Number($save.pref['sq.rank'] ?? beaten + 1)));
@@ -48,7 +52,7 @@
 	};
 	const keep = () => keepRound('squad', g && !g.over ? g : null);
 	function begin(old: Game | null = null) {
-		g = old ?? newGame((Date.now() ^ (Math.random() * 1e9)) >>> 0, rank);
+		g = old ?? newGame((Date.now() ^ (Math.random() * 1e9)) >>> 0, rank, liveSquad.startGold);
 		kept = null;
 		ended = told = null;
 		picked = null;
@@ -115,7 +119,7 @@
 		}
 		picked = null;
 		told = null;
-		fight = startFight(onBoard(g), foes, g.seed + g.round, g.runes, won);
+		fight = startFight(onBoard(g), foes, g.seed + g.round, g.runes, won, liveSquad.palBonus);
 		endIn = 1.1;
 		paused = false;
 		holdClose.set(() => (paused = true));
@@ -148,7 +152,7 @@
 	}
 	function finish() {
 		if (!g) return;
-		const coins = Math.round(payOf(g) * (1 + arena * 0.05 + masterBonus($save, 'squad')));
+		const coins = Math.round(payOf(g) * (1 + arena * 0.05 + masterBonus($save, 'squad') + liveSquad.coinBonus));
 		ended = { won: g.over === 'won', coins, wins: g.wins };
 		const wins = g.wins;
 		change((s) => {
@@ -387,6 +391,7 @@
 	}
 
 	onMount(() => {
+		void loadTotals(60_000);
 		let last = performance.now();
 		const loop = (now: number) => {
 			frame = requestAnimationFrame(loop);
@@ -530,7 +535,14 @@
 						<button type="button" class="g-btn" on:click={() => kept && quit(kept)}>散场结算</button>{/if}
 					<button type="button" class="g-btn is-coral" on:click={() => begin()}>新组一队</button>
 				</div>
-				<small>最多赢过 {best} 轮 · 打赢首领 {num($save, 'sq.boss')} 次{arena ? ` · 训练场让奖金 +${arena * 5}%` : ''}。这里的阵容和协作台真实的人员安排没有关系。</small>
+				<small>最多赢过 {best} 轮 · 打赢首领 {num($save, 'sq.boss')} 次{arena ? ` · 训练场让奖金 +${arena * 5}%` : ''}{liveSquad.teamsDone ? ` · 真实协作 ${liveSquad.teamsDone} 次（奖金 +${Math.round(liveSquad.coinBonus * 100)}%${liveSquad.startGold ? `，开局 +${liveSquad.startGold} 金币` : ''}）` : ''}。这里的阵容不影响协作台真实安排。</small>
+				<div class="live-leads" data-halo-squad-live>
+					{#each liveSquad.leads as lead (lead.who)}
+						<span class="g-tag" class:is-hot={lead.bonusPct > 0}>
+							{lead.name} 班 · {lead.reason}{lead.bonusPct ? `（攻血 +${lead.bonusPct}%）` : ''}
+						</span>
+					{/each}
+				</div>
 			</section>
 			<section class="g-card">
 				<div class="cap"><h3>队员名册</h3><small>三星收集 {album.filter((n) => n >= 3).length} / {members.length} · 一起赢得越多，默契越高，生命和伤害越高</small></div>
@@ -937,6 +949,16 @@
 		.acts .go {
 			min-width: 62px;
 		}
+	}
+	.live-leads {
+		display: flex;
+		flex-wrap: wrap;
+		justify-content: center;
+		gap: 6px;
+		margin-top: 8px;
+	}
+	.live-leads .is-hot {
+		background: #fff0b8;
 	}
 	@media (min-width: 640px) {
 		.both {

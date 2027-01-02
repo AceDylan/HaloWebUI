@@ -60,8 +60,8 @@ export interface Game {
 	runes?: RuneId[];
 	offer?: RuneId[] | null;
 }
-export function newGame(seed: number, rank = 1): Game {
-	const g: Game = { rank, runes: [], offer: null, round: 1, gold: 5, level: 3, xp: 0, lives: LIVES, units: [], shop: [], locked: false, streak: 0, wins: 0, ids: 1, seed, rolls: 0, over: '', endless: false, paid: 0 };
+export function newGame(seed: number, rank = 1, bonusGold = 0): Game {
+	const g: Game = { rank, runes: [], offer: null, round: 1, gold: 5 + Math.max(0, Math.min(3, Math.floor(bonusGold))), level: 3, xp: 0, lives: LIVES, units: [], shop: [], locked: false, streak: 0, wins: 0, ids: 1, seed, rolls: 0, over: '', endless: false, paid: 0 };
 	stock(g);
 	return g;
 }
@@ -290,14 +290,22 @@ export interface Fight {
 }
 export const FIGHT_SECONDS = 40;
 
-/** `won`: fights each member has won with this player, ever. */
-export function startFight(units: Unit[], enemies: Enemy[], seed: number, carried: RuneId[] = [], won: Record<number, number> = {}): Fight {
+/** `won`: fights each member has won with this player, ever. `palBonus`: optional per-pal live boost. */
+export function startFight(
+	units: Unit[],
+	enemies: Enemy[],
+	seed: number,
+	carried: RuneId[] = [],
+	won: Record<number, number> = {},
+	palBonus: readonly number[] = []
+): Fight {
 	const rune = (id: RuneId) => carried.filter((r) => r === id).length;
 	const few = units.length <= enemies.length ? 1 + rune('fury') * 0.28 : 1;
 	const on = Object.fromEntries(bondsOf(units).map((b) => [b.id, b.on]));
 	const all: Fighter[] = units.map((u) => {
 		const m = members[u.who];
-		const up = starUp(u.star) * (1 + bondBonus(bondLevel(won[u.who] ?? 0))) * (1 + (u.star === 1 ? rune('rookie') : u.star === 3 ? rune('elite') : 0) * 0.35);
+		const liveMul = 1 + Math.max(0, Math.min(0.1, palBonus[m.pal] ?? 0));
+		const up = starUp(u.star) * (1 + bondBonus(bondLevel(won[u.who] ?? 0))) * (1 + (u.star === 1 ? rune('rookie') : u.star === 3 ? rune('elite') : 0) * 0.35) * liveMul;
 		const life = m.hp * up * (1 + rune('vigor') * 0.2);
 		const dev = on.dev ?? 0;
 		return {

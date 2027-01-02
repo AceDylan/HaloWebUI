@@ -8,8 +8,12 @@ what kind of failure there was. No key, URL, client address, request or error te
 module: an error is told by its kind (``kind_of``).
 
 Names are what the clients ask for (``gpt-chat``), because that is what a feature is set to, with
-two exceptions: a pool (``auto-chat``) is told by the models that answered for it, and what the real
-Codex clients ask for is told as ``codex``.
+two exceptions: a pool (``auto-chat``) is told by the models that answered for it, as they name
+themselves, and what the real Codex clients ask for is told as ``codex``.
+
+Behind that name stand two more: ``upstream``, the version the gateway sent the call as, and
+``reported``, what the answer called itself, told only where that is another model. The gateway
+writes down the sent one when an answer names none, so without ``reported`` nothing was confirmed.
 """
 
 import re
@@ -30,6 +34,7 @@ CODEX = "codex"
 # a version by its number.
 _CODEX_ASKS = re.compile(r"^gpt-\d")
 _POOL = re.compile(r"^auto(?!-fast)")
+_NOBODY = ("auto", "ark-auto")  # a pool's own name instead of who answered
 _NAME = re.compile(r"[\w.:/*-]{1,120}")
 # Who asked, by the client's own word for itself.
 _SOURCES = (
@@ -142,8 +147,13 @@ def _window(since):
                     "gone": max(0, cell["gone"] - theirs["gone"]), "tokens": max(0, cell["tokens"] - theirs["tokens"]),
                     "cost": round(max(0, cell["cost"] - theirs["cost"]), 4)}
         if _POOL.match(name):
-            reached = [(_name(r.get("group")), _int(r.get("requests"))) for r in _rows("upstream_model", since, model=name)]
-            reached = [(who, n) for who, n in reached if who and not who.startswith(("auto", "ark-auto"))]
+            found = [(_name(r.get("group")), _int(r.get("requests")), _int(r.get("failed"))) for r in _rows("model", since, model=name)]
+            # model= also finds what was asked for by another name and led into this pool (auto-fast was, for
+            # two days, and failed 230 times): then only the answers tell who works here
+            strangers = sum(n for _, n, _ in found) > cell["n"]
+            found = [one for one in found if one[0] and not one[0].startswith(_NOBODY)]
+            answered = [(who, n - bad) for who, n, bad in found if n > bad]
+            reached = answered if strangers and answered else [(who, n) for who, n, _ in found]
             whole = sum(n for _, n in reached)
             for who, n in reached:
                 put(who, _share(cell, n, whole))
@@ -161,8 +171,16 @@ def _told_as(record):
     asked = _name(record.get("requested_model"))
     if record.get("client") == "codex" and _CODEX_ASKS.match(asked):
         return CODEX
-    upstream = _name(record.get("upstream_model"))
-    return upstream if _POOL.match(asked) and upstream and not upstream.startswith("auto") else asked
+    # the same name and the same left out as in _window, or a call would be counted under one and shown under another
+    answered = _name(record.get("final_model")) or _name(record.get("upstream_model"))
+    return answered if _POOL.match(asked) and answered and not answered.startswith(_NOBODY) else asked
+
+
+def _reported(record):
+    """What the answer called itself, if that is another model than was sent: "z-ai/glm-5" is glm-5."""
+    sent, said = _name(record.get("upstream_model")), _name(record.get("final_model"))
+    bare = lambda name: name.split("/")[-1].lower()  # noqa: E731
+    return said if sent and said and record.get("outcome") != "running" and bare(sent) != bare(said) else ""
 
 
 def _line(record, now):
@@ -172,6 +190,7 @@ def _line(record, now):
         "id": str(record.get("id") or "")[:40],
         "model": _told_as(record),
         "upstream": _name(record.get("upstream_model") or current.get("upstream_model")),
+        "reported": _reported(record),
         "channel": str(record.get("channel") or current.get("channel") or "")[:60],
         "at": at,
         "ms": _int(record.get("duration_ms")) or max(0, int((now - at) * 1000)),
@@ -239,7 +258,7 @@ def read(since):
         if len(feed) < FEED:
             feed.append({**line, "ok": ok, "gone": record.get("outcome") == "canceled"})
         if ok and name not in latest:
-            latest[name] = {key: line[key] for key in ("upstream", "channel", "at", "ms")}
+            latest[name] = {key: line[key] for key in ("upstream", "reported", "channel", "at", "ms")}
         hours.setdefault(name, [0] * 24)[max(0, min(23, 23 - int((now - line["at"]) // 3600)))] += 1
         sources[line["source"]] = sources.get(line["source"], 0) + 1
     found = {

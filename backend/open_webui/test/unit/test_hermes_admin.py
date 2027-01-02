@@ -244,10 +244,10 @@ def test_model_calls_keep_only_what_the_page_shows():
         "week": None,
         "days": [{"gpt-chat": 3, "none": 0}, "junk"],
         "running": [{"id": "r", "model": "gpt-chat", "at": 99, "source": "root", "error": "sk-abc"}],
-        "latest": {"gpt-chat": {"upstream": "gpt-6", "channel": "main", "at": 90, "ms": 5, "id": "x"}},
+        "latest": {"gpt-chat": {"upstream": "gpt-6", "reported": "gpt-6-mini", "channel": "main", "at": 90, "ms": 5, "id": "x"}},
         "hours": {"gpt-chat": [1, "x"] * 20},
         "sources": {"halo": 3, "root": 4},
-        "feed": [{"id": "f", "model": "gpt-chat", "ok": True, "gone": 1}],
+        "feed": [{"id": "f", "model": "gpt-chat", "reported": ["sk-abc"], "ok": True, "gone": 1}],
         "faults": [
             {"model": "gpt-chat", "channel": "main", "kind": "limit", "n": 2, "at": 90, "status": 429, "error": "sk-abc"},
             {"model": "gpt-chat", "kind": "anything", "n": 1},
@@ -258,10 +258,10 @@ def test_model_calls_keep_only_what_the_page_shows():
     assert out["week"] == {} and out["month"] == {}
     assert out["days"] == [{"gpt-chat": 3}]
     assert out["running"][0]["source"] == "halo"
-    assert out["latest"] == {"gpt-chat": {"upstream": "gpt-6", "channel": "main", "at": 90, "ms": 5}}
+    assert out["latest"] == {"gpt-chat": {"upstream": "gpt-6", "reported": "gpt-6-mini", "channel": "main", "at": 90, "ms": 5}}
     assert len(out["hours"]["gpt-chat"]) == 24
     assert out["sources"] == {"halo": 3}
-    assert out["feed"][0]["ok"] is True and out["feed"][0]["gone"] is False
+    assert out["feed"][0]["reported"] == "" and out["feed"][0]["ok"] is True and out["feed"][0]["gone"] is False
     assert [one["kind"] for one in out["faults"]] == ["limit"]
     assert out["served"] == ["gpt-chat"]
     assert "sk-abc" not in str(out)

@@ -1079,8 +1079,10 @@ export type ModelCalls = { n: number; bad: number; gone: number; ms: number; tok
 export type ModelCall = {
 	id: string;
 	model: string;
-	/** the version that really answered, and the channel it came over */
+	/** the version the gateway sent it as, and the channel it went over */
 	upstream: string;
+	/** what the answer called itself, only where that is another model (a relay may have its own names) */
+	reported?: string;
 	channel: string;
 	/** seconds */
 	at: number;
@@ -1098,7 +1100,7 @@ export type GatewayCalls = {
 	/** calls by model of each day, today first */
 	days: Array<Record<string, number>>;
 	running: ModelCall[];
-	latest: Record<string, Pick<ModelCall, 'upstream' | 'channel' | 'at' | 'ms'>>;
+	latest: Record<string, Pick<ModelCall, 'upstream' | 'reported' | 'channel' | 'at' | 'ms'>>;
 	/** the last 24 hours by model, the present one last */
 	hours: Record<string, number[]>;
 	sources: Partial<Record<ModelCall['source'], number>>;

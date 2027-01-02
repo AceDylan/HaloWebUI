@@ -51,6 +51,20 @@ describe('who is on duty', () => {
 		// those the client broke off are nobody's fault
 		expect(wellOf(one.calls.week)).toBe(86.7);
 	});
+	it('tells another name of the answer beside the version sent, and leaves the work where it was', () => {
+		const list = rosterOf(
+			book({
+				week: { 'gpt-image': cell(6), 'hy4-flash-free': cell(2) },
+				latest: {
+					'gpt-image': { upstream: 'gpt-image-2.6-sunburst', reported: 'gpt-image-2-codex', channel: 'magpie', at: 50, ms: 1 },
+					'hy4-flash-free': { upstream: 'deepseek-v4.1-flash', reported: 'hy4-flash-free', channel: 'gugu', at: 20, ms: 1 }
+				}
+			}),
+			[], {}, [], now
+		);
+		expect(lineOf(crewOf('image', list))).toBe('gpt-image-2.6-sunburst（上游自报 gpt-image-2-codex） · magpie');
+		expect(['image', 'codex', 'halo', 'deepseek'].map((id) => crewOf(id as 'gpt', list).calls.week.n)).toEqual([6, 0, 2, 0]);
+	});
 	it('never says somebody is off the gateway who was called there this month', () => {
 		const line = (id: string, list = rosterOf(book({ month: { 'claude-chat': cell(28), codex: cell(283), 'kimi-chat': cell(3) }, hours: { 'kimi-chat': Array(24).fill(1) } }, { month: { 'hermes-agent': 3 } }), [task('officlaude', 60), task('codex', 60), task('offiagy', 60)], {}, [], now)) => lineOf(crewOf(id as 'gpt', list));
 		expect(['claude', 'codex', 'kimi'].map((id) => line(id))).toEqual(['claude-chat · 近一天没走网关', 'codex · 近一天没走网关', 'kimi-chat · 近一天没接成功过']);

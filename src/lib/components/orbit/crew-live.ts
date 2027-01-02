@@ -3,7 +3,7 @@
  * itself keeps (answers by model, finished background tasks). Nobody is on duty by being listed
  * here: a model that is switched off in the gateway goes to sleep by itself, one that comes back wakes. */
 import { derived, get, writable } from 'svelte/store';
-import { type FaultKind, getOrbitCrew, type ModelCall, type ModelCalls, type ModelFault, type OrbitCrew, type OrbitSave, type OrbitTotals, type RunnerVoyage } from '$lib/apis/hermes';
+import { type FaultKind, type GatewayCalls, getOrbitCrew, type ModelCall, type ModelCalls, type ModelFault, type OrbitCrew, type OrbitSave, type OrbitTotals, type RunnerVoyage } from '$lib/apis/hermes';
 import { hermesBackgroundRuns } from '$lib/stores';
 import { type Hero, heroes, heroFor, type HeroId } from './heroes';
 import { CRATES_FROM, pilotOf } from './pilots';
@@ -31,7 +31,7 @@ export interface CrewNow {
 	/** calls of each of the last 24 hours, the present one last */
 	hours: number[];
 	/** the last call that went well: the version behind the name, and its channel */
-	last: { model: string; upstream: string; channel: string; at: number; ms: number } | null;
+	last: ({ model: string } & GatewayCalls['latest'][string]) | null;
 	running: ModelCall[];
 	/** background tasks of theirs that run now */
 	out: number;
@@ -161,10 +161,12 @@ export function rosterOf(
 	}
 	return [...all.values()];
 }
+/** The version a call went out as; what answered is told beside it where it gave another name. */
+export const versionOf = (call: Pick<ModelCall, 'upstream' | 'reported'>) => (call.reported ? `${call.upstream}（上游自报 ${call.reported}）` : call.upstream);
 /** What a partner is connected to right now. The gateway tells the last call of the last 24 hours only:
  * without one it was not asked there today, which is not the same as never being there. */
 export function lineOf(one: CrewNow): string {
-	if (one.last) return `${one.last.upstream} · ${one.last.channel}`;
+	if (one.last) return `${versionOf(one.last)} · ${one.last.channel}`;
 	if (one.names.length) return `${one.names[0]} · ${one.hours.some((n) => n > 0) ? '近一天没接成功过' : '近一天没走网关'}`;
 	if (one.hero.id === 'hermes') return '走 Hermes 自己的主模型';
 	return one.tasks.month ? '走自己的命令行，不经过网关' : '最近没有调用';

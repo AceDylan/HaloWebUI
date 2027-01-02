@@ -473,7 +473,7 @@ describe('调度塔 and 星门讨伐', () => {
 		calls: {
 			at: now, midnight: now - 3600, today: { 'gpt-chat': cell(40), 'baai/bge-m3': cell(60) }, week: { 'gpt-chat': cell(90, { bad: 9 }), 'baai/bge-m3': cell(300) }, month: { 'gpt-chat': cell(400), 'glm-chat': cell(3) },
 			days: [{ 'gpt-chat': 40 }], running: [{ id: 'r', model: 'gpt-chat', upstream: 'gpt-6.2-sol', channel: 'main', at: now - 9, ms: 0, source: 'halo' }], latest: { 'gpt-chat': { upstream: 'gpt-6.2-sol', channel: 'main', at: now - 90, ms: 4100 } },
-			hours: { 'gpt-chat': Array(24).fill(2) }, sources: { halo: 100 }, feed: [{ id: 'f', model: 'baai/bge-m3', upstream: 'BAAI/bge-m3', channel: 'flow', at: now - 20, ms: 200, source: 'halo', ok: true, gone: false }],
+			hours: { 'gpt-chat': Array(24).fill(2) }, sources: { halo: 100 }, feed: [{ id: 'f', model: 'baai/bge-m3', upstream: 'BAAI/bge-m3', channel: 'flow', at: now - 20, ms: 200, source: 'halo', ok: true, gone: false }, { id: 'g', model: 'gpt-image', upstream: 'gpt-image-2.6-sunburst', reported: 'gpt-image-2-codex', channel: 'main', at: now - 30, ms: 200, source: 'halo', ok: true, gone: false }],
 			faults: [{ model: 'gpt-chat', channel: 'main', kind: 'limit', n: 9, at: Math.floor(now) - 600, status: 429 }], served: ['gpt-chat', 'glm-chat', 'claude*']
 		},
 		offline: null,
@@ -511,6 +511,8 @@ describe('调度塔 and 星门讨伐', () => {
 		q('[data-halo-crew-tab=line]').click();
 		await sleep(20);
 		expect(document.body.textContent).toContain('gpt-chat → gpt-6.2-sol');
+		expect(document.body.textContent).toContain('gpt-image-2.6-sunburst（上游自报 gpt-image-2-codex） · main');
+		expect(document.body.textContent).toContain('BAAI/bge-m3 · flow');
 		expect(document.body.textContent).toContain('限流门神');
 		q('[data-halo-crew-tab=use]').click();
 		await sleep(20);

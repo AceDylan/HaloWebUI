@@ -413,6 +413,7 @@ def _call(raw) -> dict:
         "id": _text(raw.get("id"))[:40],
         "model": _text(raw.get("model"))[:120],
         "upstream": _text(raw.get("upstream"))[:120],
+        "reported": _text(raw.get("reported"))[:120],
         "channel": _text(raw.get("channel"))[:60],
         "at": _count(raw.get("at")) or 0,
         "ms": _count(raw.get("ms")) or 0,
@@ -436,7 +437,7 @@ def normalize_model_calls(body: dict) -> dict:
         "days": [counts(day) for day in _dicts(body.get("days"), 7)],
         "running": [_call(one) for one in _dicts(body.get("running"), 40)],
         "latest": {
-            name[:120]: {key: value for key, value in _call(one).items() if key in ("upstream", "channel", "at", "ms")}
+            name[:120]: {key: value for key, value in _call(one).items() if key in ("upstream", "reported", "channel", "at", "ms")}
             for name, one in (body.get("latest") or {}).items()
             if isinstance(name, str) and isinstance(one, dict)
         } if isinstance(body.get("latest"), dict) else {},

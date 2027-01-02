@@ -5,7 +5,7 @@
 	import type { ModelCall } from '$lib/apis/hermes';
 	import { user } from '$lib/stores';
 	import { artUrl } from './art';
-	import { byDuty, crewBook, crewLost, type CrewNow, dutyNames, dutyWaiting, faultNames, lineOf, liveOf, loadCrew, onDuty, rooms, roomOf, roster, takeDuty, wellOf } from './crew-live';
+	import { byDuty, crewBook, crewLost, type CrewNow, dutyNames, dutyWaiting, faultNames, lineOf, liveOf, loadCrew, onDuty, rooms, roomOf, roster, takeDuty, versionOf, wellOf } from './crew-live';
 	import { heroArt, heroDeeds, heroFor, heroOf } from './heroes';
 	import { nextLevelAt, pilotLevel, type Fleet } from './orbit';
 	import { loadTotals, totals } from './records';
@@ -160,7 +160,7 @@
 					<div class="head"><h3>刚刚</h3><span class="g-tag">最近 {calls.feed.length} 次</span></div>
 					<ul class="feed">
 						{#each calls.feed as call (call.id)}{@const hero = heroOf(heroFor(call.model))}
-							<li><img src={artUrl(`hface-${hero.id}`)} alt="" /><div><b>{hero.name}<small>{call.model}</small></b><small>{call.upstream} · {call.channel} · {SOURCES[call.source]}</small></div><span><i class:is-bad={!call.ok && !call.gone}>{call.ok ? '好了' : call.gone ? '对方先走' : '失败'}</i><small>{secs(call.ms)} · {clockOf(call.at)}</small></span></li>
+							<li><img src={artUrl(`hface-${hero.id}`)} alt="" /><div><b>{hero.name}<small>{call.model}</small></b><small>{versionOf(call)} · {call.channel} · {SOURCES[call.source]}</small></div><span><i class:is-bad={!call.ok && !call.gone}>{call.ok ? '好了' : call.gone ? '对方先走' : '失败'}</i><small>{secs(call.ms)} · {clockOf(call.at)}</small></span></li>
 						{/each}
 					</ul>
 				</section>
@@ -331,11 +331,13 @@
 		background: var(--gold);
 	}
 	.ver {
+		display: -webkit-box;
 		overflow: hidden;
 		font-size: 12px;
 		font-weight: 700;
-		text-overflow: ellipsis;
-		white-space: nowrap;
+		overflow-wrap: anywhere;
+		-webkit-box-orient: vertical;
+		-webkit-line-clamp: 2;
 	}
 	.hours {
 		display: flex;

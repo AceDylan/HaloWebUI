@@ -41,9 +41,13 @@ class FakeGateway:
         assert path == "usage/summary"
         groups = {}
         for r in rows:
-            if q.get("client", r["client"]) != r["client"] or q.get("model", r["requested_model"]) != r["requested_model"]:
+            # model= is any of its names, as the gateway has it
+            names = (r["requested_model"], r.get("resolved_model"), r["upstream_model"], r.get("final_model"))
+            if q.get("client", r["client"]) != r["client"] or q.get("model", r["requested_model"]) not in names:
                 continue
-            row = groups.setdefault(r[q["by"]], {"group": r[q["by"]], "requests": 0, "failed": 0, "canceled": 0, "avg_ms": 900, "input_tokens": 0, "output_tokens": 0, "cost": 0.0})
+            # by=model is the name the answer gave itself, or what was sent if it gave none
+            group = r.get("final_model") or r["upstream_model"] if q["by"] == "model" else r[q["by"]]
+            row = groups.setdefault(group, {"group": group, "requests": 0, "failed": 0, "canceled": 0, "avg_ms": 900, "input_tokens": 0, "output_tokens": 0, "cost": 0.0})
             row["requests"] += 1
             row["failed"] += r["outcome"] in ("failed", "canceled")
             row["canceled"] += r["outcome"] == "canceled"
@@ -76,7 +80,7 @@ def test_calls_are_told_by_day_and_what_runs_apart(gateway):
     assert found["week"]["gpt-chat"]["n"] == 5
     assert [day.get("gpt-chat", 0) for day in found["days"]] == [3, 1, 0, 1, 0, 0, 0]
     assert [one["model"] for one in found["running"]] == ["gemini-chat"]
-    assert found["latest"] == {"gpt-chat": {"upstream": "gpt-chat-real", "channel": "main", "at": NOW - 60, "ms": 900}}
+    assert found["latest"] == {"gpt-chat": {"upstream": "gpt-chat-real", "reported": "", "channel": "main", "at": NOW - 60, "ms": 900}}
     assert found["hours"]["gpt-chat"][22:] == [1, 2] and len(found["hours"]["gpt-chat"]) == 24
 
 
@@ -87,6 +91,43 @@ def test_a_pool_is_told_by_who_answered_and_the_real_codex_as_itself(gateway):
     ])
     today = model_calls.read(MIDNIGHT)["today"]
     assert {name: cell["n"] for name, cell in today.items()} == {"deepseek-v4": 1, "gemini-4": 1, "auto-fast": 1, "codex": 1, "gpt-6.2-sol": 1}
+
+
+def test_a_pool_goes_by_the_name_the_answer_gave_itself(gateway):
+    gateway([
+        call("auto-chat", upstream_model="deepseek-v4", final_model="hy4-free"), call("auto-chat", NOW - 90, upstream_model="auto-chat", final_model="kimi-k3"),
+        call("auto-chat", NOW - 120, "failed", upstream_model="deepseek-v4"), call("auto-chat", NOW - 5, "running", upstream_model="deepseek-v4"),
+        call("auto-fast", upstream_model="deepseek-v4", final_model="hy4-free"),
+    ])
+    found = model_calls.read(MIDNIGHT)
+    counted = {"hy4-free": 1, "kimi-k3": 1, "deepseek-v4": 1, "auto-fast": 1}
+    assert all({name: cell["n"] for name, cell in found[span].items()} == counted for span in ("today", "week", "month"))
+    assert found["days"][0] == counted
+    # counted under one name, shown under the same
+    assert {one["model"] for one in found["feed"]} == set(counted) and [one["model"] for one in found["running"]] == ["deepseek-v4"]
+    assert found["latest"]["hy4-free"]["upstream"] == "deepseek-v4" and found["latest"]["hy4-free"]["reported"] == "hy4-free"
+
+
+def test_what_another_name_led_into_a_pool_does_not_weigh_on_it(gateway):
+    led = {"resolved_model": "auto-chat", "upstream_model": "deepseek-v4", "final_model": "deepseek-v4"}
+    gateway([
+        *(call("auto-chat", NOW - 60 - i, upstream_model="deepseek-v4", final_model="hy4-free") for i in range(8)),
+        *(call("auto-chat", NOW - 90 - i, final_model="kimi-k3") for i in range(2)),
+        *(call("auto-fast", NOW - 200 - i, "failed", **led) for i in range(30)),
+    ])
+    today = model_calls.read(MIDNIGHT)["today"]
+    assert {name: cell["n"] for name, cell in today.items()} == {"auto-fast": 30, "hy4-free": 8, "kimi-k3": 2}
+
+
+def test_another_name_of_the_answer_is_told_beside_the_one_sent_and_moves_nobody(gateway):
+    gateway([
+        call("gpt-image", upstream_model="gpt-image-2.6", final_model="gpt-image-2-codex"), call("gpt-chat", final_model="gpt-chat-real"),
+        call("glm-chat", upstream_model="glm-5.3", final_model="z-ai/GLM-5.3"), call("grok-chat", NOW - 3, "running", final_model="other"), call("kimi-chat"),
+    ])
+    found = model_calls.read(MIDNIGHT)
+    assert {name: one["reported"] for name, one in found["latest"].items()} == {"gpt-image": "gpt-image-2-codex", "gpt-chat": "", "glm-chat": "", "kimi-chat": ""}
+    assert found["today"]["gpt-image"]["n"] == 1 and "gpt-image-2-codex" not in found["today"]
+    assert found["running"][0]["reported"] == ""
 
 
 def test_failures_go_by_their_kind_and_never_tell_the_text(gateway):

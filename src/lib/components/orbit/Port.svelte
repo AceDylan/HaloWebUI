@@ -4,7 +4,7 @@
 	import { getGalleryAlbums, type GalleryAlbum } from '$lib/apis/image-studio';
 	import { cards, ownedOf } from './alchemy-data';
 	import { artUrl } from './art';
-	import { byDuty, crewBook, dutyNames, dutyWaiting, loadCrew, onDuty, roster } from './crew-live';
+	import { byDuty, crewBook, dutyNames, dutyWaiting, loadCrew, onDuty, roster, versionOf } from './crew-live';
 	import { heroDeeds } from './heroes';
 	import { ROUNDS, gateStars, STAGES, worlds } from './gate-data';
 	import { incomeOf, portLevel, portTitle, readLayout, buildingOf, takeIncome, waitingOf, type Item } from './base-data';
@@ -323,7 +323,7 @@
 					<span class="g-tag">{n ? `Lv.${lv}` : '新来的'}</span>
 					<span class="g-bar"><i style:width={`${n ? ((n - (lv - 1) ** 2) / (lv ** 2 - (lv - 1) ** 2)) * 100 : 0}%`} style:background={c.hero.color}></i></span>
 				</span>
-				<small>今天 {did || '还没开工'}{c.last ? ` · ${c.last.upstream}` : ''}</small>
+				<small>今天 {did || '还没开工'}{c.last ? ` · ${versionOf(c.last)}` : ''}</small>
 			</button>
 		{/each}
 		<button type="button" class="g-card all" on:click={() => go('crew')} data-halo-port-crew>
@@ -682,6 +682,8 @@
 	}
 	.crew button > small {
 		grid-column: 1 / -1;
+		min-width: 0;
+		overflow-wrap: anywhere;
 	}
 	.foot {
 		margin: 0;

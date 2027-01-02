@@ -1,15 +1,11 @@
 /**
- * 视频工作台 · 片场场记板与预埋审片单 (VideoClapper):
- * Turns the long 3-8 minute video generation wait into an interactive director's clapperboard:
- * translates raw video steps into film-set stages, lets the user pre-plant 1-4 QA watchpoints
- * while rendering (字幕 / 音画 / 画面 / 配乐 / 片头 / 自定义), and automatically converts them
- * into a check-off list once the render finishes (copying flagged issues straight into a crisp
- * revision brief — never auto-sends).
+ * 等片时想盯的地方 (part of 找茬审片): while a video is being made one writes down 1-4 things to
+ * look at (字幕 / 音画 / 画面 / 配乐 / 片头 / 自定义). They lie next to the player when it is watched
+ * (VideoHunt.svelte): one press marks the place with the reason. A film without 自动审片's list is
+ * gone through on its card instead, and what has to change goes into 再改一版, never by itself.
  */
-import type { OrbitSave } from '$lib/apis/hermes';
-import { CLAPPER_COINS, marked, takePerk } from './perk';
 import { pilotOf } from './pilots';
-import { add, num } from './save';
+import { syncedRows } from './synced';
 
 export type CheckVerdict = 'pending' | 'ok' | 'fix';
 
@@ -53,6 +49,7 @@ export interface VideoTaskLike {
 	round?: number;
 	steps?: number;
 	now?: string;
+	review?: { findings: readonly unknown[] } | null;
 }
 
 const STORAGE_KEY = 'halo.orbit.clapper.v1';
@@ -69,19 +66,19 @@ export function clapperStageOf(task: VideoTaskLike): ClapperStageInfo {
 	const now = (task.now || '').toLowerCase();
 
 	if (task.state === 'done') {
-		return { take, sceneLabel: '杀青待验片', slateNote: '成片已入库，按预埋清单逐项过一遍', pilotIdx, progressPct: 100 };
+		return { take, sceneLabel: '成片做好了', slateNote: '等片时想盯的地方，看一遍，要改的点一下', pilotIdx, progressPct: 100 };
 	}
 	if (task.state === 'replied') {
 		return { take, sceneLabel: '小样定妆中', slateNote: '导演先看小样，确认风格再大场开拍', pilotIdx, progressPct: 45 };
 	}
 	if (task.state === 'failed' || task.state === 'stopped') {
-		return { take, sceneLabel: '片场暂停', slateNote: '已埋好的审片关注点依然保留', pilotIdx, progressPct: 0 };
+		return { take, sceneLabel: '片场暂停', slateNote: '记下的几处还留着', pilotIdx, progressPct: 0 };
 	}
 	if (/审片|review|检查|核对/.test(now)) {
 		return { take, sceneLabel: '后期审片室', slateNote: '正在自动巡检画面和音画同步', pilotIdx, progressPct: 88 };
 	}
 	if (/合成|剪辑|渲染|ffmpeg|remotion|导出/.test(now)) {
-		return { take, sceneLabel: '主片剪辑渲染', slateNote: '镜头正在拼装压制，最适合先埋审片清单', pilotIdx, progressPct: 72 };
+		return { take, sceneLabel: '主片剪辑渲染', slateNote: '镜头正在拼装压制，先记下一会儿想盯的地方', pilotIdx, progressPct: 72 };
 	}
 	if (/图|画面|分镜|小样|封面/.test(now)) {
 		return { take, sceneLabel: '美术分镜拍摄', slateNote: '正在逐帧生成视觉素材', pilotIdx, progressPct: 52 };
@@ -93,7 +90,7 @@ export function clapperStageOf(task: VideoTaskLike): ClapperStageInfo {
 	return {
 		take,
 		sceneLabel: '剧本筹备开拍',
-		slateNote: '趁片场在拍，提前点 1–4 项一会儿重点查的细节',
+		slateNote: '趁还在做，先点 1 到 4 处一会儿想盯的地方',
 		pilotIdx,
 		progressPct: stepBoost
 	};
@@ -104,27 +101,7 @@ interface StoredClapper {
 	updatedAt: number;
 }
 
-function readStore(): Record<string, StoredClapper> {
-	try {
-		const raw = localStorage.getItem(STORAGE_KEY);
-		if (!raw) return {};
-		const parsed = JSON.parse(raw);
-		return parsed && typeof parsed === 'object' ? parsed : {};
-	} catch {
-		return {};
-	}
-}
-
-function writeStore(map: Record<string, StoredClapper>) {
-	try {
-		const kept = Object.entries(map)
-			.sort((a, b) => (b[1]?.updatedAt ?? 0) - (a[1]?.updatedAt ?? 0))
-			.slice(0, MAX_TASKS);
-		localStorage.setItem(STORAGE_KEY, JSON.stringify(Object.fromEntries(kept)));
-	} catch {
-		// storage unavailable
-	}
-}
+const { read: readStore, write: writeStore } = syncedRows<StoredClapper>('play.clapper', STORAGE_KEY, MAX_TASKS, (row) => row.updatedAt);
 
 export function loadClapperChecks(key: string): DirectorCheck[] {
 	if (!key) return [];
@@ -161,26 +138,9 @@ export function buildClapperRevision(title: string, checks: DirectorCheck[]): st
 	return `成片${title ? `「${title}」` : ''}验片发现以下 ${fixes.length} 处需要返工调整：\n${lines.join('\n')}`;
 }
 
-export const clapperRewarded = (s: OrbitSave, key: string) => marked(s, 'clapper', key);
-
-/** Settle director checklist verification once the video finishes (call inside `change`). */
-export function claimClapperReward(s: OrbitSave, key: string, checks: DirectorCheck[]): number {
-	const judged = checks.filter((c) => c.verdict !== 'pending');
-	if (!checks.length || judged.length < checks.length) return 0;
-	const fresh = !marked(s, 'clapper', key);
-	const paid = takePerk(s, 'clapper', key, CLAPPER_COINS);
-	if (fresh) {
-		const fixes = checks.filter((c) => c.verdict === 'fix').length;
-		add(s, 'clapper.checks', checks.length);
-		if (fixes > 0) add(s, 'clapper.fixes', fixes);
-	}
-	return paid;
-}
-
-export function clapperStatsOf(s: OrbitSave) {
-	return {
-		runs: num(s, 'perk.clapper'),
-		checks: num(s, 'clapper.checks'),
-		fixes: num(s, 'clapper.fixes')
-	};
-}
+/** In the words of 找茬's own reasons where there is one, so that 常改的地方 counts it too. */
+const AS_REASON: Record<string, string> = { sub: '字幕错', sync: '画面和旁白对不上', bgm: '声音不对' };
+export const reasonOfCheck = (check: DirectorCheck) => AS_REASON[check.id] ?? check.label;
+/** Those of one's own list that no mark is about. */
+export const unmarked = (checks: readonly DirectorCheck[], marks: readonly { text: string }[]) =>
+	checks.filter((check) => !marks.some((mark) => mark.text.includes(reasonOfCheck(check))));

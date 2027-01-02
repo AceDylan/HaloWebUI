@@ -108,6 +108,22 @@ it('says why an answer did not go in and lets it be sent again', async () => {
 	expect(hermes.answerTaskInboxAsk.mock.calls[1].slice(1)).toEqual(['hermes:c1', { choice: 'deny', ref: 'r1' }]);
 });
 
+it('lets a command that is too long to be shown whole only be refused here', async () => {
+	hermes.getTaskInbox.mockResolvedValue(inbox({ attention: [row('hermes:c2', { kind: 'hermes', source: 'web', href: '/c/c2' })] }));
+	hermes.getTaskInboxAsk.mockResolvedValue({
+		type: 'approval', ref: 'r2', command: 'echo 1 && …', cut: true, description: '',
+		choices: [{ key: 'once', label: '允许（这一次）' }, { key: 'always', label: '总是允许' }, { key: 'deny', label: '拒绝' }]
+	});
+	await mount();
+	await until(() => button('拒绝'));
+	expect(button('允许（这一次）')).toBeUndefined();
+	expect(button('总是允许')).toBeUndefined();
+	expect(document.body.querySelector('[data-halo-task-ask-cut]')).toBeTruthy();
+	button('去看全文').click();
+	expect(opened).toEqual(['/c/c2']);
+	expect(hermes.answerTaskInboxAsk).not.toHaveBeenCalled();
+});
+
 it("sends a team member's question to the team, and opens what cannot be answered here", async () => {
 	hermes.getTaskInbox.mockResolvedValue(inbox({
 		attention: [

@@ -5,8 +5,10 @@
 	import { onMount } from 'svelte';
 	import './play-bar.css';
 	import { toast } from 'svelte-sonner';
-	import { copyToClipboard } from '$lib/utils/clipboard';
+	import { fillChat } from '$lib/utils/prefill';
 	import { artUrl } from './art';
+	import { offPlays } from './off';
+	import PlayOff from './PlayOff.svelte';
 	import { change, closeSave, openSave, save } from './save';
 	import {
 		buildCorrectionPrompt,
@@ -66,20 +68,17 @@
 		}
 	}
 
-	async function copyCorrection() {
+	function askFix() {
 		const verdict: VerifyVerdict =
 			chosen ?? (off ? 'bug' : 'note');
 		const text = buildCorrectionPrompt(quote, replyText, verdict);
 		if (!text) return;
-		if (await copyToClipboard(text)) {
-			toast.success(verdict === 'bug' ? '已复制修正指令，可粘贴回主对话' : '已复制追问指令');
-		} else {
-			toast.error('复制失败');
-		}
+		fillChat(text);
+		toast.success('已填进对话的输入框，看过再发');
 	}
 </script>
 
-{#if ready && done && !busy && replyText.trim() !== ''}
+{#if ready && done && !busy && replyText.trim() !== '' && !$offPlays.has('selection-verify')}
 	<section class="plb not-prose halo-own-size" aria-label="选句证物官" data-halo-selection-verify={threadId}>
 		<div class="plb-row" role="group" aria-label={isVerify ? '核实后盖章' : '留档'}>
 			<img class="plb-icon" src={artUrl('icon-glass')} alt="" />
@@ -113,11 +112,12 @@
 				记入要点
 			</button>
 			{#if chosen === 'bug' || off}
-				<button type="button" class="plb-btn is-main" data-halo-sv-copy on:click={copyCorrection}>复制修正指令</button>
+				<button type="button" class="plb-btn is-main" data-halo-sv-copy on:click={askFix}>带去让它改</button>
 			{/if}
 			{#if rewarded}
 				<span class="plb-done" role="status" data-halo-sv-done>✓ 已盖章{#if paid}<em>+{paid} 星币</em>{/if}</span>
 			{/if}
+			<PlayOff id="selection-verify" />
 		</div>
 	</section>
 {/if}

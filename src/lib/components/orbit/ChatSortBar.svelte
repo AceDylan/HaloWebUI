@@ -7,6 +7,8 @@
 	import './play-bar.css';
 	import { toast } from 'svelte-sonner';
 	import { artUrl } from './art';
+	import { offPlays } from './off';
+	import PlayOff from './PlayOff.svelte';
 	import {
 		claimSortReward,
 		SORT_ROUND_GOAL,
@@ -126,7 +128,7 @@
 	}
 </script>
 
-{#if ready && folders.length > 0 && (unfiled.length > 0 || movedInRound > 0)}
+{#if ready && folders.length > 0 && (unfiled.length > 0 || movedInRound > 0) && !$offPlays.has('chat-sort')}
 	<section class="plb not-prose halo-own-size" aria-label="对话分拣快闪赛" data-halo-chat-sort>
 		<header class="plb-head">
 			<img class="plb-icon" src={artUrl('icon-parcel')} alt="" />
@@ -165,6 +167,7 @@
 					{open ? '收起' : '开始分拣'}
 				</button>
 			</div>
+			<PlayOff id="chat-sort" />
 		</header>
 
 		{#if open}

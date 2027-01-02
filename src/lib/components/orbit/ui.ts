@@ -4,6 +4,29 @@ import { writable } from 'svelte/store';
  * the window and × then call it (it pauses) instead of closing. */
 export const holdClose = writable<(() => void) | null>(null);
 
+/** The window of 星港 is put aside with a round under way (one went to approve a command or read a
+ * report): games neither draw, listen to keys nor sound, until `backToRound` shows it again. */
+export const resting = writable(false);
+export const backToRound = writable<(() => void) | null>(null);
+
+/** The sheets that lie open in a room, the last one on top: Esc and the phone's own way back close
+ * that one first, and not the whole window (Panel.svelte). For onMount: what it returns takes it off. */
+export const sheets: Array<() => void> = [];
+export function sheetOpen(close: () => void) {
+	sheets.push(close);
+	return () => void (sheets.includes(close) && sheets.splice(sheets.lastIndexOf(close), 1));
+}
+
+/** Out of the port to a page, from wherever one is in it; a round under way waits (Panel.svelte). */
+export const portGo = writable<((href: string) => void) | null>(null);
+
+/** The hall is entered for a 真事卡: it deals one as soon as it knows what waits. */
+export const askErrand = writable(false);
+
+/** A question or a command to approve lies over the room (Panel.svelte): what runs by itself there
+ * and has nothing to pause waits for it. */
+export const covered = writable(false);
+
 /** One more each time a real task ends: a game that runs by the clock pauses. */
 export const taskNews = writable(0);
 

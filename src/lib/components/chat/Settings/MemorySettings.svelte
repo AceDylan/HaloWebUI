@@ -6,7 +6,8 @@
 	import { onMount } from 'svelte';
 	import { toast } from 'svelte-sonner';
 
-	import { settings } from '$lib/stores';
+	import { playOn } from '$lib/components/orbit/on';
+	import { settings, user } from '$lib/stores';
 	import {
 		addNewMemory,
 		deleteMemoriesByUserId,
@@ -186,6 +187,11 @@
 			{enabled ? '还没有记下任何东西。' : '还没有记下任何东西。打开上面的开关后，AI 才会在对话里记。'}
 		</div>
 	{:else}
+		{#if $playOn && $user?.id}
+			{#await import('$lib/components/orbit/MemorySort.svelte') then { default: MemorySort }}
+				<MemorySort owner={$user.id} {memories} onChanged={load} />
+			{:catch}<!-- optional play layer -->{/await}
+		{/if}
 		<ul class="space-y-1.5" data-memory-list>
 			{#each memories as memory (memory.id)}
 				<li class="glass-item flex items-start gap-2 px-3 py-2" data-memory-pinned={memory.pinned ? '' : undefined}>

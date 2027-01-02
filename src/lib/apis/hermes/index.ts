@@ -1028,17 +1028,20 @@ export const getOrbitState = async (token: string): Promise<OrbitSave> => {
 	return (await res.json()).state as OrbitSave;
 };
 
+/** A request that outlives its page may not be larger than 64 KB, or it is not sent at all. */
+const KEEPALIVE_MOST = 60_000;
 /** Merge into the save on the server; the answer is the merged save. */
 export const saveOrbitState = async (
 	token: string,
 	save: OrbitSave,
 	keepalive = false
 ): Promise<OrbitSave> => {
+	const body = JSON.stringify(save);
 	const res = await fetch(`${WEBUI_API_BASE_URL}/hermes/orbit-state`, {
 		method: 'PUT',
 		headers: jsonHeaders(token),
-		body: JSON.stringify(save),
-		keepalive
+		body,
+		keepalive: keepalive && new TextEncoder().encode(body).length < KEEPALIVE_MOST
 	});
 	if (!res.ok) throw await detailOf(res);
 	return (await res.json()).state as OrbitSave;

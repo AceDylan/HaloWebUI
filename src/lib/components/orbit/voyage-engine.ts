@@ -38,6 +38,9 @@ export interface Setup {
 	mutators: MutatorId[];
 	/** how hard the chapter is: an index into grades */
 	grade?: number;
+	/** optional bounded live-duty boosts (chapter/endless only; ignored in daily for fairness) */
+	liveRate?: number;
+	liveHp?: number;
 }
 const gradeOf = (setup: Setup) => (setup.mode === 'chapter' ? (grades[setup.grade ?? 0] ?? grades[0]) : grades[0]);
 
@@ -193,11 +196,13 @@ const has = (run: Run, id: MutatorId) => run.setup.mutators.includes(id);
 
 /** All the numbers that come from the hangar, the pilot, the day's twist and the chips. */
 function reckon(run: Run) {
-	const { modules, pilot, pilotLevel } = run.setup;
+	const { modules, pilot, pilotLevel, mode } = run.setup;
 	const chip = (id: ChipId) => run.chips[id] ?? 0;
 	const mod = (id: Module['id']) => modules[id] ?? 0;
 	const glass = has(run, 'glass');
 	const giant = has(run, 'giant');
+	const liveRate = mode === 'daily' ? 0 : Math.max(0, Math.min(0.1, run.setup.liveRate ?? 0));
+	const liveHp = mode === 'daily' ? 0 : Math.max(0, Math.min(20, Math.floor(run.setup.liveHp ?? 0)));
 	run.stats = {
 		hurt: (1 + 0.12 * chip('sword')) * (1 + 0.06 * mod('atk')) * (1 + 0.015 * pilotLevel) * (glass ? 2 : 1),
 		crit: 0.05 + 0.06 * chip('clover') + 0.02 * mod('aim'),
@@ -213,11 +218,11 @@ function reckon(run: Run) {
 		foeHp: giant ? 1.7 : 1,
 		foeSize: giant ? 1.35 : 1,
 		foeHurt: 1 + Math.min(run.mul - 1, 6.5) * 0.16 + Math.max(0, run.mul - 7.5) * 0.05,
-		fireRate: has(run, 'hail') ? 2 : 1,
+		fireRate: (has(run, 'hail') ? 2 : 1) * (1 + liveRate),
 		drop: giant ? 2 : 1
 	};
 	const max = Math.round(
-		(100 + 20 * chip('heart') + 10 * mod('hull') + pilotLevel + (pilot === 1 ? 25 : 0)) * (glass ? 0.5 : 1)
+		(100 + 20 * chip('heart') + 10 * mod('hull') + pilotLevel + (pilot === 1 ? 25 : 0) + liveHp) * (glass ? 0.5 : 1)
 	);
 	if (max > run.maxHp) run.hp += max - run.maxHp;
 	run.maxHp = max;

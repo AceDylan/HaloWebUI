@@ -1,6 +1,7 @@
 <script lang="ts">
 	// 星海餐厅: the counter by day, one evening at a time; robots keep it open in between.
-	import { onDestroy } from 'svelte';
+	import { onDestroy, onMount } from 'svelte';
+	import { hermesBackgroundRuns } from '$lib/stores';
 	import { artUrl } from './art';
 	import {
 		CREW_GUEST,
@@ -34,6 +35,7 @@
 		stoves,
 		upgradeCost,
 		upgrades,
+		workNightOf,
 		worthOf,
 		type Night,
 		type Upgrade
@@ -46,7 +48,12 @@
 	import { dayKey } from './rand';
 	import { add, addToday, atLeast, buy, change, earn, num, own, prefer, save, write } from './save';
 	import { buzz, play } from './sfx';
-	import { clockText, holdClose, taskNews, type Place } from './ui';
+	import { collectedSpecialties, TAKEOUT_SPECIALTIES } from './takeout-data';
+	import { loadToday, todayCounts } from './today';
+	import { clockText, holdClose, portGo, taskNews, type Place } from './ui';
+	import Errand from './Errand.svelte';
+	import ErrandButton from './ErrandButton.svelte';
+	import { unseen } from './errands';
 	import TakeoutBar from './TakeoutBar.svelte';
 
 	export let fleet: Fleet;
@@ -79,6 +86,7 @@
 	$: rate = idleRate($save);
 	$: waiting = idleCoins($save, now);
 	$: larder = larderOf($save);
+	$: takeoutOwned = new Set(collectedSpecialties($save).map((sp) => sp.planetIdx));
 	$: next = fame.find(([n]) => served < n);
 	$: specialRarity = speciesOf(special)?.rarity ?? 0;
 	$: if (num($save, 'dn.chef') && !num($save, 'dn.at')) change((s) => atLeast(s, 'dn.at', Math.floor(Date.now() / 1000)));
@@ -86,7 +94,17 @@
 	$: most = rushOpen($save);
 	$: rush = Math.min(most, Number($save.pref['diner.rush'] ?? most));
 	$: tonight = nightsOf(day, num($save, 'dn.days'));
+	$: bonusNight = workNightOf({
+		tasksToday: fleet.today.reduce((a, b) => a + b, 0) + ($todayCounts.task ?? 0),
+		runningTasks: $hermesBackgroundRuns.length,
+		drawsToday: ($todayCounts.draw ?? 0) + ($todayCounts.redraw ?? 0),
+		talksToday: ($todayCounts.ask ?? 0) + ($todayCounts.discuss ?? 0)
+	});
 	const setRush = (n: number) => (change((s) => prefer(s, 'diner.rush', n)), play('tap'));
+
+	onMount(() => {
+		void loadToday(30_000);
+	});
 
 	function openUp(night: Night = nights[0]) {
 		const n = (id: string) => num($save, `dn.${id}`);
@@ -170,7 +188,26 @@
 		paused = false;
 		finish();
 	}
+	/** a 真事卡 after closing time, once an evening: one more table comes in */
+	let errand = false;
+	let lateTable = false;
+	$: tip = result ? Math.max(25, Math.round(result.coins * 0.15)) : 0;
+	function seatLate() {
+		if (lateTable) return;
+		lateTable = true;
+		change((s) => {
+			earn(s, tip);
+			add(s, 'dn.served', 2);
+		});
+	}
+	/** a result nobody has looked at yet: off to it, and the table is cleared */
+	function serve(one: { id: string; href: string }) {
+		unseen.update((list) => list.filter((other) => other.id !== one.id));
+		leave();
+		$portGo?.(one.href);
+	}
 	function leave() {
+		lateTable = false;
 		e = null;
 		result = null;
 	}
@@ -291,6 +328,7 @@
 				</section>
 			{/each}
 		</div>
+		{#if errand}<Errand boon={`多来一桌，+${tip} 星币`} back="收工" on:done={seatLate} on:close={() => (errand = false)} />{/if}
 		{#if result}
 			<div class="g-veil">
 				<div class="g-sheet">
@@ -300,9 +338,16 @@
 					<p>招待好 {result.happy} 位{result.lost ? `，等不及走了 ${result.lost} 位` : '，一位都没走'} · 上菜 {result.e.served} 道 · 最长连上 {result.e.bestCombo}</p>
 					{#if opened}<p><b>夜市等级 {opened} 开了</b>：客人更多更急，菜价也更高。</p>{/if}
 					<p class="gain"><img src={artUrl('icon-coin')} alt="星币" />+{result.coins}<small>营业额 {result.e.coins}，扣掉食材和房租</small></p>
+					{#if $unseen.length && $portGo}
+						<div class="unseen" data-halo-diner-unseen>
+							<small>今天做好、你还没看的</small>
+							{#each $unseen.slice(0, 3) as one (one.id)}<button type="button" class="g-btn is-small" on:click={() => serve(one)}>{one.title}</button>{/each}
+						</div>
+					{/if}
 					<div class="g-acts">
 						<button type="button" class="g-btn is-gold" on:click={() => (leave(), (atDoor = true))}>再开一晚</button>
 						<button type="button" class="g-btn" on:click={leave}>收拾厨房</button>
+						{#if !lateTable}<ErrandButton boon={`多来一桌，+${tip} 星币`} onOpen={() => (errand = true)} />{/if}
 					</div>
 				</div>
 			</div>
@@ -319,7 +364,7 @@
 {:else}
 	<div class="g-roll shop" style:background-image={`linear-gradient(${look.wash}, ${look.wash}), url(${artUrl('diner')})`}>
 		<div class="grid">
-			<TakeoutBar {go} />
+			<TakeoutBar {go} onOpenAlbum={() => { tab = 'album'; play('tap'); }} />
 			<section class="g-card front">
 				<img src={artUrl('bld-diner-1')} alt="" />
 				<div>
@@ -342,8 +387,8 @@
 				{/if}
 			</section>
 			<div class="g-tabs">
-				{#each [['menu', '菜单'], ['staff', '厨房'], ['look', '装修'], ['album', '客人']] as [id, name]}
-					<button type="button" aria-pressed={tab === id} on:click={() => { tab = id === 'menu' || id === 'staff' || id === 'look' ? id : 'album'; play('tap'); }}>{name}</button>
+				{#each [['menu', '菜单'], ['staff', '厨房'], ['look', '装修'], ['album', '图鉴']] as [id, name]}
+					<button type="button" aria-pressed={tab === id} data-halo-diner-tab={id} on:click={() => { tab = id === 'menu' || id === 'staff' || id === 'look' ? id : 'album'; play('tap'); }}>{name}</button>
 				{/each}
 			</div>
 			<section class="g-card">
@@ -383,6 +428,25 @@
 						{/each}
 					</div>
 				{:else}
+					<div class="subhead">
+						<b>星际外卖特产</b>
+						<span class="g-tag">{takeoutOwned.size} / {TAKEOUT_SPECIALTIES.length}</span>
+					</div>
+					<div class="tiles specialties" data-halo-diner-specialties>
+						{#each TAKEOUT_SPECIALTIES as sp (sp.planetIdx)}
+							{@const got = takeoutOwned.has(sp.planetIdx)}
+							<div class="tile" class:is-dark={!got}>
+								<img src={artUrl(sp.icon)} alt="" />
+								<b>{got ? sp.name : '未带回'}</b>
+								<small>{sp.planet}{got ? ` · ${sp.note}` : ' · 派送随行便当带回'}</small>
+								{#if got && sp.decoReward}<small class="deco-mark">附赠星港装饰</small>{/if}
+							</div>
+						{/each}
+					</div>
+					<div class="subhead is-next">
+						<b>常来客人</b>
+						<span class="g-tag">{guests.filter((_, i) => num($save, `guest.${i}`) > 0).length} / {guests.length}</span>
+					</div>
 					<div class="tiles">
 						{#each guests as g, i}
 							{@const met = num($save, `guest.${i}`)}
@@ -408,6 +472,12 @@
 					<button type="button" class="g-round" aria-label="高一级" disabled={rush >= most} on:click={() => setRush(rush + 1)}>+</button>
 				</div>
 				<div class="nights">
+					{#if bonusNight}
+						<button type="button" class="is-work" data-halo-diner-work-night={bonusNight.id} on:click={() => bonusNight && openUp(bonusNight)}>
+							<img src={artUrl(bonusNight.art)} alt="" />
+							<span><b>{bonusNight.name}</b><small>{bonusNight.about}</small></span>
+						</button>
+					{/if}
 					{#each tonight as one (one.id)}
 						<button type="button" on:click={() => openUp(one)}><img src={artUrl(one.art)} alt="" /><span><b>{one.name}</b><small>{one.about}</small></span></button>
 					{/each}
@@ -445,6 +515,22 @@
 	}
 	.door {
 		position: relative;
+	}
+	.subhead {
+		display: flex;
+		align-items: center;
+		justify-content: space-between;
+		gap: 8px;
+		margin-bottom: 8px;
+	}
+	.subhead.is-next {
+		margin-top: 14px;
+		padding-top: 12px;
+		border-top: 2px dashed rgba(42, 20, 64, 0.16);
+	}
+	.deco-mark {
+		color: #8f4700;
+		font-weight: 800;
 	}
 	.shut {
 		position: absolute;
@@ -485,6 +571,9 @@
 		color: var(--ink);
 		text-align: left;
 		cursor: pointer;
+	}
+	.nights button.is-work {
+		background: linear-gradient(125deg, #fff3c7, #ffe1ec);
 	}
 	.nights img {
 		width: 50px;
@@ -886,6 +975,20 @@
 	}
 	.stars i.is-on {
 		color: #f2a51a;
+	}
+	.unseen {
+		display: flex;
+		flex-wrap: wrap;
+		justify-content: center;
+		gap: 6px;
+		margin: 0 0 10px;
+	}
+	.unseen small {
+		flex: 1 0 100%;
+	}
+	.unseen button {
+		max-width: 100%;
+		white-space: normal;
 	}
 	.gain {
 		display: flex;

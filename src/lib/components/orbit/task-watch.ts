@@ -1,6 +1,7 @@
 /** Watching every live job across HaloWebUI (background runners, 精答, 讨论, 生图, 视频, 协作,
  * 普通对话, and pending command approvals) while the user is in 星港, so any completion or waiting
  * prompt pauses a timed game and offers a one-tap jump back. */
+import { quietMinutes } from '$lib/utils/run-activity';
 import { crew, pilotOf } from './orbit';
 
 export type WatchKind =
@@ -23,6 +24,15 @@ export interface WatchItem {
 	icon: string;
 	startedAt: number | null;
 	state: 'running' | 'waiting';
+	/** Completed steps reported by a background runner (never a fake percentage). */
+	step?: number | null;
+	/** Most recent reported activity text, cleaned for single-line display. */
+	activity?: string;
+	/** Minutes without progress once past the 7-minute stale threshold; 0 otherwise. */
+	quietMinutes?: number;
+	runId?: string;
+	chatId?: string;
+	requestId?: string;
 }
 
 export interface WatchNotice {
@@ -33,6 +43,7 @@ export interface WatchNotice {
 	action: string;
 	href: string;
 	icon: string;
+	requestId?: string;
 }
 
 export interface BackgroundRunLike {
@@ -40,6 +51,10 @@ export interface BackgroundRunLike {
 	agent: string;
 	chat_id: string;
 	started_at?: number | null;
+	updated_at?: number | null;
+	step?: number | null;
+	last_activity?: string | null;
+	model?: string | null;
 }
 
 export interface WorkActivityLike {
@@ -83,7 +98,8 @@ const WORK_META: Record<
 export function collectWatchItems(
 	runners: readonly BackgroundRunLike[],
 	work: readonly WorkActivityLike[],
-	activeRuns: readonly ActiveHermesRunLike[]
+	activeRuns: readonly ActiveHermesRunLike[],
+	nowSec = Date.now() / 1000
 ): WatchItem[] {
 	const out: WatchItem[] = [];
 	const seen = new Set<string>();
@@ -101,7 +117,10 @@ export function collectWatchItems(
 			href: run.chat_id ? `/c/${run.chat_id}` : '',
 			icon: 'icon-shield',
 			startedAt: run.approval?.since ?? run.started_at ?? null,
-			state: 'waiting'
+			state: 'waiting',
+			chatId: run.chat_id,
+			runId: run.run_id,
+			requestId: run.approval?.request_id || undefined
 		});
 	}
 
@@ -111,6 +130,13 @@ export function collectWatchItems(
 		if (seen.has(key)) continue;
 		seen.add(key);
 		const who = pilotOf(run.agent);
+		const stepNum = Number(run.step);
+		const step = Number.isFinite(stepNum) && stepNum > 0 ? Math.floor(stepNum) : null;
+		const activity = String(run.last_activity ?? '')
+			.replace(/[`*]{1,3}/g, '')
+			.replace(/\s+/g, ' ')
+			.trim();
+		const quiet = run.updated_at ? quietMinutes({ updated_at: run.updated_at }, nowSec) : 0;
 		out.push({
 			key,
 			kind: 'runner',
@@ -119,7 +145,12 @@ export function collectWatchItems(
 			href: run.chat_id ? `/c/${run.chat_id}` : '',
 			icon: `face-${Math.max(0, who)}`,
 			startedAt: run.started_at ?? null,
-			state: 'running'
+			state: 'running',
+			step,
+			activity,
+			quietMinutes: quiet,
+			runId: run.run_id,
+			chatId: run.chat_id
 		});
 	}
 
@@ -138,7 +169,9 @@ export function collectWatchItems(
 			href,
 			icon: meta.icon,
 			startedAt: Number.isFinite(row.started_at) ? row.started_at : null,
-			state: row.state === 'waiting' ? 'waiting' : 'running'
+			state: row.state === 'waiting' ? 'waiting' : 'running',
+			activity: (row.note || '').trim(),
+			chatId: row.chat_id ?? undefined
 		});
 	}
 
@@ -199,7 +232,8 @@ export function diffWatch(prev: readonly WatchItem[], next: readonly WatchItem[]
 				text: cmd ? `命令等你审批：${cmd}` : '有一条命令等你审批',
 				action: '去审批',
 				href: item.href,
-				icon: item.icon
+				icon: item.icon,
+				requestId: item.requestId
 			});
 		} else if (item.kind !== 'runner') {
 			const meta = WORK_META[item.kind];
@@ -223,7 +257,11 @@ export function runningCaption(item: WatchItem, nowSec: number): string {
 	const mins = item.startedAt ? Math.max(0, Math.round((nowSec - item.startedAt) / 60)) : 0;
 	if (item.kind === 'approval') return '有一条命令等你审批';
 	if (item.kind === 'runner') {
-		return `${item.label} 正在干活${mins ? ` · ${mins} 分钟` : ''}`;
+		const parts = [`${item.label} 正在干活`];
+		if (item.step) parts.push(`第 ${item.step} 步`);
+		if (item.quietMinutes) parts.push(`静默 ${item.quietMinutes} 分钟`);
+		else if (mins) parts.push(`${mins} 分钟`);
+		return parts.join(' · ');
 	}
 	const meta = WORK_META[item.kind];
 	if (item.state === 'waiting') {

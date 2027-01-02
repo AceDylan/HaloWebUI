@@ -19,6 +19,10 @@
 	export let owner = '';
 	/** Callback to send a liked image's prompt back to the workbench. */
 	export let onUse: ((image: GalleryImage) => void) | null = null;
+	/** A picture one could not even recognise may go to 待清 (图库寻宝 only). */
+	export let onOut: ((image: GalleryImage) => void) | null = null;
+	/** Optional callback to open 灵感炼金 pre-seeded with a round's artwork. */
+	export let onAlchemy: ((image: GalleryImage) => void) | null = null;
 	/** Compact mode when embedded inside the darkroom waiting area. */
 	export let compact = false;
 	/** When used during image rendering, flip to false once the fresh image arrives. */
@@ -37,8 +41,11 @@
 	let matched: Record<number, boolean> = {};
 	let mistakes = 0;
 	let wrongFlash = '';
+	let missed = new Set<number>();
+	let out = new Set<string>();
 	let finished = false;
 	let won = false;
+	let streak = 0;
 	let paid = 0;
 	let ready = false;
 	let arrivedNotice = false;
@@ -74,6 +81,7 @@
 		matched = {};
 		mistakes = 0;
 		wrongFlash = '';
+		missed = new Set();
 		finished = false;
 		won = false;
 		paid = 0;
@@ -82,6 +90,7 @@
 	function finish(isWin: boolean) {
 		finished = true;
 		won = isWin;
+		streak = isWin && mistakes === 0 ? streak + 1 : 0;
 		if (round && ready && owner) {
 			const rid = round.id;
 			change((s) => {
@@ -106,6 +115,7 @@
 			}
 		} else {
 			mistakes += 1;
+			missed.add(pickedImg);
 			wrongFlash = '没对上，换一张再试试';
 			setMuted($save.pref.mute === true);
 			play('no');
@@ -119,6 +129,7 @@
 			finish(true);
 		} else {
 			mistakes += 1;
+			missed.add(round.targetIdx);
 			wrongFlash = `不是「${opt}」，再看一眼画面细节`;
 			setMuted($save.pref.mute === true);
 			play('no');
@@ -131,6 +142,7 @@
 			finish(true);
 		} else {
 			mistakes += 1;
+			missed.add(round.targetIdx);
 			wrongFlash = '这张不是局部原图，再比对一下色彩与构图';
 			setMuted($save.pref.mute === true);
 			play('no');
@@ -153,6 +165,7 @@
 			<div class="pm-title">
 				<img src={artUrl('icon-album')} alt="" />
 				<b>图词连连看</b>
+				{#if streak > 0}<span class="pm-streak" data-halo-pm-streak={streak}>连胜 ×{streak}</span>{/if}
 				<small>用你的历史图库玩一局 · 零额度消耗</small>
 			</div>
 			<div class="pm-modes" role="tablist" aria-label="玩法模式">
@@ -266,13 +279,20 @@
 		{/if}
 
 		{#if finished}
+			{@const focusIdx = mode === 'pair' ? 0 : round.targetIdx}
+			{@const focusCard = round.cards[focusIdx] ?? round.cards[0]}
 			<div class="pm-end" role="status" data-halo-pm-result>
 				<div>
 					<b>
 						{won ? (mistakes === 0 ? '全中！眼力真好' : `配对成功（尝试多点了 ${mistakes} 次）`) : '本局结束'}
 						{#if paid}<em>+{paid} 星币</em>{/if}
 					</b>
-					<small>点下面可直接把某张图的提示词带回工作台</small>
+					<small>
+						{#if onUse && onAlchemy}可直接复用提示词回工作台，或把作品送进灵感炼金拆卡混搭
+						{:else if onUse}点下面可直接把某张图的提示词带回工作台
+						{:else if onAlchemy}点下面可直接把作品送进灵感炼金拆卡混搭
+						{:else}换个模式或再来一局，零额度消耗{/if}
+					</small>
 				</div>
 				<div class="pm-end-acts">
 					{#if onUse}
@@ -286,6 +306,34 @@
 								复用 {'ABC'[i]} 提示词
 							</button>
 						{/each}
+					{/if}
+					{#if onOut}
+						{#each round.cards as card, i (card.id)}
+							{#if missed.has(i) && !card.image.favorite}
+								<button
+									type="button"
+									class="pm-use"
+									data-halo-pm-out={i}
+									disabled={out.has(card.image.id)}
+									on:click={() => {
+										onOut?.(card.image);
+										out = out.add(card.image.id);
+									}}
+								>
+									{out.has(card.image.id) ? `${'ABC'[i]} 已放进待清` : `${'ABC'[i]} 认不出来，放进待清`}
+								</button>
+							{/if}
+						{/each}
+					{/if}
+					{#if onAlchemy && focusCard}
+						<button
+							type="button"
+							class="pm-alchemy"
+							data-halo-pm-alchemy
+							on:click={() => onAlchemy?.(focusCard.image)}
+						>
+							拆「{'ABC'[focusIdx]}」去炼金
+						</button>
 					{/if}
 					<button type="button" class="pm-again" data-halo-pm-again on:click={() => start(mode)}>再来一局</button>
 				</div>
@@ -355,6 +403,14 @@
 	.pm-title small {
 		font-size: 11.5px;
 		opacity: 0.72;
+	}
+	.pm-streak {
+		padding: 1px 7px;
+		border-radius: 999px;
+		background: #ffc83d;
+		color: #2a1440;
+		font-size: 11px;
+		font-weight: 850;
 	}
 	.pm-modes {
 		display: flex;
@@ -566,6 +622,7 @@
 		gap: 6px;
 	}
 	.pm-use,
+	.pm-alchemy,
 	.pm-again {
 		min-height: 34px;
 		padding: 0 11px;
@@ -575,6 +632,11 @@
 	}
 	.pm-use {
 		background: rgba(120, 130, 160, 0.16);
+	}
+	.pm-alchemy {
+		background: #c9f5df;
+		box-shadow: inset 0 0 0 1.5px #2a1440;
+		color: #2a1440;
 	}
 	.pm-again {
 		background: #ffc83d;

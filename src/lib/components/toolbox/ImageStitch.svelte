@@ -1,6 +1,6 @@
 <script lang="ts">
 	/** 拼长图: screenshots joined into one; where two of them overlap, the overlap is left out. */
-	import { onDestroy } from 'svelte';
+	import { onDestroy, onMount } from 'svelte';
 	import ArrowDown from 'lucide-svelte/icons/arrow-down';
 	import ArrowUp from 'lucide-svelte/icons/arrow-up';
 	import X from 'lucide-svelte/icons/x';
@@ -17,7 +17,9 @@
 	} from '$lib/utils/toolbox/media';
 	import { findOverlap, toRows, type Rows } from '$lib/utils/toolbox/stitch';
 	import FileDrop from './FileDrop.svelte';
+	import NextStop from './NextStop.svelte';
 	import Seg from './Seg.svelte';
+	import { madeResult, takeFiles } from './shared';
 
 	type Item = { id: number; name: string; picture: Picture };
 
@@ -148,9 +150,9 @@
 		};
 	};
 
-	const add = async (event: CustomEvent<File[]>) => {
+	const add = async (given: File[]) => {
 		// screenshots are named by time, so their names put them in order
-		const files = [...event.detail].sort((a, b) =>
+		const files = [...given].sort((a, b) =>
 			a.name.localeCompare(b.name, undefined, { numeric: true })
 		);
 		for (const file of files) {
@@ -163,6 +165,10 @@
 		}
 		restart();
 	};
+	onMount(() => {
+		const files = takeFiles('stitch');
+		if (files.length) void add(files);
+	});
 	const move = (index: number, by: number) => {
 		const next = [...items];
 		[next[index], next[index + by]] = [next[index + by], next[index]];
@@ -197,6 +203,7 @@
 		try {
 			await copyPngToClipboard(Promise.resolve(result.blob));
 			toast.success('图片已复制');
+			madeResult();
 		} catch {
 			toast.error('这个浏览器不能复制图片，请下载');
 		}
@@ -212,7 +219,7 @@
 					multiple
 					label="选择图片"
 					hint="两张以上，按文件名排好顺序，图片不会上传"
-					on:files={add}
+					on:files={(event) => add(event.detail)}
 				/>
 			{:else}
 				<ol class="tb-rows">
@@ -250,7 +257,7 @@
 					{/each}
 				</ol>
 				<div class="tb-chips">
-					<FileDrop compact accept="image/*,.heic,.heif" multiple label="再加几张" on:files={add} />
+					<FileDrop compact accept="image/*,.heic,.heif" multiple label="再加几张" on:files={(event) => add(event.detail)} />
 					<button type="button" class="workspace-chip" on:click={clear}>清空</button>
 				</div>
 			{/if}
@@ -336,10 +343,18 @@
 						type="button"
 						class="workspace-primary-button"
 						disabled={working}
-						on:click={() => result && downloadBlob(result.blob, '长图.png')}
-						>{working ? '正在拼…' : '下载'}</button
+						on:click={() => {
+							if (!result) return;
+							downloadBlob(result.blob, '长图.png');
+							madeResult();
+						}}>{working ? '正在拼…' : '下载'}</button
 					>
 				</div>
+				<NextStop
+					from="stitch"
+					make={() => (result ? [new File([result.blob], '长图.png', { type: 'image/png' })] : [])}
+					disabled={working}
+				/>
 			{:else}
 				<div class="lk-end">
 					<p class={error ? 'tb-error' : 'lk-note'} role="status">

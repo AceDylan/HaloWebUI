@@ -92,6 +92,9 @@ export const flightBonus = (fleet: Fleet, who: number) => Math.min(0.5, fleet.to
 // ---- crates: a finished task sends one ----
 export interface Crate {
 	id: string;
+	/** latest run id of the same voyage when resumed after retries/follow-ups */
+	run?: string;
+	later?: string[];
 	who: number;
 	at: number;
 	title: string;
@@ -119,6 +122,8 @@ const crateOf = (v: RunnerVoyage): Crate => {
 	const work = v.tool_calls ?? 0;
 	return {
 		id: v.id,
+		run: v.run,
+		later: v.later,
 		who: pilotOf(v.agent),
 		at: v.at,
 		title: (v.title ?? '').trim() || '一次没留下名字的航程',
@@ -200,6 +205,8 @@ export interface Mission {
 	/** a real thing: the counter is what the server finds done today; where to do it, and how */
 	real?: RealCount;
 	href?: string;
+	/** something that really waits for one today: done on a 真事卡 in the hall */
+	errand?: true;
 	/** put into the chat's input on arrival */
 	input?: string;
 	how?: string;
@@ -321,11 +328,31 @@ export const takesVideo = (s: OrbitSave, day: string) => (s.day[day]?.[VIDEO_DAY
 export const giveVideoDay = (s: OrbitSave) => {
 	if (!today(s, VIDEO_DAY)) addToday(s, VIDEO_DAY);
 };
+/** What really waits goes first, when something does: any one thing settled today counts for it. Which
+ * kind it speaks of is kept with the day's counters, like the day of a video: it stays for that day. */
+export const WAITING_TEXT = {
+	ask: { icon: 'icon-ticket', text: '回一句：有任务在等你说话', how: '大厅里的「真事卡」会把问题递过来，点几下就发回去' },
+	cron: { icon: 'cargo-freighter', text: '看看没跑成的定时任务', how: '再跑一次、先停掉，或者派人去查' },
+	outcome: { icon: 'icon-orb', text: '补一句：之前讨论定的事后来怎么样', how: '点一下就记好，以后讨论会拿它当参考' },
+	compare: { icon: 'icon-mirror', text: '把上次没挑完的对比挑了', how: '名字先遮着，挑你最想留的那张' },
+	memory: { icon: 'icon-chest', text: '看一条它记了很久的事还对不对', how: '还对就留着，过时了就删掉' }
+} as const;
+export type WaitingKind = keyof typeof WAITING_TEXT;
+const WAITING_DAY = 'mission.w.';
+const waitingKinds = Object.keys(WAITING_TEXT) as WaitingKind[];
+export const waitingToday = (s: OrbitSave, day: string) => waitingKinds.find((kind) => (s.day[day]?.[WAITING_DAY + kind] ?? 0) > 0) ?? null;
+/** Not where a video has already taken the first place today. */
+export const mayWait = (s: OrbitSave, day: string) => !waitingToday(s, day) && !(takesVideo(s, day) && videoSlot(day) === 0) && !(s.day[day]?.[missionMark(0)] ?? 0);
+/** To be used inside `change`. */
+export const giveWaiting = (s: OrbitSave, kind: WaitingKind) => addToday(s, WAITING_DAY + kind);
+
 /** The day's three as they stand in this save. */
 export function missionsNow(s: OrbitSave, day: string, tasks = true): Mission[] {
 	const list = missionsOf(day, tasks);
 	const slot = takesVideo(s, day) ? videoSlot(day) : null;
 	if (slot !== null) list[slot] = VIDEO_MISSION;
+	const waiting = waitingToday(s, day);
+	if (waiting && slot !== 0) list[0] = { key: 'errand.done', need: 1, errand: true, ...WAITING_TEXT[waiting] };
 	return list;
 }
 

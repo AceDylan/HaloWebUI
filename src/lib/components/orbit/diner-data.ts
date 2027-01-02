@@ -179,6 +179,55 @@ export const NIGHT_PICKS = 3;
 /** Three to choose from, others after every evening. */
 export const nightsOf = (day: string, evenings: number) => shuffle(nights, seeded(hash(`night.${day}.${evenings}`))).slice(0, NIGHT_PICKS);
 
+export interface WorkNightInput {
+	tasksToday?: number;
+	runningTasks?: number;
+	drawsToday?: number;
+	talksToday?: number;
+}
+/** Real HaloWebUI work today unlocks a themed bonus night option in 星海餐厅 without removing the 3 base picks. */
+export function workNightOf(input: WorkNightInput): Night | null {
+	if ((input.runningTasks ?? 0) > 0 || (input.tasksToday ?? 0) > 0) {
+		return {
+			id: 'work-ship',
+			name: '交单庆功夜',
+			about: '真活限定 · 菜价 +35%、耐心 +20%，连击上菜越快越赚',
+			art: 'icon-rocket',
+			pay: 1.35,
+			pace: 1.15,
+			patience: 1.2,
+			fire: 1.1,
+			combo: 3.6,
+			run: 0.12
+		};
+	}
+	if ((input.drawsToday ?? 0) > 0) {
+		return {
+			id: 'work-art',
+			name: '画室夜宵局',
+			about: '真活限定 · 今天画过图，全员菜价 +25%、出菜快 15%',
+			art: 'icon-cauldron',
+			pay: 1.25,
+			pace: 1.1,
+			patience: 1.1,
+			fire: 1.15
+		};
+	}
+	if ((input.talksToday ?? 0) > 0) {
+		return {
+			id: 'work-talk',
+			name: '圆桌夜谈会',
+			about: '真活限定 · 今天开过精答或讨论，菜价 +30%、客人更有耐心',
+			art: 'icon-orb',
+			pay: 1.3,
+			pace: 1,
+			patience: 1.35,
+			fire: 1.05
+		};
+	}
+	return null;
+}
+
 /** 夜市等级: more guests, less patience, dearer plates. Two stars at one open the next. */
 export const RUSH_MAX = 20;
 export const rushOpen = (save: OrbitSave) => Math.min(RUSH_MAX, num(save, 'dn.rush'));

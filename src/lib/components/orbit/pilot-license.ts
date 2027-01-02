@@ -2,11 +2,10 @@
  * 星舰驾驶执照月报 (PilotLicense — Batch 8 / #388):
  * Translates 30-day real reply & token stats inside `MyUsageCard.svelte` into a spacecraft
  * pilot license (rank Lv.1–Lv.5, flagship model share, light-year token distance) with a
- * 1-click copyable monthly card and a strictly once-per-month stamp reward.
+ * 1-click copyable monthly card. Each month looked at is stamped once; no coins.
  */
 import type { OrbitSave } from '$lib/apis/hermes';
-import { LICENSE_COINS, marked, takePerk } from './perk';
-import { num } from './save';
+import { atLeast, num, own } from './save';
 
 export interface UsageModelRow {
 	model: string | null;
@@ -101,27 +100,16 @@ export function buildLicenseCardCopy(
 	].join('\n');
 }
 
-export function licenseRewarded(s: OrbitSave, monthKey: string): boolean {
-	if (!monthKey) return false;
-	const own = Array.isArray(s?.own) ? s.own : [];
-	return own.includes(`lic.${monthKey}`) || marked(s, 'license', monthKey);
-}
-
-export function claimLicenseReward(s: OrbitSave, monthKey: string, level: number): number {
-	if (!monthKey || licenseRewarded(s, monthKey)) return 0;
-	if (!Array.isArray(s.own)) s.own = [];
-	s.own.push(`lic.${monthKey}`);
-	const paid = takePerk(s, 'license', monthKey, LICENSE_COINS);
-	const lv = Math.max(1, Math.min(5, Math.round(level || 1)));
-	if (lv > num(s, 'license.max_lv')) {
-		s.n['license.max_lv'] = lv;
-	}
-	return paid;
+/** To be used inside `change`: this month's licence, looked at. */
+export function stampLicense(s: OrbitSave, monthKey: string, level: number) {
+	if (!monthKey) return;
+	own(s, `lic.${monthKey}`);
+	atLeast(s, 'license.max_lv', Math.max(1, Math.min(5, Math.round(level || 1))));
 }
 
 export function licenseStatsOf(s: OrbitSave) {
 	return {
-		months: num(s, 'perk.license'),
+		months: s.own.filter((id) => id.startsWith('lic.')).length,
 		maxLevel: num(s, 'license.max_lv')
 	};
 }

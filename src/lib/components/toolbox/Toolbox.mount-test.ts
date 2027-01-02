@@ -110,4 +110,33 @@ describe('工具', () => {
 		type('textarea', '{"id":1234567890123456789}');
 		await until(() => $('[data-tool-output]')?.textContent?.includes('1234567890123456789'));
 	});
+
+	it('hands what one tool made to the next, once, and matches lyrics to it by ear', async () => {
+		const { get } = await import('svelte/store');
+		const shared = await import('./shared');
+		const made = vi.spyOn(URL, 'createObjectURL').mockReturnValue('blob:song');
+		const freed = vi.spyOn(URL, 'revokeObjectURL').mockReturnValue(undefined);
+		open('audio');
+		shared.handFiles('audio', 'lyrics', [new File(['x'], '副歌-剪辑.mp3', { type: 'audio/mpeg' })]);
+		app!.$set({ tool: 'lyrics' });
+		await until(() => $('audio'));
+		expect(get(shared.trail)).toEqual(['audio', 'lyrics']);
+		expect(shared.takeFiles('lyrics')).toEqual([]);
+		type('textarea', '[00:05.00]第一句\n[00:10.00]第二句');
+		await until(() => document.querySelectorAll('[data-tool-lines] button').length === 2);
+		const song = $<HTMLAudioElement>('audio');
+		Object.defineProperty(song, 'currentTime', { value: 7, configurable: true });
+		song.dispatchEvent(new Event('timeupdate'));
+		await new Promise((r) => setTimeout(r, 20));
+		document.querySelectorAll<HTMLButtonElement>('[data-tool-lines] button')[1].click();
+		await until(() => $<HTMLInputElement>('#tb-shift').value === '-3');
+		// opened from the cards, it has nothing of it any more
+		open(null);
+		open('lyrics');
+		await until(() => $('textarea'));
+		expect($('audio')).toBeFalsy();
+		expect(get(shared.trail)).toEqual([]);
+		made.mockRestore();
+		freed.mockRestore();
+	});
 });

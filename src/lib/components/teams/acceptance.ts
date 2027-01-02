@@ -20,6 +20,16 @@ export const acceptanceCount = (a?: Acceptance | null): string => {
 	return a?.status === 'ready' && a.gaps?.length ? `${a.gaps.length} 处缺口` : '';
 };
 
+/** What did not pass and will not be checked by itself later. */
+export const acceptanceOpen = (a?: Acceptance | null): AcceptanceItem[] =>
+	acceptanceItems(a).filter((i) => i.result !== 'pass' && !i.online && i.grade !== 'after_release');
+
+/** Those, as words to the lead (components/teams/LeadDesk.svelte). */
+export const openItemsText = (a?: Acceptance | null): string => {
+	const open = acceptanceOpen(a);
+	return open.length ? ['请接着补齐验收里还没过的几项：', ...open.map((i, n) => `${n + 1}. ${i.title}`)].join('\n') : '';
+};
+
 export const acceptanceVerdict = (a?: Acceptance | null): string => VERDICT_WORD[a?.verdict ?? ''] ?? '已验收';
 
 /** What follows from a requirement that did not pass. */

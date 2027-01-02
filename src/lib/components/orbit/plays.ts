@@ -24,11 +24,12 @@ export interface PlayOf {
 		| 'schedules'
 		| 'toolbox'
 		| 'files'
+		| 'knowledge'
 		| 'prompts';
 	/** Where it can be met; empty: it comes up by itself in the work. */
 	href: string;
 	/** It lives in this dialog, not on a page. */
-	open?: 'history' | 'inbox' | 'archived';
+	open?: 'history' | 'inbox';
 	/** what came of it so far; '' before the first time */
 	told: (s: OrbitSave) => string;
 }
@@ -36,6 +37,49 @@ export interface PlayOf {
 const times = (s: OrbitSave, kind: PerkKind) => num(s, `perk.${kind}`);
 
 export const plays: PlayOf[] = [
+	{
+		id: 'drill',
+		kind: 'drill',
+		name: '知识库探矿',
+		icon: 'icon-drill',
+		when: '打开一个知识库，写一句你真会问的，看它找出哪几段；哪份文件白传了、还缺什么资料，一眼看清。',
+		page: 'knowledge',
+		href: '/workspace/knowledge',
+		told: (s) => (times(s, 'drill') ? `探过 ${times(s, 'drill')} 次` : '')
+	},
+	{
+		id: 'memory-sort',
+		kind: 'memory',
+		name: '记忆盘点',
+		icon: 'icon-chest',
+		when: '设置的「记忆」里，把它记了很久的事一手五张看一遍：还对、过时了、很重要。',
+		page: 'chat',
+		href: '/settings/account',
+		told: (s) => {
+			const [kept, old] = [num(s, 'mem.kept'), num(s, 'mem.old')];
+			return kept + old ? `看过 ${kept + old} 条，清掉 ${old} 条过时的` : '';
+		}
+	},
+	{
+		id: 'daylog',
+		kind: 'daylog',
+		name: '今天的航线',
+		icon: 'planet-6',
+		when: '晚上回星港，今天做完的事排成一条航线，点亮几颗就写成日志草稿。',
+		page: 'schedules',
+		href: '',
+		told: (s) => (times(s, 'daylog') ? `写过 ${times(s, 'daylog')} 天` : '')
+	},
+	{
+		id: 'errand',
+		kind: 'errand',
+		name: '真事卡',
+		icon: 'icon-ticket',
+		when: '玩到歇口气的时候，递来一件真等着你的小事：回一句话、挑一张图、归一条对话。',
+		page: 'chat',
+		href: '',
+		told: (s) => (times(s, 'errand') ? `办过 ${times(s, 'errand')} 件` : '')
+	},
 	{
 		id: 'blind-image',
 		kind: 'blind',
@@ -57,6 +101,16 @@ export const plays: PlayOf[] = [
 		told: (s) => (num(s, 'blind.c') ? `挑过 ${num(s, 'blind.c')} 次` : '')
 	},
 	{
+		id: 'quiz',
+		kind: 'quiz',
+		name: '真题擂台',
+		icon: 'squad-1',
+		when: '小队演武的训练场里，拿你真问过的题考两个模型，蒙着名字挑；攒够几场就知道哪类题该用谁。',
+		page: 'chat',
+		href: '',
+		told: (s) => (times(s, 'quiz') ? `打过 ${times(s, 'quiz')} 场` : '')
+	},
+	{
 		id: 'blind-answer',
 		kind: 'blind',
 		name: '蒙眼挑答案',
@@ -71,10 +125,10 @@ export const plays: PlayOf[] = [
 		kind: 'card',
 		name: '举牌当裁判',
 		icon: 'icon-hand',
-		when: '圆桌讨论和正反辩论进行时，对着发言举牌，下一位要先回应；结束后逐条回看。',
+		when: '讨论时对着发言举牌：没说服我、要出处，下一位先回应；说得好的，看结论写没写进去。结束后逐条回看。',
 		page: 'discuss',
 		href: '/discuss',
-		told: (s) => (times(s, 'card') ? `回看过 ${times(s, 'card')} 场` : '')
+		told: (s) => (times(s, 'card') ? `回看过 ${times(s, 'card')} 场${num(s, 'quote.picks') ? `，说好的 ${num(s, 'quote.picks')} 条里 ${num(s, 'quote.hits')} 条写进了结论` : ''}` : '')
 	},
 	{
 		id: 'side',
@@ -111,10 +165,20 @@ export const plays: PlayOf[] = [
 		kind: 'hunt',
 		name: '找茬审片',
 		icon: 'feat-film',
-		when: '成片做好、自动审片找到问题时，自己先看一遍，觉得不对就按一下，再对答案。',
+		when: '等视频时先记下想盯的地方；成片做好、自动审片找到问题时，自己先看一遍，觉得不对就按一下，再对答案。',
 		page: 'video',
 		href: '/workspace/videos?tab=library',
 		told: (s) => (times(s, 'hunt') ? `审过 ${times(s, 'hunt')} 部，一起找到 ${num(s, 'hunt.hit')} 处，只有你看出来 ${num(s, 'hunt.mine')} 处` : '')
+	},
+	{
+		id: 'takeout',
+		kind: 'tk',
+		name: '随船便当',
+		icon: 'dish-sushi',
+		when: '后台任务在跑时，给那艘飞船配一份便当，任务做完开箱时带回星球特产。',
+		page: 'chat',
+		href: '',
+		told: (s) => (num(s, 'tk.done') ? `送达 ${num(s, 'tk.done')} 份` : '')
 	},
 	{
 		id: 'bet',
@@ -177,7 +241,7 @@ export const plays: PlayOf[] = [
 		kind: 'tower',
 		name: '塔台预判',
 		icon: 'icon-map',
-		when: '自动分流还在想交给谁时，先猜一下；派完说一声准不准。',
+		when: '自动分流还在想交给谁时，先猜一下；派错了就指一个对的，它会记住，同类的事下次少派错。',
 		page: 'chat',
 		href: '/auto',
 		told: (s) =>
@@ -192,7 +256,7 @@ export const plays: PlayOf[] = [
 		kind: 'inspect',
 		name: '验船安检',
 		icon: 'icon-shield',
-		when: '协作台看代码变更时，风险高的文件排在前面，逐个放行或标疑，标疑的合成一张返工单。',
+		when: '协作台看代码变更时，风险高的文件排在前面，逐个放行或标疑，标疑的合成一张返工单交给负责人。',
 		page: 'teams',
 		href: '/teams',
 		told: (s) =>
@@ -202,39 +266,13 @@ export const plays: PlayOf[] = [
 	},
 	{
 		id: 'cron-fleet',
-		kind: 'patrol',
-		name: '巡航巡检',
+		kind: 'fleet',
+		name: '物流救船',
 		icon: 'bld-cargo-0',
-		when: '定时任务页上看谁按时跑、谁老出错，出错的一键生成排查单。',
+		when: '定时任务没跑成，船就停在半路：在定时任务页或星际物流里再发一船、先停航，或者派人去查。',
 		page: 'schedules',
 		href: '/workspace/schedules',
-		told: (s) => (times(s, 'patrol') ? `累计巡舱 ${times(s, 'patrol')} 天` : '')
-	},
-	{
-		id: 'quote-catch',
-		kind: 'quote',
-		name: '金句捕手',
-		icon: 'icon-star',
-		when: '讨论进行时押最多 3 条会写进结论的发言，结论出来自动对答案。',
-		page: 'discuss',
-		href: '/discuss',
-		told: (s) =>
-			times(s, 'quote')
-				? `验真 ${times(s, 'quote')} 场，押过 ${num(s, 'quote.picks')} 条（采纳 ${num(s, 'quote.hits')} 条）`
-				: ''
-	},
-	{
-		id: 'video-clapper',
-		kind: 'clapper',
-		name: '片场场记',
-		icon: 'feat-film',
-		when: '等视频时先记下想盯的地方，成片后逐项核对，不满意的合成返工意见。',
-		page: 'video',
-		href: '/workspace/videos',
-		told: (s) =>
-			times(s, 'clapper')
-				? `导演验片 ${times(s, 'clapper')} 部${num(s, 'clapper.fixes') ? `，揪出 ${num(s, 'clapper.fixes')} 处返工` : ''}`
-				: ''
+		told: (s) => (times(s, 'fleet') ? `救回 ${times(s, 'fleet')} 船` : times(s, 'patrol') ? `巡过 ${times(s, 'patrol')} 天` : '')
 	},
 	{
 		id: 'digest-scout',
@@ -281,7 +319,7 @@ export const plays: PlayOf[] = [
 		kind: 'sweep',
 		name: '舰桥清舱值班',
 		icon: 'icon-crate',
-		when: '任务收件箱里待处理和没看的都清完，每天能领一次。',
+		when: '任务收件箱里有事等你时，把待处理和没看的都清完，每天能领一次。',
 		page: 'chat',
 		href: '',
 		open: 'inbox',
@@ -335,7 +373,7 @@ export const plays: PlayOf[] = [
 		kind: 'verify',
 		name: '选句证物官',
 		icon: 'icon-glass',
-		when: '选中一句话核实完，盖个章记下真假，要改的一键复制成追问。',
+		when: '选中一句话核实完，盖个章记下真假，要改的一键填进输入框。',
 		page: 'chat',
 		href: '',
 		told: (s) =>
@@ -361,25 +399,12 @@ export const plays: PlayOf[] = [
 		kind: 'craft',
 		name: '星港维修工坊',
 		icon: 'bld-forge-0',
-		when: '用过的小工具会点亮图鉴，压缩图片会累计省了多少空间。',
+		when: '小工具做完一步，文件直接送去下一个工具；走过三站能存成流水线，下次照着走。',
 		page: 'toolbox',
 		href: '/workspace/toolbox',
 		told: (s) =>
 			times(s, 'craft')
 				? `工坊加工 ${times(s, 'craft')} 次${num(s, 'craft.saved_kb') ? `，累计减重 ${num(s, 'craft.saved_kb')} KB` : ''}`
-				: ''
-	},
-	{
-		id: 'mission-debrief',
-		kind: 'debrief',
-		name: '远征结案授勋台',
-		icon: 'feat-podium',
-		when: '协作任务交付后给出 S/A/B/C 评级，选一位 MVP，没达标的合成清单。',
-		page: 'teams',
-		href: '/teams',
-		told: (s) =>
-			times(s, 'debrief')
-				? `结案授勋 ${times(s, 'debrief')} 次${num(s, 'debrief.s') ? `（S 级 ${num(s, 'debrief.s')} 次）` : ''}`
 				: ''
 	},
 	{
@@ -413,26 +438,12 @@ export const plays: PlayOf[] = [
 		kind: 'chain',
 		name: '机舱工具连招仪',
 		icon: 'icon-bolt',
-		when: '展开一串工具调用时，看成功了几步，出错的一键复制去排查。',
+		when: '展开一串工具调用时，看成功了几步，出错的一键填进输入框让它补做。',
 		page: 'chat',
 		href: '',
 		told: (s) =>
 			times(s, 'chain')
-				? `签收 ${times(s, 'chain')} 轮工具链，累计核对 ${num(s, 'chain.steps')} 步操作`
-				: ''
-	},
-	{
-		id: 'archive-dig',
-		kind: 'digchat',
-		name: '尘封星库考古台',
-		icon: 'icon-chest',
-		when: '在「已归档对话」里随手挖一条旧对话，重温或放回列表。',
-		page: 'chat',
-		href: '',
-		open: 'archived',
-		told: (s) =>
-			times(s, 'digchat')
-				? `考古 ${times(s, 'digchat')} 次旧对话${num(s, 'digchat.recalled') ? `，召回 ${num(s, 'digchat.recalled')} 条` : ''}`
+				? `带去排查过 ${times(s, 'chain')} 轮出错的工具链`
 				: ''
 	},
 	{
@@ -440,7 +451,7 @@ export const plays: PlayOf[] = [
 		kind: 'radio',
 		name: '星际无线电对讲舱',
 		icon: 'icon-mic',
-		when: '语音通话时显示通话状态，挂断后一键复制通话纪要。',
+		when: '挂断后倒带一次，理出说定了什么、要做什么、还没说完的；要做的能直接派出去或记进日志。',
 		page: 'chat',
 		href: '/',
 		told: (s) =>
@@ -453,12 +464,12 @@ export const plays: PlayOf[] = [
 		kind: 'license',
 		name: '星舰驾驶执照月报',
 		icon: 'feat-voyage',
-		when: '在设置的「我的用量」里，看近 30 天用量换来的执照等级，每月领一次。',
+		when: '在设置的「我的用量」里，看近 30 天用量换来的执照等级。',
 		page: 'chat',
 		href: '/settings/account',
 		told: (s) =>
-			times(s, 'license')
-				? `签注过 ${times(s, 'license')} 个月执照（最高 Lv.${num(s, 'license.max_lv') || 1}）`
+			num(s, 'license.max_lv')
+				? `看过 ${s.own.filter((id) => id.startsWith('lic.')).length || 1} 个月的执照（最高 Lv.${num(s, 'license.max_lv')}）`
 				: ''
 	},
 	{
@@ -466,12 +477,12 @@ export const plays: PlayOf[] = [
 		kind: 'deck',
 		name: '指令卡组工坊',
 		icon: 'icon-pack',
-		when: '在「提示词」页随手抽一条来试，没有自己的也有现成的。',
+		when: '在「提示词」页把常说的话铸成提示词，抽到的牌直接打进新对话；一个月没用的放到待回炉。',
 		page: 'prompts',
 		href: '/workspace/prompts',
 		told: (s) =>
 			times(s, 'deck')
-				? `工坊抽卡试跑 ${times(s, 'deck')} 次`
+				? `出牌 ${times(s, 'deck')} 次${num(s, 'deck.cast') ? ` · 铸成 ${num(s, 'deck.cast')} 张` : ''}`
 				: ''
 	}
 ];

@@ -194,7 +194,7 @@
 				</p>{/if}
 			{#if $playOn && $user?.id && row && lately}
 				{#await import('$lib/components/orbit/AutoTower.svelte') then { default: AutoTower }}
-					<AutoTower routeId={row.id} status={row.status} mode={row.mode} owner={$user.id} compact={true} />
+					<AutoTower routeId={row.id} status={row.status} mode={row.mode} corrected={row.corrected} question={row.question ?? ''} owner={$user.id} compact={true} />
 				{:catch}<!-- optional play layer -->{/await}
 			{/if}
 		</div>
@@ -278,7 +278,7 @@
 					</p>{/if}
 				{#if $playOn && $user?.id && row && lately}
 					{#await import('$lib/components/orbit/AutoTower.svelte') then { default: AutoTower }}
-						<AutoTower routeId={row.id} status={row.status} mode={row.mode} owner={$user.id} />
+						<AutoTower routeId={row.id} status={row.status} mode={row.mode} corrected={row.corrected} question={row.question ?? ''} owner={$user.id} />
 					{:catch}<!-- optional play layer -->{/await}
 				{/if}
 			</div>

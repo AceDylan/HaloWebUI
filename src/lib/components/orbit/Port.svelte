@@ -1,12 +1,15 @@
 <script lang="ts">
 	import type { OrbitSave, RunnerVoyage } from '$lib/apis/hermes';
-	import { onDestroy, onMount } from 'svelte';
+	import { onDestroy, onMount, tick } from 'svelte';
 	import { getGalleryAlbums, type GalleryAlbum } from '$lib/apis/image-studio';
 	import { cards, ownedOf } from './alchemy-data';
 	import { artUrl } from './art';
 	import { byDuty, crewBook, dutyNames, dutyWaiting, loadCrew, onDuty, roster, versionOf } from './crew-live';
+	import { fishingTideOf } from './fishing-tide';
 	import { heroDeeds } from './heroes';
-	import { ROUNDS, gateStars, STAGES, worlds } from './gate-data';
+	import { fixedNow } from './gate-repair';
+	import { faultKey, ROUNDS, gateStars, STAGES, worlds } from './gate-data';
+	import { TOWER_ALERT_COINS, towerLiveOf } from './live-boosts';
 	import { incomeOf, portLevel, portTitle, readLayout, buildingOf, takeIncome, waitingOf, type Item } from './base-data';
 	import BaseView from './BaseView.svelte';
 	import {
@@ -30,7 +33,12 @@
 		type Loot,
 		type Mission
 	} from './orbit';
+	import DayLog from './DayLog.svelte';
+	import Errand from './Errand.svelte';
+	import { errandsFor, errandsResting, loadErrands, nothingLeft, stock, stocked } from './errands';
+	import { offPlays } from './off';
 	import PilotFace from './PilotFace.svelte';
+	import PlayOff from './PlayOff.svelte';
 	import { dayKey } from './rand';
 	import { change, num, save, today } from './save';
 	import { buzz, play } from './sfx';
@@ -41,13 +49,13 @@
 	import { maps } from './tower-data';
 	import { chapters } from './voyage-data';
 	import { loadToday, todayCounts } from './today';
-	import { calm, placeNames, type Place } from './ui';
+	import { askErrand, calm, placeNames, type Place } from './ui';
 	import { loadVoyages } from './voyages';
 	import Waits from './Waits.svelte';
 	import { gainsOf, waitCount, waitsOf, waitsShown, type Gains } from './waits';
 	import { wornOf } from './wear';
-	import { hermesBackgroundRuns } from '$lib/stores';
-	import { pendingTakeoutCount } from './takeout-data';
+	import { hermesBackgroundRuns, user, workActivity } from '$lib/stores';
+	import { pendingTakeoutCount, settleTakeoutsForCrates, takeoutRevision, type TakeoutSettlement } from './takeout-data';
 
 	export let voyages: RunnerVoyage[];
 	export let fleet: Fleet;
@@ -68,8 +76,8 @@
 		clearInterval(clock);
 		clearTimeout(lineLeft);
 	});
-	let opened: { crate: Crate; loot: Loot } | null = null;
-	let bulk: { count: number; loot: Loot } | null = null;
+	let opened: { crate: Crate; loot: Loot; takeouts: TakeoutSettlement[] } | null = null;
+	let bulk: { count: number; loot: Loot; takeouts: TakeoutSettlement[] } | null = null;
 	let all: { count: number; loot: Gains } | null = null;
 
 	/** medals, stamps and weeks are told once what they are counted from was read: a partial answer
@@ -79,6 +87,7 @@
 	let gone = false;
 	onMount(() => {
 		void Promise.all([loadTotals(30_000), tasks ? loadVoyages(30_000) : null, tasks ? loadCrew(30_000) : null]).finally(() => (known = true));
+		if ($user?.id) void loadErrands($user.id, tasks);
 		getGalleryAlbums(localStorage.token).then(
 			(found) => !gone && (albums = found.albums),
 			() => undefined // the rest of the port does without it
@@ -127,6 +136,23 @@
 		buzz(40);
 	}
 
+	/** 今天的航线: in the evening, once something was done today and it is not written down yet */
+	const EVENING = 18;
+	let charting = false;
+	$: done4log = tasks && !$offPlays.has('daylog') && !today($save, 'daylog') && new Date(now).getHours() >= EVENING ? voyages.filter((one) => one.at * 1000 >= new Date(now).setHours(0, 0, 0, 0)).length : 0;
+	let errand = false;
+	/** the one of today's three that is an errand asks for it by name: then also with 真事卡 turned off */
+	$: waitingErrands = errandsFor($save, $stock);
+	$: errands = $offPlays.has('errand') ? [] : waitingErrands;
+	$: if ($askErrand && $stocked) void deal();
+	async function deal() {
+		await tick();
+		askErrand.set(false);
+		if (waitingErrands.length) return void (errand = true);
+		if (missions.some((m) => m.errand)) nothingLeft();
+		say('港务台', errandsResting($save) ? '今天说好不再问了，真事卡明天再来。' : '这会儿没有一句话就能办完的事。');
+	}
+
 	const day = dayKey();
 	$: missions = missionsNow($save, day, tasks);
 
@@ -138,7 +164,17 @@
 	$: items = readLayout($save);
 	$: income = incomeOf($save, items, fleet);
 	$: waiting = waitingOf($save, income.rate, now);
-	$: pendingTakeouts = pendingTakeoutCount($save, $hermesBackgroundRuns);
+	$: pendingTakeouts = ($takeoutRevision, $offPlays.has('takeout') ? 0 : pendingTakeoutCount($save, $hermesBackgroundRuns));
+	$: liveTide = fishingTideOf({
+		runningTasks: $hermesBackgroundRuns.length,
+		runningWork: $workActivity.filter((w) => w.kind !== 'chat').length,
+		today: $todayCounts,
+		crewBook: $crewBook
+	});
+	$: openFaults = ($crewBook?.calls?.faults ?? []).filter(
+		(fault) => num($save, faultKey(fault.kind, fault.model)) < fault.at && !fixedNow(fault)
+	).length;
+	$: liveTowerAlert = towerLiveOf($roster, $crewBook, $save, Number($save.pref.pilot ?? 0), (fault) => fixedNow(fault)).alert;
 	const count = (prefix: string) => Object.entries($save.n).filter(([k, v]) => k.startsWith(prefix) && v > 0).length;
 	$: levels = Object.fromEntries(tracks.map((t) => [t.place, standingOf($save, t).level]));
 	$: captain = captainLevel($save);
@@ -150,23 +186,58 @@
 	/** The way into each game, and how far one has come in it. */
 	$: doors = $save && ([
 		{ to: 'voyage', art: 'ship-0', bg: 'space-2', far: count('star.') ? `已通 ${count('star.')} / ${chapters.length} 关` : '割草、升级、打首领' },
-		{ to: 'tower', art: 'tower-cannon', bg: 'space-1', far: count('td.star.') ? `守住 ${count('td.star.')} / ${maps.length} 处` : '摆炮塔，挡虫群' },
-		{ to: 'gate', art: 'boss-fault-limit', bg: 'gateway', far: gateStars($save) ? `${gateStars($save)} / ${ROUNDS * worlds.length * STAGES * 3} 星` : '四人小队，回合制' },
+		{
+			to: 'tower',
+			art: 'tower-cannon',
+			bg: 'space-1',
+			far: liveTowerAlert && !liveTowerAlert.claimed
+				? `网关警报待守 · +${TOWER_ALERT_COINS}`
+				: count('td.star.')
+					? `守住 ${count('td.star.')} / ${maps.length} 处`
+					: '摆炮塔，挡虫群'
+		},
+		{
+			to: 'gate',
+			art: 'boss-fault-limit',
+			bg: 'gateway',
+			far: openFaults
+				? `${openFaults} 只故障首领待讨伐`
+				: gateStars($save)
+					? `${gateStars($save)} / ${ROUNDS * worlds.length * STAGES * 3} 星`
+					: '四人小队，回合制'
+		},
 		{ to: 'squad', art: 'squad-1', bg: 'space-3', far: num($save, 'sq.best') ? `最多赢 ${num($save, 'sq.best')} 轮` : '招人、升星、打擂台' },
 		{ to: 'deck', art: 'bld-yard-1', bg: 'yard', far: num($save, 'dk.n') ? (num($save, 'dk.heat') ? `通关到危险 ${num($save, 'dk.heat')}` : `最深 ${num($save, 'dk.best')} 层`) : '爬塔组牌' },
-		{ to: 'fishing', art: 'fish-bluefin', bg: 'sea-0', far: `图鉴 ${species.filter((s) => num($save, `fish.${s.id}`) > 0).length} / ${species.length}` },
+		{
+			to: 'fishing',
+			art: 'fish-bluefin',
+			bg: 'sea-0',
+			far: `${liveTide ? `${liveTide.name} · ` : ''}图鉴 ${species.filter((s) => num($save, `fish.${s.id}`) > 0).length} / ${species.length}`
+		},
 		{ to: 'diner', art: 'kit-chef', bg: 'diner', far: pendingTakeouts ? `${pendingTakeouts} 份随行便当待配` : num($save, 'dn.days') ? `开过 ${num($save, 'dn.days')} 晚` : '把鱼做成菜' },
 		{ to: 'cargo', art: 'cargo-freighter', bg: 'space-0', far: num($save, 'cargo.sent') ? `送出 ${num($save, 'cargo.sent')} 船` : '定时任务来发船' },
 		{ to: 'treasure', art: 'icon-chest-open', bg: 'cave', far: `叠叠乐第 ${num($save, 'stack.level') + 1} 关` },
-		{ to: 'alchemy', art: 'icon-cauldron', bg: 'lab', far: ownedOf($save).length ? `卡册 ${ownedOf($save).length} / ${cards.length}` : '六类卡，配一张画' },
+		{
+			to: 'alchemy',
+			art: 'icon-cauldron',
+			bg: 'lab',
+			far: albums.some((a) => a.count > 0) && !today($save, 'alc.res')
+				? '今日图库共鸣可领'
+				: ownedOf($save).length
+					? `卡册 ${ownedOf($save).length} / ${cards.length}`
+					: '六类卡，配一张画'
+		},
 		{ to: 'crew', art: 'hero-index-1', bg: 'control', far: `${up.length} 位在岗${asleep ? `，${asleep} 位休眠` : ''}` },
 		{ to: 'base', art: 'bld-dock-0', bg: 'space-3', far: `${portTitle(portLevel($save))} · ${portLevel($save)} 级` }
 	] satisfies Array<{ to: Place; art: string; bg: string; far: string }>);
 
 	function talk({ hero, who }: (typeof up)[number]) {
-		talker = hero.name;
-		line = hero.lines[(hero.lines.indexOf(line) + 1) % hero.lines.length];
+		say(hero.name, hero.lines[(hero.lines.indexOf(line) + 1) % hero.lines.length]);
 		play('tap', 1 + (who % 6) * 0.1);
+	}
+	function say(name: string, words: string) {
+		talker = name;
+		line = words;
 		clearTimeout(lineLeft);
 		lineLeft = setTimeout(() => (line = ''), 6000);
 	}
@@ -182,23 +253,29 @@
 		buzz(30);
 	}
 
-	function bring(list: Crate[]): Loot {
+	function bring(list: Crate[]): { loot: Loot; takeouts: TakeoutSettlement[] } {
 		let sum!: Loot;
-		change((s) => (sum = takeCrates(s, list)));
+		let takeouts: TakeoutSettlement[] = [];
+		change((s) => {
+			sum = takeCrates(s, list);
+			takeouts = settleTakeoutsForCrates(s, list);
+		});
 		play('chest');
 		buzz(40);
-		return sum;
+		return { loot: sum, takeouts };
 	}
 	function openOne() {
 		const crate = crates[0];
 		if (!crate) return;
 		bulk = null;
-		opened = { crate, loot: bring([crate]) };
+		const got = bring([crate]);
+		opened = { crate, loot: got.loot, takeouts: got.takeouts };
 	}
 	function openAll() {
 		const list = crates;
 		opened = null;
-		bulk = { count: list.length, loot: bring(list) };
+		const got = bring(list);
+		bulk = { count: list.length, loot: got.loot, takeouts: got.takeouts };
 	}
 
 	function claim(i: number) {
@@ -223,6 +300,22 @@
 
 <div class="wrap">
 	{#if waitsShown(waits)}<Waits list={waits} {go} take={takeAll} />{/if}
+	{#if errands.length}
+		<section class="g-card errands" aria-label="真事卡" data-halo-port-errands>
+			<img src={artUrl('icon-ticket')} alt="" />
+			<div><b>有 {errands.length} 件真事等你一句话</b><small>{errands[0].from}：{errands[0].title.slice(0, 40)}</small></div>
+			<button type="button" class="g-btn is-small is-sky" on:click={() => { errand = true; play('tap'); }}>顺手办了</button>
+			<PlayOff id="errand" />
+		</section>
+	{/if}
+	{#if done4log}
+		<section class="g-card errands" aria-label="今天的航线" data-halo-port-daylog>
+			<img src={artUrl('planet-6')} alt="" />
+			<div><b>今天的航线</b><small>今天做完了 {done4log} 件，挑几件写进日志</small></div>
+			<button type="button" class="g-btn is-small is-gold" on:click={() => { charting = true; play('tap'); }}>看看</button>
+			<PlayOff id="daylog" />
+		</section>
+	{/if}
 	<button type="button" class="g-card dress hand" on:click={() => go('mastery')} data-halo-port-mastery>
 		<img src={artUrl('icon-hat')} alt="" />
 		<span><b>舰长手册 · {captainOf(captain).name} {captain} 级</b><small>{captainNext(captain) ? `再升 ${(captainNext(captain)?.at ?? 0) - captain} 级是「${captainNext(captain)?.name}」。` : ''}每种玩法都有一百级，每周五张悬赏</small></span>
@@ -259,7 +352,7 @@
 							<img src={artUrl('icon-coin')} alt="星币" />{MISSION_COINS}
 						</button>
 					{:else}
-						<button type="button" class="g-btn is-small" on:click={() => (m.game ? go(m.game) : leaveTo(m))}>去做</button>
+						<button type="button" class="g-btn is-small" on:click={() => (m.errand ? askErrand.set(true) : m.game ? go(m.game) : leaveTo(m))}>去做</button>
 					{/if}
 				</div>
 			{/each}
@@ -336,8 +429,11 @@
 </div>
 </div>
 
+{#if charting && $user?.id}<DayLog owner={$user.id} on:close={() => (charting = false)} />{/if}
+{#if errand}<Errand more back="回大厅" on:close={() => (errand = false)} />{/if}
 {#if opened || bulk || all}
 	{@const loot = opened ? opened.loot : (bulk?.loot ?? all?.loot)}
+	{@const takeouts = opened ? opened.takeouts : (bulk?.takeouts ?? [])}
 	<div class="g-veil">
 		<div class="g-sheet" role="dialog" aria-label={all ? '收下的奖励' : '补给箱'}>
 			<img class="prize" src={artUrl('icon-chest-open')} alt="" />
@@ -358,6 +454,11 @@
 					{#if loot.candy}<span><img src={artUrl('icon-candy')} alt="星糖" />+{loot.candy}</span>{/if}
 				</div>
 			{/if}
+			{#if takeouts.length}
+				<p class="takeout-note" data-halo-port-takeout-settled>
+					便当送达：{takeouts.map((t) => `「${t.specialty.name}」+${t.coins} 星币`).join('；')}
+				</p>
+			{/if}
 			<div class="g-acts">
 				{#if opened && crates.length}
 					<button type="button" class="g-btn is-gold" on:click={openOne}>再开一个（还有 {crates.length}）</button>
@@ -369,6 +470,28 @@
 {/if}
 
 <style>
+	.errands {
+		display: flex;
+		align-items: center;
+		gap: 10px;
+		background: #dff2ff;
+	}
+	.errands > img {
+		width: 40px;
+	}
+	.errands div {
+		flex: 1;
+		min-width: 0;
+	}
+	.errands b,
+	.errands small {
+		display: block;
+	}
+	.errands small {
+		overflow: hidden;
+		text-overflow: ellipsis;
+		white-space: nowrap;
+	}
 	.hero {
 		position: relative;
 		height: clamp(230px, 42dvh, 380px);
@@ -727,5 +850,14 @@
 	}
 	.loot img {
 		width: 42px;
+	}
+	.takeout-note {
+		margin: 10px 0 0;
+		padding: 6px 10px;
+		border: 2px solid var(--ink);
+		border-radius: 12px;
+		background: #fff3cc;
+		font-size: 12.5px;
+		font-weight: 800;
 	}
 </style>

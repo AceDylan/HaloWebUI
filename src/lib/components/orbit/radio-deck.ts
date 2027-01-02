@@ -2,9 +2,10 @@
  * 星际无线电对讲舱 (RadioDeck — Batch 8 / #387):
  * Turns `LiveVoice.svelte` into a spacecraft radio-band HUD during live Gemini Voice calls:
  * maps connection status & mic level into discrete 5-bar signal telemetry (zero infinite CSS
- * animations), tracks spoken turns and dispatched Hermes tasks, and creates a copyable call
- * logbook card with daily-capped coins upon wrap-up.
+ * animations), tracks spoken turns and dispatched Hermes tasks. After a call long enough there is
+ * a tape: rewound once, it says what was settled, what is to be done and what was left open.
  */
+import type { CallNote, CallNotes } from '$lib/apis/call-notes';
 import type { OrbitSave } from '$lib/apis/hermes';
 import { marked, RADIO_COINS, takePerk } from './perk';
 import { add, num } from './save';
@@ -64,7 +65,36 @@ export function buildRadioSummary(input: RadioLogInput): string {
 	return parts.join('\n');
 }
 
-export const radioRewarded = (s: OrbitSave, sessionKey: string) => marked(s, 'radio', sessionKey);
+/** What the server reads at most (utils/call_notes.py MAX_LINES): of a longer call, its end. */
+export const CALL_LINES_MOST = 800;
+/** Anything shorter is remembered without notes. */
+export const TAPE_MIN_TURNS = 3;
+export const TAPE_MIN_CHARS = 60;
+export const worthTape = (lines: readonly { role: string; text: string }[]) => {
+	const said = lines.filter((line) => line.role === 'user' && line.text.trim());
+	return said.length >= TAPE_MIN_TURNS && lines.reduce((sum, line) => sum + line.text.trim().length, 0) >= TAPE_MIN_CHARS;
+};
+
+export const TAPE_PARTS: { key: keyof CallNotes; name: string; none: string }[] = [
+	{ key: 'agreed', name: '说定了什么', none: '没有说定的事' },
+	{ key: 'todo', name: '要做什么', none: '没有要做的事' },
+	{ key: 'open', name: '还没说完的', none: '都说完了' }
+];
+
+/** The whole tape as Markdown, to take along. */
+export const tapeText = (notes: CallNotes, head = '') =>
+	[
+		...(head ? [head] : []),
+		...TAPE_PARTS.filter(({ key }) => notes[key].length).map(({ key, name }) =>
+			[`## ${name}`, '', ...notes[key].map((one) => `- ${key === 'todo' ? '[ ] ' : ''}${one.text}`)].join('\n')
+		)
+	].join('\n\n');
+
+/** What Hermes is asked when things said in a call are handed to it. */
+export const callOrder = (todos: readonly CallNote[]) =>
+	todos.length === 1
+		? `刚才语音通话里说要做这件事，请帮我做：${todos[0].text}`
+		: ['刚才语音通话里说要做这几件事，请一件件帮我做：', ...todos.map((one, i) => `${i + 1}. ${one.text}`)].join('\n');
 
 export function claimRadioReward(
 	s: OrbitSave,

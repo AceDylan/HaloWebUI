@@ -7,6 +7,8 @@
 	import type { InspirationItem } from '$lib/utils/image-inspiration';
 	import { inspirationThumbUrl } from '$lib/apis/image-inspiration';
 	import { artUrl } from './art';
+	import { offPlays } from './off';
+	import PlayOff from './PlayOff.svelte';
 	import { claimForgeReward, forgeRewarded, pickBlindBoxItems } from './prompt-forge';
 	import { dayKey } from './rand';
 	import { change, closeSave, openSave, save } from './save';
@@ -49,7 +51,7 @@
 	}
 </script>
 
-{#if ready && items.length >= 3}
+{#if ready && items.length >= 3 && !$offPlays.has('prompt-forge')}
 	<section class="plb not-prose halo-own-size" aria-label="灵感盲盒三选一" data-halo-insp-box>
 		<header class="plb-head">
 			<img class="plb-icon" src={artUrl('icon-chest')} alt="" />
@@ -72,6 +74,7 @@
 			>
 				{open ? '收起盲盒' : '拆一盒'}
 			</button>
+			<PlayOff id="prompt-forge" />
 		</header>
 
 		{#if open}

@@ -116,6 +116,8 @@ export interface Run {
 	u: number;
 	drops: number;
 	again: number;
+	/** how many worlds a 真事卡 has brought something in */
+	helped?: number;
 	revived: boolean;
 	won: boolean;
 	over: boolean;
@@ -171,6 +173,9 @@ export interface Start {
 	mode: 'climb' | 'daily';
 	day: string;
 	seed: number;
+	/** Optional bounded live-duty boosts (climb mode only; ignored in daily for fairness). */
+	liveHp?: number;
+	liveGold?: number;
 }
 export const dailyOf = (day: string) => {
 	const rng = { rng: hash(`deck.${day}`) };
@@ -192,10 +197,12 @@ export function setOut(s: OrbitSave, go: Start): Run {
 	};
 	const rand = dice(run);
 	run.worlds = shuffle(worldIds, rand);
-	run.max = LIVES[hero] + heroLife(heroLevel(s, hero).level) + talentOf(s, 'life') * 2 + mate(run, 'halo') * 4;
+	const liveHp = daily ? 0 : Math.max(0, Math.min(8, Math.floor(go.liveHp ?? 0)));
+	const liveGold = daily ? 0 : Math.max(0, Math.min(35, Math.floor(go.liveGold ?? 0)));
+	run.max = LIVES[hero] + heroLife(heroLevel(s, hero).level) + talentOf(s, 'life') * 2 + mate(run, 'halo') * 4 + liveHp;
 	if (twist(run, 'glass')) run.max = Math.round(run.max * 0.7);
 	run.hp = run.heat >= 12 ? Math.round(run.max * 0.9) : run.max;
-	run.gold += talentOf(s, 'gold') * 15 + steady(num(s, 'lv.yard')) * YARD_GOLD + (twist(run, 'rich') ? 300 : 0);
+	run.gold += talentOf(s, 'gold') * 15 + steady(num(s, 'lv.yard')) * YARD_GOLD + liveGold + (twist(run, 'rich') ? 300 : 0);
 	const start = twist(run, 'thin') ? START_DECK[hero].filter((_, i) => i < 2 || (i > 3 && i < 6) || i > 7) : START_DECK[hero];
 	run.deck = start.map((id) => held(run, id));
 	for (const one of shuffle(run.deck, rand).slice(0, talentOf(s, 'drill'))) one.up = true;
@@ -852,6 +859,16 @@ function prizeOf(run: Run, kind: Fight['kind']): Room {
 	return { kind: 'prize', from: kind, gold, offers: offersOf(run, offerCount(run), kind, rand), relic: kind === 'elite' ? rollRelic(run, [1, 2, 3]) : '', snack: food ? pick(snacks, rand).id : '' };
 }
 /** What the room still has is left there when one goes on. */
+/** Once in every world a 真事卡 brings one of two things to take along; not on the climb of the day, which is the
+ * same for everyone. */
+export const mayHelp = (run: Run) => run.mode === 'climb' && !run.room && !run.fight && !run.ask && !run.over && (run.helped ?? 0) <= run.act;
+export function helped(run: Run) {
+	if (!mayHelp(run)) return;
+	run.helped = run.act + 1;
+	const found = rollRelics(run, 2, [1, 2, 3]);
+	if (found.length) run.room = { kind: 'gift', why: 'chest', relics: found };
+	else gainGold(run, 60);
+}
 export function takePrize(run: Run, what: 'gold' | 'relic' | 'snack') {
 	const room = run.room;
 	if (room?.kind !== 'prize') return;

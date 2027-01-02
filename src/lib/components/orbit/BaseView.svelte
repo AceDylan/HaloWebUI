@@ -115,8 +115,20 @@
 	$: (items, size, away, about, settleIn());
 
 	function say(w: Walker, px: number, py: number) {
-		const lines = heroAt(w.who).lines;
-		talk = { who: w.who, text: lines[Math.floor(Math.random() * lines.length)], left: 4, x: px, y: py };
+		const hero = heroAt(w.who);
+		const live = $roster.find((c) => c.hero.id === hero.id);
+		const liveLine = live?.out
+			? `正跑着 ${live.out} 件后台任务，飞船在航线上呢！`
+			: live?.tasks.today
+				? `今天刚交完 ${live.tasks.today} 件任务，补给箱记得开！`
+				: live?.calls.today.n
+					? `今天已经响应 ${live.calls.today.n} 次调用啦，在甲板吹吹风。`
+					: live?.said.today
+						? `今天聊了 ${live.said.today} 轮，随时待命！`
+						: '';
+		const lines = liveLine ? [liveLine, ...hero.lines] : hero.lines;
+		const pick = liveLine && talk?.who !== w.who ? liveLine : lines[Math.floor(Math.random() * lines.length)];
+		talk = { who: w.who, text: pick, left: 4, x: px, y: py };
 		w.hop = 0.7;
 		play('tap', 1 + w.who * 0.12);
 	}

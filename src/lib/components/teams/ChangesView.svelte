@@ -27,6 +27,8 @@
 	export let phase: string | null = null;
 	/** The /work strategy the team was planned with: who reviews before release, before it starts. */
 	export let strategy: WorkStrategy | null = null;
+	/** a list of what is to be done again, for the box of 对负责人说 */
+	export let onRework: ((text: string) => void) | undefined = undefined;
 
 	let data: TeamChanges | null = null;
 	let error = '';
@@ -654,6 +656,7 @@
 						{files}
 						owner={$user.id}
 						onInspectFile={inspectFile}
+						{onRework}
 					/>
 				{:catch}<!-- optional play layer -->{/await}
 			{/if}

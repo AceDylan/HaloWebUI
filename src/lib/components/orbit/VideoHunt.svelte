@@ -13,6 +13,7 @@
 	import { marked, perkWorth, takePerk } from './perk';
 	import { add, change, closeSave, openSave, save } from './save';
 	import { noteReviewed } from './review-day';
+	import { clapperTaskKey, loadClapperChecks, reasonOfCheck, unmarked } from './video-clapper';
 	import { buzz, play, setMuted } from './sfx';
 
 	export let owner: string;
@@ -39,6 +40,8 @@
 	// the round is fixed when it opens: the card behind may already show the next one
 	const round = task;
 	const findings = round.review?.findings ?? [];
+	/** what one wanted to look at, written down while it was being made */
+	let wanted = loadClapperChecks(clapperTaskKey(round.chatId, round.round ?? 0));
 
 	$: ordered = [...marks].sort((a, b) => a.at - b.at);
 	$: shape = step === 'answer' ? shapeOf(video, player?.videoWidth, player?.videoHeight) : '';
@@ -72,7 +75,7 @@
 		if (step === 'watch') void next();
 	};
 	onMount(() => {
-		void openSave(owner);
+		void openSave(owner).then(() => (wanted = loadClapperChecks(clapperTaskKey(round.chatId, round.round ?? 0))));
 		try {
 			marks = share.read().rows.map(({ id, at, text }) => ({ id, at, text }));
 			void share.sync(true);
@@ -92,7 +95,7 @@
 	});
 	onDestroy(() => clearTimeout(flashTimer));
 
-	function press() {
+	function press(why = '') {
 		if (step !== 'watch' || !Number.isFinite(player.currentTime)) return;
 		const now = Math.max(0, Math.floor(player.currentTime * 10) / 10);
 		flash = true;
@@ -100,7 +103,7 @@
 		flashTimer = setTimeout(() => (flash = false), 260);
 		buzz(20);
 		if (pressedTwice(marks, now)) return;
-		keep([...marks, { id: uuid(), at: now, text: '' }]);
+		keep([...marks, { id: uuid(), at: now, text: why }]);
 	}
 	const undo = () => keep(marks.slice(0, -1));
 	const onKey = (event: KeyboardEvent) => {
@@ -194,9 +197,15 @@
 			<b aria-live="polite">{marks.length ? `已标 ${marks.length} 处` : '觉得哪里不对就按一下，视频不会停'}</b>
 			{#if marks.length}<button type="button" class="plain" on:click={undo}>撤销</button>{/if}
 		</div>
-		<button type="button" class="press" class:is-hit={flash} on:click={press} data-halo-hunt-press>
+		<button type="button" class="press" class:is-hit={flash} on:click={() => press()} data-halo-hunt-press>
 			<img src={artUrl('icon-hand')} alt="" />这里不对
 		</button>
+		{#if wanted.length}
+			<p class="say">等片时你想盯的，看到就直接点：</p>
+			<div class="chips" data-halo-hunt-wanted>
+				{#each wanted as one (one.id)}<button type="button" title={one.label} on:click={() => press(reasonOfCheck(one))}>{one.id.startsWith('custom-') ? one.label : one.tag}</button>{/each}
+			</div>
+		{/if}
 		<div class="ends">
 			<button type="button" class="quiet" on:click={next}>看完了，对答案</button>
 			<button type="button" class="quiet" on:click={answer}>直接看答案</button>
@@ -237,6 +246,7 @@
 			</p>
 			{#if paid}<span class="coins"><img src={artUrl('icon-coin')} alt="星币" />+{paid}</span>{/if}
 		</div>
+		{#if unmarked(wanted, marks).length}<p class="say">你想盯的{unmarked(wanted, marks).map((one) => `「${one.id.startsWith('custom-') ? one.label : one.tag}」`).join('')}没有标，当作没问题。</p>{/if}
 		{#each [{ name: '你们都找到的', rows: hunt.both.map((row) => row.finding) }, { name: '只有它找到的', rows: hunt.theirs }] as group}
 			{#if group.rows.length}
 				<h4>{group.name}</h4>

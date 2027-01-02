@@ -12,6 +12,7 @@
 		type ImageTemplate
 	} from '$lib/utils/image-templates';
 	import { getPrompts, type PromptAttachment } from '$lib/apis/prompts';
+	import { markPromptUsed } from '$lib/apis/prompts/use';
 	import { dispatchLabel } from '$lib/utils/hermes';
 	import { saveUserSettingsPatch } from '$lib/utils/user-settings';
 	import { chatPromptKey, orderPrompts, movePrompt } from '$lib/utils/prompt-order';
@@ -27,6 +28,7 @@
 
 	const i18n = getContext<Readable<I18n>>('i18n');
 	type PromptExtras = {
+		id?: string;
 		attachments?: PromptAttachment[];
 		missingFileCount?: number;
 		dispatch?: string;
@@ -101,6 +103,7 @@
 						return [
 							chatPromptKey(prompt),
 							{
+								id: prompt.id,
 								attachments: Array.isArray(prompt.attachments) ? prompt.attachments : [],
 								missingFileCount: Number(prompt.missing_file_count ?? 0) || 0,
 								dispatch: extraDispatch
@@ -200,6 +203,7 @@
 			return;
 		}
 		const extras = chatPromptExtras.get(template.id);
+		markPromptUsed(localStorage.token, extras?.id);
 		const hasAttachments = Boolean(extras?.attachments?.length);
 		const hasMissing = Boolean(extras?.missingFileCount && extras.missingFileCount > 0);
 		const hasDispatch = Boolean(extras?.dispatch);

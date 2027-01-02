@@ -69,6 +69,7 @@ export const feats: Feat[] = [
 	{ id: 'check', name: '刨根问底', about: '抽查过出处的精答', unit: '份', steps: [3, 20, 60, 200, 600, 2000], value: (f) => num(f.save, 'perk.check'), art: 'icon-paper' },
 	{ id: 'card', name: '边听边举牌', about: '举过牌又回看完的讨论', unit: '场', steps: [3, 15, 50, 150, 500, 1500], value: (f) => num(f.save, 'perk.card'), art: 'icon-hand' },
 	{ id: 'bet', name: '料事如神', about: '押中会被打回的那一关', unit: '次', steps: [1, 5, 20, 60, 200, 600], value: (f) => num(f.save, 'bet.hit'), art: 'icon-ticket' },
+	{ id: 'errand', name: '顺手的事', about: '玩的间歇办成的真事', unit: '件', steps: [5, 30, 100, 300, 1000, 3000], value: (f) => num(f.save, 'perk.errand'), art: 'icon-ticket' },
 	{ id: 'stamps', name: '集邮家', about: '集到的邮票款式', unit: '款', steps: [6, 15, 30, STAMP_KINDS], value: (f) => f.stamps, crew: true },
 	{ id: 'podium', name: '颁奖嘉宾', about: '出席每周颁奖', unit: '次', steps: [1, 4, 12, 52], value: (f) => weeksTaken(f.save), crew: true },
 	{ id: 'port', name: '灯塔看守', about: '星港建筑等级加起来', unit: '级', steps: [3, 12, 32, 66, 120, 200], value: (f) => f.portLevel },

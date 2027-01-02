@@ -80,6 +80,26 @@ class AutoRoutesTable:
             rows = stmt.order_by(AutoRoute.created_at.desc(), AutoRoute.id.desc()).offset(0 if before else offset).limit(limit).all()
             return [_dict(row) for row in rows]
 
+    def set_corrected(self, id, user_id, value):
+        """What it should have been (``None`` takes it back). Not a step of the request itself, so
+        ``updated_at`` stays: nothing that lists what happened lately shows it again for this."""
+        with get_db() as db:
+            row = db.query(AutoRoute).filter_by(id=id, user_id=user_id).first()
+            if row is None:
+                return None
+            data = {k: v for k, v in row.data.items() if k != "corrected"}
+            row.data = {**data, "corrected": value} if value else data
+            db.commit()
+            return _dict(row)
+
+    def corrected(self, user_id, limit=30):
+        """The requests this user moved to another mode afterwards, the newest first."""
+        with get_db() as db:
+            rows = (db.query(AutoRoute).filter(AutoRoute.user_id == user_id,
+                    AutoRoute.data["corrected"]["mode"].as_string().is_not(None))
+                    .order_by(AutoRoute.created_at.desc(), AutoRoute.id.desc()).limit(limit).all())
+            return [_dict(row) for row in rows]
+
     def count_active(self, user_id):
         with get_db() as db:
             return db.query(AutoRoute).filter(AutoRoute.user_id == user_id,

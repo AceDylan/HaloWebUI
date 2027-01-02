@@ -8,7 +8,7 @@
 	import { parseWifi, wifiText } from '$lib/utils/toolbox/wifi';
 	import FileDrop from './FileDrop.svelte';
 	import Seg from './Seg.svelte';
-	import { copyText } from './shared';
+	import { copyText, madeResult } from './shared';
 
 	let mode: 'text' | 'wifi' | 'read' = 'text';
 	let text = '';
@@ -63,15 +63,18 @@
 		try {
 			await copyPngToClipboard(canvasBlob(canvas, 'image/png'));
 			toast.success('图片已复制');
+			madeResult();
 		} catch {
 			toast.error('这个浏览器不能复制图片，请下载');
 		}
 	};
-	const save = async () =>
+	const save = async () => {
 		downloadBlob(
 			await canvasBlob(canvas, 'image/png'),
 			mode === 'wifi' ? 'Wi-Fi 二维码.png' : '二维码.png'
 		);
+		madeResult();
+	};
 
 	// ---- reading one ----
 	let picture = '';

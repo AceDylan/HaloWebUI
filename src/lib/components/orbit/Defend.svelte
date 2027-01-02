@@ -3,13 +3,16 @@
 	import { createEventDispatcher, onDestroy, onMount } from 'svelte';
 	import { artUrl, fitCanvas } from './art';
 	import { crew } from './orbit';
-	import { keepRound } from './save';
+	import { keepRound, save } from './save';
 	import { buzz, play } from './sfx';
 	import { chips, COLS, foeName, foeRows, GOLD_FOE, LEVEL_MOST, maps, ROWS, skills, towerOf, towers, traitNames, type ChipId, type TowerId } from './tower-data';
 	import { boardFor, drawRound, type Look } from './tower-draw';
-	import { callWave, canMerge, choose, costOf, merge, place, refund, sell, settle, shift, skill, start, step, type Round, type Setup, type Tower } from './tower-engine';
+	import { callWave, canMerge, choose, costOf, extraOffer, merge, place, refund, sell, settle, shift, skill, start, step, type Round, type Setup, type Tower } from './tower-engine';
+	import Errand from './Errand.svelte';
+	import { errandsFor, nests, stock, stocked } from './errands';
+	import { offPlays } from './off';
 	import { bosses } from './voyage-data';
-	import { holdClose, taskNews } from './ui';
+	import { holdClose, resting, taskNews } from './ui';
 
 	export let setup: Setup;
 	export let bonus = 0;
@@ -71,8 +74,27 @@
 		warn = text;
 		warnLeft = 1.6;
 	};
+	/** a 真事卡 between two waves, once for every chip; what it brings is one chip more */
+	let errand = false;
+	let owed = false;
+	let extra = false;
 	function take(id: ChipId) {
-		if (choose(round, id)) buzz(25);
+		if (choose(round, id)) {
+			buzz(25);
+			if (!round.offer && !extra && !$offPlays.has('errand') && errandsFor($save, $stock).length) errand = true;
+			if (!round.offer) extra = false;
+		}
+		hud = read();
+	}
+	/** one mended meanwhile is gone from the map; a new one waits for the next round */
+	$: if ($stocked && $nests.length < (round.setup.nests ?? 0)) round.setup.nests = $nests.length;
+	function errandOver() {
+		errand = false;
+		if (owed) {
+			extraOffer(round);
+			extra = !!round.offer;
+		}
+		owed = false;
 		hud = read();
 	}
 	function hold(id: TowerId) {
@@ -154,7 +176,7 @@
 		look = look;
 	}
 	function onKey(e: KeyboardEvent) {
-		if (result) return;
+		if (result || errand || $resting) return;
 		if (e.code === 'KeyP') paused ? (paused = false) : pause();
 		else if (/^Digit[1-6]$/.test(e.code)) {
 			const one = towers[Number(e.code.slice(5)) - 1];
@@ -175,7 +197,8 @@
 			frame = requestAnimationFrame(loop);
 			const real = Math.min(0.1, (now - last) / 1000);
 			last = now;
-			if (!paused && !result) {
+			if ($resting) return;
+			if (!paused && !result && !errand) {
 				rest += real * (fast ? 2 : 1);
 				for (let i = 0; rest >= 1 / 60 && i < 8; i++) {
 					rest -= 1 / 60;
@@ -221,13 +244,14 @@
 	$: picked = look.picked && round.towers.includes(look.picked) ? look.picked : null;
 </script>
 
-<svelte:window on:keydown={onKey} on:blur={() => pause()} />
+<svelte:window on:keydown={onKey} on:blur={() => paused || pause()} />
 
 <div class="defend">
 	<div class="line">
 		<span class="g-money"><img src={artUrl('icon-battery')} alt="能量" />{hud.energy}</span>
 		<span class="g-money core" class:is-low={hud.core < 7}><img src={artUrl('icon-heart')} alt="核心" />{hud.core}</span>
 		<b>第 {hud.wave}{setup.waves ? ` / ${setup.waves}` : ''} 波</b>
+		{#if round.setup.nests}<span class="g-tag" title="上次没跑成的定时任务，修好就没了" data-halo-nests={round.setup.nests}>虫巢 {round.setup.nests}</span>{/if}
 		<div class="foes">{#each traitsOf(hud.coming) as f}<img src={artUrl(f.art)} alt={f.text} title={f.text} />{/each}</div>
 		<button type="button" class="g-btn is-small" aria-pressed={fast} on:click={() => { fast = !fast; play('tap'); }}>{fast ? '两倍速' : '一倍速'}</button>
 		<button type="button" class="g-round" aria-label="暂停" on:click={() => pause()}><svg viewBox="0 0 20 20" aria-hidden="true"><path d="M7 5v10M13 5v10" /></svg></button>
@@ -267,7 +291,9 @@
 		</div>
 	</div>
 
-	{#if result}
+	{#if errand}
+		<Errand boon="多挑一枚芯片" back="接着守" on:done={() => (owed = true)} on:close={errandOver} />
+	{:else if result}
 		<div class="g-veil">
 			<div class="g-sheet">
 				<img class="girl" src={artUrl(`pilot-${setup.pilot}`)} alt={crew[setup.pilot].name} />

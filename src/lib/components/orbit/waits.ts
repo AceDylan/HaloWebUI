@@ -13,6 +13,7 @@ import { cratesOf, missionDone, missionMark, takeCrates, takeMission, type Missi
 import { handbookWaiting, takeHandbook } from './mastery';
 import { num, today } from './save';
 import { stampsWaiting, takeStamps } from './stamps';
+import { settleTakeoutsForCrates } from './takeout-data';
 import type { Place } from './ui';
 import { takeWeek, weeksWaiting, type Week } from './weeks';
 
@@ -63,7 +64,18 @@ export function waitsOf(f: WaitFacts): Wait[] {
 	const income = f.income + idle + tank;
 	const duty = f.duty ?? [];
 	const all: Wait[] = [
-		{ id: 'crates', name: '补给箱', count: crates.length, unit: '个', icon: 'icon-crate', place: null, take: (d) => void takeCrates(d, crates) },
+		{
+			id: 'crates',
+			name: '补给箱',
+			count: crates.length,
+			unit: '个',
+			icon: 'icon-crate',
+			place: null,
+			take: (d) => {
+				takeCrates(d, crates);
+				settleTakeoutsForCrates(d, crates);
+			}
+		},
 		{ id: 'hauls', name: '各处的补给', count: haulsWaiting(s, f.totals), unit: '份', icon: 'icon-box', place: 'dex', take: (d) => takeHauls(d, f.totals) },
 		{ id: 'duty', name: '伙伴出勤', count: new Set(duty.map((one) => one.id)).size, unit: '位', icon: 'icon-ticket', place: 'crew', take: (d) => void takeDuty(d, duty) },
 		{ id: 'missions', name: '今日三件事', count: missions.length, unit: '件', icon: 'icon-candy', place: null, take: (d) => missions.forEach((i) => takeMission(d, i)) },

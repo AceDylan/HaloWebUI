@@ -350,3 +350,28 @@ export const constellations = [
 ];
 /** stars of a constellation to catch before it is whole */
 export const STARS_NEED = 3;
+
+const CONSTELLATION_SIGNS: Record<string, string> = {
+	needle: '宜修一个小毛病、补齐单测，回港钓两竿。',
+	cup: '手里正忙先歇一口，顺手去星海餐厅摆份夜宵。',
+	cat: '灵感挡不住，适合去灵感炼金混搭一张新配方。',
+	key: '卡壳处就在眼皮底下，换个角度重读最省力。',
+	fork: '两套方案拿不准？用精答或圆桌对比后再拍板。',
+	boat: '把新点子记进待办，发个远航任务让助手先探路。',
+	bug: '今日宜清障除虫，顺路去星际塔防打一场防卫战。',
+	crown: '主力全员手感在线，适合冲一轮小队演武高段位。',
+	whale: '长任务跑得越久越值钱，记得给远征船配份星海便当。',
+	letter: '有条待拍板或回复在等你，点开迷你栏就能直接接。',
+	stairs: '拆成小步最稳，先升一级星港建筑稳赚星币。',
+	heart: '常伴左右的搭档最靠谱，去宿舍送颗星糖加好感。',
+	lamp: '收尾前别忘看一眼状态灯，确认任务全部落袋。',
+	fox: '多问一句少走弯路，进圆桌让几个模型互相挑刺。',
+	anchor: '节奏正好，累了就来图库寻宝玩一局零消耗连连看。',
+	violin: '意外往往藏着好点子，去灵感炼金「保主角换氛围」试试。',
+	hourglass: '等出图或等任务时不用干等，暗房预热或甲板远征刚刚好。',
+	dragonfly: '提交前再扫一眼改动，细节里多半藏着加分项。',
+	bridge: '前后端两边对齐最省心，适合开一场多方协作任务。',
+	compass: '顺着兴趣走准没错，今日星港奇遇与稀有鱼都在等你。'
+};
+
+export const constellationSign = (id: string) => CONSTELLATION_SIGNS[id] ?? '今晚星光明亮，干完手头这一小步就来星港逛逛。';

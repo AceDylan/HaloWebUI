@@ -101,6 +101,32 @@ async def get_prompt_list(
 
 
 ############################
+# What the person keeps typing (utils/prompt_said.py)
+############################
+
+
+@router.get("/said")
+def get_repeated_questions(user=Depends(get_verified_user)):
+    """Only the person's own messages, an admin's too, counted here; no model is asked."""
+    from open_webui.utils.prompt_said import said
+
+    known = [
+        prompt.content
+        for prompt in Prompts.get_prompts_by_user_id(user.id, "read")
+        if prompt.is_active
+    ]
+    return {"items": said(user.id, known)}
+
+
+@router.get("/asked")
+def get_past_questions(seed: int = Query(0, ge=0), user=Depends(get_verified_user)):
+    """真题擂台: a handful of the person's own first questions, to ask two models again."""
+    from open_webui.utils.prompt_said import asked
+
+    return {"items": asked(user.id, seed)}
+
+
+############################
 # CreateNewPrompt
 ############################
 
@@ -226,6 +252,22 @@ async def update_prompt_meta_by_id(
 
     result = Prompts.update_prompt_meta_by_id(prompt_id, form_data)
     return _prompt_response(result, user)
+
+
+############################
+# One use of a prompt, for 「多久没用」
+############################
+
+
+@router.post("/id/{prompt_id}/used", response_model=bool)
+async def mark_prompt_used_by_id(prompt_id: str, user=Depends(get_verified_user)):
+    prompt = Prompts.get_prompt_by_id(prompt_id)
+    if not prompt or not can_read_resource(user, prompt):
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail=ERROR_MESSAGES.NOT_FOUND,
+        )
+    return Prompts.mark_used(prompt_id)
 
 
 ############################

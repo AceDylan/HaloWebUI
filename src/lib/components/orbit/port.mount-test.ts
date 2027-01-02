@@ -12,7 +12,7 @@ const day = () => {
 };
 const now = Date.now() / 1000;
 const empty = () => ({ n: {} as Record<string, number>, lo: {}, own: [] as string[], day: {} as Record<string, Record<string, number>>, pref: { mute: true }, doc: {} as Record<string, { v: string; at: number }>, at: 1 });
-const api = vi.hoisted(() => ({ getOrbitState: vi.fn(), saveOrbitState: vi.fn(), getRunnerVoyages: vi.fn(), listHermesJobs: vi.fn(), getOrbitToday: vi.fn(), getOrbitTotals: vi.fn(), getOrbitCrew: vi.fn() }));
+const api = vi.hoisted(() => ({ getOrbitState: vi.fn(), saveOrbitState: vi.fn(), getRunnerVoyages: vi.fn(), listHermesJobs: vi.fn(), getOrbitToday: vi.fn(), getOrbitTotals: vi.fn(), getOrbitCrew: vi.fn(), gatewayVersions: vi.fn() }));
 const studio = vi.hoisted(() => ({ getImageStudioItemPage: vi.fn(), setGalleryFavorite: vi.fn(), getGalleryAlbums: vi.fn(), getImageTaste: vi.fn() }));
 const nav = vi.hoisted(() => ({ goto: vi.fn() }));
 vi.mock('$lib/apis/hermes', () => api);
@@ -187,6 +187,32 @@ describe('星港', () => {
 		expect(nav.goto).toHaveBeenCalledWith('/c/chat-9');
 		expect(closed).toBe(1);
 	});
+	it('closes the sheet on top first when one goes back, and only then the window', async () => {
+		await open('port');
+		const { sheetOpen } = await import('./ui');
+		let shut = 0;
+		const off = sheetOpen(() => {
+			shut++;
+			off();
+		});
+		const back = () => {
+			const e = new Event('cancel', { cancelable: true });
+			q('dialog').dispatchEvent(e);
+			return e.defaultPrevented;
+		};
+		expect(back()).toBe(true);
+		expect(shut).toBe(1);
+		expect(back()).toBe(false);
+		expect(shut).toBe(1);
+	});
+	it('says so when one came for a card and nothing waits', async () => {
+		const { askErrand } = await import('./ui');
+		await open('port');
+		askErrand.set(true);
+		for (let i = 0; i < 50 && !document.body.textContent?.includes('没有一句话就能办完的事'); i++) await sleep(20);
+		expect(document.body.textContent).toContain('没有一句话就能办完的事');
+		expect(q('[data-halo-errand]')).toBeFalsy();
+	});
 	it('says so when the save did not reach the server', async () => {
 		api.getOrbitState.mockRejectedValue(new Error('down'));
 		await open('port');
@@ -209,7 +235,7 @@ describe('新开的七处', () => {
 			['小队演武', '新组一队'],
 			['星牌秘境', '牌册'],
 			['星海餐厅', '开门'],
-			['星际物流', '每颗星球|这里只读取'],
+			['星际物流', '平时只看它跑了几次'],
 			['灵感炼金', '今天的主题'],
 			['舰长手册', '本周悬赏'],
 			['装扮间', '任务进行时']
@@ -251,7 +277,7 @@ describe('新开的七处', () => {
 		expect(text).toContain('Gemini 生图 9 次里挑中 7 次');
 		expect(text.indexOf('Gemini 生图')).toBeLessThan(text.indexOf('GPT 生图'));
 		expect(text).toContain('画「萌宠」多半挑 Gemini 生图');
-		expect(document.querySelectorAll('[data-halo-play]').length).toBe(37);
+		expect(document.querySelectorAll('[data-halo-play]').length).toBe(39);
 		expect(q('[data-halo-play="hunt"]').textContent).toContain('审过 2 部，一起找到 5 处，只有你看出来 1 处');
 		expect(q('[data-halo-play="check"]').textContent).toContain('今天的星币领完了，照样能玩');
 		expect(q('[data-halo-play="bet"]').textContent).not.toContain('今天还有');
@@ -260,19 +286,23 @@ describe('新开的七处', () => {
 		await sleep(10);
 		expect(Array.from(document.querySelectorAll('[data-halo-play]')).map((el: any) => el.getAttribute('data-halo-play'))).toEqual([
 			'hunt',
+			'drill',
+			'memory-sort',
+			'daylog',
+			'errand',
 			'blind-chat',
+			'quiz',
 			'blind-answer',
 			'card',
 			'side',
 			'check',
 			'dig',
+			'takeout',
 			'bingo',
 			'xrev',
 			'intel',
 			'auto-tower',
 			'cron-fleet',
-			'quote-catch',
-			'video-clapper',
 			'digest-scout',
 			'chat-sort',
 			'inbox-sweep',
@@ -284,7 +314,6 @@ describe('新开的七处', () => {
 			'toolbox-craft',
 			'voyage-log',
 			'tool-chain',
-			'archive-dig',
 			'radio-deck',
 			'pilot-license',
 			'prompt-deck'
@@ -359,6 +388,32 @@ describe('星际远征', () => {
 		q('[aria-label="关闭游戏"]').click();
 		expect(closed).toBe(1);
 	});
+	it('keeps a flight when one leaves to approve a command, and brings it back', async () => {
+		const stores = await open('voyage');
+		await press('起飞');
+		stores.hermesActiveRuns.set([
+			{ chat_id: 'c-ask', message_id: 'm1', run_id: 'hr-1', started_at: Math.floor(now) - 30, steers: 0, title: '清理磁盘', awaiting_approval: true, approval: { request_id: 'rq', command: 'rm x' } }
+		] as any);
+		await sleep(30);
+		await press('去审批');
+		expect(nav.goto).toHaveBeenCalled();
+		// not closed: it waits, paused, under a button over the page one went to
+		expect(closed).toBe(0);
+		expect(q('[data-halo-port-aside]').textContent).toContain('回到星际远征');
+		const ui = await import('./ui');
+		const { get } = await import('svelte/store');
+		expect(get(ui.resting)).toBe(true);
+		// meanwhile the page one went to asks by itself, not the window that is put aside
+		const { orbitPanelOpen } = await import('./approval-bridge');
+		expect(get(orbitPanelOpen)).toBe(false);
+		get(ui.backToRound)?.();
+		await sleep(20);
+		expect(get(orbitPanelOpen)).toBe(true);
+		expect(q('[data-halo-port-aside]')).toBeFalsy();
+		expect(get(ui.resting)).toBe(false);
+		await press('继续飞');
+		stores.hermesActiveRuns.set([]);
+	});
 });
 
 describe('星海垂钓', () => {
@@ -415,6 +470,8 @@ describe('图库寻宝', () => {
 		const sheet = q('.g-sheet');
 		expect(sheet.textContent).toMatch(/第 1 关通过|格子满了/);
 		if (sheet.textContent.includes('通过')) {
+			// two drawn from nearly the same words: which one stays is asked first (暗房留底)
+			if (sheet.textContent.includes('这两张很像')) await press('都留着');
 			expect(sheet.textContent).toMatch(/画第 \d+ 张/);
 			await press('拿去再画');
 			expect(use).toHaveBeenCalledTimes(1);
@@ -528,7 +585,16 @@ describe('调度塔 and 星门讨伐', () => {
 		expect(document.body.textContent).toContain('插件没有回应');
 		expect(q('.is-asleep')).toBeFalsy();
 	});
-	it('makes a boss of a real failure, fights it to the end and does not offer it again', async () => {
+	it('makes a boss of a real failure, fights it with a plan, and puts the line right after one more yes', async () => {
+		const main = { route: 'r-main', provider: 'main', key_name: 'k1', target: 'gpt-6.2-sol', override: null, version: 1, priority: 0, manual: true, shared: ['gpt-pro'], reason: '' };
+		const spare = { ...main, route: 'r-spare', provider: 'flow', key_name: 'k2', priority: 3, shared: [] };
+		api.gatewayVersions.mockReset().mockImplementation(async (_t: string, action: string) =>
+			action === 'list' ? { version: 7, rows: [{ alias: 'gpt-chat', target: 'gpt-6.2-sol', seen: [], mismatch: false }], history: [] }
+				: action === 'route_list' ? { routes: [main, spare] }
+				: action === 'route_test' ? { ms: 321 }
+				: { ...main, priority: 4 }
+		);
+		const asked = (action: string) => api.gatewayVersions.mock.calls.filter((call) => call[1] === action).map((call) => call[2]);
 		api.getOrbitState.mockResolvedValue({ ...empty(), n: { 'coin.in': 500, 'gt.x.claude': 9000, 'gt.x.codex': 9000, 'gt.x.agy': 9000, 'gt.x.gpt': 9000 }, pref: { mute: true, 'gt.auto': true, 'gt.speed': 3 } });
 		(globalThis as any).matchMedia = () => ({ matches: true, addEventListener: () => {}, removeEventListener: () => {} });
 		try {
@@ -539,7 +605,17 @@ describe('调度塔 and 星门讨伐', () => {
 			await sleep(20);
 			expect(q('.fault').textContent).toContain('GPT（gpt-chat）被限流，9 次');
 			q('[data-halo-gate-fault=limit]').click();
+			await sleep(40);
+			expect(q('[data-halo-repair=limit]').textContent).toContain('main · k1');
+			expect(asked('route_test')).toHaveLength(0);
+			q('[data-halo-repair-scout]').click();
+			await sleep(30);
+			expect(q('[data-halo-repair]').textContent).toContain('321 毫秒');
+			q('[data-halo-repair-back]').click();
 			await sleep(20);
+			q('[data-halo-repair-fight]').click();
+			await sleep(20);
+			expect(asked('route_priority')).toHaveLength(0);
 			q('[data-halo-gate-go]').click();
 			await vi.waitFor(() => expect(q('[data-halo-gate-result]')).toBeTruthy(), 45_000);
 			expect(q('[data-halo-gate-result]').dataset.haloGateResult).toBe('won');
@@ -548,9 +624,18 @@ describe('调度塔 and 星门讨伐', () => {
 			const s = get(save);
 			expect([s.n['gt.faults'], s.n['gt.won'], s.n['gt.fx.limit.gpt-chat']]).toEqual([1, 1, Math.floor(now) - 600]);
 			expect(s.doc['gate.bag'].v.split(';')).toHaveLength(2);
+			q('[data-halo-gate-carry]').click();
+			await sleep(20);
+			expect(q('[data-halo-repair]').textContent).toContain('从 0 改成 4');
+			expect(q('[data-halo-repair]').textContent).toContain('gpt-pro 也会跟着变');
+			expect(asked('route_priority')).toHaveLength(0);
+			q('[data-halo-repair-sure]').click();
+			await sleep(40);
+			expect(asked('route_priority')).toEqual([expect.objectContaining({ route: 'r-main', version: 7, expected_priority: 0, priority: 4 })]);
+			expect(q('[data-halo-repair]').textContent).toContain('+60');
 			await press('好');
 			expect(q('[data-halo-gate-fault=limit]')).toBeFalsy();
-			expect(q('.fault').textContent).toContain('讨伐过了');
+			expect(q('.fault').textContent).toContain('修好了');
 		} finally {
 			delete (globalThis as any).matchMedia;
 		}

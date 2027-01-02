@@ -16,6 +16,7 @@
 	import { calm } from './ui';
 	import { loadVoyages, voyages } from './voyages';
 	import { wornOf } from './wear';
+	import type { TakeoutSettlement } from './takeout-data';
 
 	export let runId: string;
 	export let agent: string;
@@ -38,6 +39,7 @@
 	let big = false;
 	let ready = false;
 	let busy = false;
+	let takeoutSettled: TakeoutSettlement | null = null;
 
 	$: who = pilotOf(agent);
 	$: last = runView(runId, steps, (level) => planetAt(runId, level));
@@ -79,7 +81,8 @@
 		if (busy || opened) return;
 		big = false;
 		busy = true;
-		await openCrate({ id: runId, agent, at });
+		const done = await openCrate({ id: runId, agent, at });
+		if (done.opened && done.takeout) takeoutSettled = done.takeout;
 		busy = false;
 	}
 </script>
@@ -101,7 +104,7 @@
 			<b>{backgroundRunnerLabel(agent)} {won ? '打完了' : '没打完'}</b>
 			<small>
 				{#if won && crated && opened}
-					开出 {loot.coins} 星币{loot.shrimp ? `、蓝虾饵 ×${loot.shrimp}` : ''}{loot.shards ? `、星牌碎片 ×${loot.shards}` : ''}{loot.candy ? `、星糖 ×${loot.candy}` : ''}
+					开出 {loot.coins} 星币{loot.shrimp ? `、蓝虾饵 ×${loot.shrimp}` : ''}{loot.shards ? `、星牌碎片 ×${loot.shards}` : ''}{loot.candy ? `、星糖 ×${loot.candy}` : ''}{#if takeoutSettled} · 便当带回「{takeoutSettled.specialty.name}」+{takeoutSettled.coins} 星币{/if}
 				{:else}
 					{tally(steps, seconds) || '原因写在报告里'}
 				{/if}

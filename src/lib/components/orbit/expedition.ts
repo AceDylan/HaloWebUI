@@ -11,6 +11,7 @@ import { mark, marked } from './perk';
 import { hash, pick, seeded } from './rand';
 import { add, addToday, earn, num } from './save';
 import { modules, type Module } from './voyage-data';
+import { syncedRows } from './synced';
 
 export type EncounterKind = 'derelict' | 'merchant' | 'asteroid' | 'signal' | 'chef';
 export type ExpeditionBranch = 'bold' | 'safe';
@@ -33,6 +34,8 @@ export interface ExpeditionNode {
 	title: string;
 	icon: string;
 	prompt: string;
+	/** Optional badge when the encounter was shaped by the runner's live HaloWebUI activity. */
+	workFlavor?: string;
 	choices: [ExpeditionChoice, ExpeditionChoice];
 }
 
@@ -49,6 +52,10 @@ export interface ExpeditionOutcome {
 	shards: number;
 	heart: number;
 	dishBoost: string | null;
+	/** what its work had made of the stop, when it was not one of the usual */
+	title?: string;
+	icon?: string;
+	flavor?: string;
 }
 
 const MAX_NODES = 8;
@@ -104,6 +111,77 @@ const ENCOUNTER_TEMPLATES: Record<
 
 const ENCOUNTER_ORDER: EncounterKind[] = ['derelict', 'merchant', 'asteroid', 'signal', 'chef'];
 
+interface WorkEncounter {
+	kind: EncounterKind;
+	flavor: string;
+	title: string;
+	icon: string;
+	prompt: string;
+	bold: Omit<ExpeditionChoice, 'branch'>;
+	safe: Omit<ExpeditionChoice, 'branch'>;
+}
+
+// whole words: 「ci」 is in 「special」, 「git」 in 「digital」 and 「read」 in 「thread」
+const WORK_ENCOUNTERS: Array<{ re: RegExp; encounter: WorkEncounter }> = [
+	{
+		re: /\b(vitest|pytest|lint\w*|tsc|ruff|specs?|test\w*)\b|单测|测试|检查|验收/i,
+		encounter: {
+			kind: 'derelict',
+			flavor: '测试验证中',
+			title: '靶场校炮',
+			icon: 'icon-bolt',
+			prompt: '任务正在跑真实测试，飞船顺手借过靶场标靶校准主炮。',
+			bold: { label: '满功率实弹校炮', hint: '看机库的火力，成则拿星牌碎片+星币', stat: 'dps' },
+			safe: { label: '记录弹道换津贴', hint: '稳拿合金与星币' }
+		}
+	},
+	{
+		re: /\b(git|push\w*|deploy\w*|ci|build\w*|prs?)\b|上线|部署|合并|分支|提交/i,
+		encounter: {
+			kind: 'signal',
+			flavor: '推送/部署中',
+			title: '发版跃迁门',
+			icon: 'icon-rocket',
+			prompt: '任务正在推送或部署，前方亮起一道跃迁发版闸口。',
+			bold: { label: '借跃迁尾流捞星糖', hint: '看机库的引擎，有机会截获星糖', stat: 'dodge' },
+			safe: { label: '护航过门领津贴', hint: '稳拿探险星币与合金' }
+		}
+	},
+	{
+		re: /\b(fix\w*|bugs?|errors?|debug\w*)\b|修复|排查|报错|故障|日志|回滚/i,
+		encounter: {
+			kind: 'asteroid',
+			flavor: '排障修复中',
+			title: '故障抢修舱',
+			icon: 'icon-shield',
+			prompt: '真实排障定位到一处能量泄漏，陨石碎屑正从舱口涌出。',
+			bold: { label: '撑盾硬接抢修矿脉', hint: '看机库的舰体，高回报矿石', stat: 'shield' },
+			safe: { label: '隔离舱室稳妥排障', hint: '零风险稳拿巡航星币' }
+		}
+	},
+	{
+		re: /\b(search\w*|read|reads|reading|grep|inspect\w*)\b|搜索|梳理|分析|调研|文档|查阅/i,
+		encounter: {
+			kind: 'merchant',
+			flavor: '检索调研中',
+			title: '深空星图库',
+			icon: 'icon-book',
+			prompt: '顺着任务正在查阅的资料轨迹，扫描到一座漂浮星图库。',
+			bold: { label: '破译珍稀星图残页', hint: '看机库总等级，有机会拿一叠碎片', stat: 'rating' },
+			safe: { label: '拓印星标换蓝虾饵', hint: '稳拿蓝虾饵与星币' }
+		}
+	}
+];
+
+export function workEncounterOf(lastActivity: string): WorkEncounter | null {
+	const text = String(lastActivity ?? '').trim();
+	if (!text) return null;
+	for (const row of WORK_ENCOUNTERS) {
+		if (row.re.test(text)) return row.encounter;
+	}
+	return null;
+}
+
 const SESSION_KEY = 'halo.orbit.expedition.v1';
 
 interface StoredRunOutcomes {
@@ -111,41 +189,19 @@ interface StoredRunOutcomes {
 	updatedAt: number;
 }
 
-function readSession(): Record<string, StoredRunOutcomes> {
-	try {
-		const raw = sessionStorage.getItem(SESSION_KEY);
-		if (!raw) return {};
-		const parsed = JSON.parse(raw);
-		return parsed && typeof parsed === 'object' && !Array.isArray(parsed)
-			? (parsed as Record<string, StoredRunOutcomes>)
-			: {};
-	} catch {
-		return {};
-	}
-}
-
-function writeSession(map: Record<string, StoredRunOutcomes>) {
-	try {
-		const entries = Object.entries(map)
-			.sort((a, b) => (b[1]?.updatedAt ?? 0) - (a[1]?.updatedAt ?? 0))
-			.slice(0, 12);
-		sessionStorage.setItem(SESSION_KEY, JSON.stringify(Object.fromEntries(entries)));
-	} catch {
-		// Ignore storage restrictions.
-	}
-}
+const { read: readSession, write: writeSession } = syncedRows<StoredRunOutcomes>('play.trips', SESSION_KEY, 12, (row) => row.updatedAt);
 
 export function loadExpeditionOutcomes(runId: string): Record<string, ExpeditionOutcome> {
 	return runId ? { ...(readSession()[runId]?.outcomes ?? {}) } : {};
 }
 
-function saveExpeditionOutcome(runId: string, outcome: ExpeditionOutcome) {
+function saveExpeditionOutcome(runId: string, outcome: ExpeditionOutcome, into: OrbitSave) {
 	const map = readSession();
 	const current = map[runId] ?? { outcomes: {}, updatedAt: Date.now() };
 	current.outcomes[outcome.nodeId] = outcome;
 	current.updatedAt = Date.now();
 	map[runId] = current;
-	writeSession(map);
+	writeSession(map, into);
 }
 
 export interface ShipReport {
@@ -165,17 +221,26 @@ export function playerShipReport(save: OrbitSave): ShipReport {
 	return { dps: part('atk', 'aim'), shield: part('hull', 'core'), dodge: part('engine'), rating: part(...modules.map((m) => m.id)) };
 }
 
-/** Build all unlocked expedition nodes for a live run based on its real step count. */
-export function expeditionNodesOf(runId: string, step: number | null | undefined): ExpeditionNode[] {
+/** Build all unlocked expedition nodes for a live run based on its real step count.
+ * When `lastActivity` matches real HaloWebUI/dev work (tests, deploy, bugfix, research),
+ * the newest unlocked station turns into a matching work-themed encounter. */
+export function expeditionNodesOf(
+	runId: string,
+	step: number | null | undefined,
+	lastActivity = ''
+): ExpeditionNode[] {
 	if (!runId) return [];
 	const steps = Math.max(0, Math.floor(Number(step) || 0));
 	if (steps < FIRST_ENCOUNTER_STEP) return [];
 	const count = Math.min(MAX_NODES, 1 + Math.floor(steps / LEG_STEPS));
+	const liveWork = workEncounterOf(lastActivity);
 	const nodes: ExpeditionNode[] = [];
 	for (let leg = 0; leg < count; leg++) {
 		const rand = seeded(hash(`exp.${runId}.${leg}`));
-		const kind = ENCOUNTER_ORDER[(hash(`${runId}:${leg}`) + leg) % ENCOUNTER_ORDER.length];
-		const tpl = ENCOUNTER_TEMPLATES[kind];
+		const baseKind = ENCOUNTER_ORDER[(hash(`${runId}:${leg}`) + leg) % ENCOUNTER_ORDER.length];
+		const useWork = liveWork && leg === count - 1;
+		const kind = useWork ? liveWork.kind : baseKind;
+		const tpl = useWork ? liveWork : ENCOUNTER_TEMPLATES[baseKind];
 		const planetIdx = planetAt(runId, leg);
 		// Slight variation so two stops never feel identical.
 		void rand();
@@ -188,6 +253,7 @@ export function expeditionNodesOf(runId: string, step: number | null | undefined
 			title: tpl.title,
 			icon: tpl.icon,
 			prompt: tpl.prompt,
+			...(useWork ? { workFlavor: liveWork.flavor } : {}),
 			choices: [
 				{ branch: 'bold', ...tpl.bold },
 				{ branch: 'safe', ...tpl.safe }
@@ -198,6 +264,23 @@ export function expeditionNodesOf(runId: string, step: number | null | undefined
 }
 
 export const isNodeResolved = (save: OrbitSave, nodeId: string): boolean => marked(save, 'exp', nodeId);
+
+/** The stops as one sees them: what was met at one that is done with stays what it was, whatever the
+ * work has moved on to since. */
+export function nodesSeen(
+	save: OrbitSave,
+	runId: string,
+	step: number | null | undefined,
+	lastActivity: string,
+	outcomes: Record<string, ExpeditionOutcome>
+): ExpeditionNode[] {
+	const usual = expeditionNodesOf(runId, step);
+	return expeditionNodesOf(runId, step, lastActivity).map((node, i) => {
+		if (!isNodeResolved(save, node.id)) return node;
+		const was = outcomes[node.id];
+		return was?.title ? { ...usual[i], title: was.title, icon: was.icon ?? usual[i].icon, workFlavor: was.flavor, prompt: '' } : usual[i];
+	});
+}
 
 /** Calculate bold success probability (0.55..0.92) driven by the hangar. */
 export function boldChanceOf(node: ExpeditionNode, report: ShipReport): number {
@@ -311,8 +394,21 @@ export function resolveExpeditionInSave(
 	if (shards) add(s, 'shard.in', shards);
 	if (heart && pilotWho >= 0) add(s, `heart.${pilotWho}`, heart);
 
+	// what its work made of this stop tells its own story, with the same things in it
+	if (node.workFlavor)
+		summary = `${node.choices[branch === 'bold' ? 0 : 1].label}，${success ? '成了' : '差一点'}：带回 ${[
+			`${coins} 星币`,
+			alloy && `${alloy} 合金`,
+			shards && `${shards} 块星牌碎片`,
+			shrimp && `${shrimp} 份蓝虾饵`,
+			candy && `${candy} 颗星糖`
+		]
+			.filter(Boolean)
+			.join('、')}。`;
+
 	const outcome: ExpeditionOutcome = {
 		nodeId: node.id,
+		...(node.workFlavor ? { title: node.title, icon: node.icon, flavor: node.workFlavor } : {}),
 		leg: node.leg,
 		branch,
 		success,
@@ -325,6 +421,6 @@ export function resolveExpeditionInSave(
 		heart,
 		dishBoost
 	};
-	saveExpeditionOutcome(runId, outcome);
+	saveExpeditionOutcome(runId, outcome, s);
 	return outcome;
 }

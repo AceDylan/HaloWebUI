@@ -132,6 +132,22 @@ export function drawRound(ctx: CanvasRenderingContext2D, round: Round, look: Loo
 		if (heart) ctx.drawImage(heart, e.x - 0.26, e.y - 0.26, 0.52, 0.52);
 	});
 
+	// 虫巢: a scheduled task that failed, by the way in until it is mended
+	for (let i = 0; i < (round.setup.nests ?? 0); i++) {
+		const path = i % maps[map].paths.length;
+		const n = spotAt(map, path, 1 + Math.floor(i / maps[map].paths.length) * 1.1);
+		const r = 0.42 + Math.sin(time * 2 + i) * 0.03;
+		ctx.beginPath();
+		ctx.arc(n.x, n.y, r, 0, 7);
+		ctx.fillStyle = '#7a3fb0';
+		ctx.fill();
+		ctx.lineWidth = 0.07;
+		ctx.strokeStyle = INK;
+		ctx.stroke();
+		const bug = pic('foe-0');
+		if (bug) ctx.drawImage(bug, n.x - 0.3, n.y - 0.3, 0.6, 0.6);
+	}
+
 	for (const b of round.burns) {
 		ctx.globalAlpha = 0.28 + Math.sin(time * 20) * 0.05;
 		ctx.fillStyle = '#ff7a3c';

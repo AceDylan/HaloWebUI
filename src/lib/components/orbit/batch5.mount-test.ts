@@ -1,5 +1,5 @@
 // Mount tests for 玩法融入正事第五批:
-// AutoTower, ShipInspectBar, CronFleetBar, QuoteCatchBar, VideoClapper, DigestScout, and Taste.
+// AutoTower, ShipInspectBar, CronFleetBar, VideoClapper, DigestScout, and Taste.
 import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { ComponentType, SvelteComponent } from 'svelte';
 import { installDominoDom } from '$lib/test-support/domino-dom';
@@ -26,18 +26,23 @@ vi.mock('$lib/utils/clipboard', async (original) => ({
 const hermesApi = vi.hoisted(() => ({
 	getOrbitState: vi.fn(async () => ({ n: { 'coin.in': 300 }, lo: {}, own: [], day: {}, pref: {}, doc: {}, at: 0 })),
 	saveOrbitState: vi.fn(async (_t: string, s: unknown) => s),
+	hermesJobAction: vi.fn<unknown[], Promise<object>>(async () => ({})),
 	getRunnerVoyages: vi.fn(async () => ({ voyages: [], later: {} }))
 }));
 vi.mock('$lib/apis/hermes', async (original) => ({
 	...((await original()) as object),
 	getOrbitState: hermesApi.getOrbitState,
 	saveOrbitState: hermesApi.saveOrbitState,
+	hermesJobAction: hermesApi.hermesJobAction,
 	getRunnerVoyages: hermesApi.getRunnerVoyages
 }));
 vi.mock('$lib/apis/image-studio', async (original) => ({
 	...((await original()) as object),
 	getImageTaste: vi.fn(async () => ({ themes: [] }))
 }));
+
+const autoApi = vi.hoisted(() => ({ correctAutoRoute: vi.fn() }));
+vi.mock('$lib/apis/auto', async (original) => ({ ...((await original()) as object), correctAutoRoute: autoApi.correctAutoRoute }));
 
 const sleep = (ms = 35) => new Promise((r) => setTimeout(r, ms));
 
@@ -46,7 +51,6 @@ let saveMod: typeof import('./save');
 let AutoTower: ComponentType;
 let ShipInspectBar: ComponentType;
 let CronFleetBar: ComponentType;
-let QuoteCatchBar: ComponentType;
 let VideoClapper: ComponentType;
 let DigestScout: ComponentType;
 let Taste: ComponentType;
@@ -58,7 +62,6 @@ beforeAll(async () => {
 	AutoTower = (await import('./AutoTower.svelte')).default;
 	ShipInspectBar = (await import('./ShipInspectBar.svelte')).default;
 	CronFleetBar = (await import('./CronFleetBar.svelte')).default;
-	QuoteCatchBar = (await import('./QuoteCatchBar.svelte')).default;
 	VideoClapper = (await import('./VideoClapper.svelte')).default;
 	DigestScout = (await import('./DigestScout.svelte')).default;
 	Taste = (await import('./Taste.svelte')).default;
@@ -108,6 +111,22 @@ describe('AutoTower mount', () => {
 		await sleep();
 		expect(target.querySelector('[data-halo-tower-rated="fit"]')).toBeTruthy();
 	});
+	it('gives a wrong one to the right mode at once, and links to what that makes of it', async () => {
+		autoApi.correctAutoRoute.mockReset().mockResolvedValue({ id: 'auto-r3' });
+		const target = document.createElement('div');
+		document.body.appendChild(target);
+		app = new AutoTower({ target, props: { routeId: 'auto-r2', status: 'dispatched', mode: 'answer', owner: 'batch5-u' } });
+		await sleep();
+		(target.querySelector('[data-halo-tower-rate="miss"]') as HTMLButtonElement).click();
+		await sleep();
+		expect(autoApi.correctAutoRoute).not.toHaveBeenCalled();
+		expect(target.querySelector('[data-halo-tower-move="answer"]')).toBeFalsy();
+		(target.querySelector('[data-halo-tower-move="discuss"]') as HTMLButtonElement).click();
+		await sleep();
+		expect(autoApi.correctAutoRoute).toHaveBeenCalledWith('tok', 'auto-r2', 'discuss');
+		expect(target.querySelector('[data-halo-tower-moved="discuss"]')).toBeTruthy();
+		expect(target.querySelector('a')?.getAttribute('href')).toBe('/auto?request=auto-r3');
+	});
 });
 
 describe('ShipInspectBar mount', () => {
@@ -156,8 +175,11 @@ describe('ShipInspectBar mount', () => {
 });
 
 describe('CronFleetBar mount', () => {
-	it('displays fleet score, failing route alert handoff, and daily patrol check-in', async () => {
+	it('sends a failed one off again only after one more yes, and pays the rescue when it came home', async () => {
 		const onHandoff = vi.fn();
+		const onChanged = vi.fn();
+		hermesApi.hermesJobAction.mockClear();
+		const failed = { id: 'c2', name: '天气早报', enabled: true, state: 'active', deliver: 'local', last_status: 'error', last_error: 'HTTP 502', last_run_at: '2027-01-02T01:00:00Z', repeat: { completed: 4 } };
 		const target = document.createElement('div');
 		document.body.appendChild(target);
 		app = new CronFleetBar({
@@ -165,9 +187,10 @@ describe('CronFleetBar mount', () => {
 			props: {
 				owner: 'batch5-u',
 				onHandoff,
+				onChanged,
 				jobs: [
 					{ id: 'c1', name: '每日备份', enabled: true, state: 'active', last_status: 'ok', repeat: { completed: 20 } },
-					{ id: 'c2', name: '天气早报', enabled: true, state: 'active', last_status: 'error', last_error: 'HTTP 502', repeat: { completed: 4 } }
+					failed
 				]
 			}
 		});
@@ -180,79 +203,50 @@ describe('CronFleetBar mount', () => {
 		expect(onHandoff).toHaveBeenCalledTimes(1);
 		expect(onHandoff.mock.calls[0][0]).toContain('天气早报');
 
-		(target.querySelector('[data-halo-cron-checkin]') as HTMLButtonElement).click();
+		const again = () => target.querySelector('[data-halo-cron-do="c2:run"]') as HTMLButtonElement | null;
+		again()!.click();
 		await sleep();
-		expect(target.querySelector('[data-halo-cron-checked]')).toBeTruthy();
-	});
-});
-
-describe('QuoteCatchBar mount', () => {
-	it('verifies pinned quotes against conclusion, awards coins, and populates unadopted follow-up', async () => {
-		const onFollowup = vi.fn();
-		const target = document.createElement('div');
-		document.body.appendChild(target);
-		app = new QuoteCatchBar({
-			target,
-			props: {
-				askId: 'ask-b5',
-				owner: 'batch5-u',
-				concluded: true,
-				conclusionText: '推荐先采用 SQLite WAL 快照和只读备份方案，降低维护成本。',
-				onFollowup,
-				quotes: [
-					{ turnId: 't1', seatId: 's1', seatLabel: 'Claude', round: 1, snippet: '用 SQLite WAL 快照和只读备份方案最稳妥', at: 1 },
-					{ turnId: 't2', seatId: 's2', seatLabel: 'GPT', round: 1, snippet: '建议引入 Kubernetes 联邦集群与跨区多活架构', at: 2 }
-				]
-			}
-		});
+		expect(hermesApi.hermesJobAction).not.toHaveBeenCalled();
+		expect(target.textContent).toContain('只保存在 Hermes');
+		again()!.click();
 		await sleep();
+		expect(hermesApi.hermesJobAction.mock.calls[0].slice(1)).toEqual(['c2', 'run']);
+		expect(onChanged).toHaveBeenCalledTimes(1);
+		expect(again()).toBeFalsy();
+		expect(target.querySelector('[data-halo-cron-said]')?.textContent).toContain('+30 星币');
 
-		expect(target.querySelector('[data-halo-quote-result]')?.textContent).toContain('采纳 1 条');
-		(target.querySelector('[data-halo-quote-claim]') as HTMLButtonElement).click();
+		app.$set({ jobs: [{ ...failed, last_status: 'ok', last_error: null, last_run_at: '2027-01-02T03:00:00Z' }] });
 		await sleep();
-		expect(target.querySelector('[data-halo-quote-done]')).toBeTruthy();
-
-		(target.querySelector('[data-halo-quote-followup]') as HTMLButtonElement).click();
-		expect(onFollowup).toHaveBeenCalledTimes(1);
-		expect(onFollowup.mock.calls[0][0]).toContain('Kubernetes');
+		expect(target.querySelector('[data-halo-cron-said]')?.textContent).toContain('「天气早报」救回来了，救援奖 +40 星币');
 	});
 });
 
 describe('VideoClapper mount', () => {
-	it('plants watchpoints while live, then judges checklist when done and copies revision brief', async () => {
+	it('writes down what to look at while it is made; 找茬 takes over, or the card when nothing was found in it', async () => {
 		const target = document.createElement('div');
 		document.body.appendChild(target);
-		app = new VideoClapper({
-			target,
-			props: {
-				owner: 'batch5-u',
-				live: true,
-				task: { chatId: 'v-b5', title: '测试短片', state: 'running', maker: 'codex', round: 0, now: '正在剪辑合成' }
-			}
-		});
+		const task = { chatId: 'v-b5', title: '测试短片', state: 'running', maker: 'codex', round: 0, now: '正在剪辑合成' };
+		app = new VideoClapper({ target, props: { owner: 'batch5-u', live: true, task } });
 		await sleep();
 
 		(target.querySelector('[data-halo-clapper-preset="sub"]') as HTMLButtonElement).click();
 		(target.querySelector('[data-halo-clapper-preset="sync"]') as HTMLButtonElement).click();
 		await sleep();
 
-		app.$set({
-			live: false,
-			task: { chatId: 'v-b5', title: '测试短片', state: 'done', maker: 'codex', round: 0, now: '已完成' }
-		});
+		app.$set({ live: false, task: { ...task, state: 'done', review: { findings: [{}] } } });
 		await sleep();
+		expect(target.querySelector('[data-halo-video-clapper]')).toBeFalsy();
 
-		(target.querySelector('[data-halo-clapper-ok="sub"]') as HTMLButtonElement).click();
+		app.$set({ live: false, task: { ...task, state: 'done', review: null } });
+		await sleep();
 		(target.querySelector('[data-halo-clapper-fix="sync"]') as HTMLButtonElement).click();
 		await sleep();
-
 		(target.querySelector('[data-halo-clapper-copy]') as HTMLButtonElement).click();
 		await sleep();
-		expect(clipboard.copyToClipboard).toHaveBeenCalled();
-
-		(target.querySelector('[data-halo-clapper-claim]') as HTMLButtonElement).click();
-		await sleep();
-		expect(target.querySelector('[data-halo-clapper-done]')).toBeTruthy();
+		const { filmNote, takeNote } = await import('$lib/utils/prefill');
+		const note = takeNote(filmNote, 'v-b5');
+		expect(note).toContain('音画');
+		expect(note).not.toContain('字幕');
 	});
 });
 
@@ -298,16 +292,13 @@ describe('DigestScout mount', () => {
 });
 
 describe('Taste includes batch 5 dashboards & play entries', () => {
-	it('renders tower profile, ops records, and all 6 new plays in 我的眼光', async () => {
+	it('renders tower profile, ops records, and the plays in 我的眼光', async () => {
 		saveMod.save.set({
 			n: {
 				'tower.guess': 4,
 				'tower.hit': 3,
 				'tower.fit': 4,
 				'tower.m.answer': 3,
-				'perk.quote': 2,
-				'quote.picks': 5,
-				'quote.hits': 4,
 				'perk.inspect': 1,
 				'inspect.files': 6,
 				'inspect.flagged': 2
@@ -325,12 +316,10 @@ describe('Taste includes batch 5 dashboards & play entries', () => {
 		await sleep();
 
 		expect(target.querySelector('[data-halo-taste-tower]')?.textContent).toContain('75%');
-		expect(target.querySelector('[data-halo-taste-played]')?.textContent).toContain('金句捕手');
+		expect(target.querySelector('[data-halo-taste-played]')?.textContent).toContain('验船安检');
 		expect(target.querySelector('[data-halo-play="auto-tower"]')).toBeTruthy();
 		expect(target.querySelector('[data-halo-play="ship-inspect"]')).toBeTruthy();
 		expect(target.querySelector('[data-halo-play="cron-fleet"]')).toBeTruthy();
-		expect(target.querySelector('[data-halo-play="quote-catch"]')).toBeTruthy();
-		expect(target.querySelector('[data-halo-play="video-clapper"]')).toBeTruthy();
 		expect(target.querySelector('[data-halo-play="digest-scout"]')).toBeTruthy();
 	});
 });

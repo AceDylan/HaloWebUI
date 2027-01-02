@@ -1,14 +1,11 @@
 /**
- * 多模型讨论 · 金句捕手 (QuoteCatch):
- * While models speak in `/discuss/[id]`, lets the user pin up to 3 standout arguments
- * ("押金句") from finished turns. Once the moderator concludes, runs pure client-side
- * keyword/phrase overlap matching to show which pinned views made it into the final conclusion,
- * offers a 1-tap follow-up prompt into the discussion input for unadopted points (never auto-sends),
- * and tracks quote-spotting accuracy in `orbit_state`.
+ * 说得好, the third card of 举牌 (components/discuss): up to 3 finished turns of a question one
+ * liked. Nobody is told; once the moderator has concluded, a keyword overlap says which of them
+ * the conclusion says something like, and the others can go into the follow-up box.
  */
 import type { OrbitSave } from '$lib/apis/hermes';
-import { marked, QUOTE_COINS, takePerk } from './perk';
-import { add, num } from './save';
+import { add } from './save';
+import { syncedRows } from './synced';
 
 export const MAX_CAUGHT_QUOTES = 3;
 
@@ -144,7 +141,7 @@ export function buildUnadoptedFollowup(
 	});
 	if (!missed.length) return '';
 	const lines = missed.map((q, i) => `${i + 1}. ${q.seatLabel}（第 ${q.round} 轮）：「${q.snippet}」`);
-	return `最终结论里好像没有采纳我之前圈出的这几条观点，能补充说明一下为什么取舍、或者是否值得纳入吗？\n${lines.join('\n')}`;
+	return `最终结论里好像没有采纳我之前说好的这几条观点，能补充说明一下为什么取舍、或者是否值得纳入吗？\n${lines.join('\n')}`;
 }
 
 interface StoredAskQuotes {
@@ -152,27 +149,7 @@ interface StoredAskQuotes {
 	updatedAt: number;
 }
 
-function readStore(): Record<string, StoredAskQuotes> {
-	try {
-		const raw = localStorage.getItem(STORAGE_KEY);
-		if (!raw) return {};
-		const parsed = JSON.parse(raw);
-		return parsed && typeof parsed === 'object' ? parsed : {};
-	} catch {
-		return {};
-	}
-}
-
-function writeStore(map: Record<string, StoredAskQuotes>) {
-	try {
-		const kept = Object.entries(map)
-			.sort((a, b) => (b[1]?.updatedAt ?? 0) - (a[1]?.updatedAt ?? 0))
-			.slice(0, MAX_ASKS);
-		localStorage.setItem(STORAGE_KEY, JSON.stringify(Object.fromEntries(kept)));
-	} catch {
-		// storage unavailable
-	}
-}
+const { read: readStore, write: writeStore } = syncedRows<StoredAskQuotes>('play.quotes', STORAGE_KEY, MAX_ASKS, (row) => row.updatedAt);
 
 export function loadCaughtQuotes(askId: string): CaughtQuote[] {
 	if (!askId) return [];
@@ -196,34 +173,9 @@ export function toggleCaughtQuote(askId: string, candidate: CaughtQuote): Caught
 	return next;
 }
 
-export const quoteRewarded = (s: OrbitSave, askId: string) => marked(s, 'quote', askId);
-
-/** Settle caught quotes against a finished conclusion (call inside `change`). */
-export function claimQuoteReward(
-	s: OrbitSave,
-	askId: string,
-	quotes: CaughtQuote[],
-	results: QuoteMatchResult[]
-): number {
-	if (!quotes.length) return 0;
-	const fresh = !marked(s, 'quote', askId);
-	const paid = takePerk(s, 'quote', askId, QUOTE_COINS);
-	if (fresh) {
-		const hits = results.filter((r) => r.adopted).length;
-		add(s, 'quote.picks', quotes.length);
-		if (hits > 0) add(s, 'quote.hits', hits);
-	}
-	return paid;
-}
-
-export function quoteProfileOf(s: OrbitSave) {
-	const runs = num(s, 'perk.quote');
-	const picks = num(s, 'quote.picks');
-	const hits = num(s, 'quote.hits');
-	return {
-		runs,
-		picks,
-		hits,
-		hitRate: picks ? Math.round((hits / picks) * 100) : 0
-	};
+/** To be used inside `change`, once for a question. */
+export function countQuotes(s: OrbitSave, results: readonly QuoteMatchResult[]) {
+	const hits = results.filter((one) => one.adopted).length;
+	if (results.length) add(s, 'quote.picks', results.length);
+	if (hits) add(s, 'quote.hits', hits);
 }

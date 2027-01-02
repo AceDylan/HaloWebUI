@@ -7,6 +7,7 @@
 import type { OrbitSave } from '$lib/apis/hermes';
 import { INTEL_COINS, marked, recent, takePerk } from './perk';
 import { add, num } from './save';
+import { syncedRows } from './synced';
 
 export type IntelTag = 'official' | 'focus' | 'suspect';
 
@@ -61,29 +62,7 @@ interface StoredPicks {
 	updatedAt: number;
 }
 
-function readStore(): Record<string, StoredPicks> {
-	try {
-		const raw = localStorage.getItem(STORAGE_KEY);
-		if (!raw) return {};
-		const parsed = JSON.parse(raw);
-		return parsed && typeof parsed === 'object' && !Array.isArray(parsed)
-			? (parsed as Record<string, StoredPicks>)
-			: {};
-	} catch {
-		return {};
-	}
-}
-
-function writeStore(map: Record<string, StoredPicks>) {
-	try {
-		const kept = Object.entries(map)
-			.sort((a, b) => (b[1]?.updatedAt ?? 0) - (a[1]?.updatedAt ?? 0))
-			.slice(0, 24);
-		localStorage.setItem(STORAGE_KEY, JSON.stringify(Object.fromEntries(kept)));
-	} catch {
-		// Ignore private mode / quota errors.
-	}
-}
+const { read: readStore, write: writeStore } = syncedRows<StoredPicks>('play.intel', STORAGE_KEY, 24, (row) => row.updatedAt);
 
 export function loadIntelPicks(runKey: string): IntelPick[] {
 	return runKey ? [...(readStore()[runKey]?.picks ?? [])] : [];

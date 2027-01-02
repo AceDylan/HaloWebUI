@@ -30,7 +30,7 @@
 	export let picked = false;
 	/** 独立评审: who the letters in this reviewer's words stand for */
 	export let aliases = '';
-	/** 金句捕手: pin this finished turn as a standout argument before conclusion */
+	/** the third card, 说得好: nobody is told, and it is looked for in the conclusion afterwards */
 	export let canCatch = false;
 	export let caught = false;
 	export let catchFull = false;
@@ -238,12 +238,12 @@
 			{#if canCatch || caught}
 				<button
 					type="button"
-					class="dc-raise {caught ? '!border-amber-400/70 !bg-amber-400/20 !text-amber-800 dark:!text-amber-200' : ''}"
+					class="dc-raise"
 					aria-pressed={caught}
 					disabled={!caught && catchFull}
-					title={caught ? '取消押这条金句' : catchFull ? '最多押 3 条金句' : '押这条观点会被主持人采纳进结论'}
+					title={caught ? '收回这张牌' : catchFull ? '一个问题最多举 3 张' : '不打扰他们；结论出来看它写进去没有'}
 					on:click={() => dispatch('catch')}
-					data-discuss-catch={turn.id}>{caught ? '★ 已押金句' : '☆ 押金句'}</button
+					data-discuss-catch={turn.id}>{caught ? '✓ ' : ''}说得好</button
 				>
 			{/if}
 			{#if turn.status === 'done' && turn.content}

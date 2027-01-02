@@ -40,7 +40,7 @@ export function analyzeInboxSweep(
 			pendingTotal: 0,
 			isZero: true,
 			tone: 'clear',
-			headline: '清舱完成，待处理和未读都归零了',
+			headline: '没有等你的事了',
 			subline:
 				counts.running > 0
 					? `当前还有 ${counts.running} 艘船在航，清闲得正好`
@@ -67,7 +67,9 @@ export function analyzeInboxSweep(
 	};
 }
 
-export const sweepMarkId = (now = Date.now()) => `sweep-${dayKey(now)}`;
+/** the day's counter that says something waited in the inbox today */
+export const SWEEP_SEEN = 'sweep.seen';
+export const sweepMarkId = (now = Date.now()) => `sweep-${dayKey(0, new Date(now))}`;
 export const sweepClaimedToday = (s: OrbitSave, now = Date.now()) =>
 	marked(s, 'sweep', sweepMarkId(now));
 

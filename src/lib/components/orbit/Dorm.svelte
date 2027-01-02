@@ -2,6 +2,8 @@
 	// The crew's room: furniture to put in, and a small present a day for each of the three.
 	import { artUrl } from './art';
 	import { furniture, HEARTS, heartsOf, levelOf, secrets, sweetOf } from './base-data';
+	import { crewOf, dutyNames, roster } from './crew-live';
+	import { heroes } from './heroes';
 	import { crew } from './orbit';
 	import { add, addToday, buy, change, num, own, save, stockOf, today } from './save';
 	import { buzz, play } from './sfx';
@@ -42,9 +44,23 @@
 		play(now > was ? 'level' : 'gem');
 		buzz(20);
 	}
+	function liveNote(who: number): string {
+		const one = crewOf(heroes[who].id, $roster);
+		if (!one) return '';
+		if (one.out > 0) return `正在跑 ${one.out} 件后台任务`;
+		if (one.tasks.today > 0) return `今天刚交完 ${one.tasks.today} 件任务`;
+		if (one.calls.today.n > 0) return `今天响应了 ${one.calls.today.n} 次调用`;
+		return dutyNames[one.duty];
+	}
 	function chat(who: number) {
 		talker = who;
-		const known = [...crew[who].lines, ...secrets[who].slice(0, heartsOf($save, who))];
+		const one = crewOf(heroes[who].id, $roster);
+		const liveLine = one?.out
+			? `手头正跑着 ${one.out} 件活呢，咖啡先放桌上！`
+			: one?.tasks.today
+				? `今天已经交完 ${one.tasks.today} 件任务了，顺手领个补给箱？`
+				: '';
+		const known = [...(liveLine ? [liveLine] : []), ...crew[who].lines, ...secrets[who].slice(0, heartsOf($save, who))];
 		line = known[(known.indexOf(line) + 1) % known.length];
 		play('tap', 1 + who * 0.12);
 	}
@@ -67,13 +83,19 @@
 				<div class="pal" style:--tint={c.tint}>
 					<img src={artUrl(`face-${i}`)} alt="" />
 					<div>
-						<b>{c.name}</b> <span class="hearts" aria-label={`${h} 颗心`}>{'♥'.repeat(h)}<i>{'♥'.repeat(MOST - h)}</i></span>
+						<div class="pal-head">
+							<b>{c.name}</b>
+							<span class="hearts" aria-label={`${h} 颗心`}>{'♥'.repeat(h)}<i>{'♥'.repeat(MOST - h)}</i></span>
+							{#if liveNote(i)}<span class="g-tag live-tag" data-halo-dorm-live={i}>{liveNote(i)}</span>{/if}
+						</div>
 						<small>{h < MOST ? `再 ${HEARTS[h + 1] - n} 点，听一句新的话` : '什么都跟你说了'}</small>
 					</div>
-					{#if today($save, `gift.${i}`)}<span class="done">今天送过</span>{:else}
-						<button type="button" class="g-btn is-small" aria-label={`送 ${c.name} 一份点心，${PRESENT_COINS} 星币`} on:click={() => give(i, false)}><img src={artUrl('icon-coin')} alt="" />{PRESENT_COINS}</button>
-						<button type="button" class="g-btn is-small is-gold" disabled={!candy} aria-label={`送 ${c.name} 一颗星糖`} on:click={() => give(i, true)}><img src={artUrl('icon-candy')} alt="" />1</button>
-					{/if}
+					<div class="pal-acts">
+						{#if today($save, `gift.${i}`)}<span class="done">今天送过</span>{:else}
+							<button type="button" class="g-btn is-small" aria-label={`送 ${c.name} 一份点心，${PRESENT_COINS} 星币`} on:click={() => give(i, false)}><img src={artUrl('icon-coin')} alt="" />{PRESENT_COINS}</button>
+							<button type="button" class="g-btn is-small is-gold" disabled={!candy} aria-label={`送 ${c.name} 一颗星糖`} on:click={() => give(i, true)}><img src={artUrl('icon-candy')} alt="" />1</button>
+						{/if}
+					</div>
 				</div>
 			{/each}
 		</div>
@@ -151,8 +173,9 @@
 	}
 	.pal {
 		display: flex;
+		flex-wrap: wrap;
 		align-items: center;
-		gap: 8px;
+		gap: 6px 8px;
 		padding: 5px 10px 8px 6px;
 		border: 3px solid var(--ink);
 		border-radius: 16px;
@@ -162,13 +185,27 @@
 	.pal > img {
 		width: 40px;
 		height: 40px;
+		flex: none;
 		border: 2px solid var(--ink);
 		border-radius: 12px;
 		object-fit: cover;
 	}
-	.pal > div {
-		flex: 1;
+	.pal > div:first-of-type {
+		flex: 1 1 150px;
 		min-width: 0;
+	}
+	.pal-head {
+		display: flex;
+		flex-wrap: wrap;
+		align-items: center;
+		gap: 3px 6px;
+	}
+	.pal-acts {
+		display: flex;
+		flex: none;
+		align-items: center;
+		gap: 6px;
+		margin-left: auto;
 	}
 	.pal small {
 		display: block;
@@ -180,6 +217,12 @@
 	.hearts i {
 		color: rgba(42, 20, 64, 0.2);
 		font-style: normal;
+	}
+	.live-tag {
+		max-width: 100%;
+		white-space: normal;
+		line-height: 1.25;
+		background: #fffdf8;
 	}
 	.done {
 		font-size: 12.5px;

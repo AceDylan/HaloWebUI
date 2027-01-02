@@ -55,6 +55,8 @@
 		type JournalDraft
 	} from '$lib/utils/journal';
 	import ReportMarkdown from '$lib/components/teams/ReportMarkdown.svelte';
+	import { takeForJournal } from '$lib/utils/day-done';
+	import JournalDone from './JournalDone.svelte';
 	import WorkspaceHero from './shell/WorkspaceHero.svelte';
 	import { getActiveWorkspaceTab } from './shell/meta';
 	import JournalTimeline from './JournalTimeline.svelte';
@@ -221,6 +223,14 @@
 		draft.version = noteVersion(conflict);
 		conflict = null;
 		void sync();
+	}
+
+	/** 从做过的事起草: open while one chooses */
+	let choosing = false;
+	function addToDraft(text: string) {
+		draft.content = [draft.content.trimEnd(), text].filter(Boolean).join('\n\n');
+		choosing = false;
+		edited();
 	}
 
 	function startNew() {
@@ -492,7 +502,12 @@
 		void loadJournal();
 		void loadDraft().finally(() => {
 			ready = true;
-			if (draft.dirty) void sync();
+			// what was lit in 星港 comes behind what is already written
+			const left = takeForJournal(owner);
+			if (left) {
+				addToDraft(left);
+				toast.success('今天做过的事已经放进草稿，接着写就行');
+			} else if (draft.dirty) void sync();
 		});
 		document.addEventListener('visibilitychange', flush);
 		window.addEventListener('online', online);
@@ -597,6 +612,12 @@
 						}}
 						readonly={!ready || saving}
 					></textarea>
+
+					{#if choosing}
+						<JournalDone onAdd={addToDraft} onClose={() => (choosing = false)} />
+					{:else}
+						<button type="button" class="workspace-chip self-start" disabled={!ready || saving} on:click={() => (choosing = true)} data-journal-from-done>从今天做过的事起草</button>
+					{/if}
 
 					<div class="jn-tidy">
 						<div class="jn-tidy-head">

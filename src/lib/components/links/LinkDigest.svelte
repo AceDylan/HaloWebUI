@@ -33,6 +33,7 @@
 	import { hermesModelSelection } from '$lib/utils/hermes';
 	import { whileHeld } from '$lib/utils/reload-hold';
 	import { playOn } from '$lib/components/orbit/on';
+	import { madeResult } from '$lib/components/toolbox/shared';
 	import { digestFile, digestQuestion, digestWithSource, repoTask } from './digest-handoff';
 
 	const JOB_KEY = 'halo.linkDigest.job'; // this tab's digest, so a reload comes back to it
@@ -120,8 +121,10 @@
 	};
 
 	const copy = async () => {
-		if (job && (await copyToClipboard(digestWithSource(job)))) toast.success('已复制');
-		else toast.error('复制失败');
+		if (job && (await copyToClipboard(digestWithSource(job)))) {
+			toast.success('已复制');
+			madeResult();
+		} else toast.error('复制失败');
 	};
 
 	const saveNote = async () => {
@@ -133,6 +136,7 @@
 				content: digestWithSource(job)
 			});
 			noteHref = '/workspace/notes?item=' + encodeURIComponent(note.id);
+			madeResult();
 		} catch (error) {
 			toast.error(formatError(error));
 		} finally {

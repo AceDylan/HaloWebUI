@@ -4,9 +4,10 @@
 	// trusted / questionable links, copy a targeted verification prompt, and claim daily coins.
 	import { onMount } from 'svelte';
 	import './play-bar.css';
-	import { toast } from 'svelte-sonner';
-	import { copyToClipboard } from '$lib/utils/clipboard';
+	import { fillChat } from '$lib/utils/prefill';
 	import { artUrl } from './art';
+	import { offPlays } from './off';
+	import PlayOff from './PlayOff.svelte';
 	import { change, closeSave, openSave, save } from './save';
 	import { buzz, play, setMuted } from './sfx';
 	import {
@@ -77,29 +78,25 @@
 		buzz(16);
 	}
 
-	async function copyFollowup() {
+	function askBack() {
 		const prompt = buildSourceFollowup(query, analysis.items, verdicts);
 		if (!prompt) return;
-		if (await copyToClipboard(prompt)) {
-			toast.success('已复制信源核查追问，可直接粘贴发送');
-			if (owner && !rewarded) claim();
-		} else {
-			toast.error('复制失败');
-		}
+		fillChat(prompt);
+		if (owner && !rewarded) claim();
 	}
 </script>
 
-{#if ready && analysis.items.length > 0}
+{#if ready && analysis.items.length > 0 && !$offPlays.has('web-scout')}
 	<section
 		class="plb not-prose halo-own-size"
 		aria-label="联网信源雷达"
-		data-halo-web-scout={analysis.grade}
+		data-halo-web-scout={analysis.counts.official ? 'official' : 'web'}
 	>
 		<header class="plb-head">
 			<img class="plb-icon" src={artUrl('cargo-beacon')} alt="" />
 			<div class="plb-text">
-				<b>信源雷达 · {analysis.grade} 级（{analysis.qualityScore} 分）</b>
-				<small>{analysis.gradeLabel} · {analysis.uniqueHosts} 个站点 / {analysis.items.length} 条链接</small>
+				<b>信源雷达 · {analysis.uniqueHosts} 个网站</b>
+				<small>{analysis.items.length} 条链接，{analysis.note}</small>
 			</div>
 			{#if rewarded}
 				<span class="plb-done" role="status" data-halo-ws-done>
@@ -110,6 +107,7 @@
 					完成质检
 				</button>
 			{/if}
+			<PlayOff id="web-scout" />
 		</header>
 
 		<div class="plb-row" aria-label="信源构成">
@@ -165,8 +163,8 @@
 			</ul>
 			{#if markedCount > 0}
 				<footer class="plb-row">
-					<button type="button" class="plb-btn" data-halo-ws-copy on:click={copyFollowup}>
-						复制核查追问（采信 {trustedCount} · 存疑 {doubtedCount}）
+					<button type="button" class="plb-btn" data-halo-ws-copy on:click={askBack}>
+						拿去追问（采信 {trustedCount} · 存疑 {doubtedCount}）
 					</button>
 				</footer>
 			{/if}

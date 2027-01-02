@@ -1,5 +1,5 @@
 // Unit tests for 玩法融入正事第七批:
-// web-scout, selection-verify, cargo-audit, toolbox-craft, mission-debrief, voyage-log, plays.
+// web-scout, selection-verify, cargo-audit, toolbox-craft, voyage-log, plays.
 import { describe, expect, it } from 'vitest';
 import type { OrbitSave } from '$lib/apis/hermes';
 import {
@@ -32,17 +32,10 @@ import {
 	summarizeCompression,
 	usedToolKeys
 } from './toolbox-craft';
-import {
-	buildDebriefFollowup,
-	claimDebriefReward,
-	debriefStatsOf,
-	evaluateMissionDebrief
-} from './mission-debrief';
 import { analyzeVoyageRows, claimLogbookReward, logbookStatsOf } from './voyage-log';
 import {
 	CARGO_COINS,
 	CRAFT_COINS,
-	DEBRIEF_COINS,
 	LOGBOOK_COINS,
 	SOURCE_COINS,
 	VERIFY_COINS
@@ -71,11 +64,11 @@ describe('batch 7: web-scout (联网信源雷达)', () => {
 		expect(analysis.items).toHaveLength(3);
 		expect(analysis.uniqueHosts).toBe(3);
 		expect(analysis.counts.official).toBe(1);
-		expect(analysis.grade).toBe('A');
+		expect(analysis.note).toContain('官方站');
 
 		const empty = analyzeSearchSources(['grok://internal', '']);
 		expect(empty.items).toHaveLength(0);
-		expect(empty.grade).toBe('C');
+		expect(empty.note).toBe('');
 
 		const prompt = buildSourceFollowup('SQLite WAL', analysis.items, {
 			'https://docs.python.org/3/': 'trust',
@@ -192,58 +185,6 @@ describe('batch 7: toolbox-craft (星港维修工坊)', () => {
 	});
 });
 
-describe('batch 7: mission-debrief (远征结案授勋台)', () => {
-	it('grades completed S/A/B/C missions, extracts unmet followups, and rewards once per team', () => {
-		const sGrade = evaluateMissionDebrief({
-			teamId: 'tm-1',
-			title: '折叠屏重构',
-			phase: 'completed',
-			done: 4,
-			total: 4,
-			tookSec: 420,
-			acceptanceVerdict: 'met',
-			acceptanceItems: [{ text: '手机端无溢出', result: 'pass' }],
-			deployStatus: 'succeeded',
-			runners: ['Claude', 'Codex'],
-			crewNames: ['前端架构师', '测试工程师']
-		});
-		expect(sGrade.ready).toBe(true);
-		expect(sGrade.grade).toBe('S');
-		expect(sGrade.badges.map((b) => b.key)).toEqual(['met', 'deployed', 'clear']);
-		expect(sGrade.followups).toEqual([]);
-
-		const partial = evaluateMissionDebrief({
-			teamId: 'tm-2',
-			title: '接口迁移',
-			phase: 'stopped',
-			done: 2,
-			total: 4,
-			acceptanceVerdict: 'partial',
-			acceptanceItems: [
-				{ text: '旧路径兼容', result: 'pass' },
-				{ text: '补充边界单测', result: 'fail' }
-			],
-			deployStatus: 'failed'
-		});
-		expect(partial.grade).toBe('B');
-		expect(partial.followups).toEqual(['补充边界单测']);
-		expect(buildDebriefFollowup('接口迁移', partial.followups)).toContain('1. 补充边界单测');
-
-		const running = evaluateMissionDebrief({
-			teamId: 'tm-3',
-			phase: 'running',
-			done: 1,
-			total: 4
-		});
-		expect(running.ready).toBe(false);
-
-		const s = freshSave();
-		expect(claimDebriefReward(s, 'tm-1', 'S', '前端架构师')).toBe(DEBRIEF_COINS);
-		expect(claimDebriefReward(s, 'tm-1', 'S', '前端架构师')).toBe(0);
-		expect(debriefStatsOf(s)).toEqual({ runs: 1, sCount: 1, aCount: 0, mvpPicks: 1 });
-	});
-});
-
 describe('batch 7: voyage-log (航线黑匣子) & plays registry', () => {
 	it('picks distinct report/code/deep waypoints and tracks logbook archiving', () => {
 		expect(analyzeVoyageRows([{ id: '1', role: 'user', text: 'hi' }]).eligible).toBe(false);
@@ -274,7 +215,6 @@ describe('batch 7: voyage-log (航线黑匣子) & plays registry', () => {
 			'selection-verify',
 			'cargo-audit',
 			'toolbox-craft',
-			'mission-debrief',
 			'voyage-log'
 		]) {
 			expect(ids).toContain(id);

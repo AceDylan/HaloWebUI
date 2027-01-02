@@ -1,7 +1,7 @@
 import { crateOfRun, crateOpened, takeCrates } from './orbit';
 import { change, freshSave, save } from './save';
 import { buzz, play, setMuted } from './sfx';
-import { getPackedTakeout, settleTakeoutInSave, type TakeoutSettlement } from './takeout-data';
+import { settleTakeoutsForCrates, type TakeoutSettlement } from './takeout-data';
 import { loadVoyages, voyages } from './voyages';
 import { get } from 'svelte/store';
 
@@ -20,11 +20,11 @@ export async function openCrate(run: { id: string; agent: string; at: number }):
 	]);
 	const mine = crateOfRun(get(voyages), run);
 	if (crateOpened(get(save), mine.id)) return { opened: false, takeout: null };
-	const packed = getPackedTakeout(run.id) ?? getPackedTakeout(mine.id);
 	let takeout: TakeoutSettlement | null = null;
 	change((s) => {
 		takeCrates(s, [mine]);
-		if (packed && !packed.settled) takeout = settleTakeoutInSave(s, packed);
+		const settled = settleTakeoutsForCrates(s, [{ ...mine, later: [run.id, ...(mine.later ?? [])] }]);
+		takeout = settled[0] ?? null;
 	});
 	play('chest');
 	buzz(40);

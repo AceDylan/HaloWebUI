@@ -107,6 +107,25 @@ it('gives an offline draft back after a reload', async () => {
 	expect(text().value).toBe('断网时写的');
 });
 
+it('puts what was lit in 星港 behind what is already written', async () => {
+	const { leaveForJournal } = await import('$lib/utils/day-done');
+	localStorage.setItem(LOCAL, JSON.stringify({ noteId: null, version: 0, key: 'k', title: '', content: '早上写的', day: '', dirty: true }));
+	expect(leaveForJournal('me', '## 今天做过的事\n\n- 修好登录（Codex，15 分钟）')).toBe(true);
+	await open();
+	await vi.waitFor(() => expect(text().value).toBe('早上写的\n\n## 今天做过的事\n\n- 修好登录（Codex，15 分钟）'));
+	expect(vault.addJournalEntry).not.toHaveBeenCalled();
+	// taken once: a reload does not add it again
+	destroy();
+	document.body.innerHTML = '';
+	// what the first page still saves on its way out
+	await new Promise((resolve) => setTimeout(resolve, 20));
+	localStorage.setItem(LOCAL, JSON.stringify({ noteId: null, version: 0, key: 'k', title: '', content: '早上写的', day: '', dirty: true }));
+	await open();
+	await vi.waitFor(() => expect(text().value).toBe('早上写的'));
+	await new Promise((resolve) => setTimeout(resolve, 20));
+	expect(text().value).toBe('早上写的');
+});
+
 it('asks which one to keep when another device changed the draft', async () => {
 	localStorage.setItem(LOCAL, JSON.stringify({ noteId: 'n1', version: 1, key: 'k', title: '', content: '这边', dirty: true }));
 	api.getNoteById.mockResolvedValue({ id: 'n1', user_id: 'me', title: '', content: '那边', meta: { version: 2 } });

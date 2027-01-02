@@ -7,6 +7,7 @@
 	import { artUrl } from './art';
 	import { byDuty, crewBook, crewLost, type CrewNow, dutyNames, dutyWaiting, faultNames, lineOf, liveOf, loadCrew, onDuty, rooms, roomOf, roster, takeDuty, versionOf, wellOf } from './crew-live';
 	import { heroArt, heroDeeds, heroFor, heroOf } from './heroes';
+	import { crewLiveSummaryOf } from './live-boosts';
 	import { nextLevelAt, pilotLevel, type Fleet } from './orbit';
 	import { loadTotals, totals } from './records';
 	import { change, num, save } from './save';
@@ -74,6 +75,7 @@
 	// who judges and who looks things up gives no answers: theirs is the work that was fetched
 	$: did = one ? (deeds.get(one.hero.id) ?? num($save, `gt.duty.${one.hero.id}`)) : 0;
 	$: live = liveOf(one ?? undefined);
+	$: liveOthers = one ? crewLiveSummaryOf($roster, one.hero.id) : '';
 	function open(c: CrewNow) {
 		picked = c.hero.id;
 		line = '';
@@ -167,7 +169,15 @@
 			{/if}
 			{#if calls}
 				<section class="g-card">
-					<div class="head"><h3>近 7 天的故障</h3>{#if calls.faults.length}<button type="button" class="g-btn is-small is-coral" on:click={() => go('gate')}>去讨伐</button>{/if}</div>
+					<div class="head">
+						<h3>近 7 天的故障</h3>
+						{#if calls.faults.length}
+							<span class="head-acts">
+								<button type="button" class="g-btn is-small is-coral" on:click={() => go('gate')} title="讨伐里能当场试这条线路，换型号或者往后排">去讨伐、修线路</button>
+								<button type="button" class="g-btn is-small is-sky" data-halo-crew-tower on:click={() => go('tower')}>去塔防守卫</button>
+							</span>
+						{/if}
+					</div>
 					{#if calls.faults.length}
 						<ul class="feed">{#each calls.faults as f (`${f.kind}.${f.model}.${f.channel}`)}<li><img src={artUrl(`boss-fault-${f.kind}`)} alt="" /><div><b>{faultNames[f.kind].name}<small>{f.model}</small></b><small>{faultNames[f.kind].what}，{f.n} 次 · {ago(f.at)}。{faultNames[f.kind].do}</small></div></li>{/each}</ul>
 					{:else}<p class="none">一次失败都没有。</p>{/if}
@@ -204,6 +214,7 @@
 			{#each one.faults.slice(0, 3) as f}<div><dt>{faultNames[f.kind].name}</dt><dd>{f.model} {faultNames[f.kind].what} {f.n} 次，{ago(f.at)}</dd></div>{/each}
 			<div><dt>从认识到现在</dt><dd>{did ? `${number(did)} ${deeds.has(one.hero.id) ? '次' : '分出勤'}，Lv.${pilotLevel(did)}，再 ${nextLevelAt(did) - did} ${deeds.has(one.hero.id) ? '次' : '分'}升级` : '还没出过场'}</dd></div>
 			<div><dt>带进星门讨伐</dt><dd>攻击 +{live.atk}%，速度 +{live.spd}，暴击率 +{live.crit}%</dd></div>
+			{#if liveOthers}<div><dt>今日带动玩法</dt><dd data-halo-crew-boosts>{liveOthers}</dd></div>{/if}
 		</dl>
 		<div class="g-acts"><button type="button" class="g-btn is-small" on:click={() => go('gate')}>去星门讨伐</button><button type="button" class="g-btn is-small is-gold" on:click={() => (picked = '')}>好</button></div>
 	</div></div>
@@ -419,10 +430,17 @@
 	}
 	.head {
 		display: flex;
+		flex-wrap: wrap;
 		align-items: center;
 		justify-content: space-between;
-		gap: 10px;
+		gap: 8px 10px;
 		margin-bottom: 6px;
+	}
+	.head-acts {
+		display: inline-flex;
+		flex-wrap: wrap;
+		align-items: center;
+		gap: 6px;
 	}
 	.head .g-btn {
 		flex: none;

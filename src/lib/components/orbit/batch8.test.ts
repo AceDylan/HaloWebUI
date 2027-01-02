@@ -1,5 +1,5 @@
 // Unit tests for 玩法融入正事第八批:
-// prep-polish, tool-chain, archive-dig, radio-deck, pilot-license, prompt-deck, plays.
+// prep-polish, tool-chain, radio-deck, pilot-license, prompt-deck, plays.
 import { describe, expect, it } from 'vitest';
 import type { OrbitSave } from '$lib/apis/hermes';
 import {
@@ -17,12 +17,6 @@ import {
 	chainStatsOf
 } from './tool-chain';
 import {
-	analyzeArchivePage,
-	archiveDigStatsOf,
-	claimArchiveDigReward,
-	pickRelicChat
-} from './archive-dig';
-import {
 	buildRadioSummary,
 	claimRadioReward,
 	formatRadioDuration,
@@ -32,11 +26,10 @@ import {
 } from './radio-deck';
 import {
 	buildLicenseCardCopy,
-	claimLicenseReward,
 	evaluatePilotLicense,
-	licenseRewarded,
 	licenseStatsOf,
-	monthKeyOf
+	monthKeyOf,
+	stampLicense
 } from './pilot-license';
 import {
 	analyzePromptDeck,
@@ -48,8 +41,7 @@ import {
 import {
 	CHAIN_COINS,
 	DECK_COINS,
-	DIGCHAT_COINS,
-	LICENSE_COINS,
+
 	PREP_COINS,
 	RADIO_COINS
 } from './perk';
@@ -120,29 +112,6 @@ describe('batch 8: tool-chain (机舱工具连招仪)', () => {
 	});
 });
 
-describe('batch 8: archive-dig (尘封星库考古台)', () => {
-	it('analyzes archive scale/year span, picks distinct relic chat, and records recalls', () => {
-		const chats = [
-			{ id: 'c1', title: '2026 部署复盘', created_at: Date.UTC(2026, 4, 1) / 1000 },
-			{ id: 'c2', title: '2027 星港设计', created_at: Date.UTC(2027, 0, 1) / 1000 }
-		];
-		const sum = analyzeArchivePage(chats, 1195);
-		expect(sum.rankLabel).toBe('传奇深空星库');
-		expect(sum.spanLabel).toBe('2026–2027 年归档');
-
-		const first = pickRelicChat(chats, '', 0);
-		expect(first?.id).toBe('c1');
-		const second = pickRelicChat(chats, 'c1', 0);
-		expect(second?.id).toBe('c2');
-		expect(pickRelicChat([], '', 0.5)).toBeNull();
-
-		const s = freshSave();
-		expect(claimArchiveDigReward(s, 'c1', true)).toBe(DIGCHAT_COINS);
-		expect(claimArchiveDigReward(s, 'c1', true)).toBe(0);
-		expect(archiveDigStatsOf(s)).toEqual({ runs: 1, recalled: 1 });
-	});
-});
-
 describe('batch 8: radio-deck (星际无线电对讲舱)', () => {
 	it('maps discrete signal bars, radio bands, summary copy, and daily rewards', () => {
 		expect(signalBarsOf(0.5, true, true)).toBe(0);
@@ -174,7 +143,7 @@ describe('batch 8: radio-deck (星际无线电对讲舱)', () => {
 });
 
 describe('batch 8: pilot-license (星舰驾驶执照月报)', () => {
-	it('grades 30-day usage into rank levels and enforces strictly once-per-month payout', () => {
+	it('grades 30-day usage into rank levels and stamps each month once, without coins', () => {
 		const ev = evaluatePilotLicense({
 			messageCount: 250,
 			totalTokens: 2_500_000,
@@ -197,13 +166,11 @@ describe('batch 8: pilot-license (星舰驾驶执照月报)', () => {
 		expect(card).toContain('2.5M tokens');
 
 		const s = freshSave();
-		expect(licenseRewarded(s, mk)).toBe(false);
-		expect(claimLicenseReward(s, mk, 3)).toBe(LICENSE_COINS);
-		expect(licenseRewarded(s, mk)).toBe(true);
-		// Even if day window expires later, own keeps `lic.2027-01` so same month never double-pays
-		s.day = {};
-		expect(claimLicenseReward(s, mk, 3)).toBe(0);
+		stampLicense(s, mk, 3);
+		stampLicense(s, mk, 2);
 		expect(licenseStatsOf(s)).toEqual({ months: 1, maxLevel: 3 });
+		// looked at, not worked for
+		expect(s.n['coin.in'] ?? 0).toBe(freshSave().n['coin.in'] ?? 0);
 	});
 });
 
@@ -243,7 +210,6 @@ describe('batch 8: prompt-deck (指令卡组工坊) & plays registry', () => {
 		for (const id of [
 			'prep-polish',
 			'tool-chain',
-			'archive-dig',
 			'radio-deck',
 			'pilot-license',
 			'prompt-deck'

@@ -1,10 +1,12 @@
 /**
  * 指令卡组工坊 (PromptDeck — Batch 8 / #389):
  * Audits the user's prompt library in `/workspace/prompts` (variable slots, preset dispatch,
- * active ratio) and adds a "手气抽一卡" draw bench to preview & copy a prompt for quick use
- * (with 4 curated starter cards when the deck is sparse — copy-only, zero DB auto-writes).
+ * active ratio) and adds a "手气抽一卡" draw bench to play a prompt into a new chat
+ * (with 4 curated starter cards when the deck is sparse). What one keeps typing can be cast into a
+ * card, and a card nobody played for a month waits to be changed or deleted.
  */
 import type { OrbitSave } from '$lib/apis/hermes';
+import type { Said } from '$lib/apis/prompts/use';
 import { DECK_COINS, marked, takePerk } from './perk';
 import { add, num } from './save';
 
@@ -17,7 +19,36 @@ export interface PromptCardLike {
 	attachments?: unknown[];
 	data?: { dispatch?: string | null } | null;
 	is_active?: boolean;
+	user_id?: string;
+	meta?: { used?: { n?: number; at?: number } } | null;
+	created_at?: number | null;
+	updated_at?: number | null;
 }
+
+const DAY = 86400_000;
+/** A card not played for so long waits for 回炉. */
+export const STALE_DAYS = 30;
+/** when this card was last of use, in ms: played, written, or said to be worth keeping */
+const lastOf = (card: PromptCardLike, still: (id: string) => number) =>
+	Math.max((card.meta?.used?.at ?? 0) * 1000, (card.updated_at ?? card.created_at ?? 0) * 1000, still(`prompt:${card.id}`));
+
+/** One's own cards not used for a month, the longest first. Uses are only counted since `since`
+ * (ms; 0: not yet), so before that month is over none is. */
+export function staleCards<T extends PromptCardLike>(cards: readonly T[], owner: string, since: number, still: (id: string) => number, now = Date.now()): T[] {
+	if (!since || now - since < STALE_DAYS * DAY) return [];
+	return cards
+		.filter((card) => card.user_id === owner && card.is_active !== false && now - lastOf(card, still) >= STALE_DAYS * DAY)
+		.sort((a, b) => lastOf(a, still) - lastOf(b, still) || (a.id < b.id ? -1 : 1));
+}
+
+export const staleText = (card: PromptCardLike, now = Date.now()) =>
+	card.meta?.used?.at ? `${Math.floor((now - card.meta.used.at * 1000) / DAY)} 天没用过` : '一个多月没用过';
+
+/** The card an often typed sentence becomes: an opening ends ready for what comes behind it. */
+export const castOf = (one: Said) => ({
+	name: one.text.replace(/\s+/g, ' ').slice(0, 14),
+	content: one.opening ? `${one.text.trim()}：\n` : one.text.trim()
+});
 
 export interface DrawnPromptCard {
 	id: string;
@@ -90,6 +121,14 @@ export function extractPromptVars(content: string | null | undefined): string[] 
 	return out;
 }
 
+/** Names the message box fills by itself ({{CURRENT_DATE}}, {{CLIPBOARD}}…). */
+const ITS_OWN = /^[A-Z][A-Z0-9_]*$/;
+export const askedVars = (vars: readonly string[]) => vars.filter((name) => !ITS_OWN.test(name));
+
+/** The card's words with what was filled in; what was left empty keeps its {{name}}. */
+export const filledCard = (content: string, values: Record<string, string>) =>
+	content.replace(/\{\{\s*([^{}|]+?)(?:\s*\|[^{}]*)?\s*\}\}/g, (whole, name: string) => values[name.trim()]?.trim() || whole);
+
 export function analyzePromptDeck(prompts: readonly PromptCardLike[]): PromptDeckAudit {
 	const list = Array.isArray(prompts) ? prompts : [];
 	const total = list.length;
@@ -110,7 +149,7 @@ export function analyzePromptDeck(prompts: readonly PromptCardLike[]): PromptDec
 
 	const tip =
 		total === 0
-			? '还没有自建提示词，可以先点「手气抽一卡」复制精选模板去新建。'
+			? '还没有自建提示词，可以先点「手气抽一卡」收一张精选模板。'
 			: withVarsCount === 0
 				? '提示词里写上 {{主题}}，用的时候会弹窗让你填。'
 				: '随手抽一张来试。';
@@ -149,8 +188,6 @@ export function drawPromptCard(
 			: STARTER_CARDS;
 	return pool[Math.floor(Math.abs(seed) * pool.length) % pool.length] ?? STARTER_CARDS[0];
 }
-
-export const deckRewarded = (s: OrbitSave, drawKey: string) => marked(s, 'deck', drawKey);
 
 export function claimDeckReward(s: OrbitSave, drawKey: string): number {
 	if (!drawKey) return 0;

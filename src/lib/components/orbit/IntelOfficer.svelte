@@ -6,6 +6,8 @@
 	import './play-bar.css';
 	import { putInChat } from '$lib/components/answer/to-chat';
 	import { artUrl } from './art';
+	import { offPlays } from './off';
+	import PlayOff from './PlayOff.svelte';
 	import {
 		buildIntelFollowup,
 		claimIntelReward,
@@ -67,7 +69,7 @@
 	}
 </script>
 
-{#if picks.length > 0}
+{#if picks.length > 0 && !$offPlays.has('intel')}
 	<section class="plb not-prose halo-own-size" aria-label="精答情报官揭晓" data-halo-intel-reveal={runKey}>
 		<header class="plb-head">
 			<img class="plb-icon" src={artUrl('icon-orb')} alt="" />
@@ -81,6 +83,7 @@
 					{#if result.multiSourceClaims} · {result.multiSourceClaims} 处结论获多源交叉印证{/if}
 				</small>
 			</div>
+			<PlayOff id="intel" />
 		</header>
 
 		<ul class="plb-list">

@@ -13,7 +13,7 @@
 	} from '$lib/utils/toolbox/password';
 	import { toolHref } from '$lib/utils/toolbox/tools';
 	import Seg from './Seg.svelte';
-	import { copyText, handSecret } from './shared';
+	import { copyText, handSecret, madeResult } from './shared';
 
 	let kind: 'random' | 'spoken' | 'pin' | 'key' = 'random';
 	let length = 16;
@@ -47,6 +47,7 @@
 
 	const send = () => {
 		handSecret(first.text);
+		madeResult();
 		goto(toolHref('burn'));
 	};
 </script>

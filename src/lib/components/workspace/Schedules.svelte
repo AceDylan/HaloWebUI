@@ -821,7 +821,7 @@
 
 	{#if $playOn && $user?.id && jobs && jobs.length > 0}
 		{#await import('$lib/components/orbit/CronFleetBar.svelte') then { default: CronFleetBar }}
-			<CronFleetBar {jobs} owner={$user.id} onHandoff={triageFleet} />
+			<CronFleetBar {jobs} owner={$user.id} onHandoff={triageFleet} onChanged={load} />
 		{:catch}<!-- optional play layer -->{/await}
 	{/if}
 

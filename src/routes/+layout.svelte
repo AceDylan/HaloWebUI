@@ -66,6 +66,11 @@
 	import { initPWAInstallSupport } from '$lib/utils/pwa';
 	import { getFaviconWithDot, tabActivity } from '$lib/utils/tab-activity';
 	import { applyHermesChatEvent } from '$lib/utils/hermes-activity';
+	import {
+		offerOrbitApproval,
+		orbitPanelOpen,
+		resolveOrbitApproval
+	} from '$lib/components/orbit/approval-bridge';
 	import { getNotificationPreview } from '$lib/utils/notification-preview';
 	import { createTabVisibility } from '$lib/utils/tab-visibility';
 	import { listenForNotificationClicks, notify } from '$lib/utils/notify';
@@ -539,13 +544,17 @@
 		// opened the chat (from the toast below) and the dialog shows. Holding
 		// the call instead used to block the whole approval window.
 		if (type === 'hermes:approval' && typeof cb === 'function') {
-			const showsChat =
-				event.chat_id === $chatId &&
-				($temporaryChatEnabled ||
-					window.location.pathname.includes(`/c/${event.chat_id}`));
-			if (!showsChat) {
-				cb(null);
+			if (!offerOrbitApproval(event.chat_id, data, cb)) {
+				const showsChat =
+					event.chat_id === $chatId &&
+					($temporaryChatEnabled ||
+						window.location.pathname.includes(`/c/${event.chat_id}`));
+				if (!showsChat) {
+					cb(null);
+				}
 			}
+		} else if (type === 'hermes:approval:resolved') {
+			resolveOrbitApproval(data?.request_id, data?.run_id);
 		}
 
 		if (type === 'chat:title' || type === 'chat:reload') {
@@ -621,6 +630,10 @@
 					});
 				}
 
+				if ($orbitPanelOpen) {
+					// Already displayed inside the top-layer 星港 dialog; avoid stacking an unreachable toast behind it.
+					return;
+				}
 				toast.custom(NotificationToast, {
 					componentProps: {
 						onClick: () => {

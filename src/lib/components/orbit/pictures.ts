@@ -17,12 +17,12 @@ export const distinctPrompts = (images: GalleryImage[]) => [
 ];
 
 /** The last 200, so that forgotten ones turn up too; `given` is what the caller has at hand. */
-export async function galleryPictures(given: GalleryImage[]): Promise<GalleryImage[]> {
+export async function allPictures(given: GalleryImage[]): Promise<GalleryImage[]> {
 	try {
 		const { items } = await getImageStudioItemPage(localStorage.token, 'gallery', { limit: 200 });
-		return distinctPrompts([...given, ...partitionImageStudioItems(items).gallery]);
+		return [...new Map([...given, ...partitionImageStudioItems(items).gallery].map((one) => [one.id, one])).values()];
 	} catch {
-		return distinctPrompts(given);
+		return given;
 	}
 }
 

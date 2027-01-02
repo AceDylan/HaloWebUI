@@ -632,6 +632,10 @@ describe('DiscussRoom', () => {
 		expect(target.querySelector('[data-discuss-raised]').textContent).toContain('已交给下一轮');
 		expect(card('r1-s1', 'source').disabled).toBe(false);
 		expect(target.textContent).toContain('你举牌');
+		// the third card tells nobody
+		(target.querySelector('[data-discuss-catch="r1-s1"]') as any).click();
+		await until(() => target.querySelector('[data-discuss-catch="r1-s1"]')?.getAttribute('aria-pressed') === 'true');
+		expect(api.interjectDiscussion).toHaveBeenCalledTimes(1);
 		// the moderator is writing: no more cards, the raised one stays
 		emit({ askId: 'ask1', kind: 'state', ask: { ...ask, status: 'concluding', round: 2, interjections: [note], turns: [first, { ...first, id: 'r2-s1', round: 2, content: '依据是它的事务。' }] } });
 		await until(() => !card('r1-s1', 'source'));
@@ -643,10 +647,11 @@ describe('DiscussRoom', () => {
 		});
 		await until(() => !!target.querySelector('[data-discuss-cards] button'));
 		const review = target.querySelector('[data-discuss-cards]');
-		expect(review.textContent).toContain('你举了 1 次牌');
+		expect(review.textContent).toContain('你举了 2 次牌');
 		review.querySelector('button').click();
 		await until(() => review.textContent.includes('依据是它的事务'));
 		expect(review.textContent).toContain('gpt-chat 第 1 轮');
+		expect(review.querySelector('[data-discuss-quote="r1-s1"]')?.textContent).toContain('你说「说得好」 · 结论里没找到');
 		(Array.from(review.querySelectorAll('.say button')) as HTMLElement[])[0].click();
 		await until(() => review.textContent.includes('+40'));
 		expect(review.textContent).toContain('1 次说服你了');
@@ -919,7 +924,7 @@ describe('DiscussRoom', () => {
 			conclusion: { status: 'done', model: 'm-b', name: 'claude-chat', content: '## 结论\n用 Postgres [1]。参见《选型》。' }
 		});
 		api.getDiscussion.mockResolvedValue({ ...discussion(ask), title: '数据库选型' });
-		stores.config.set({ hermes_agent_model_ids: ['hermes-agent'], features: { enable_agent_teams: true } } as any);
+		stores.config.set({ hermes_agent_model_ids: ['hermes-agent'], features: { enable_agent_teams: true } } as never);
 		const target = await mount();
 		await until(() => !!target.querySelector('[data-discuss-next]'));
 		expect(target.querySelector('[data-discuss-to-team]')).toBeTruthy();

@@ -21,6 +21,8 @@
 	/** Inside a card that already says who asks (协作台): no header of its own, always open, and
 	 * nothing to release — the answer goes to the member. */
 	export let embedded = false;
+	/** Start unfolded even on narrow viewports (e.g. inside an explicit in-port answer dialog). */
+	export let startOpen = false;
 
 	let picks: number[][] = [];
 	/** The user's own words per question, in place of a choice or besides several. */
@@ -51,7 +53,7 @@
 		note = draft.note ?? '';
 		page = 0;
 		seen = [];
-		open = embedded || (draft.open ?? !window.matchMedia?.('(max-width: 599px)').matches);
+		open = embedded || startOpen || (draft.open ?? !window.matchMedia?.('(max-width: 599px)').matches);
 	}
 
 	function pick(index: number, choice: number) {

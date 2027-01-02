@@ -35,8 +35,8 @@ export function endBlind(row: string, end: BlindEnd) {
 }
 
 // ---- whose is picked how often ----
-/** i: pictures of 对比, d: answers of a discussion */
-export type TasteOf = 'i' | 'd';
+/** i: pictures of 对比, d: answers of a discussion, q.…: those of 真题擂台 by the kind of question */
+export type TasteOf = 'i' | 'd' | `q.${string}`;
 const key = (of: TasteOf, model: string) => `taste.${of}.${hash(model).toString(36)}`;
 
 export const tasteOf = (s: OrbitSave, of: TasteOf, model: string) => ({
@@ -59,6 +59,7 @@ function namesIn(s: OrbitSave): Record<string, string> {
 		return {};
 	}
 }
+export const shortOf = short;
 export const nameOfModel = (s: OrbitSave, model: string) => namesIn(s)[short(model)] ?? '';
 function keepNames(s: OrbitSave, names: ReadonlyMap<string, string>) {
 	const kept = namesIn(s);
@@ -82,9 +83,13 @@ export function keepPick(s: OrbitSave, of: TasteOf, row: string, shown: string[]
 	mark(s, 'pick', row);
 	add(s, `blind.${of}`);
 	if (names) keepNames(s, names);
+	countPick(s, of, shown, won);
+	return true;
+}
+/** To be used inside `change`, where a row is known to be new. */
+export function countPick(s: OrbitSave, of: TasteOf, shown: readonly string[], won?: string) {
 	for (const model of new Set(shown)) add(s, `${key(of, model)}.p`);
 	if (won) add(s, `${key(of, won)}.w`);
-	return true;
 }
 
 /** Enough to say so: shown 8 times, picked more often than not by far, and well ahead of the next. */

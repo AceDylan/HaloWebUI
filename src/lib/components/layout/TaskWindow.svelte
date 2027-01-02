@@ -4,18 +4,17 @@
 	import {
 		answerTaskInboxAsk,
 		getTaskInbox,
-		getTaskInboxAsk,
-		type TaskInboxAsk,
 		type TaskInboxItem
 	} from '$lib/apis/hermes';
-	import { getTeam, sendTeamMessage, type LiveTask } from '$lib/apis/teams';
 	import RunQuestionCard from '$lib/components/chat/MessageInput/RunQuestionCard.svelte';
+	import { playOn } from '$lib/components/orbit/on';
 	import StatusChip from '$lib/components/teams/StatusChip.svelte';
+	import { user } from '$lib/stores';
 	import { formatError } from '$lib/utils/format-error';
 	import { refreshHermesActivitySoon } from '$lib/utils/hermes-activity';
-	import { parseMemberQuestions, parseRunQuestions, type RunQuestion } from '$lib/utils/run-questions';
 	import { inboxChipStatus } from '$lib/utils/status-chip-map';
 	import { clearSuggestionDraft } from '$lib/utils/suggestion-drafts';
+	import { ASK_CUT, askChoices, readTaskAsk, taskAskKey as askKey, taskHref, type TaskAsk } from '$lib/utils/task-asks';
 	import { taskKey, taskWindowRows, type TaskWindowRows } from '$lib/utils/task-window-rows';
 
 	/** The window this is drawn in: its timers keep their pace while the page's tab is hidden. */
@@ -27,15 +26,6 @@
 	const FLASH_MS = 8_000;
 	const SOURCE_LABEL: Record<string, string> = { telegram: 'Telegram', qqbot: 'QQ', cli: 'CLI' };
 
-	type Ask = Exclude<TaskInboxAsk, { type: 'question' }> | {
-		type: 'question';
-		draft: string;
-		runner: string;
-		questions: RunQuestion[];
-		send: (text: string) => Promise<unknown>;
-		member: boolean;
-	};
-
 	const openedAt = Date.now();
 	let rows: TaskWindowRows | null = null;
 	let error = '';
@@ -43,53 +33,13 @@
 	let dismissed = new Set<string>();
 	let flashing = new Set<string>();
 	/** What each waiting task asks, by its row as it stands (a new round asks again). */
-	let asks: Record<string, Ask | null> = {};
+	let asks: Record<string, TaskAsk | null> = {};
 	let sending = '';
 	let failed: Record<string, string> = {};
 	let sent = new Set<string>();
 	let alive = true;
 	let loading = false;
 
-	const askKey = (item: TaskInboxItem) => `${item.id}@${Math.round(item.timestamp)}`;
-	const hrefOf = (item: TaskInboxItem) =>
-		item.href || (item.session_id ? `/c/${encodeURIComponent(item.session_id)}` : '');
-
-	const teamAsk = async (item: TaskInboxItem): Promise<Ask> => {
-		const teamId = item.id.slice('team:'.length);
-		const { live } = await getTeam(localStorage.token, teamId);
-		for (const task of (live?.tasks ?? []) as LiveTask[]) {
-			if (task.sub_status !== 'waiting_user' || task.quota) continue;
-			const questions = parseMemberQuestions(
-				String(task.current_run?.question || task.block_reason || '')
-			);
-			if (!questions.length) continue;
-			return {
-				type: 'question',
-				draft: `team:${teamId}:${task.id}:${task.attempts ?? 0}`,
-				runner: task.member,
-				questions,
-				member: true,
-				send: (text) => sendTeamMessage(localStorage.token, teamId, task.id, text)
-			};
-		}
-		return { type: 'open' };
-	};
-	const readAsk = async (item: TaskInboxItem): Promise<Ask> => {
-		if (/^team:(?!group:)/.test(item.id) && item.kind === 'team') return teamAsk(item);
-		if (!/^(hermes|runner-stat|video):/.test(item.id)) return { type: 'open' };
-		const found = await getTaskInboxAsk(localStorage.token, item.id);
-		if (found.type !== 'question') return found;
-		const questions = parseRunQuestions(found.question);
-		if (!questions.length) return { type: 'open' };
-		return {
-			type: 'question',
-			draft: found.run_id,
-			runner: found.runner,
-			questions,
-			member: false,
-			send: (text) => answerTaskInboxAsk(localStorage.token, item.id, { text })
-		};
-	};
 	const loadAsks = async (items: TaskInboxItem[]) => {
 		const wanted = new Set(items.map(askKey));
 		asks = Object.fromEntries(Object.entries(asks).filter(([key]) => wanted.has(key)));
@@ -98,7 +48,7 @@
 			const key = askKey(item);
 			if (asks[key] !== undefined) continue;
 			asks = { ...asks, [key]: null };
-			const found = await readAsk(item).catch((): Ask => ({ type: 'open' }));
+			const found = await readTaskAsk(item).catch((): TaskAsk => ({ type: 'open' }));
 			if (!alive) return;
 			asks = { ...asks, [key]: found };
 		}
@@ -142,7 +92,13 @@
 		try {
 			await work();
 			sent = new Set([...sent, key]);
-			if (draft) clearSuggestionDraft(draft);
+			if (draft) {
+				clearSuggestionDraft(draft);
+				if ($playOn && $user?.id) {
+					const owner = $user.id;
+					void import('$lib/components/orbit/errands').then(({ countAnswer }) => countAnswer(owner, item)).catch(() => {});
+				}
+			}
 			refreshHermesActivitySoon();
 			host.setTimeout(load, 1500);
 		} catch (e) {
@@ -158,7 +114,7 @@
 	};
 	const open = (item: TaskInboxItem) => {
 		if (item.bucket === 'ended') dismiss(item);
-		onOpen(hrefOf(item) || '/');
+		onOpen(taskHref(item) || '/');
 	};
 	const from = (item: TaskInboxItem) =>
 		[item.agent, SOURCE_LABEL[item.source]].filter(Boolean).join(' · ');
@@ -214,9 +170,15 @@
 					</div>
 				{:else if ask?.type === 'approval'}
 					{#if ask.description}<p class="sub">{ask.description}</p>{/if}
-					<pre class="command">{ask.command}{ask.cut ? '\n…（还有，打开对话看全）' : ''}</pre>
+					<pre class="command">{ask.command}{ask.cut ? '\n…（后面还有）' : ''}</pre>
+					{#if ask.cut}<p class="sub" data-halo-task-ask-cut>{ASK_CUT}</p>{/if}
 					<div class="mt-2 flex flex-wrap gap-1.5">
-						{#each ask.choices as choice (choice.key)}
+						{#if ask.cut}
+							<button type="button" class="workspace-primary-button !min-h-8 px-3 !py-1 text-xs" on:click={() => open(item)}
+								>去看全文</button
+							>
+						{/if}
+						{#each askChoices(ask) as choice (choice.key)}
 							<button
 								type="button"
 								class={choice.key === 'once'

@@ -1,6 +1,6 @@
 // Mount tests for 玩法融入正事第七批:
 // WebSearchScoutBar, SelectionVerifyBar, CargoAuditBar, ToolboxCraftBar,
-// MissionDebriefBar, VoyageLogBar, and Taste integration.
+// VoyageLogBar, and Taste integration.
 import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { ComponentType, SvelteComponent } from 'svelte';
 import { installDominoDom } from '$lib/test-support/domino-dom';
@@ -43,7 +43,6 @@ let WebSearchScoutBar: ComponentType;
 let SelectionVerifyBar: ComponentType;
 let CargoAuditBar: ComponentType;
 let ToolboxCraftBar: ComponentType;
-let MissionDebriefBar: ComponentType;
 let VoyageLogBar: ComponentType;
 let Taste: ComponentType;
 let app: SvelteComponent | null = null;
@@ -56,7 +55,6 @@ beforeAll(async () => {
 	SelectionVerifyBar = (await import('./SelectionVerifyBar.svelte')).default;
 	CargoAuditBar = (await import('./CargoAuditBar.svelte')).default;
 	ToolboxCraftBar = (await import('./ToolboxCraftBar.svelte')).default;
-	MissionDebriefBar = (await import('./MissionDebriefBar.svelte')).default;
 	VoyageLogBar = (await import('./VoyageLogBar.svelte')).default;
 	Taste = (await import('./Taste.svelte')).default;
 }, 120000);
@@ -83,6 +81,14 @@ afterEach(() => {
 });
 
 const q = <T extends Element = HTMLElement>(sel: string) => document.querySelector(sel) as unknown as T;
+/** what was put into the message box of the chat */
+let filled: string[] = [];
+const onFill = (e: Event) => filled.push((e as CustomEvent).detail.prompt);
+beforeEach(() => {
+	filled = [];
+	window.addEventListener('chat:set-input', onFill);
+});
+afterEach(() => window.removeEventListener('chat:set-input', onFill));
 
 describe('batch 7 mount tests', () => {
 	it('WebSearchScoutBar grades sources, marks trust/doubt, copies followup, and claims coins', async () => {
@@ -95,7 +101,7 @@ describe('batch 7 mount tests', () => {
 			}
 		});
 		await sleep();
-		expect(q('[data-halo-web-scout]')?.getAttribute('data-halo-web-scout')).toBe('A');
+		expect(q('[data-halo-web-scout]')?.textContent).toContain('1 条来自官方站');
 
 		q<HTMLButtonElement>('[data-halo-ws-toggle]').click();
 		await sleep(15);
@@ -105,8 +111,8 @@ describe('batch 7 mount tests', () => {
 
 		q<HTMLButtonElement>('[data-halo-ws-copy]').click();
 		await sleep(20);
-		expect(clipboard.copyToClipboard).toHaveBeenCalledTimes(1);
-		expect(clipboard.copyToClipboard.mock.calls[0][0]).toContain('svelte.dev');
+		expect(filled).toHaveLength(1);
+		expect(filled[0]).toContain('svelte.dev');
 		expect(q('[data-halo-ws-done]')?.textContent).toContain('+30 星币');
 	});
 
@@ -140,8 +146,8 @@ describe('batch 7 mount tests', () => {
 
 		q<HTMLButtonElement>('[data-halo-sv-copy]').click();
 		await sleep(15);
-		expect(clipboard.copyToClipboard).toHaveBeenCalledTimes(1);
-		expect(clipboard.copyToClipboard.mock.calls[0][0]).toContain('HTTP/3 基于 TCP');
+		expect(filled).toHaveLength(1);
+		expect(filled[0]).toContain('HTTP/3 基于 TCP');
 	});
 
 	it('stays folded to one row until asked for, and remembers it', async () => {
@@ -151,10 +157,10 @@ describe('batch 7 mount tests', () => {
 			props: { files: [{ id: 'f1', name: 'a.png', mime: 'image/png', size: 3_500_000, generated: true, favorite: false, created: 200 }], totalCount: 1, totalBytes: 3_500_000, owner: 'batch7-u' }
 		});
 		await sleep();
-		expect(q('[data-halo-ca-claim]')).toBeFalsy();
+		expect(q('[data-halo-cargo-audit] .plb-note')).toBeFalsy();
 		q<HTMLButtonElement>('[data-halo-play-fold]').click();
 		await sleep(15);
-		expect(q('[data-halo-ca-claim]')).toBeTruthy();
+		expect(q('[data-halo-cargo-audit] .plb-note')).toBeTruthy();
 		expect(localStorage.getItem('halo.play.open.cargo-audit-bar')).toBe('1');
 	});
 
@@ -179,17 +185,19 @@ describe('batch 7 mount tests', () => {
 		expect(q('[data-halo-cargo-audit]')?.textContent).toContain('有盘点线索');
 
 		q<HTMLButtonElement>('[data-halo-ca-large]').click();
-		q<HTMLButtonElement>('[data-halo-ca-star]').click();
 		await sleep(15);
 		expect(onSelectFiles).toHaveBeenCalledTimes(1);
-		expect(onStarFiles).toHaveBeenCalledWith(['f1']);
-
-		q<HTMLButtonElement>('[data-halo-ca-claim]').click();
+		// looking is not tidying
+		expect(q('[data-halo-ca-done]')).toBeFalsy();
+		q<HTMLButtonElement>('[data-halo-ca-star]').click();
 		await sleep(15);
+		expect(onStarFiles).toHaveBeenCalledWith(['f1']);
 		expect(q('[data-halo-ca-done]')?.textContent).toContain('+35 星币');
 	});
 
-	it('ToolboxCraftBar displays codex and records image compression fuel savings', async () => {
+	it('ToolboxCraftBar lights a badge by itself once something came out of a tool, and keeps a line', async () => {
+		const shared = await import('$lib/components/toolbox/shared');
+		shared.enterTool('image');
 		craftMod.publishCompressBatch(2, 1_000_000, 350_000);
 		app = new ToolboxCraftBar({
 			target: document.body,
@@ -198,15 +206,34 @@ describe('batch 7 mount tests', () => {
 		await sleep();
 		expect(q('[data-halo-tc-compress]')?.textContent).toContain('超轻量化大师');
 
-		q<HTMLButtonElement>('[data-halo-tc-claim]').click();
+		// looking at a tool is no result
+		expect(q('[data-halo-tc-done]')).toBeFalsy();
+		shared.madeResult();
 		await sleep(15);
 		expect(q('[data-halo-tc-done]')?.textContent).toContain('+30 星币');
 		expect(q('[data-halo-tc-fuel]')?.textContent).toContain('635 KB');
 
-		// Non-image tool lights up its codex badge cleanly
+		// the same files through three tools: a line to keep
+		shared.handFiles('image', 'watermark', []);
+		shared.enterTool('watermark');
+		app.$set({ tool: 'watermark' });
+		await sleep(15);
+		expect(q('[data-halo-tc-trail]')?.textContent).toContain('图片压缩 → 图片水印');
+		expect(q('[data-halo-tc-keep]')).toBeFalsy();
+		shared.handFiles('watermark', 'stitch', []);
+		shared.enterTool('stitch');
+		app.$set({ tool: 'stitch' });
+		await sleep(15);
+		q<HTMLButtonElement>('[data-halo-tc-keep]').click();
+		await sleep(15);
+		expect(q('[data-halo-tc-trail]')?.textContent).toContain('已存成流水线');
+
+		// another tool lights up its badge the same way; coming without files ends the way
+		shared.enterTool('qr');
 		app.$set({ tool: 'qr' });
 		await sleep(15);
-		q<HTMLButtonElement>('[data-halo-tc-claim]').click();
+		expect(q('[data-halo-tc-trail]')).toBeFalsy();
+		shared.madeResult();
 		await sleep(15);
 		expect(q('[data-halo-tc-done]')?.textContent).toContain('+30 星币');
 
@@ -215,43 +242,13 @@ describe('batch 7 mount tests', () => {
 		await sleep(15);
 		expect(q('[data-halo-tc-badge="image"]')?.className).toContain('is-lit');
 		expect(q('[data-halo-tc-badge="qr"]')?.className).toContain('is-lit');
-	});
-
-	it('MissionDebriefBar grades mission, picks MVP, copies unmet followups, and signs off', async () => {
-		app = new MissionDebriefBar({
-			target: document.body,
-			props: {
-				input: {
-					teamId: 'team-99',
-					title: '星港第七批',
-					phase: 'completed',
-					done: 3,
-					total: 3,
-					tookSec: 300,
-					acceptanceVerdict: 'partial',
-					acceptanceItems: [
-						{ text: '功能可用', result: 'pass' },
-						{ text: '补充边界用例', result: 'fail' }
-					],
-					deployStatus: 'succeeded',
-					runners: ['Claude', 'Codex'],
-					crewNames: ['主程', '测试']
-				},
-				owner: 'batch7-u'
-			}
-		});
-		await sleep();
-		expect(q('[data-halo-mission-debrief]')?.getAttribute('data-halo-mission-debrief')).toBe('B');
-
-		q<HTMLButtonElement>('[data-halo-md-mvp="主程"]').click();
-		q<HTMLButtonElement>('[data-halo-md-copy]').click();
-		await sleep(15);
-		expect(clipboard.copyToClipboard).toHaveBeenCalledTimes(1);
-		expect(clipboard.copyToClipboard.mock.calls[0][0]).toContain('补充边界用例');
-
-		q<HTMLButtonElement>('[data-halo-md-claim]').click();
-		await sleep(15);
-		expect(q('[data-halo-md-done]')?.textContent).toContain('+45 星币');
+		expect(q('[data-halo-tc-badge="stitch"]')?.className).not.toContain('is-lit');
+		q('[data-halo-tc-line="image-watermark-stitch"]').querySelector('button')!.click();
+		expect(nav.goto).toHaveBeenCalledWith('/workspace/toolbox?tool=image');
+		expect(shared.plannedStop(['image', 'watermark', 'stitch'], [], 'image')).toBe('watermark');
+		expect(shared.plannedStop(['image', 'watermark', 'stitch'], ['image', 'watermark'], 'watermark')).toBe('stitch');
+		expect(shared.plannedStop(['image', 'watermark', 'stitch'], ['image', 'stitch'], 'stitch')).toBe('');
+		shared.enterTool('');
 	});
 
 	it('VoyageLogBar surfaces waypoints, jumps, starts excerpt, and archives logbook', async () => {
@@ -274,13 +271,11 @@ describe('batch 7 mount tests', () => {
 		await sleep();
 		q<HTMLButtonElement>('[data-halo-vl-wp="report"]').click();
 		expect(onJump).toHaveBeenCalledWith('r1');
+		await sleep(15);
+		expect(q('[data-halo-vl-done]')?.textContent).toContain('+30 星币');
 
 		q<HTMLButtonElement>('[data-halo-vl-excerpt]').click();
 		expect(onStartExcerpt).toHaveBeenCalledTimes(1);
-
-		q<HTMLButtonElement>('[data-halo-vl-claim]').click();
-		await sleep(15);
-		expect(q('[data-halo-vl-done]')?.textContent).toContain('+30 星币');
 	});
 
 	it('Taste renders all 6 batch 7 ops stats and play cards', async () => {
@@ -296,8 +291,6 @@ describe('batch 7 mount tests', () => {
 				'cargo.touched': 9,
 				'perk.craft': 4,
 				'craft.saved_kb': 512,
-				'perk.debrief': 2,
-				'debrief.s': 1,
 				'perk.logbook': 2,
 				'logbook.jumps': 5
 			},
@@ -315,14 +308,12 @@ describe('batch 7 mount tests', () => {
 		expect(ops).toContain('选句证物官');
 		expect(ops).toContain('星港货舱盘点');
 		expect(ops).toContain('星港维修工坊');
-		expect(ops).toContain('远征结案授勋');
 		expect(ops).toContain('航线黑匣子');
 		for (const id of [
 			'web-scout',
 			'selection-verify',
 			'cargo-audit',
 			'toolbox-craft',
-			'mission-debrief',
 			'voyage-log'
 		]) {
 			expect(q(`[data-halo-play="${id}"]`)).toBeTruthy();

@@ -114,6 +114,13 @@
 			busy = false;
 		}
 	}
+	/** what a task of this project would have to guess: filled in once, it goes with every new chat */
+	$: ready = [
+		{ id: 'project-directory', label: '仓库路径', why: '不然它得自己找代码在哪', ok: !!directory.trim() },
+		{ id: 'project-delivery', label: '交付要求', why: '推到哪个分支、要不要上线、怎么算做完', ok: !!delivery.trim() },
+		{ id: 'project-note', label: '项目约定', why: '写法、禁忌，或者笔记在哪', ok: !!(note.trim() || folder?.system_prompt?.trim()) }
+	];
+	$: missing = ready.filter((one) => !one.ok).length;
 	function start() {
 		selectedAssistantScene.set(null);
 		requestNewChat({ source: 'sidebar', folderId: selected });
@@ -147,14 +154,28 @@
 {:else if busy || fetching}<p role="status">正在读取或保存项目…</p>
 {:else if folder && data}
 	<div class="project">
+		<section class="workspace-section" aria-label="出发前还缺什么" data-halo-project-ready={missing}>
+			<h3>{missing ? `出发前还缺 ${missing} 样` : '出发前要带的都齐了'}</h3>
+			<ul class="ready">
+				{#each ready as one (one.id)}
+					<li class:is-ok={one.ok}>
+						<span aria-hidden="true">{one.ok ? '✓' : '·'}</span>
+						<b>{one.label}</b>
+						{#if !one.ok}<small>{one.why}</small>
+							<button class="workspace-chip" on:click={() => document.getElementById(one.id)?.focus()}>去填</button>{/if}
+					</li>
+				{/each}
+			</ul>
+		</section>
 		<section class="workspace-section">
 			<h3>项目规则与记忆</h3>
 			<p>{folder.system_prompt || '在侧栏分组的「项目设置」中管理指令、知识和记忆。'}</p>
 			<p>默认模型 · {settings?.model || '跟随对话'}</p>
 			{#each settings?.memories ?? [] as memo}<p>{memo.content}</p>{/each}
 			{#each settings?.knowledge ?? [] as kb}<p>{kb.name || kb.id}</p>{/each}
-			<input class="workspace-field" bind:value={directory} placeholder="关联仓库路径" />
+			<input id="project-directory" class="workspace-field" bind:value={directory} placeholder="关联仓库路径" />
 			<input
+				id="project-note"
 				class="workspace-field"
 				bind:value={note}
 				placeholder="Obsidian 相关笔记路径或项目约定"
@@ -165,6 +186,7 @@
 					>{/each}
 			</select>
 			<input
+				id="project-delivery"
 				class="workspace-field"
 				bind:value={delivery}
 				placeholder="交付要求，每次发布仍需授权"
@@ -212,6 +234,29 @@
 {:else}<p class="workspace-empty-state mt-3">从已有分组开始，或新建一个项目分组。</p>{/if}
 
 <style>
+	.ready {
+		display: grid;
+		gap: 6px;
+		margin: 6px 0 0;
+		padding: 0;
+		list-style: none;
+	}
+	.ready li {
+		display: flex;
+		flex-wrap: wrap;
+		align-items: center;
+		gap: 4px 8px;
+		min-height: 32px;
+		font-size: 13px;
+	}
+	.ready small {
+		flex: 1 1 9rem;
+		min-width: 0;
+		opacity: 0.7;
+	}
+	.ready .is-ok {
+		opacity: 0.65;
+	}
 	.project {
 		display: grid;
 		gap: 12px;

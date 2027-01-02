@@ -3,7 +3,10 @@
 	import { artUrl, fitCanvas } from './art';
 	import { crew } from './orbit';
 	import { buzz, play } from './sfx';
-	import { clockText, holdClose } from './ui';
+	import Errand from './Errand.svelte';
+	import ErrandButton from './ErrandButton.svelte';
+	import { change, earn } from './save';
+	import { clockText, holdClose, resting, taskNews } from './ui';
 	import { bosses, chapters, chipOf, lordOf, skyArt, mutators, pilots, WEAPON_MAX, weaponOf } from './voyage-data';
 	import { draw, lensFor, loadSprites, type Sprites } from './voyage-draw';
 	import {
@@ -32,6 +35,7 @@
 	let run: Run = start(setup);
 	let sprites: Sprites | null = null;
 	let paused = false;
+	let why = '';
 	let result: (ReturnType<typeof settle> & { run: Run }) | null = null;
 	let frame = 0;
 	let stick: { id: number; x: number; y: number; dx: number; dy: number } | null = null;
@@ -77,6 +81,15 @@
 		return { x: x / d, y: y / d };
 	}
 
+	/** a 真事卡 once the ship is back: one for each flight, for a part more of what it brought */
+	let errand = false;
+	let thanked = false;
+	$: thanks = result ? Math.max(20, Math.round(result.coins * 0.15)) : 0;
+	function thank() {
+		if (thanked) return;
+		thanked = true;
+		change((s) => earn(s, thanks));
+	}
 	function finish() {
 		if (result) return;
 		result = { ...settle(run, bonus), run };
@@ -84,8 +97,10 @@
 		dispatch('end', result);
 	}
 
-	const pause = () => {
-		if (!result) paused = true;
+	const pause = (reason = '') => {
+		if (result) return;
+		paused = true;
+		why = reason;
 	};
 
 	function giveUp() {
@@ -112,7 +127,7 @@
 	}
 
 	function onKey(e: KeyboardEvent) {
-		if (result) return;
+		if (result || $resting) return;
 		if (hud.state === 'pick' && /^Digit[1-4]$/.test(e.code)) return pickOne(Number(e.code.slice(5)) - 1);
 		if (e.code === 'KeyP') paused = !paused;
 		else if (e.code === 'Space' && hud.state === 'play' && !paused) {
@@ -147,7 +162,7 @@
 	};
 
 	onMount(() => {
-		holdClose.set(pause);
+		holdClose.set(() => pause());
 		const ctx = canvas.getContext('2d', { alpha: false });
 		let last = performance.now();
 		let rest = 0;
@@ -158,7 +173,7 @@
 			frame = requestAnimationFrame(loop);
 			const real = Math.min(0.1, (now - last) / 1000);
 			last = now;
-			if (!ctx || !sprites) return;
+			if (!ctx || !sprites || $resting) return;
 			// a device that cannot keep up gets fewer pixels, not fewer frames
 			slow = real > 0.024 ? slow + 1 : Math.max(0, slow - 0.5);
 			if (slow > 50 && limit > 1) {
@@ -206,6 +221,11 @@
 		document.addEventListener('visibilitychange', hide);
 		return () => document.removeEventListener('visibilitychange', hide);
 	});
+	let news = $taskNews;
+	$: if ($taskNews !== news) {
+		news = $taskNews;
+		pause('AI 交报告了，先停在这里');
+	}
 	onDestroy(() => {
 		cancelAnimationFrame(frame);
 		holdClose.set(null);
@@ -232,7 +252,7 @@
 	const bossIn = (t: number) => Math.max(0, BOSS_AT - t);
 </script>
 
-<svelte:window on:keydown={onKey} on:keyup={(e) => keys.delete(e.code)} on:blur={() => { keys.clear(); pause(); }} />
+<svelte:window on:keydown={onKey} on:keyup={(e) => keys.delete(e.code)} on:blur={() => { keys.clear(); if (!paused) pause(); }} />
 
 <div class="fly" class:is-low={hud.hp < hud.max * 0.3 && hud.state === 'play'}>
 	<canvas bind:this={canvas} on:pointerdown={down} on:pointermove={drag} on:pointerup={up} on:pointercancel={up}></canvas>
@@ -244,7 +264,7 @@
 			<div class="life"><i style:transform={`scaleX(${hud.hp / hud.max})`}></i><b>{Math.ceil(hud.hp)} / {hud.max}</b></div>
 			<b class="time">{clockText(hud.t)}</b>
 			<span class="num">✕ {hud.kills}</span>
-			<button type="button" class="g-round" aria-label="暂停" on:click={pause}>
+			<button type="button" class="g-round" aria-label="暂停" on:click={() => pause()}>
 				<svg viewBox="0 0 20 20" aria-hidden="true"><path d="M7 5v10M13 5v10" /></svg>
 			</button>
 		</div>
@@ -312,7 +332,7 @@
 	{:else if paused}
 		<div class="g-veil">
 			<div class="g-sheet">
-				<h3>先停一下</h3>
+				<h3>{why || '先停一下'}</h3>
 				<p>{clockText(hud.t)} · 击落 {hud.kills} · {hud.coins} 星币</p>
 				{#if setup.mutators.length}<p>{setup.mutators.map((id) => mutators.find((m) => m.id === id)?.note).join('；')}</p>{/if}
 				<p><small>按住画面任意处拖动来开船，武器自动开火；电脑用 WASD 或方向键，空格放大招。</small></p>
@@ -324,6 +344,7 @@
 		</div>
 	{/if}
 
+	{#if errand}<Errand boon={`这一趟多领 ${thanks} 星币`} back="回来" on:done={thank} on:close={() => (errand = false)} />{/if}
 	{#if result}
 		<div class="g-veil">
 			<div class="g-sheet end">
@@ -343,6 +364,7 @@
 				<div class="g-acts">
 					<button type="button" class="g-btn is-gold" on:click={() => dispatch('again')}>再来一局</button>
 					<button type="button" class="g-btn" on:click={() => dispatch('leave')}>回机库</button>
+					{#if !thanked}<ErrandButton boon={`多领 ${thanks} 星币`} onOpen={() => (errand = true)} />{/if}
 				</div>
 			</div>
 		</div>
@@ -753,8 +775,12 @@
 		color: var(--soft);
 		font-size: 12.5px;
 	}
+	@media (prefers-reduced-motion: reduce), (max-width: 767px), (hover: none) and (pointer: coarse) {
+		.ult.is-ready {
+			animation: none;
+		}
+	}
 	@media (prefers-reduced-motion: reduce) {
-		.ult.is-ready,
 		.shout,
 		.card,
 		.stars i.is-on {

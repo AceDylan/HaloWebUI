@@ -21,7 +21,7 @@ vi.mock('bits-ui', async () => {
 // The icon barrel is thousands of modules, slower to load than the test may take.
 vi.mock('lucide-svelte', async () => {
 	const { default: PassThrough } = await import('$lib/test-support/PassThrough.svelte');
-	return { Bookmark: PassThrough, MessageSquareWarning: PassThrough, Medal: PassThrough };
+	return { Bookmark: PassThrough, MessageSquareWarning: PassThrough, Medal: PassThrough, Rocket: PassThrough };
 });
 
 const settle = () => new Promise((resolve) => setTimeout(resolve, 150));

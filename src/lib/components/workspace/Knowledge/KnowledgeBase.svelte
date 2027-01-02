@@ -660,6 +660,13 @@
 			</div>
 		</div>
 
+		{#if $user?.id && knowledge.files?.length}
+			<div class="mb-2.5 shrink-0">
+				{#await import('$lib/components/orbit/KnowledgeDrill.svelte') then { default: KnowledgeDrill }}
+					<KnowledgeDrill owner={$user.id} base={id} game={$playOn} files={knowledge.files.filter((file) => file?.id).map((file) => ({ id: file.id, name: decodeString(file?.meta?.name ?? file?.name ?? '') }))} />
+				{:catch}<!-- an old page after an update -->{/await}
+			</div>
+		{/if}
 		<div class="flex flex-row flex-1 h-full max-h-full pb-2.5 gap-3">
 			{#if largeScreen}
 				<div class="flex-1 flex justify-start w-full h-full max-h-full">

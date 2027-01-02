@@ -2369,6 +2369,12 @@
 		}
 	};
 
+	const openAlchemyForGallery = (image: GalleryImage | null) => {
+		if (!image) return;
+		previewOpen = false;
+		void launch('alchemy', sortedGalleryImages, redrawGalleryImage, image);
+	};
+
 	$: previewActions = previewSrc
 		? [
 				...(previewGalleryImage
@@ -2378,6 +2384,15 @@
 								label: trText('再画', 'Draw again'),
 								run: () => redrawGalleryImage(previewGalleryImage)
 							},
+							...($playOn && $user?.id
+								? [
+										{
+											id: 'alchemy',
+											label: trText('拆卡炼金', 'Alchemy cards'),
+											run: () => openAlchemyForGallery(previewGalleryImage)
+										}
+									]
+								: []),
 							...(previewGalleryImage.compare
 								? [
 										{
@@ -5161,7 +5176,7 @@
 					<div class="text-lg font-semibold text-gray-900 dark:text-gray-100">
 						{$i18n.t('Image Gallery')}
 					</div>
-					<div class="flex items-center gap-2">
+					<div class="flex flex-wrap items-center gap-2">
 						<button
 							type="button"
 							class="inline-flex min-h-8 items-center gap-1.5 rounded-xl border border-sky-500/25 bg-sky-500/10 px-3 py-1.5 text-xs font-medium text-sky-700 transition hover:bg-sky-500/20 dark:border-sky-400/25 dark:bg-sky-400/10 dark:text-sky-300 dark:hover:bg-sky-400/20"
@@ -5173,6 +5188,16 @@
 							</svg>
 							<span>图库寻宝</span>
 						</button>
+						{#if $playOn && $user?.id}
+							<button
+								type="button"
+								class="inline-flex min-h-8 items-center gap-1.5 rounded-xl border border-violet-500/25 bg-violet-500/10 px-3 py-1.5 text-xs font-medium text-violet-700 transition hover:bg-violet-500/20 dark:border-violet-400/25 dark:bg-violet-400/10 dark:text-violet-300 dark:hover:bg-violet-400/20"
+								data-halo-open-alchemy
+								on:click={() => launch('alchemy', sortedGalleryImages, redrawGalleryImage)}
+							>
+								<span>灵感炼金</span>
+							</button>
+						{/if}
 						<HaloSelect
 							bind:value={gallerySortBy}
 							options={[
@@ -5211,6 +5236,24 @@
 								if (image) openGalleryPreview(image);
 							}}
 							onDraw={(image) => void redrawGalleryImage(image)}
+							onAlchemy={(id, album) => {
+								const found =
+									galleryImages.find((item) => item.id === id) ??
+									sortedGalleryImages.find((item) => item.id === id);
+								if (found) openAlchemyForGallery(found);
+								else if (album.recent[0]) {
+									openAlchemyForGallery({
+										id: album.recent[0].id,
+										url: album.recent[0].url,
+										prompt: album.name,
+										model: '',
+										size: '',
+										createdAt: 0,
+										album: album.id
+									});
+								}
+							}}
+							onTreasure={() => void launch('treasure', sortedGalleryImages, redrawGalleryImage)}
 							onSorted={() => void readGalleryPage(galleryAsked)}
 						/>
 					{:catch}<!-- an old page after an update -->{/await}

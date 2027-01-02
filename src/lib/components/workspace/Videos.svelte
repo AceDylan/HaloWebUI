@@ -124,6 +124,7 @@
 	export let linkedItem = '';
 	import VideoReviewNotes from './VideoReviewNotes.svelte';
 	import { playOn } from '$lib/components/orbit/on';
+	import { offPlays } from '$lib/components/orbit/off';
 	import { huntable, huntId } from '$lib/utils/video-hunt';
 	import { videoLaunchNodes } from './video-launch';
 	import { draftHash, readSubmission, replaceSubmission, submissionKey, type VideoSubmission } from './video-submission';
@@ -1219,7 +1220,7 @@
 	};
 	$: playingTask = (playing && tasks.find((t) => t.chatId === playing?.chatId)) || null;
 	$: huntOffered =
-		!hunting && $playOn && !!draftOwner && huntable(playingTask) && !!playing &&
+		!hunting && $playOn && !$offPlays.has('hunt') && !!draftOwner && huntable(playingTask) && !!playing &&
 		!!playingTask?.review?.fileIds.includes(playing.fileId) &&
 		(playingTask.endedAt ?? 0) > Date.now() / 1000 - 13 * 86400 && huntPassed !== huntId(playingTask);
 	// 今日三件事 counts a video watched to its end

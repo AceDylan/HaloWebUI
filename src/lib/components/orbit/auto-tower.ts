@@ -4,11 +4,13 @@
  * of which workbench (Hermes / 精答 / 讨论 / 协作) the tower will pick, reveals match accuracy once
  * dispatched, accepts a 1-tap fit/miss rating, and records long-term routing stats in `orbit_state`.
  *
- * Strictly read-only toward `/api/v1/auto` — never blocks, modifies, or auto-retries real routing.
+ * Never blocks or changes a routing under way. 「该换方式」 afterwards names the right one: that is kept for
+ * the next choices (backend `/auto/{id}/correct`), and the request is given to it at once.
  */
 import type { OrbitSave } from '$lib/apis/hermes';
 import { mark, marked, takePerk, TOWER_COINS } from './perk';
 import { add, num } from './save';
+import { syncedRows } from './synced';
 
 export type AutoTowerMode = 'hermes' | 'answer' | 'discuss' | 'team';
 export type AutoTowerVerdict = 'fit' | 'miss';
@@ -42,6 +44,10 @@ export interface TowerProfile {
 	fit: number;
 	miss: number;
 	fitRate: number;
+	/** how often it was right before and since the first correction; null: nothing rated then */
+	before: number | null;
+	since: number | null;
+	taught: number;
 	byMode: Array<{ mode: AutoTowerMode; label: string; count: number }>;
 }
 
@@ -54,27 +60,7 @@ export const isTowerMode = (v: unknown): v is AutoTowerMode =>
 export const towerModeLabel = (mode: string | null | undefined): string =>
 	TOWER_MODES.find((m) => m.key === mode)?.label ?? (mode || '工作台');
 
-function readStore(): Record<string, TowerStoredEntry> {
-	try {
-		const raw = localStorage.getItem(STORAGE_KEY);
-		if (!raw) return {};
-		const parsed = JSON.parse(raw);
-		return parsed && typeof parsed === 'object' ? parsed : {};
-	} catch {
-		return {};
-	}
-}
-
-function writeStore(map: Record<string, TowerStoredEntry>) {
-	try {
-		const entries = Object.entries(map)
-			.sort((a, b) => (b[1]?.updatedAt ?? 0) - (a[1]?.updatedAt ?? 0))
-			.slice(0, MAX_ENTRIES);
-		localStorage.setItem(STORAGE_KEY, JSON.stringify(Object.fromEntries(entries)));
-	} catch {
-		// private mode / storage full
-	}
-}
+const { read: readStore, write: writeStore } = syncedRows<TowerStoredEntry>('play.tower', STORAGE_KEY, MAX_ENTRIES, (row) => row.updatedAt);
 
 export function loadTowerEntry(routeId: string): TowerStoredEntry | null {
 	if (!routeId) return null;
@@ -118,8 +104,6 @@ export function evaluateTowerGuess(guess: AutoTowerMode, actual: AutoTowerMode) 
 	};
 }
 
-export const towerRewarded = (s: OrbitSave, routeId: string) => marked(s, 'tower', routeId);
-
 /** Settle a pre-dispatch guess once the actual mode lands (call inside `change`). */
 export function settleTowerGuess(
 	s: OrbitSave,
@@ -146,6 +130,7 @@ export function submitTowerFeedback(
 	if (marked(s, 'tower-fb', routeId)) return 0;
 	mark(s, 'tower-fb', routeId);
 	add(s, verdict === 'fit' ? 'tower.fit' : 'tower.miss');
+	if (num(s, 'tower.taught')) add(s, verdict === 'fit' ? 'tower.fit2' : 'tower.miss2');
 	if (!marked(s, 'tower', routeId)) {
 		add(s, `tower.m.${actual}`);
 	}
@@ -158,6 +143,8 @@ export function towerProfileOf(s: OrbitSave): TowerProfile {
 	const fit = num(s, 'tower.fit');
 	const miss = num(s, 'tower.miss');
 	const rated = fit + miss;
+	const [fit2, rated2] = [num(s, 'tower.fit2'), num(s, 'tower.fit2') + num(s, 'tower.miss2')];
+	const rate = (part: number, all: number) => (all > 0 ? Math.round((part / all) * 100) : null);
 	const byMode = TOWER_MODES.map((m) => ({
 		mode: m.key,
 		label: m.label,
@@ -170,6 +157,9 @@ export function towerProfileOf(s: OrbitSave): TowerProfile {
 		fit,
 		miss,
 		fitRate: rated ? Math.round((fit / rated) * 100) : 0,
+		before: rate(fit - fit2, rated - rated2),
+		since: rate(fit2, rated2),
+		taught: num(s, 'tower.taught'),
 		byMode
 	};
 }

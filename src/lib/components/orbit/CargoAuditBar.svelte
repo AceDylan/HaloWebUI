@@ -7,6 +7,8 @@
 	import FoldButton from './FoldButton.svelte';
 	import { foldOf } from './fold';
 	import { artUrl } from './art';
+	import { offPlays } from './off';
+	import PlayOff from './PlayOff.svelte';
 	import {
 		auditCargoFiles,
 		cargoAuditRewarded,
@@ -29,7 +31,7 @@
 	export let onStarFiles: ((ids: string[]) => void) | undefined = undefined;
 
 	let ready = false;
-	let touched = 0;
+
 	let paid = 0;
 
 	onMount(() => {
@@ -47,7 +49,6 @@
 
 	function pickGroup(rows: CargoFileLike[]) {
 		if (!rows.length) return;
-		touched += rows.length;
 		onSelectFiles?.(rows);
 		setMuted($save.pref.mute === true);
 		play('tap');
@@ -55,18 +56,13 @@
 
 	function starGroup(rows: CargoFileLike[]) {
 		if (!rows.length) return;
-		touched += rows.length;
 		onStarFiles?.(rows.map((r) => r.id));
-		setMuted($save.pref.mute === true);
-		play('gem');
-	}
-
-	function settle() {
-		if (!owner || rewarded || !report.loadedCount) return;
 		let earned = 0;
-		change((s) => {
-			earned = claimCargoAuditReward(s, todayKey, Math.max(1, touched || report.loadedCount));
-		});
+		// what was really tidied, not what was looked at
+		if (owner && !rewarded)
+			change((s) => {
+				earned = claimCargoAuditReward(s, todayKey, rows.length);
+			});
 		paid = earned;
 		setMuted($save.pref.mute === true);
 		play(earned ? 'coin' : 'gem');
@@ -74,7 +70,7 @@
 	}
 </script>
 
-{#if ready && report.loadedCount > 0}
+{#if ready && report.loadedCount > 0 && !$offPlays.has('cargo-audit')}
 	<section class="plb not-prose halo-own-size" aria-label="星港货舱盘点师" data-halo-cargo-audit>
 		<header class="plb-head">
 			<img class="plb-icon" src={artUrl('bld-cargo-0')} alt="" />
@@ -86,6 +82,7 @@
 				</small>
 			</div>
 			<FoldButton open={$open} label="盘点" toggle={open.toggle} />
+			<PlayOff id="cargo-audit" />
 		</header>
 
 		{#if $open}
@@ -144,12 +141,8 @@
 			{/if}
 			{#if rewarded}
 				<span class="plb-done" role="status" data-halo-ca-done>
-					✓ 今日已巡检{#if paid}<em>+{paid} 星币</em>{/if}
+					✓ 今天理过了{#if paid}<em>+{paid} 星币</em>{/if}
 				</span>
-			{:else if owner}
-				<button type="button" class="plb-btn is-gold" data-halo-ca-claim on:click={settle}>
-					{touched > 0 ? `盘点打卡（已理 ${touched} 份）` : '完成今日货舱巡检'}
-				</button>
 			{/if}
 		</div>
 		{/if}

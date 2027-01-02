@@ -177,6 +177,18 @@ describe('PlanAuditBar mount', () => {
 });
 
 describe('InboxSweepBar mount', () => {
+	it('pays nothing for an inbox in which nothing waited all day', async () => {
+		const target = document.createElement('div');
+		document.body.appendChild(target);
+		app = new InboxSweepBar({
+			target,
+			props: { owner: 'batch6-u', counts: { attention: 0, running: 0, unread: 0, ended: 3, failed: 0 } }
+		});
+		await sleep();
+		expect(target.querySelector('[data-halo-inbox-sweep="clear"]')).toBeTruthy();
+		expect(target.querySelector('[data-halo-sweep-claim]')).toBeFalsy();
+	});
+
 	it('focuses pending items when busy and unlocks daily Inbox Zero reward when cleared', async () => {
 		const onFocusPending = vi.fn();
 		const target = document.createElement('div');
@@ -226,7 +238,7 @@ describe('FaultDoctorBar mount', () => {
 });
 
 describe('PromptForgeBar & InspirationBlindBox mount', () => {
-	it('picks forge modifier cards and copies upgraded prompt with coin perk', async () => {
+	it('picks forge modifier cards and fills the upgraded prompt in with coin perk', async () => {
 		const target = document.createElement('div');
 		document.body.appendChild(target);
 		app = new PromptForgeBar({
@@ -246,9 +258,13 @@ describe('PromptForgeBar & InspirationBlindBox mount', () => {
 		await sleep();
 
 		expect(target.querySelector('[data-halo-forge-preview]')?.textContent).toContain('小柴犬');
-		(target.querySelector('[data-halo-forge-copy]') as HTMLButtonElement).click();
+		const filled: string[] = [];
+		const onFill = (e: Event) => filled.push((e as CustomEvent).detail.prompt);
+		window.addEventListener('chat:set-input', onFill);
+		(target.querySelector('[data-halo-forge-fill]') as HTMLButtonElement).click();
+		window.removeEventListener('chat:set-input', onFill);
 		await sleep();
-		expect(clipboard.copyToClipboard).toHaveBeenCalled();
+		expect(filled[0]).toContain('小柴犬');
 		expect(target.querySelector('[data-halo-forge-done]')).toBeTruthy();
 	});
 

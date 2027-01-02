@@ -17,7 +17,9 @@
 	} from '$lib/utils/toolbox/audio';
 	import { baseName } from '$lib/utils/toolbox/media';
 	import FileDrop from './FileDrop.svelte';
+	import NextStop from './NextStop.svelte';
 	import Seg from './Seg.svelte';
+	import { madeResult } from './shared';
 
 	const RATE = 44100;
 	// decoded sound takes about 20 MB a minute: a phone runs out before half an hour
@@ -186,8 +188,8 @@
 		else setEnd(end + by);
 	};
 
-	const save = async () => {
-		if (!file || progress >= 0) return;
+	const made = async (): Promise<File[]> => {
+		if (!file || progress >= 0) return [];
 		stop();
 		progress = 0;
 		try {
@@ -201,12 +203,24 @@
 							(part) => (progress = part),
 							() => gone
 						);
-			if (blob) downloadBlob(blob, `${baseName(file.name)}-剪辑.${format}`);
+			if (!blob) return [];
+			return [
+				new File([blob], `${baseName(file.name)}-剪辑.${format}`, {
+					type: format === 'wav' ? 'audio/wav' : 'audio/mpeg'
+				})
+			];
 		} catch (e) {
 			toast.error(`没有存成：${(e as Error).message}`);
+			return [];
 		} finally {
 			progress = -1;
 		}
+	};
+	const save = async () => {
+		const [one] = await made();
+		if (!one) return;
+		downloadBlob(one, one.name);
+		madeResult();
 	};
 
 	const hold = createReloadHold();
@@ -362,6 +376,7 @@
 					>{progress >= 0 ? `正在保存 ${Math.round(progress * 100)}%` : '下载'}</button
 				>
 			</div>
+			<NextStop from="audio" make={made} disabled={progress >= 0} />
 		{/if}
 	</section>
 </div>

@@ -4,7 +4,10 @@
 	// auto-flips cards with report evidence, jumps to matched lines, and sends failed items back
 	// to the chat input (never auto-submits).
 	import { onMount } from 'svelte';
+	import { fillChat } from '$lib/utils/prefill';
 	import { artUrl } from './art';
+	import { offPlays } from './off';
+	import PlayOff from './PlayOff.svelte';
 	import {
 		buildBingoCards,
 		buildBingoFollowup,
@@ -42,7 +45,9 @@
 		{ key: 'unclear', label: '没说清' }
 	];
 
-	let open = false;
+	/** unfolded from the start: where it was opened as part of 验收 (ReportCheck.svelte) */
+	export let open = false;
+
 	let ready = false;
 	let cards: BingoCard[] = [];
 	let focusedId: string | null = null;
@@ -52,7 +57,8 @@
 
 	$: who = pilotOf(agent);
 	$: {
-		const sig = `${runId}:${reportText.length}:${liveActivity.length}`;
+		// `ready`: what was ticked on another device comes with the save
+		const sig = `${runId}:${reportText.length}:${liveActivity.length}:${ready}`;
 		if (runId && sig !== syncedFor) {
 			syncedFor = sig;
 			const draft = getPickedSuggestions(chatId, live ? { startedAt } : { prompt });
@@ -138,13 +144,13 @@
 	function sendFollowup() {
 		const text = buildBingoFollowup(cards);
 		if (!text) return;
-		window.dispatchEvent(new CustomEvent('chat:set-input', { detail: { prompt: text, before: false } }));
+		fillChat(text);
 		setMuted($save.pref.mute === true);
 		play('snap');
 	}
 </script>
 
-{#if cards.length >= 2}
+{#if cards.length >= 2 && !$offPlays.has('bingo')}
 	<section class="bingo not-prose halo-own-size" data-halo-task-bingo={runId}>
 		<button
 			type="button"
@@ -250,12 +256,20 @@
 						<small>只填进输入框，由你确认后再发送</small>
 					</div>
 				{/if}
+				<div class="away"><small>以后不用这张卡</small><PlayOff id="bingo" /></div>
 			</div>
 		{/if}
 	</section>
 {/if}
 
 <style>
+	.away {
+		display: flex;
+		align-items: center;
+		justify-content: flex-end;
+		gap: 4px;
+		opacity: 0.7;
+	}
 	.bingo {
 		margin: 8px 0 4px;
 		max-width: 100%;

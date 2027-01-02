@@ -13,6 +13,7 @@
 	} from './chat-composer-state';
 	import StopConfirmNotice from './StopConfirmNotice.svelte';
 	import { formatError } from '$lib/utils/format-error';
+	import { joined } from '$lib/utils/prefill';
 	import { PaneGroup, Pane, PaneResizer } from 'paneforge';
 
 	import { getContext, onDestroy, onMount, setContext, tick } from 'svelte';
@@ -280,6 +281,7 @@
 		type HermesRunOptions
 	} from '$lib/utils/hermes';
 	import HermesApprovalDialog from './HermesApprovalDialog.svelte';
+	import { orbitPanelOpen } from '$lib/components/orbit/approval-bridge';
 	import { noticeHermesDownOnSend } from '$lib/stores/hermes-health';
 	import { TAB_ACTIVITY_TITLE_PREFIX, tabActivity } from '$lib/utils/tab-activity';
 	import { createReloadHold } from '$lib/utils/reload-hold';
@@ -3046,7 +3048,7 @@
 				// "not here" at once, so the backend asks again in two seconds -
 				// after the reload below has brought the message and its dialog -
 				// instead of holding the whole approval window and then denying.
-				if (event?.data?.type === 'hermes:approval' && typeof cb === 'function') {
+				if (event?.data?.type === 'hermes:approval' && typeof cb === 'function' && !$orbitPanelOpen) {
 					cb(null);
 				}
 				liveChatSync.request();
@@ -3160,12 +3162,18 @@
 					eventConfirmationTitle = data.title;
 					eventConfirmationMessage = data.message;
 				} else if (type === 'hermes:approval') {
-					// The backend re-asks every tab until one answers, so the same
-					// request can arrive again: keep the dialog, refresh the callback.
-					hermesApprovalCallback = cb;
-					hermesApprovalRequest = data;
-					showHermesApproval = true;
-					shouldCommitMessage = false;
+					// When 星港 (<dialog>) is open, +layout.svelte hands this approval to PortApprovalSheet
+					// inside the top layer so it is never hidden behind the modal.
+					if ($orbitPanelOpen) {
+						shouldCommitMessage = false;
+					} else {
+						// The backend re-asks every tab until one answers, so the same
+						// request can arrive again: keep the dialog, refresh the callback.
+						hermesApprovalCallback = cb;
+						hermesApprovalRequest = data;
+						showHermesApproval = true;
+						shouldCommitMessage = false;
+					}
 				} else if (type === 'hermes:approval:resolved') {
 					// Answered from another tab (or timed out server-side).
 					if (hermesApprovalRequest?.request_id === data?.request_id &&
@@ -3238,13 +3246,13 @@
 	};
 
 	// `before`: the text goes in front of what is typed already (a runner command), not over it.
-	const onSetInputHandler = async (event: CustomEvent<{ prompt: string; before?: boolean }>) => {
+	const onSetInputHandler = async (event: CustomEvent<{ prompt: string; before?: boolean; append?: boolean }>) => {
 		const text = event?.detail?.prompt ?? '';
 		if (!text) {
 			return;
 		}
 
-		prompt = event.detail.before ? withRunCommand(text, prompt) : text;
+		prompt = event.detail.before ? withRunCommand(text, prompt) : event.detail.append ? joined(prompt, text) : text;
 		await tick();
 
 		const chatInput = document.getElementById('chat-input');
@@ -7401,6 +7409,8 @@
 		getContext={liveVoiceContext}
 		onEnsureChat={ensureLiveChat}
 		onTurn={appendLiveTurn}
+		model={selectedModels.find(Boolean) ?? ''}
+		chatTitle={$temporaryChatEnabled ? '' : $chatTitle}
 		onClose={() => showLiveVoice.set(false)}
 	/>
 {/if}

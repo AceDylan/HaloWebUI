@@ -3,25 +3,29 @@
 	// work, with where to find it and what is left of it today.
 	import { onMount } from 'svelte';
 	import { goto } from '$app/navigation';
+	import { toast } from 'svelte-sonner';
+	import { forgetAutoCorrection, listAutoCorrections, type AutoCorrection } from '$lib/apis/auto';
 	import { getImageTaste, type ImageTaste } from '$lib/apis/image-studio';
 	import {
 		config,
 		models,
 		modelsStatus,
-		showArchivedChats,
 		showChatHistory,
 		showTaskInbox,
 		user
 	} from '$lib/stores';
-	import { knownModels, libraryDestinations, teamsDestination } from '$lib/utils/destinations';
+	import { knownModels, libraryDestinations, teamsDestination, toolboxDestinations } from '$lib/utils/destinations';
+	import { formatError } from '$lib/utils/format-error';
 	import { artUrl } from './art';
-	import { towerProfileOf } from './auto-tower';
+	import { towerModeLabel, towerProfileOf } from './auto-tower';
 	import { FAVOURITE, nameOfModel, tasteList, type TasteOf } from './blind';
 	import { INTEL_TAGS, intelProfileOf } from './intel-officer';
+	import { MUTABLE, offPlays, setOff } from './off';
 	import { leftToday } from './perk';
 	import { plays } from './plays';
 	import { reviewStatsOf } from './review-score';
-	import { save } from './save';
+	import { num, save } from './save';
+	import { collectedSpecialties, TAKEOUT_SPECIALTIES } from './takeout-data';
 
 	/** out of the port, to the page of a play */
 	export let leave: () => void;
@@ -39,20 +43,53 @@
 			(found) => (themes = found.themes),
 			() => undefined // the boards say enough
 		);
+		listAutoCorrections(localStorage.token).then(
+			(found) => (learned = found),
+			() => undefined // what it learned is only not shown
+		);
 	});
+	/** what 自动分流 goes by: the requests one moved to another mode */
+	let learned: AutoCorrection[] = [];
+	async function forget(one: AutoCorrection) {
+		try {
+			await forgetAutoCorrection(localStorage.token, one.id);
+			learned = learned.filter((other) => other.id !== one.id);
+		} catch (error) {
+			toast.error(formatError(error, '没删掉，请再试一次'));
+		}
+	}
 
 	// only what this account can open
 	$: list = knownModels($models as Parameters<typeof knownModels>[0], $modelsStatus);
-	$: pages = new Set(['chat', ...libraryDestinations($config, $user, list).map((d) => d.key), ...(teamsDestination($config, $user, list) ? ['teams'] : [])]);
+	$: pages = new Set(['chat', ...[...libraryDestinations($config, $user, list), ...toolboxDestinations($user)].map((d) => d.key), ...(teamsDestination($config, $user, list) ? ['teams'] : [])]);
 	$: open = plays.filter((play) => pages.has(play.page));
-	$: played = open.filter((play) => play.told($save));
-	$: unmet = open.filter((play) => !play.told($save));
+	$: away = plays.filter((play) => $offPlays.has(play.id));
+	$: played = open.filter((play) => play.told($save) && !$offPlays.has(play.id));
+	$: unmet = open.filter((play) => !play.told($save) && !$offPlays.has(play.id));
 	$: reviewBoard = reviewStatsOf($save);
 	$: intelProfile = intelProfileOf($save);
 	$: favIntelMeta = intelProfile.favoriteTag ? INTEL_TAGS.find((t) => t.key === intelProfile.favoriteTag) : null;
 	$: towerProfile = towerProfileOf($save);
+	$: deliveryStats = {
+		takeoutDone: num($save, 'tk.done'),
+		specialties: collectedSpecialties($save).length,
+		inspectFiles: num($save, 'inspect.files'),
+		inspectFlagged: num($save, 'inspect.flagged'),
+		bingoCards: num($save, 'bingo.cards'),
+		bingoCaught: num($save, 'bingo.caught'),
+		pmRounds: num($save, 'pmatch.rounds'),
+		pmWins: num($save, 'pmatch.wins'),
+		forgeMixes: num($save, 'forge.mixes')
+	};
+	$: hasDeliveryStats =
+		deliveryStats.takeoutDone > 0 ||
+		deliveryStats.specialties > 0 ||
+		deliveryStats.inspectFiles > 0 ||
+		deliveryStats.bingoCards > 0 ||
+		deliveryStats.pmRounds > 0 ||
+		deliveryStats.forgeMixes > 0;
 
-	const dialogs = { history: showChatHistory, inbox: showTaskInbox, archived: showArchivedChats };
+	const dialogs = { history: showChatHistory, inbox: showTaskInbox };
 	function go(play: { href: string; open?: keyof typeof dialogs }) {
 		leave();
 		if (play.open) dialogs[play.open].set(true);
@@ -129,6 +166,14 @@
 		<div class="two">
 			<section class="g-card" aria-label="塔台调度档案" data-halo-taste-tower>
 				<h3>自动分流 · 塔台调度档案</h3>
+				{#if learned.length}
+					<p class="intel-stat">它学了你 <b>{learned.length}</b> 次纠正，判断时会参考最近的几条{#if towerProfile.since !== null}：{#if towerProfile.before !== null}学之前派得准 <b>{towerProfile.before}%</b>，{/if}学之后派得准 <b>{towerProfile.since}%</b>{/if}。</p>
+					<ul class="taught" data-halo-taste-learned>
+						{#each learned as one (one.id)}
+							<li><span>{one.question}</span><small>{towerModeLabel(one.mode)} → {towerModeLabel(one.right)}</small><button type="button" class="hush" aria-label={`忘掉这条：${one.question}`} on:click={() => forget(one)}>忘掉</button></li>
+						{/each}
+					</ul>
+				{/if}
 				{#if towerProfile.guesses > 0 || towerProfile.fit + towerProfile.miss > 0}
 					<p class="intel-stat">
 						{#if towerProfile.guesses > 0}
@@ -154,7 +199,60 @@
 					<p>用自动分流时猜一下会派去哪，或点一下「派得准 / 该换方式」，这里会记下你猜得准不准。</p>
 				{/if}
 			</section>
+
+			<section class="g-card" aria-label="交付与工坊档案" data-halo-taste-delivery>
+				<h3>交付与工坊档案</h3>
+				{#if hasDeliveryStats}
+					<ol>
+						{#if deliveryStats.takeoutDone > 0 || deliveryStats.specialties > 0}
+							<li>
+								<b>星海便当</b>
+								<small>送达 {deliveryStats.takeoutDone} 份 · 特产 {deliveryStats.specialties}/{TAKEOUT_SPECIALTIES.length}</small>
+								<span class="g-bar"><i style:width={`${Math.round((deliveryStats.specialties / TAKEOUT_SPECIALTIES.length) * 100)}%`}></i></span>
+							</li>
+						{/if}
+						{#if deliveryStats.inspectFiles > 0}
+							<li>
+								<b>验船安检</b>
+								<small>核对 {deliveryStats.inspectFiles} 个文件 · 标疑 {deliveryStats.inspectFlagged} 处</small>
+								<span class="g-bar"><i style:width="100%"></i></span>
+							</li>
+						{/if}
+						{#if deliveryStats.bingoCards > 0}
+							<li>
+								<b>验收宾果</b>
+								<small>核验 {deliveryStats.bingoCards} 张卡 · 抓出 {deliveryStats.bingoCaught} 项待补</small>
+								<span class="g-bar"><i style:width="100%"></i></span>
+							</li>
+						{/if}
+						{#if deliveryStats.pmRounds > 0 || deliveryStats.forgeMixes > 0}
+							<li>
+								<b>画室互动</b>
+								<small>连连看 {deliveryStats.pmWins}/{deliveryStats.pmRounds} 胜 · 暗房预热 {deliveryStats.forgeMixes} 次</small>
+								<span class="g-bar"><i style:width={`${deliveryStats.pmRounds ? Math.round((deliveryStats.pmWins / deliveryStats.pmRounds) * 100) : 100}%`}></i></span>
+							</li>
+						{/if}
+					</ol>
+				{:else}
+					<p>给跑任务配星海便当、在协作台验船安检、核对验收宾果或玩图词连连看后，这里会汇总你的交付足迹。</p>
+				{/if}
+			</section>
 		</div>
+
+		{#if away.length}
+			<section class="g-card" aria-label="关掉的玩法" data-halo-taste-off>
+				<h3>你关掉的</h3>
+				<ul class="plays">
+					{#each away as play (play.id)}
+						<li class="play">
+							<img src={artUrl(play.icon)} alt="" />
+							<div><b>{play.name}</b><small>{play.when}</small></div>
+							<button type="button" class="g-btn is-small is-mint" aria-label={`打开${play.name}`} on:click={() => setOff(play.id, false)}>打开</button>
+						</li>
+					{/each}
+				</ul>
+			</section>
+		{/if}
 
 		{#if played.length}
 			<section class="g-card" aria-label="干活时玩过的" data-halo-taste-played>
@@ -170,9 +268,14 @@
 								<small>{play.when}</small>
 								{#if left !== Infinity}<small class="left">{left ? `今天还有 ${left} 次有星币` : '今天的星币领完了，照样能玩'}</small>{/if}
 							</div>
-							{#if play.href || play.open}
-								<button type="button" class="g-btn is-small" aria-label={`去${play.name}的地方`} on:click={() => go(play)}>去看看</button>
-							{/if}
+							<span class="does">
+								{#if play.href || play.open}
+									<button type="button" class="g-btn is-small" aria-label={`去${play.name}的地方`} on:click={() => go(play)}>去看看</button>
+								{/if}
+								{#if MUTABLE.has(play.id)}
+									<button type="button" class="hush" aria-label={`以后别出${play.name}`} on:click={() => setOff(play.id, true)}>别出这个</button>
+								{/if}
+							</span>
 						</li>
 					{/each}
 				</ul>
@@ -192,9 +295,14 @@
 								<small>{play.when}</small>
 								{#if left !== Infinity}<small class="left">{left ? `今天还有 ${left} 次有星币` : '今天的星币领完了，照样能玩'}</small>{/if}
 							</div>
-							{#if play.href || play.open}
-								<button type="button" class="g-btn is-small" aria-label={`去${play.name}的地方`} on:click={() => go(play)}>去看看</button>
-							{/if}
+							<span class="does">
+								{#if play.href || play.open}
+									<button type="button" class="g-btn is-small" aria-label={`去${play.name}的地方`} on:click={() => go(play)}>去看看</button>
+								{/if}
+								{#if MUTABLE.has(play.id)}
+									<button type="button" class="hush" aria-label={`以后别出${play.name}`} on:click={() => setOff(play.id, true)}>别出这个</button>
+								{/if}
+							</span>
 						</li>
 					{/each}
 				</ul>
@@ -204,6 +312,47 @@
 </div>
 
 <style>
+	.taught {
+		display: grid;
+		gap: 5px;
+		max-height: 190px;
+		margin: 6px 0;
+		padding: 0;
+		overflow: auto;
+		list-style: none;
+	}
+	.taught li {
+		display: flex;
+		align-items: center;
+		gap: 8px;
+		font-size: 13px;
+	}
+	.taught span {
+		flex: 1;
+		min-width: 0;
+		overflow: hidden;
+		text-overflow: ellipsis;
+		white-space: nowrap;
+	}
+	.taught small {
+		flex: none;
+	}
+	.does {
+		display: grid;
+		flex: none;
+		justify-items: center;
+		gap: 4px;
+	}
+	.hush {
+		min-height: 32px;
+		padding: 2px 6px;
+		border: 0;
+		background: none;
+		color: var(--soft);
+		font-size: 11.5px;
+		text-decoration: underline;
+		cursor: pointer;
+	}
 	.wrap {
 		display: grid;
 		gap: 14px;

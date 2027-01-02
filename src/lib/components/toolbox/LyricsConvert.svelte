@@ -1,6 +1,7 @@
 <script lang="ts">
-	/** 歌词字幕: LRC / SRT / VTT into each other, and the whole time line moved. */
-	import { onDestroy } from 'svelte';
+	/** 歌词字幕: LRC / SRT / VTT into each other, and the whole time line moved, by ear when there is
+	 * a piece of sound to hear it with. */
+	import { onDestroy, onMount } from 'svelte';
 	import { downloadBlob } from '$lib/utils/html-preview-export';
 	import { createReloadHold } from '$lib/utils/reload-hold';
 	import {
@@ -12,7 +13,7 @@
 	import { baseName, readTextFile } from '$lib/utils/toolbox/media';
 	import FileDrop from './FileDrop.svelte';
 	import Seg from './Seg.svelte';
-	import { copyText } from './shared';
+	import { copyText, madeResult, takeFiles } from './shared';
 
 	const NAMES: Record<LyricsFormat, string> = { lrc: 'LRC', srt: 'SRT', vtt: 'VTT', txt: '纯文字' };
 
@@ -41,9 +42,27 @@
 	};
 	const nudge = (by: number) => (shift = Math.round(((Number(shift) || 0) + by) * 10) / 10);
 
+	// The sound the lines belong to: played here, never uploaded.
+	let song: { name: string; url: string } | null = null;
+	let heard = 0;
+	const putSong = (file: File | undefined) => {
+		if (!file) return;
+		if (song) URL.revokeObjectURL(song.url);
+		song = { name: file.name, url: URL.createObjectURL(file) };
+		heard = 0;
+	};
+	onMount(() => putSong(takeFiles('lyrics')[0]));
+	$: sung = song && timed ? moved.reduce((at, cue, i) => (cue.start <= heard ? i : at), -1) : -1;
+	/** This line is the one being sung: everything moves so that it starts now. */
+	const startsNow = (index: number) =>
+		(shift = Math.round((heard - parsed.cues[index].start) * 10) / 10);
+
 	const hold = createReloadHold();
-	$: hold.set(!!text.trim());
-	onDestroy(() => hold.set(false));
+	$: hold.set(!!text.trim() || !!song);
+	onDestroy(() => {
+		hold.set(false);
+		if (song) URL.revokeObjectURL(song.url);
+	});
 </script>
 
 <div class="lk-page">
@@ -72,10 +91,40 @@
 						>
 					{/if}
 				</div>
+				<FileDrop
+					compact
+					accept="audio/*,.mp3,.m4a,.wav,.flac,.ogg"
+					label={song ? '换一段声音' : '配上声音对轴'}
+					takes={(file) => file.type.startsWith('audio/')}
+					on:files={(event) => putSong(event.detail[0])}
+				/>
 				{#if text.trim()}
 					<span class="lk-note" role="status">{NAMES[parsed.format]}，{parsed.cues.length} 句</span>
 				{/if}
 			</div>
+			{#if song}
+				<audio
+					class="w-full"
+					controls
+					src={song.url}
+					aria-label={song.name}
+					on:timeupdate={(event) => (heard = event.currentTarget.currentTime)}
+				></audio>
+				{#if timed && parsed.cues.length}
+					<p class="lk-note">听到哪句，就点哪句，整条时间轴跟着对上。</p>
+					<ol class="lines" data-tool-lines>
+						{#each parsed.cues as cue, i}
+							<li>
+								<button type="button" class:is-sung={i === sung} on:click={() => startsNow(i)}
+									>{cue.text || '（没有词）'}</button
+								>
+							</li>
+						{/each}
+					</ol>
+				{:else}
+					<p class="lk-note">声音带过来了，把带时间的歌词或字幕贴在上面，就能边听边对。</p>
+				{/if}
+			{/if}
 		</section>
 
 		<section class="workspace-section lk-sheet" aria-label="转换结果" data-tool-lyrics>
@@ -110,11 +159,13 @@
 					<button
 						type="button"
 						class="workspace-secondary-button"
-						on:click={() =>
+						on:click={() => {
 							downloadBlob(
 								new Blob([output], { type: 'text/plain;charset=utf-8' }),
 								`${name || '歌词'}.${timed ? target : 'txt'}`
-							)}>下载</button
+							);
+							madeResult();
+						}}>下载</button
 					>
 					<button type="button" class="workspace-primary-button" on:click={() => copyText(output)}
 						>复制</button
@@ -129,3 +180,23 @@
 		</section>
 	</div>
 </div>
+
+<style>
+	.lines {
+		max-height: 16rem;
+		margin: 0;
+		padding: 0;
+		overflow-y: auto;
+		list-style: none;
+	}
+	.lines button {
+		width: 100%;
+		padding: 0.4rem 0.6rem;
+		border-radius: 0.6rem;
+		text-align: left;
+	}
+	.lines button.is-sung {
+		background: color-mix(in oklab, var(--lk-accent) 18%, transparent);
+		font-weight: 600;
+	}
+</style>

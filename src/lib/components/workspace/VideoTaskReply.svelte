@@ -21,6 +21,7 @@
 	import { copyToClipboard } from '$lib/utils';
 	import { findingLine, findingsRequest } from '$lib/utils/video-review-notes';
 	import { huntable, huntId } from '$lib/utils/video-hunt';
+	import { filmNote, joined, takeNote } from '$lib/utils/prefill';
 	import { playOn } from '$lib/components/orbit/on';
 	import { user } from '$lib/stores';
 	import ImagePreview from '$lib/components/common/ImagePreview.svelte';
@@ -132,6 +133,11 @@
 		error = '';
 		revising = false;
 		tableAll = false;
+	}
+
+	$: if (canAgain && $filmNote?.id === task.chatId) {
+		text = joined(text, takeNote(filmNote, task.chatId));
+		revising = true;
 	}
 
 	const sendFindings = () => {

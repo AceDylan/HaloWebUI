@@ -1,6 +1,6 @@
 // Unit tests for 玩法融入正事第五批:
 // 塔台预判 (auto-tower), 验船安检 (ship-inspect), 巡航巡检 (cron-fleet),
-// 金句捕手 (quote-catch), 片场场记 (video-clapper), 情报拆包 (digest-scout), and plays registry.
+// 说得好 (quote-catch), 等片时想盯的地方 (video-clapper), 情报拆包 (digest-scout), and plays registry.
 import { describe, expect, it } from 'vitest';
 import { emptySave } from './save';
 import {
@@ -19,29 +19,24 @@ import {
 } from './ship-inspect';
 import {
 	analyzeCronFleet,
-	buildCronTriagePrompt,
-	claimPatrolReward,
-	patrolCheckedToday,
-	patrolStatsOf
+	buildCronTriagePrompt
 } from './cron-fleet';
 import {
 	buildUnadoptedFollowup,
-	claimQuoteReward,
+	countQuotes,
 	evaluateCaughtQuotes,
 	extractKeySnippet,
 	matchQuoteInConclusion,
-	quoteProfileOf,
 	type CaughtQuote
 } from './quote-catch';
 import {
 	addCustomCheck,
 	buildClapperRevision,
-	claimClapperReward,
 	CLAPPER_PRESETS,
 	clapperStageOf,
-	clapperStatsOf,
 	togglePresetCheck,
-	type DirectorCheck
+	type DirectorCheck,
+	unmarked
 } from './video-clapper';
 import {
 	buildScoutCardCopy,
@@ -54,10 +49,7 @@ import {
 } from './digest-scout';
 import { plays } from './plays';
 import {
-	CLAPPER_COINS,
 	INSPECT_COINS,
-	PATROL_COINS,
-	QUOTE_COINS,
 	SCOUT_COINS,
 	TOWER_COINS
 } from './perk';
@@ -91,6 +83,12 @@ describe('auto-tower (塔台预判)', () => {
 		expect(prof.fitRate).toBe(50);
 		expect(prof.byMode.find((m) => m.mode === 'answer')?.count).toBe(1);
 		expect(prof.byMode.find((m) => m.mode === 'hermes')?.count).toBe(1);
+
+		// what is rated after the first correction is told apart from what came before
+		expect([prof.before, prof.since]).toEqual([50, null]);
+		s.n['tower.taught'] = 1;
+		submitTowerFeedback(s, 'rt-3', 'fit', 'answer');
+		expect([towerProfileOf(s).before, towerProfileOf(s).since]).toEqual([50, 100]);
 	});
 });
 
@@ -142,7 +140,7 @@ describe('ship-inspect (协作台验船安检)', () => {
 });
 
 describe('cron-fleet (定时任务巡航巡检)', () => {
-	it('computes health score, tiers, triage prompts, and once-daily patrol check-in', () => {
+	it('computes health score, tiers, and triage prompts', () => {
 		const fleet = analyzeCronFleet([
 			{ id: 'j1', name: '早报推送', enabled: true, state: 'active', last_status: 'ok', repeat: { completed: 35 } },
 			{ id: 'j2', name: '磁盘巡检', enabled: true, state: 'active', last_status: 'error', last_error: 'SSH timeout', repeat: { completed: 12 } },
@@ -161,18 +159,10 @@ describe('cron-fleet (定时任务巡航巡检)', () => {
 		const prompt = buildCronTriagePrompt(fleet.alerts);
 		expect(prompt).toContain('磁盘巡检');
 		expect(prompt).toContain('SSH timeout');
-
-		const s = emptySave();
-		const now = Date.UTC(2027, 0, 1, 10, 0, 0);
-		expect(patrolCheckedToday(s, now)).toBe(false);
-		expect(claimPatrolReward(s, fleet, now)).toBe(PATROL_COINS);
-		expect(patrolCheckedToday(s, now)).toBe(true);
-		expect(claimPatrolReward(s, fleet, now)).toBe(0);
-		expect(patrolStatsOf(s)).toEqual({ days: 1, alerts: 1 });
 	});
 });
 
-describe('quote-catch (多模型讨论金句捕手)', () => {
+describe('quote-catch (说得好)', () => {
 	it('extracts sharp snippets, matches adopted views in conclusion, and builds follow-up for missed views', () => {
 		const snip = extractKeySnippet('## 观点\n- 优先用 PostgreSQL pgvector 做混合检索，运维成本远低于独立 Milvus 集群。');
 		expect(snip).toContain('pgvector');
@@ -208,14 +198,13 @@ describe('quote-catch (多模型讨论金句捕手)', () => {
 		expect(followup).not.toContain('pgvector');
 
 		const s = emptySave();
-		expect(claimQuoteReward(s, 'ask-1', [q1, q2], results)).toBe(QUOTE_COINS);
-		expect(claimQuoteReward(s, 'ask-1', [q1, q2], results)).toBe(0);
-		expect(quoteProfileOf(s)).toEqual({ runs: 1, picks: 2, hits: 1, hitRate: 50 });
+		countQuotes(s, results);
+		expect([s.n['quote.picks'], s.n['quote.hits']]).toEqual([2, 1]);
 	});
 });
 
-describe('video-clapper (视频片场场记)', () => {
-	it('maps video steps to film stages, manages director checklist, and settles reward once all judged', () => {
+describe('video-clapper (等片时想盯的地方)', () => {
+	it('maps video steps to film stages, keeps what one wants to look at, and knows what was not marked', () => {
 		const st = clapperStageOf({
 			chatId: 'vc-1',
 			state: 'running',
@@ -232,23 +221,14 @@ describe('video-clapper (视频片场场记)', () => {
 		list = togglePresetCheck(list, CLAPPER_PRESETS[1]);
 		list = addCustomCheck(list, '第 3 幕诗词断句要对齐');
 		expect(list).toHaveLength(3);
+		expect(buildClapperRevision('长征短片', list)).toBe('');
 
-		const s = emptySave();
-		// Not all judged yet -> cannot settle
-		expect(claimClapperReward(s, 'vc-1:r1', list)).toBe(0);
-
-		const judged: DirectorCheck[] = [
-			{ ...list[0], verdict: 'ok' },
-			{ ...list[1], verdict: 'fix' },
-			{ ...list[2], verdict: 'ok' }
-		];
-		const rev = buildClapperRevision('长征短片', judged);
+		const rev = buildClapperRevision('长征短片', [list[0], { ...list[1], verdict: 'fix' }, list[2]]);
 		expect(rev).toContain('长征短片');
 		expect(rev).toContain('音画');
 
-		expect(claimClapperReward(s, 'vc-1:r1', judged)).toBe(CLAPPER_COINS);
-		expect(claimClapperReward(s, 'vc-1:r1', judged)).toBe(0);
-		expect(clapperStatsOf(s)).toEqual({ runs: 1, checks: 3, fixes: 1 });
+		// what 找茬 marked is counted by its own reasons
+		expect(unmarked(list, [{ text: '字幕错；第二句' }]).map((one) => one.tag)).toEqual(['音画', '自定']);
 	});
 });
 
@@ -285,9 +265,9 @@ describe('digest-scout (链接要点情报拆包)', () => {
 });
 
 describe('plays registry includes all 6 batch 5 modules', () => {
-	it('registers auto-tower, ship-inspect, cron-fleet, quote-catch, video-clapper, digest-scout', () => {
+	it('registers auto-tower, ship-inspect, cron-fleet, digest-scout', () => {
 		const ids = new Set(plays.map((p) => p.id));
-		for (const id of ['auto-tower', 'ship-inspect', 'cron-fleet', 'quote-catch', 'video-clapper', 'digest-scout']) {
+		for (const id of ['auto-tower', 'ship-inspect', 'cron-fleet', 'digest-scout']) {
 			expect(ids.has(id)).toBe(true);
 		}
 	});

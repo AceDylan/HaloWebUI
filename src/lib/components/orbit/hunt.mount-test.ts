@@ -179,6 +179,23 @@ describe('找茬审片', () => {
 		// watched: one of 今日三件事 on the days that ask for it
 		expect(Object.values(s.day as Record<string, Record<string, number>>)[0].vid).toBe(1);
 	});
+	it('lays what one wanted to look at next to the player, and says what was not marked', async () => {
+		const { clapperTaskKey, saveClapperChecks } = await import('./video-clapper');
+		saveClapperChecks(clapperTaskKey(task.chatId, 0), [
+			{ id: 'sub', tag: '字幕', label: '字幕有无错字、漏字或断行遮挡', verdict: 'pending' },
+			{ id: 'bgm', tag: '配乐', label: '背景音乐音量是否盖过解说', verdict: 'pending' }
+		]);
+		const { player } = await open();
+		player.at(14);
+		(all('[data-halo-hunt-wanted] button')[0] as any).click();
+		await sleep(10);
+		expect(text()).toContain('已标 1 处');
+		await press('看完了，对答案');
+		expect((q('[data-halo-hunt="why"] input') as any).value).toBe('字幕错');
+		await press('对答案');
+		expect(text()).toContain('你想盯的「配乐」没有标，当作没问题');
+	});
+
 	it('pays nothing for pressing 直接看答案 at once, and the marks stay for the next time', async () => {
 		const first = await open();
 		await mark(first.player, 30);

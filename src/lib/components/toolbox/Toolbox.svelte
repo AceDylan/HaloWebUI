@@ -1,11 +1,13 @@
 <script lang="ts">
 	/** 工具: the cards, or the one tool the address names. */
+	import { onDestroy } from 'svelte';
 	import LayoutGrid from 'lucide-svelte/icons/layout-grid';
 	import SidebarModeIcon from '$lib/components/layout/Sidebar/SidebarModeIcon.svelte';
 	import { playOn } from '$lib/components/orbit/on';
 	import { user } from '$lib/stores';
 	import { TOOLS, findTool, toolHref } from '$lib/utils/toolbox/tools';
 	import { REGISTRY } from './registry';
+	import { enterTool } from './shared';
 	import '$lib/components/links/links.css';
 	import './toolbox.css';
 
@@ -15,6 +17,8 @@
 	$: current = findTool(tool);
 	const load = (key: string) => REGISTRY[key].load();
 	$: loading = current ? load(current.key) : null;
+	$: enterTool(current?.key ?? '');
+	onDestroy(() => enterTool(''));
 </script>
 
 <div

@@ -19,8 +19,6 @@ export type PerkKind =
 	| 'tower'
 	| 'inspect'
 	| 'patrol'
-	| 'quote'
-	| 'clapper'
 	| 'scout'
 	| 'sort'
 	| 'audit'
@@ -32,14 +30,20 @@ export type PerkKind =
 	| 'verify'
 	| 'cargo'
 	| 'craft'
-	| 'debrief'
 	| 'logbook'
 	| 'prep'
 	| 'chain'
-	| 'digchat'
 	| 'radio'
 	| 'license'
-	| 'deck';
+	| 'deck'
+	| 'errand'
+	| 'memory'
+	| 'drill'
+	| 'quiz'
+	| 'fleet'
+	| 'mend'
+	| 'daylog'
+	| 'tk';
 
 /** Marks live in the day's counters, which the save keeps for 14 days, as the crates' do; `own` has
  * one list for everything that was ever bought. Nothing older than this pays. */
@@ -59,8 +63,6 @@ const A_DAY: Record<PerkKind, number> = {
 	tower: 3,
 	inspect: 3,
 	patrol: 1,
-	quote: 3,
-	clapper: 2,
 	scout: 3,
 	sort: 3,
 	audit: 3,
@@ -72,14 +74,21 @@ const A_DAY: Record<PerkKind, number> = {
 	verify: 3,
 	cargo: 1,
 	craft: 3,
-	debrief: 3,
 	logbook: 2,
 	prep: 3,
 	chain: 3,
-	digchat: 2,
 	radio: 2,
 	license: 1,
-	deck: 2
+	deck: 2,
+	errand: 6,
+	memory: 2,
+	drill: 3,
+	quiz: 3,
+	fleet: 3,
+	mend: 4,
+	daylog: 1,
+	// once for each flight, and paid for by what went into it
+	tk: Infinity
 };
 
 export const BLIND_COINS = 30;
@@ -94,9 +103,6 @@ export const INTEL_COINS = 40;
 export const XREV_COINS = 25;
 export const TOWER_COINS = 30;
 export const INSPECT_COINS = 45;
-export const PATROL_COINS = 35;
-export const QUOTE_COINS = 35;
-export const CLAPPER_COINS = 40;
 export const SCOUT_COINS = 25;
 export const SORT_COINS = 35;
 export const AUDIT_COINS = 35;
@@ -108,14 +114,18 @@ export const SOURCE_COINS = 30;
 export const VERIFY_COINS = 35;
 export const CARGO_COINS = 35;
 export const CRAFT_COINS = 30;
-export const DEBRIEF_COINS = 45;
 export const LOGBOOK_COINS = 30;
 export const PREP_COINS = 30;
 export const CHAIN_COINS = 25;
-export const DIGCHAT_COINS = 30;
 export const RADIO_COINS = 35;
-export const LICENSE_COINS = 50;
 export const DECK_COINS = 25;
+export const ERRAND_COINS = 30;
+export const MEMORY_COINS = 40;
+export const DRILL_COINS = 30;
+export const QUIZ_COINS = 30;
+export const FLEET_COINS = 40;
+export const MEND_COINS = 60;
+export const DAYLOG_COINS = 40;
 
 export const markOf = (kind: string, id: string) => `${kind}.${hash(id).toString(36)}`;
 export const marked = (s: OrbitSave, kind: string, id: string) => Object.values(s.day).some((row) => row[markOf(kind, id)]);

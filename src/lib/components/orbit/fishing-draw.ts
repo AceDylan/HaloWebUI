@@ -428,7 +428,18 @@ export interface Resident {
 	at: number;
 }
 
-export function drawTank(ctx: CanvasRenderingContext2D, sea: HTMLImageElement | null, pictures: Map<string, HTMLImageElement>, all: Resident[], w: number, h: number, dpr: number, time: number, picked: string) {
+export function drawTank(
+	ctx: CanvasRenderingContext2D,
+	sea: HTMLImageElement | null,
+	pictures: Map<string, HTMLImageElement>,
+	all: Resident[],
+	w: number,
+	h: number,
+	dpr: number,
+	time: number,
+	picked: string,
+	feed: { x: number; y: number; left: number } | null = null
+) {
 	ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
 	// only what is under water
 	if (sea) {
@@ -436,6 +447,26 @@ export function drawTank(ctx: CanvasRenderingContext2D, sea: HTMLImageElement | 
 		const cut = sea.height - from;
 		const k = Math.max(w / sea.width, h / cut);
 		ctx.drawImage(sea, (sea.width - w / k) / 2, from + (cut - h / k), w / k, h / k, 0, 0, w, h);
+	}
+	if (feed && feed.left > 0) {
+		const fx = feed.x * w;
+		const fy = feed.y * h;
+		const pulse = 1 - feed.left / 4;
+		ctx.save();
+		ctx.strokeStyle = `rgba(255, 226, 138, ${Math.min(0.85, feed.left * 0.3)})`;
+		ctx.lineWidth = 2.5;
+		ctx.beginPath();
+		ctx.arc(fx, fy, 12 + pulse * 48, 0, Math.PI * 2);
+		ctx.stroke();
+		ctx.fillStyle = '#ffe28a';
+		for (let i = 0; i < 6; i++) {
+			const ang = i * 1.05 + time * 1.2;
+			const r = 6 + (i % 3) * 5;
+			ctx.beginPath();
+			ctx.arc(fx + Math.cos(ang) * r, fy + Math.sin(ang) * r * 0.65, 3, 0, Math.PI * 2);
+			ctx.fill();
+		}
+		ctx.restore();
 	}
 	for (const r of all) {
 		const img = pictures.get(r.id);

@@ -5236,6 +5236,24 @@
 								if (image) openGalleryPreview(image);
 							}}
 							onDraw={(image) => void redrawGalleryImage(image)}
+							onAlchemy={(id, album) => {
+								const found =
+									galleryImages.find((item) => item.id === id) ??
+									sortedGalleryImages.find((item) => item.id === id);
+								if (found) openAlchemyForGallery(found);
+								else if (album.recent[0]) {
+									openAlchemyForGallery({
+										id: album.recent[0].id,
+										url: album.recent[0].url,
+										prompt: album.name,
+										model: '',
+										size: '',
+										createdAt: 0,
+										album: album.id
+									});
+								}
+							}}
+							onTreasure={() => void launch('treasure', sortedGalleryImages, redrawGalleryImage)}
 							onSorted={() => void readGalleryPage(galleryAsked)}
 						/>
 					{:catch}<!-- an old page after an update -->{/await}

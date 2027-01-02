@@ -48,7 +48,8 @@
 	$: plan = planOf($save);
 	$: bag = bagOf($save);
 	$: awake = new Set(fighters.map((f) => f.id).filter((id) => STARTERS.includes(id) || crewOf(id, $roster)?.duty !== 'rest'));
-	$: sheets = new Map<HeroId, Sheet>(fighters.map((f) => [f.id, sheetOf(f.id, grownOf($save, f.id), wornBy(plan, bag, f.id), liveOf(crewOf(f.id, $roster)))]));
+	$: liveMap = new Map(fighters.map((f) => [f.id, liveOf(crewOf(f.id, $roster))]));
+	$: sheets = new Map<HeroId, Sheet>(fighters.map((f) => [f.id, sheetOf(f.id, grownOf($save, f.id), wornBy(plan, bag, f.id), liveMap.get(f.id))]));
 	$: team = teamOf(plan.team, awake);
 	const teamOf = (kept: HeroId[], up: Set<HeroId>) => [...new Set([...kept.filter((id) => up.has(id)), ...STARTERS])].slice(0, 4);
 	$: power = team.reduce((n, id) => n + sheets.get(id)!.power, 0);
@@ -225,6 +226,20 @@
 				<div class="sum"><span class="g-tag">{n(gateStars($save))} / {ROUNDS * worlds.length * STAGES * 3} 星</span><span class="g-tag">编队战力 {n(power)}</span>
 					{#if reached.length > 1}<span class="rounds">{#each reached as r}<button type="button" class="pill" aria-pressed={round === r} on:click={() => ((round = r), (world = 0))}>{roundNames[r]}</button>{/each}</span>{/if}
 				</div>
+				{#if open.length}
+					{@const leadFault = open[0]}
+					<div class="g-card fault-banner" data-halo-gate-fault-banner={leadFault.kind}>
+						<img src={artUrl(`boss-fault-${leadFault.kind}`)} alt="" />
+						<div class="fault-banner-copy">
+							<b>网关急报 · {faultNames[leadFault.kind].name}</b>
+							<small>{leadFault.model} 近 7 天触发 {leadFault.n} 次{open.length > 1 ? `（共 ${open.length} 只待讨伐）` : ''}</small>
+						</div>
+						<div class="fault-banner-acts">
+							<button type="button" class="g-btn is-small is-coral" data-halo-gate-fault-jump on:click={() => plot(faultTrip(leadFault.kind, leadFault.model, leadFault.at))}>直达讨伐</button>
+							<button type="button" class="g-btn is-small" on:click={() => (tab = 'fault')}>全部 ({open.length})</button>
+						</div>
+					</div>
+				{/if}
 				<div class="worlds" role="group" aria-label="选一扇星门">
 					{#each worlds as id, w (id)}
 						{@const unlocked = openGate($save, round, w, 0)}
@@ -350,15 +365,23 @@
 			<div class="seats">
 				{#each team as id, i (id)}
 					{@const fits = fearsOf(trip.stage).includes(fighterOf(id).el)}
+					{@const lv = liveMap.get(id)}
 					<button type="button" class="seat" aria-pressed={picking === i} aria-label={`第 ${i + 1} 位 ${heroOf(id).name}，换人`} on:click={() => (picking = picking === i ? -1 : i)} data-halo-gate-seat={i}>
-						<img src={artUrl(`hface-${id}`)} alt="" /><b>{heroOf(id).name}</b><small>{grownOf($save, id).level} 级</small><img class="el" class:is-fit={fits} src={artUrl(`el-${fighterOf(id).el}`)} alt={elements[fighterOf(id).el].name} />
+						<img src={artUrl(`hface-${id}`)} alt="" />
+						{#if lv && (lv.atk > 0 || lv.spd > 0)}<em class="live-dot" data-halo-gate-seat-live={id}>{lv.atk > 0 ? `攻+${lv.atk}%` : `速+${lv.spd}`}</em>{/if}
+						<b>{heroOf(id).name}</b><small>{grownOf($save, id).level} 级</small><img class="el" class:is-fit={fits} src={artUrl(`el-${fighterOf(id).el}`)} alt={elements[fighterOf(id).el].name} />
 					</button>
 				{/each}
 			</div>
 			{#if picking >= 0}
 				<div class="bench" role="group" aria-label="换谁上">
 					{#each fighters.filter((f) => awake.has(f.id)).sort((a, b) => (sheets.get(b.id)?.power ?? 0) - (sheets.get(a.id)?.power ?? 0)) as f (f.id)}
-						<button type="button" class="seat is-small" aria-pressed={team.includes(f.id)} on:click={() => seat(f.id)}><img src={artUrl(`hface-${f.id}`)} alt="" /><b>{heroOf(f.id).name}</b><small>{f.job} {n(sheets.get(f.id)?.power ?? 0)}</small><img class="el" class:is-fit={fearsOf(trip.stage).includes(f.el)} src={artUrl(`el-${f.el}`)} alt={elements[f.el].name} /></button>
+						{@const lv = liveMap.get(f.id)}
+						<button type="button" class="seat is-small" aria-pressed={team.includes(f.id)} on:click={() => seat(f.id)}>
+							<img src={artUrl(`hface-${f.id}`)} alt="" />
+							{#if lv && (lv.atk > 0 || lv.spd > 0)}<em class="live-dot" data-halo-gate-bench-live={f.id}>{lv.atk > 0 ? `攻+${lv.atk}%` : `速+${lv.spd}`}</em>{/if}
+							<b>{heroOf(f.id).name}</b><small>{f.job} {n(sheets.get(f.id)?.power ?? 0)}</small><img class="el" class:is-fit={fearsOf(trip.stage).includes(f.el)} src={artUrl(`el-${f.el}`)} alt={elements[f.el].name} />
+						</button>
 					{/each}
 				</div>
 			{/if}
@@ -773,5 +796,51 @@
 	.seat .el.is-fit {
 		opacity: 1;
 		transform: scale(1.2);
+	}
+	.seat .live-dot {
+		position: absolute;
+		top: 3px;
+		left: 3px;
+		padding: 0 4px;
+		border: 1.5px solid var(--ink);
+		border-radius: 999px;
+		background: #ffe48a;
+		color: var(--ink);
+		font-size: 9px;
+		font-style: normal;
+		font-weight: 900;
+		line-height: 1.35;
+	}
+	.fault-banner {
+		display: flex;
+		flex-wrap: wrap;
+		align-items: center;
+		gap: 8px 10px;
+		padding: 8px 12px;
+		background: #fff2db;
+	}
+	.fault-banner img {
+		width: 44px;
+		height: 44px;
+		object-fit: contain;
+	}
+	.fault-banner-copy {
+		flex: 1 1 160px;
+		min-width: 0;
+	}
+	.fault-banner-copy b {
+		display: block;
+		font-size: 14px;
+		font-weight: 900;
+	}
+	.fault-banner-copy small {
+		display: block;
+		overflow-wrap: anywhere;
+	}
+	.fault-banner-acts {
+		display: flex;
+		flex-wrap: wrap;
+		gap: 6px;
+		margin-left: auto;
 	}
 </style>

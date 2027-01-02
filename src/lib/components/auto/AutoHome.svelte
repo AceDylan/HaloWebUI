@@ -704,7 +704,7 @@
 					{#if active.error}<p class="mt-2 text-sm text-red-600 dark:text-red-500">{active.error}</p>{/if}
 					{#if $playOn && $user?.id}
 						{#await import('$lib/components/orbit/AutoTower.svelte') then { default: AutoTower }}
-							<AutoTower routeId={active.id} status={active.status} mode={active.mode} owner={$user.id} />
+							<AutoTower routeId={active.id} status={active.status} mode={active.mode} question={active.question ?? ''} owner={$user.id} />
 						{:catch}<!-- optional play layer -->{/await}
 					{/if}
 					<div class="mt-4 flex flex-wrap items-center gap-2">

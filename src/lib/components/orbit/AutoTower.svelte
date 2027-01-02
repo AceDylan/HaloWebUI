@@ -1,9 +1,12 @@
 <script lang="ts">
 	// 自动分流 · 塔台预判与分流准度卡: shown on AutoDispatchCard / AutoHome when 游戏点缀 is on.
 	// Lets the user guess which workbench /auto will pick while routing, reveals accuracy on dispatch,
-	// and collects 1-tap fit/miss feedback into orbit_state for 我的眼光 (Taste.svelte).
+	// collects 1-tap fit/miss feedback into orbit_state for 我的眼光 (Taste.svelte), and offers 1-tap
+	// non-auto-sending handoff to another workbench when the user marks 该换方式.
 	import { onMount } from 'svelte';
+	import { goto } from '$app/navigation';
 	import './play-bar.css';
+	import { handOff, HANDOFF_PATH, type HandoffTarget } from '$lib/utils/handoff';
 	import { artUrl } from './art';
 	import {
 		evaluateTowerGuess,
@@ -28,6 +31,15 @@
 	export let mode: string | null | undefined = null;
 	export let owner = '';
 	export let compact = false;
+	/** Original auto-route question, used to pre-fill another workbench when user clicks 该换方式. */
+	export let question = '';
+
+	const HANDOFF_FOR_MODE: Record<AutoTowerMode, HandoffTarget> = {
+		hermes: 'chat',
+		answer: 'answer',
+		discuss: 'discuss',
+		team: 'teams'
+	};
 
 	let ready = false;
 	let guess: AutoTowerMode | null = null;
@@ -62,6 +74,7 @@
 	$: actualMode = isTowerMode(mode) ? mode : null;
 	$: result = dispatched && guess && actualMode ? evaluateTowerGuess(guess, actualMode) : null;
 	$: profile = towerProfileOf($save);
+	$: altModes = actualMode ? TOWER_MODES.filter((m) => m.key !== actualMode) : [];
 
 	// Auto-settle a pre-dispatch guess as soon as dispatch arrives and save is ready
 	$: if (ready && owner && dispatched && guess && actualMode && !settledHere) {
@@ -100,6 +113,23 @@
 		play(paid ? 'coin' : 'snap');
 		buzz(16);
 	}
+
+	function switchMode(targetMode: AutoTowerMode) {
+		const text = question.trim();
+		if (!text) return;
+		const to = HANDOFF_FOR_MODE[targetMode];
+		let ok = false;
+		try {
+			ok = handOff(sessionStorage, { to, text, ownerId: owner || undefined });
+		} catch {
+			ok = false;
+		}
+		if (ok) {
+			setMuted($save.pref.mute === true);
+			play('tap');
+			void goto(HANDOFF_PATH[to]);
+		}
+	}
 </script>
 
 {#if ready && routeId && (pending || dispatched)}
@@ -113,6 +143,9 @@
 						已押 <b>{towerModeLabel(guess)}</b>，等塔台亮牌…
 					{:else}
 						<b>塔台预判</b> · 猜这单会派给谁？
+					{/if}
+					{#if profile.guesses > 0}
+						<span class="plb-tag" data-halo-tower-profile>默契 {profile.hitRate}%（{profile.hits}/{profile.guesses}）</span>
 					{/if}
 				</span>
 				<div class="plb-row" role="group" aria-label="预测自动分流目标">
@@ -135,7 +168,7 @@
 			<div class="plb-grow">
 				{#if result}
 					<div class="tw-reveal {result.matched ? 'is-good' : ''}" role="status" data-halo-tower-reveal={result.matched ? 'hit' : 'miss'}>
-						<b>{result.matched ? '' : ''}{result.headline}</b>
+						<b>{result.headline}</b>
 						{#if paid}<em class="plb-coin">+{paid} 星币</em>{/if}
 					</div>
 				{/if}
@@ -161,6 +194,22 @@
 						</div>
 					{/if}
 				</div>
+
+				{#if verdict === 'miss' && question.trim() && altModes.length}
+					<div class="plb-row tw-switch" role="group" aria-label="带原题改去其他工作台">
+						<span class="plb-note">带原题改去：</span>
+						{#each altModes as item (item.key)}
+							<button
+								type="button"
+								class="plb-btn"
+								data-halo-tower-switch={item.key}
+								on:click={() => switchMode(item.key)}
+							>
+								{item.short} ›
+							</button>
+						{/each}
+					</div>
+				{/if}
 			</div>
 		{/if}
 	</div>
@@ -176,5 +225,10 @@
 	}
 	.plb-grow {
 		gap: 6px;
+	}
+	.tw-switch .plb-btn {
+		min-height: 30px;
+		padding: 0 9px;
+		font-size: 11.5px;
 	}
 </style>

@@ -36,6 +36,7 @@ const studio = vi.hoisted(() => ({
 	getImageStudioItemPage: vi.fn(),
 	setGalleryFavorite: vi.fn(),
 	getGalleryAlbums: vi.fn(),
+	sortGalleryAlbums: vi.fn(),
 	getImageTaste: vi.fn()
 }));
 const nav = vi.hoisted(() => ({ goto: vi.fn() }));
@@ -144,6 +145,7 @@ beforeEach(async () => {
 		halo: { today: {}, week: {}, month: {}, rooms: {} }
 	});
 	studio.getGalleryAlbums.mockReset().mockResolvedValue({ albums: [], unsorted: 0 });
+	studio.sortGalleryAlbums.mockReset().mockResolvedValue({ sorted: 0, left: 0 });
 	studio.getImageTaste.mockReset().mockResolvedValue({ themes: [] });
 	studio.getImageStudioItemPage.mockReset().mockResolvedValue({
 		items: Array.from({ length: 14 }, (_, idx) => ({
@@ -689,5 +691,113 @@ describe('Wave 6 gameplay upgrades: Observatory work look & touch preview, Promp
 		startBtn.click();
 		const chip = await waitFor(() => q('[data-halo-squad-shop-live]'));
 		expect(chip.textContent).toContain('+8%');
+	});
+});
+
+describe('Wave 7 gameplay upgrades: AutoTower profile & switch handoff, AlbumShelf play jumps, Gate fault banner & live seat chips, FishTank shiny filter & feeding', () => {
+	it('shows AutoTower accuracy while routing and hands off original question when user clicks 该换方式', async () => {
+		api.getOrbitState.mockResolvedValue({ ...empty(), n: { 'tower.guess': 4, 'tower.hit': 3 } });
+		const { default: AutoTower } = await import('./AutoTower.svelte');
+		app = new AutoTower({
+			target: document.body,
+			props: {
+				routeId: 'auto-w7',
+				status: 'routing',
+				mode: null,
+				question: '帮我对比两个部署方案的利弊',
+				owner: 'u-int'
+			}
+		});
+		await sleep(30);
+		expect(q('[data-halo-tower-profile]')?.textContent).toContain('75%');
+
+		app.$set({ status: 'dispatched', mode: 'answer' });
+		await sleep(25);
+		q('[data-halo-tower-rate="miss"]').click();
+		await sleep(25);
+
+		expect(q('[data-halo-tower-switch="answer"]')).toBeFalsy();
+		const toDiscuss = q('[data-halo-tower-switch="discuss"]') as HTMLButtonElement;
+		expect(toDiscuss).toBeTruthy();
+		toDiscuss.click();
+		await sleep(20);
+
+		expect(nav.goto).toHaveBeenCalledWith('/discuss');
+		const { takeHandoff } = await import('$lib/utils/handoff');
+		const handoff = takeHandoff(sessionStorage, 'discuss', { ownerId: 'u-int' });
+		expect(handoff?.text).toBe('帮我对比两个部署方案的利弊');
+	});
+
+	it('wires AlbumShelf opened album page directly to Alchemy and Treasure', async () => {
+		studio.getGalleryAlbums.mockResolvedValue({
+			albums: [{ id: 'sword', name: '仙侠剑客', count: 5, recent: [{ id: 'img-0', url: '/0.png' }] }],
+			unsorted: 0
+		});
+		const onAlchemy = vi.fn();
+		const onTreasure = vi.fn();
+		const { default: AlbumShelf } = await import('./AlbumShelf.svelte');
+		app = new AlbumShelf({
+			target: document.body,
+			props: {
+				owner: 'u-int',
+				picked: 'sword',
+				onPreview: vi.fn(),
+				onDraw: vi.fn(),
+				onAlchemy,
+				onTreasure
+			}
+		});
+		const alcBtn = await waitFor(() => q('[data-halo-album-alchemy="sword"]') as HTMLButtonElement | null);
+		const treBtn = await waitFor(() => q('[data-halo-album-treasure="sword"]') as HTMLButtonElement | null);
+		alcBtn.click();
+		treBtn.click();
+		expect(onAlchemy).toHaveBeenCalledTimes(1);
+		expect(onAlchemy.mock.calls[0][0]).toBe('img-0');
+		expect(onTreasure).toHaveBeenCalledTimes(1);
+	});
+
+	it('surfaces real gateway fault banner on Gate road tab and live duty chips on brief seats', async () => {
+		await openPanel('gate');
+		const banner = await waitFor(() => q('[data-halo-gate-fault-banner="limit"]'));
+		expect(banner.textContent).toContain('网关急报');
+
+		q('[data-halo-gate-fault-jump]').click();
+		await waitFor(() => q('[data-halo-gate-brief]'));
+		expect(Boolean(q('[data-halo-gate-seat-live]'))).toBe(true);
+	});
+
+	it('supports FishTank shiny-only filter and once-daily coin feeding', async () => {
+		const saveMod = await import('./save');
+		const { species } = await import('./fishing-data');
+		const first = species[0].id;
+		const second = species[1].id;
+		saveMod.save.set({
+			...empty(),
+			n: { 'coin.in': 500, [`fish.${first}`]: 2, [`shiny.${first}`]: 1, [`fish.${second}`]: 1 }
+		});
+		const { default: FishTank } = await import('./FishTank.svelte');
+		app = new FishTank({ target: document.body, props: { zone: 0, onClose: vi.fn() } });
+		await sleep(25);
+
+		const shinyBtn = q('[data-halo-tank-shiny-only]') as HTMLButtonElement;
+		expect(shinyBtn?.textContent).toContain('只看闪光 (1)');
+		shinyBtn.click();
+		await sleep(15);
+		expect(shinyBtn.getAttribute('aria-pressed')).toBe('true');
+
+		const feedBtn = q('[data-halo-tank-feed]') as HTMLButtonElement;
+		expect(feedBtn?.textContent).toContain('+30');
+		feedBtn.click();
+		await sleep(20);
+		expect(q('[data-halo-tank-note]')?.textContent).toContain('+30 星币');
+		expect(q('[data-halo-tank-feed]')?.textContent?.trim()).toBe('撒星粮');
+		const afterFirst = saveMod.coinsOf(saveMod.save ? (await import('svelte/store')).get(saveMod.save) : empty());
+		expect(afterFirst).toBe(530);
+
+		// Second feed does not pay coins again
+		q('[data-halo-tank-feed]').click();
+		await sleep(15);
+		const afterSecond = saveMod.coinsOf((await import('svelte/store')).get(saveMod.save));
+		expect(afterSecond).toBe(530);
 	});
 });

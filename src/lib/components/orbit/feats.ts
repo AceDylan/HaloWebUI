@@ -112,6 +112,10 @@ export const feats: Feat[] = [
 	{ id: 'foes', name: '见一个打一个', about: '任务战斗里打倒的怪', unit: '只', steps: [100, 1000, 5000, 20000, 60000, 150000], value: (f) => sumOf(f.save, 'foe.'), art: 'boss-quest-0' },
 	{ id: 'heart', name: '住在一起', about: '三位驾驶员的好感加起来', unit: '点', steps: [10, 50, 150, 400, 1000], value: (f) => sumOf(f.save, 'heart.'), art: 'icon-heart' },
 	{ id: 'garden', name: '越住越像家', about: '买过的装饰', unit: '件', steps: [10, 40, 100, 200, 400], value: (f) => sumOf(f.save, 'deco.'), art: 'deco-wheel' },
+	{ id: 'combo_yard', name: '街区规划师', about: '星港建设点亮的街区组合', unit: '组', steps: [1, 3, 6, 8], value: (f) => f.save.own.filter((id) => id.startsWith('combo.')).length, art: 'bld-dock-1' },
+	{ id: 'secret_brew', name: '炼金秘方师', about: '炼金锅发现的隐藏组合', unit: '个', steps: [1, 5, 12, 24], value: (f) => f.save.own.filter((id) => id.startsWith('secret.')).length, art: 'icon-cauldron' },
+	{ id: 'work_plays', name: '边干边玩达人', about: '干活时玩过的嵌入式玩法', unit: '次', steps: [5, 30, 120, 400], value: (f) => sumOf(f.save, 'perk.'), art: 'icon-blueprint' },
+	{ id: 'wardrobe_col', name: '星港收藏家', about: '收集到的装扮单品', unit: '件', steps: [3, 8, 16, 28], value: (f) => f.save.own.filter((id) => id.startsWith('w.')).length, art: 'icon-mirror' },
 	{ id: 'owl', name: '守夜人', about: '夜最深的时候，灯还亮着', unit: '', steps: [1], value: (f) => once(f.deeds.owl), crew: true, secret: true },
 	{ id: 'dawn', name: '头班船', about: '比太阳早一点', unit: '', steps: [1], value: (f) => once(f.deeds.dawn), crew: true, secret: true },
 	{ id: 'midnight', name: '零点的钟', about: '昨天和今天的缝里', unit: '', steps: [1], value: (f) => once(f.deeds.midnight), crew: true, secret: true },
@@ -179,3 +183,17 @@ export function takeFeats(s: OrbitSave, rows: readonly FeatRow[]): number {
 	return coins;
 }
 export const waitingCoins = (rows: readonly FeatRow[]) => rows.reduce((sum, { feat, waiting }) => sum + waiting.reduce((n, step) => n + coinsFor(feat, step), 0), 0);
+
+/** Non-secret medals closest to unlocking their next tier (>= 40% progress and no unclaimed wait). */
+export function almostFeatsOf(rows: readonly FeatRow[], limit = 3): Array<{ row: FeatRow; next: number; pct: number }> {
+	return rows
+		.filter((r) => !r.feat.secret && r.won < r.feat.steps.length && !r.waiting.length)
+		.map((row) => {
+			const next = row.feat.steps[row.won];
+			const pct = next > 0 ? Math.min(99, Math.round((row.value / next) * 100)) : 0;
+			return { row, next, pct };
+		})
+		.filter((item) => item.pct >= 40)
+		.sort((a, b) => b.pct - a.pct || a.next - a.row.value - (b.next - b.row.value))
+		.slice(0, limit);
+}

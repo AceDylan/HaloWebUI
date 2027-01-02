@@ -1,6 +1,6 @@
 /** 接通航线: turn the pieces of track until every planet hangs on the port. A tree grown from the
  * port and then turned about, so there always is a way. */
-import { hash, seeded, shuffle } from './rand';
+import { dayKey, hash, seeded, shuffle } from './rand';
 
 /** the open sides of a piece: 1 up, 2 right, 4 down, 8 left */
 export interface Board {
@@ -86,3 +86,11 @@ export function litOf(b: Board): Set<number> {
 export const solved = (b: Board, lit = litOf(b)) => b.planets.every((p) => lit.has(p));
 export const starsFor = (b: Board, taps: number) => (taps <= b.par + 2 ? 3 : taps <= b.par * 1.6 + 4 ? 2 : 1);
 export const PIPE_COINS = (level: number, stars: number) => 20 + Math.min(80, level * 2) + stars * 10;
+
+export const DAILY_PIPE_LEVEL = 24;
+export const DAILY_PIPE_KEY = 'pipe.daily';
+export const DAILY_PIPE_COINS = 100;
+export const DAILY_PIPE_PERFECT_BONUS = 40;
+export const DAILY_PIPE_SHARDS = 3;
+
+export const dailyBoardOf = (day = dayKey()): Board => boardOf(DAILY_PIPE_LEVEL, `daily.${day}`);

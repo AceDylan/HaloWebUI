@@ -1,28 +1,52 @@
 <script lang="ts">
 	import { onDestroy } from 'svelte';
 	import { artUrl } from './art';
-	import { boardOf, LEVELS, litOf, PIPE_COINS, solved, starsFor, type Board } from './pipes';
+	import {
+		boardOf,
+		DAILY_PIPE_COINS,
+		DAILY_PIPE_KEY,
+		DAILY_PIPE_PERFECT_BONUS,
+		DAILY_PIPE_SHARDS,
+		dailyBoardOf,
+		LEVELS,
+		litOf,
+		PIPE_COINS,
+		solved,
+		starsFor,
+		type Board
+	} from './pipes';
 	import { CLEAR_BONUS } from './cargo-data';
-	import { addToday, atLeast, change, earn, num, save, today } from './save';
+	import { add, addToday, atLeast, change, earn, num, save, today } from './save';
 	import { buzz, play } from './sfx';
 
+	let mode: 'stage' | 'daily' = 'stage';
 	let level = num($save, 'pipe.level');
 	let board: Board = boardOf(level);
 	let taps = 0;
-	let won: { stars: number; coins: number } | null = null;
+	let won: { stars: number; coins: number; shards: number; dailyFirst?: boolean } | null = null;
 	let timer: ReturnType<typeof setTimeout>;
 
 	$: lit = litOf(board);
 	$: reached = board.planets.filter((p) => lit.has(p)).length;
 	$: top = num($save, 'pipe.level');
 	$: open = today($save, 'pipe') > 0;
+	$: dailyDone = today($save, DAILY_PIPE_KEY) > 0;
 
 	function load(n: number) {
 		clearTimeout(timer);
+		mode = 'stage';
 		level = n;
 		board = boardOf(n);
 		taps = 0;
 		won = null;
+	}
+	function openDaily() {
+		clearTimeout(timer);
+		mode = 'daily';
+		board = dailyBoardOf();
+		taps = 0;
+		won = null;
+		play('tap');
 	}
 	function turn(i: number) {
 		if (won || !board.base[i] || board.base[i] === 15) return;
@@ -35,6 +59,23 @@
 	}
 	function win() {
 		const stars = starsFor(board, taps);
+		if (mode === 'daily') {
+			const first = !today($save, DAILY_PIPE_KEY);
+			const coins = first ? DAILY_PIPE_COINS + (stars === 3 ? DAILY_PIPE_PERFECT_BONUS : 0) : 0;
+			const shards = first ? DAILY_PIPE_SHARDS : 0;
+			change((s) => {
+				addToday(s, 'pipe');
+				if (first) {
+					addToday(s, DAILY_PIPE_KEY);
+					earn(s, coins);
+					add(s, 'shard.in', shards);
+				}
+			});
+			won = { stars, coins, shards, dailyFirst: first };
+			play('win');
+			buzz(40);
+			return;
+		}
 		const first = level >= num($save, 'pipe.level');
 		const coins = first ? PIPE_COINS(level, stars) : 10;
 		change((s) => {
@@ -43,7 +84,7 @@
 			if (level < LEVELS) atLeast(s, `pipe.s.${level}`, stars);
 			earn(s, coins);
 		});
-		won = { stars, coins };
+		won = { stars, coins, shards: 0 };
 		play('win');
 		buzz(40);
 	}
@@ -53,13 +94,30 @@
 </script>
 
 <section class="g-card">
+	<div class="mode-row" role="group" aria-label="航线模式" data-halo-pipe-modes>
+		<button type="button" class="g-btn is-small" class:is-gold={mode === 'stage'} aria-pressed={mode === 'stage'} data-halo-pipe-mode="stage" on:click={() => load(level)}>闯关模式</button>
+		<button type="button" class="g-btn is-small" class:is-gold={mode === 'daily'} aria-pressed={mode === 'daily'} data-halo-pipe-mode="daily" on:click={openDaily}>
+			今日星图挑战{dailyDone ? '（已通）' : ` +${DAILY_PIPE_COINS}`}
+		</button>
+	</div>
 	<div class="cap">
-		<div><h3>第 {level + 1} 关</h3><small>点轨道转一下，把每颗星球都接到星港。{open ? '今天的航道已经疏通。' : `今天通过一关，全部货运 +${CLEAR_BONUS * 100}%。`}</small></div>
+		<div>
+			<h3>{mode === 'daily' ? '今日星图挑战' : `第 ${level + 1} 关`}</h3>
+			<small>
+				{#if mode === 'daily'}
+					{dailyDone
+						? '今日星图赏金已领，随时可重玩冲三星步数。'
+						: `今日固定星图：首次接通奖 +${DAILY_PIPE_COINS} 星币、+${DAILY_PIPE_SHARDS} 碎片（三星再加 +${DAILY_PIPE_PERFECT_BONUS}），同时点亮今日货运加成。`}
+				{:else}
+					点轨道转一下，把每颗星球都接到星港。{open ? '今天的航道已经疏通。' : `今天通过一关，全部货运 +${CLEAR_BONUS * 100}%。`}
+				{/if}
+			</small>
+		</div>
 		<span class="g-tag">接通 {reached} / {board.planets.length}</span>
 		<span class="g-tag">转了 {taps} 下 · 最少 {board.par}</span>
 	</div>
 	<div class="board" style:--w={board.w} style:--r={board.w / board.h}>
-		{#each board.base as mask, i (`${level}.${i}`)}
+		{#each board.base as mask, i (`${mode}.${level}.${i}`)}
 			<button type="button" class:is-lit={lit.has(i)} aria-label={i === board.port ? '星港' : board.planets.includes(i) ? `星球，${lit.has(i) ? '已接通' : '没接通'}` : '轨道'} on:click={() => turn(i)}>
 				<svg viewBox="0 0 100 100" aria-hidden="true" style:transform={`rotate(${board.turns[i] * 90}deg)`}><path class="edge" d={arms(mask)} /><path class="rail" d={arms(mask)} /></svg>
 				{#if i === board.port}<img src={artUrl('cargo-station')} alt="" />{:else if board.planets.includes(i)}<img src={artUrl(`planet-${(i + level) % 12}`)} alt="" />{/if}
@@ -68,9 +126,19 @@
 	</div>
 	<div class="acts">
 		{#if won}
-			<b class="yes">全接通了 <span>{'★'.repeat(won.stars)}<i>{'★'.repeat(3 - won.stars)}</i></span> +{won.coins} 星币</b>
-			<button type="button" class="g-btn is-small" on:click={() => load(level)}>再来一次</button>
-			<button type="button" class="g-btn is-small is-gold" on:click={() => load(level + 1)}>下一关</button>
+			<b class="yes">
+				全接通了 <span>{'★'.repeat(won.stars)}<i>{'★'.repeat(3 - won.stars)}</i></span>
+				{#if won.coins} +{won.coins} 星币{/if}{#if won.shards} · +{won.shards} 碎片{/if}
+			</b>
+			{#if mode === 'daily'}
+				<button type="button" class="g-btn is-small" on:click={openDaily}>再刷一次</button>
+				<button type="button" class="g-btn is-small is-gold" on:click={() => load(level)}>回闯关模式</button>
+			{:else}
+				<button type="button" class="g-btn is-small" on:click={() => load(level)}>再来一次</button>
+				<button type="button" class="g-btn is-small is-gold" on:click={() => load(level + 1)}>下一关</button>
+			{/if}
+		{:else if mode === 'daily'}
+			<button type="button" class="g-btn is-small" on:click={openDaily}>重来</button>
 		{:else}
 			<button type="button" class="g-btn is-small" disabled={level === 0} on:click={() => load(level - 1)}>上一关</button>
 			<button type="button" class="g-btn is-small" on:click={() => load(level)}>重来</button>
@@ -86,6 +154,12 @@
 		align-items: center;
 		gap: 6px 8px;
 		margin-bottom: 9px;
+	}
+	.mode-row {
+		display: flex;
+		flex-wrap: wrap;
+		gap: 8px;
+		margin-bottom: 10px;
 	}
 	.cap div {
 		flex: 1 1 220px;

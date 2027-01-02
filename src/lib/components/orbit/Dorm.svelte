@@ -3,9 +3,19 @@
 	import { artUrl } from './art';
 	import { furniture, HEARTS, heartsOf, levelOf, secrets, sweetOf } from './base-data';
 	import { crewOf, dutyNames, roster } from './crew-live';
+	import {
+		claimDormTea,
+		dormThemeBonusOf,
+		dormTeasWaiting,
+		isWorkingPilot,
+		LABOR_GIFT_COINS,
+		LABOR_GIFT_SHARDS,
+		nextDormTea,
+		type DormTea
+	} from './dorm-synergy';
 	import { heroes } from './heroes';
 	import { crew } from './orbit';
-	import { add, addToday, buy, change, num, own, save, stockOf, today } from './save';
+	import { add, addToday, buy, change, earn, num, own, save, stockOf, today } from './save';
 	import { buzz, play } from './sfx';
 
 	export let onClose: () => void;
@@ -19,6 +29,10 @@
 	$: room = level + 2;
 	$: mine = furniture.filter((f) => $save.own.includes(`room.${f.id}`));
 	$: candy = stockOf($save, 'candy');
+	$: themes = dormThemeBonusOf($save);
+	$: totalHearts = crew.reduce((sum, _, i) => sum + heartsOf($save, i), 0);
+	$: teasReady = dormTeasWaiting($save, totalHearts);
+	$: nextTea = nextDormTea($save);
 
 	function furnish(f: (typeof furniture)[number]) {
 		if (mine.length >= room || !buy(f.coins, (s) => own(s, `room.${f.id}`))) return play('no');
@@ -34,15 +48,32 @@
 		const paid = sweet ? candy > 0 : buy(PRESENT_COINS, () => {});
 		if (!paid) return play('no');
 		const was = heartsOf($save, who);
+		const working = isWorkingPilot($roster, who);
+		const gain = (sweet ? sweetOf(level) : 1) + (working ? 1 : 0);
 		change((s) => {
 			if (sweet) add(s, 'candy.out');
-			add(s, `heart.${who}`, sweet ? sweetOf(level) : 1);
+			add(s, `heart.${who}`, gain);
 			addToday(s, `gift.${who}`);
+			if (working) {
+				earn(s, LABOR_GIFT_COINS);
+				add(s, 'shard.in', LABOR_GIFT_SHARDS);
+			}
 		});
 		const now = heartsOf($save, who);
-		line = now > was ? secrets[who][now - 1] : ['谢谢，我会好好收着。', '……还行。放桌上吧。', '是给我的吗！真的吗！'][who];
+		const extra = working ? `（今日劳模双倍心意 +1 好感，回礼 +${LABOR_GIFT_COINS} 星币、+${LABOR_GIFT_SHARDS} 碎片）` : '';
+		line = (now > was ? secrets[who][now - 1] : ['谢谢，我会好好收着。', '……还行。放桌上吧。', '是给我的吗！真的吗！'][who]) + extra;
 		play(now > was ? 'level' : 'gem');
 		buzz(20);
+	}
+	function takeTea(tea: DormTea) {
+		let ok = false;
+		change((s) => {
+			ok = claimDormTea(s, tea, totalHearts);
+		});
+		if (!ok) return play('no');
+		line = `${tea.name}开张啦！+${tea.coins} 星币${tea.candy ? `、+${tea.candy} 星糖` : ''}${tea.shards ? `、+${tea.shards} 碎片` : ''}。`;
+		play('chest');
+		buzz(30);
 	}
 	function liveNote(who: number): string {
 		const one = crewOf(heroes[who].id, $roster);
@@ -77,15 +108,30 @@
 			<div class="say" aria-live="polite"><b>{crew[talker].name}</b>{line}</div>
 		</div>
 		<div class="pals">
+			{#if teasReady.length || nextTea}
+				<div class="tea-bar" data-halo-dorm-tea>
+					{#if teasReady.length}
+						{@const tea = teasReady[0]}
+						<span><b>{tea.name}</b><small>总好感 {totalHearts} 心达成！</small></span>
+						<button type="button" class="g-btn is-small is-gold" data-halo-dorm-tea-claim on:click={() => takeTea(tea)}>
+							领茶话会礼盒 +{tea.coins}
+						</button>
+					{:else if nextTea}
+						<span><b>下一场：{nextTea.name}</b><small>三人总好感 {totalHearts} / {nextTea.at} 心（奖 {nextTea.coins} 星币 + {nextTea.candy} 星糖）</small></span>
+					{/if}
+				</div>
+			{/if}
 			{#each crew as c, i}
 				{@const n = num($save, `heart.${i}`)}
 				{@const h = heartsOf($save, i)}
+				{@const working = isWorkingPilot($roster, i)}
 				<div class="pal" style:--tint={c.tint}>
 					<img src={artUrl(`face-${i}`)} alt="" />
 					<div>
 						<div class="pal-head">
 							<b>{c.name}</b>
 							<span class="hearts" aria-label={`${h} 颗心`}>{'♥'.repeat(h)}<i>{'♥'.repeat(MOST - h)}</i></span>
+							{#if working}<span class="g-tag labor-tag" data-halo-dorm-labor={i}>今日劳模 · 赠礼回礼</span>{/if}
 							{#if liveNote(i)}<span class="g-tag live-tag" data-halo-dorm-live={i}>{liveNote(i)}</span>{/if}
 						</div>
 						<small>{h < MOST ? `再 ${HEARTS[h + 1] - n} 点，听一句新的话` : '什么都跟你说了'}</small>
@@ -100,6 +146,18 @@
 			{/each}
 		</div>
 		<p><b>家具 {mine.length} / {Math.min(room, furniture.length)}</b> <small>{room < furniture.length ? '宿舍升级后能多摆一件' : `一颗星糖加 ${sweetOf(level)} 点好感，宿舍升级后更多`}</small></p>
+		<div class="themes" data-halo-dorm-themes>
+			{#if themes.active.length}
+				{#each themes.active as t (t.id)}
+					<span class="g-tag is-active" title={t.note}>✦ {t.name} · 全港 +{t.pct}%</span>
+				{/each}
+			{/if}
+			{#if themes.next}
+				<small>下一个温馨主题「{themes.next.theme.name}」（全港 +{themes.next.theme.pct}%）：还差 {themes.next.missing.join('、')}</small>
+			{:else}
+				<small>宿舍 4 组温馨主题已全部点亮，全港挂机收益 +{themes.pct}%！</small>
+			{/if}
+		</div>
 		<div class="shop">
 			{#each furniture.filter((f) => !mine.includes(f)) as f (f.id)}
 				<button type="button" disabled={mine.length >= room} on:click={() => furnish(f)}>
@@ -223,6 +281,36 @@
 		white-space: normal;
 		line-height: 1.25;
 		background: #fffdf8;
+	}
+	.labor-tag {
+		background: #ffe38e;
+	}
+	.tea-bar {
+		display: flex;
+		flex-wrap: wrap;
+		align-items: center;
+		justify-content: space-between;
+		gap: 8px;
+		padding: 7px 11px;
+		border: 2.5px solid var(--ink);
+		border-radius: 14px;
+		background: #fff4d2;
+		text-align: left;
+	}
+	.tea-bar b,
+	.tea-bar small {
+		display: block;
+	}
+	.themes {
+		display: flex;
+		flex-wrap: wrap;
+		align-items: center;
+		justify-content: center;
+		gap: 5px 8px;
+		margin: 4px 0 8px;
+	}
+	.themes .is-active {
+		background: #d9fbe9;
 	}
 	.done {
 		font-size: 12.5px;

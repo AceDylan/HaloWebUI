@@ -2,6 +2,7 @@
 import type { OrbitSave } from '$lib/apis/hermes';
 import { hash, pick, pickWeighted, seeded, shuffle } from './rand';
 import { atLeast, earn, num, today } from './save';
+import { tankExhibitsOf } from './tank-exhibits';
 
 export type Hour = 'dawn' | 'day' | 'dusk' | 'night';
 export type Weather = 'clear' | 'meteor' | 'aurora' | 'storm';
@@ -261,8 +262,9 @@ export function tankRate(save: OrbitSave): number {
 		const crown = sizeOf(s, num(save, `cm.${s.id}`)) >= 0.92 ? 1.5 : 1;
 		return sum + rarities[s.rarity].tank * crown * (num(save, `shiny.${s.id}`) ? 2 : 1) * (1 + (knownOf(num(save, `fish.${s.id}`)) - 1) * 0.2);
 	}, 0);
-	// the aquarium in the port
-	return Math.round(coins * (1 + num(save, 'lv.aqua') * 0.05));
+	// the aquarium in the port + ecological exhibit sets
+	const exhibitPct = tankExhibitsOf(save).totalPct;
+	return Math.round(coins * (1 + num(save, 'lv.aqua') * 0.05) * (1 + exhibitPct / 100));
 }
 export const tankCoins = (save: OrbitSave, now = Date.now()) =>
 	Math.floor(tankRate(save) * Math.min(TANK_HOURS, Math.max(0, (now / 1000 - num(save, 'tank.at')) / 3600)));

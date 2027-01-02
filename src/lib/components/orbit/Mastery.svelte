@@ -1,21 +1,29 @@
 <script lang="ts">
 	// 舰长手册: how far one has come in every game, the captain's rank, and the week's wanted list.
-	import { onDestroy } from 'svelte';
+	import { onDestroy, onMount } from 'svelte';
+	import { hermesBackgroundRuns, workActivity } from '$lib/stores';
 	import { artUrl } from './art';
+	import { byDuty, crewBook, onDuty, roster } from './crew-live';
 	import {
 		BOUNTY_ALL, BOUNTY_PRIZE, bountiesOf, bountiesReady, bountyFar, bountyTaken, captainLevel, captainNext, captainOf, captainRanks, captainWaiting, handbookWaiting, levelsWaiting, MASTER_MOST, masterBonus, prizeAt, prizeWaiting, rankAt, standingOf, takeBounties, takeCaptain, takeHandbook, takeLevels, tracks, weeksOpen,
 		type Track
 	} from './mastery';
+	import { recommendedTracksOf } from './mastery-guide';
 	import { dayAfter, startOf } from './deeds';
 	import { change, save } from './save';
 	import { buzz, play } from './sfx';
+	import { loadToday, todayCounts } from './today';
 	import type { Place } from './ui';
 	import { gainsOf, type Gains } from './waits';
+	import { workPulsesOf } from './work-pulse';
 
 	export let go: (place: Place) => void;
 
 	let now = Date.now();
 	const clock = setInterval(() => (now = Date.now()), 30_000);
+	onMount(() => {
+		void loadToday(30_000);
+	});
 	onDestroy(() => clearInterval(clock));
 
 	let got: Gains | null = null;
@@ -29,6 +37,15 @@
 	$: wanted = bountiesOf(week).map((b, i) => ({ ...b, i, far: bountyFar($save, week, b), taken: bountyTaken($save, week, i) }));
 	$: left = Math.max(0, startOf(dayAfter(week, 7)) - now / 1000);
 	$: rows = tracks.map((t) => ({ t, at: standingOf($save, t), wait: levelsWaiting($save, t), bonus: masterBonus($save, t.id) })).sort((a, b) => b.at.xp - a.at.xp);
+	$: pulses = workPulsesOf({
+		save: $save,
+		todayCounts: $todayCounts,
+		runningTasks: $hermesBackgroundRuns.length,
+		runningWork: $workActivity.filter((w) => w.kind !== 'chat').length,
+		crewBook: $crewBook,
+		onDutyCount: byDuty($roster).filter(onDuty).length
+	});
+	$: picks = recommendedTracksOf($save, pulses, 2);
 
 	function collect(take: (s: Parameters<Parameters<typeof change>[0]>[0]) => void) {
 		const before = $save;
@@ -55,6 +72,27 @@
 			</div>
 			<button type="button" class="g-btn is-gold" disabled={!ready} on:click={() => collect((s) => takeHandbook(s, now))}>{ready ? `全收下（${ready}）` : '都领了'}</button>
 		</section>
+
+		{#if picks.length}
+			<section class="g-card picks-card" aria-label="今日冲级推荐" data-halo-mastery-picks>
+				<div class="head">
+					<h3>今日最划算冲级</h3>
+					<small>结合今日真活联动与升级进度挑选</small>
+				</div>
+				<div class="picks-grid">
+					{#each picks as p (p.track.id)}
+						<div class="pick-row" data-halo-mastery-pick={p.track.id}>
+							<img src={artUrl(p.track.art)} alt="" />
+							<div>
+								<b>{p.track.name} · Lv.{p.standing.level}</b>
+								<small>{p.reason}</small>
+							</div>
+							<button type="button" class="g-btn is-small is-sky" on:click={() => go(p.track.place)}>直达</button>
+						</div>
+					{/each}
+				</div>
+			</section>
+		{/if}
 
 		<section class="g-card">
 			<div class="head"><h3>本周悬赏</h3><span class="g-tag">还剩 {left > 86400 ? `${Math.floor(left / 86400)} 天` : `${Math.ceil(left / 3600)} 小时`}</span></div>
@@ -137,6 +175,33 @@
 	}
 	.captain b {
 		font-size: 18px;
+	}
+	.picks-card {
+		background: linear-gradient(120deg, #e7f6ff, #f3eaff);
+	}
+	.picks-grid {
+		display: grid;
+		grid-template-columns: repeat(auto-fit, minmax(min(260px, 100%), 1fr));
+		gap: 8px;
+	}
+	.pick-row {
+		display: flex;
+		align-items: center;
+		gap: 9px;
+		padding: 7px 10px;
+		border: 2.5px solid var(--ink);
+		border-radius: 14px;
+		background: var(--paper);
+	}
+	.pick-row img {
+		width: 36px;
+		height: 36px;
+		flex: none;
+		object-fit: contain;
+	}
+	.pick-row > div {
+		flex: 1;
+		min-width: 0;
 	}
 	b {
 		font-weight: 900;

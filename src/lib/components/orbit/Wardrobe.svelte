@@ -3,7 +3,15 @@
 	import { crew } from './orbit';
 	import PilotFace from './PilotFace.svelte';
 	import { buy, change, coinsOf, prefer, save } from './save';
-	import { play } from './sfx';
+	import { buzz, play } from './sfx';
+	import {
+		applyWardrobeSet,
+		claimWardrobeSet,
+		randomOutfitFor,
+		WARDROBE_SETS,
+		wardrobeSetProgress,
+		type WardrobeSet
+	} from './wardrobe-sets';
 	import { giveWear, ownsWear, wearKey, wears, wornOf, type Wear, type WearKind } from './wear';
 
 	const kinds: Array<[WearKind, string, string]> = [
@@ -25,6 +33,37 @@
 	$: ship = wornOf($save, 'ship', who);
 	$: face = wornOf($save, 'frame', who);
 	$: pet = wornOf($save, 'pet');
+	$: setRows = WARDROBE_SETS.map((set) => wardrobeSetProgress($save, set));
+
+	function wearSet(set: WardrobeSet) {
+		let count = 0;
+		change((s) => {
+			count = applyWardrobeSet(s, set, who);
+		});
+		if (!count) {
+			play('no');
+			return say('这套里还没有已拥有的单品');
+		}
+		play('snap');
+		say(`已为 ${crew[who].name} 换上「${set.name}」的 ${count} 件装扮`);
+	}
+	function claimSet(set: WardrobeSet) {
+		let ok = false;
+		change((s) => {
+			ok = claimWardrobeSet(s, set);
+		});
+		if (!ok) return play('no');
+		play('chest');
+		buzz(35);
+		say(`「${set.name}」集齐赏金：+${set.coins} 星币、+${set.candy} 星糖！`);
+	}
+	function randomize() {
+		change((s) => {
+			randomOutfitFor(s, who);
+		});
+		play('gem');
+		say(`给 ${crew[who].name} 随机配了一身`);
+	}
 
 	function wear(w: Wear | null) {
 		change((s) => prefer(s, wearKey(kind, who), w?.id ?? ''));
@@ -60,6 +99,7 @@
 			{#each crew as c, i}
 				<button type="button" aria-pressed={who === i} style:--tint={c.tint} on:click={() => ((who = i), play('tap', 1 + i * 0.12))}>{c.name}</button>
 			{/each}
+			<button type="button" class="mix-btn" data-halo-wardrobe-random on:click={randomize}>随机穿搭</button>
 		</div>
 		{#if short}<p class="short" role="status">{short}</p>{/if}
 	</section>
@@ -68,6 +108,29 @@
 			<button type="button" aria-pressed={kind === k} on:click={() => ((kind = k), play('tap'))}>{name}</button>
 		{/each}
 	</div>
+	<section class="sets" aria-label="主题穿搭套装" data-halo-wardrobe-sets>
+		{#each setRows as row (row.set.id)}
+			<div class="set-chip" class:is-full={row.complete} data-halo-wardrobe-set={row.set.id}>
+				<div>
+					<b>{row.set.name}</b>
+					<span class="g-tag">{row.owned.length}/{row.set.items.length}</span>
+					<small>{row.set.note}</small>
+				</div>
+				<div class="set-acts">
+					{#if row.complete && !row.claimed}
+						<button type="button" class="g-btn is-small is-gold" data-halo-wardrobe-set-claim={row.set.id} on:click={() => claimSet(row.set)}>
+							领 +{row.set.coins}
+						</button>
+					{:else if row.claimed}
+						<span class="g-tag">已领赏</span>
+					{/if}
+					<button type="button" class="g-btn is-small" disabled={!row.owned.length} data-halo-wardrobe-set-apply={row.set.id} on:click={() => wearSet(row.set)}>
+						一键换上
+					</button>
+				</div>
+			</div>
+		{/each}
+	</section>
 	<p class="about">{about}</p>
 	<div class="shelf">
 		{#each list as w (w.id)}
@@ -150,6 +213,49 @@
 	.pilots button[aria-pressed='true'] {
 		box-shadow: 0 0 0 3px var(--gold);
 		opacity: 1;
+	}
+	.pilots .mix-btn {
+		background: var(--paper);
+		opacity: 0.95;
+		cursor: pointer;
+	}
+	.sets {
+		display: grid;
+		grid-template-columns: repeat(auto-fit, minmax(min(240px, 100%), 1fr));
+		gap: 8px;
+		padding: 10px 14px 0;
+	}
+	.set-chip {
+		display: flex;
+		align-items: center;
+		gap: 8px;
+		padding: 7px 10px;
+		border: 2.5px solid var(--ink);
+		border-radius: 14px;
+		background: var(--paper);
+	}
+	.set-chip.is-full {
+		background: #fff4d1;
+	}
+	.set-chip > div:first-child {
+		flex: 1;
+		min-width: 0;
+	}
+	.set-chip b {
+		font-size: 13.5px;
+		font-weight: 900;
+		margin-right: 4px;
+	}
+	.set-chip small {
+		display: block;
+		line-height: 1.3;
+	}
+	.set-acts {
+		display: flex;
+		flex-direction: column;
+		align-items: flex-end;
+		gap: 4px;
+		flex: none;
 	}
 	.short {
 		position: absolute;

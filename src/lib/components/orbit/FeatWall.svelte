@@ -1,6 +1,6 @@
 <script lang="ts">
 	import { artUrl } from './art';
-	import { artOf, coinsFor, takeFeats, tierOf, TIERS, waitingCoins, type FeatRow } from './feats';
+	import { almostFeatsOf, artOf, coinsFor, takeFeats, tierOf, TIERS, waitingCoins, type FeatRow } from './feats';
 	import MedalView from './MedalView.svelte';
 	import { change } from './save';
 	import { buzz, play } from './sfx';
@@ -14,6 +14,7 @@
 	$: won = rows.reduce((sum, r) => sum + r.won, 0);
 	$: all = rows.reduce((sum, r) => sum + r.feat.steps.length, 0);
 	$: coins = waitingCoins(rows);
+	$: almost = almostFeatsOf(rows, 3);
 
 	const day = (seconds: number) => (seconds ? new Date(seconds * 1000).toLocaleDateString('zh-CN', { year: 'numeric', month: 'numeric', day: 'numeric' }) : '');
 	function claim(list: FeatRow[]) {
@@ -35,6 +36,23 @@
 			<img src={artUrl('icon-coin')} alt="" />{coins ? `全领 ${number(coins)}` : '都领了'}
 		</button>
 	</section>
+
+	{#if almost.length}
+		<section class="g-card almost" aria-label="快拿到的奖章" data-halo-feats-almost>
+			<b>差一点就能拿奖章</b>
+			<div class="almost-row">
+				{#each almost as item (item.row.feat.id)}
+					<button type="button" class="almost-btn" data-halo-feat-almost={item.row.feat.id} on:click={() => { open = item.row.feat.id; play('tap'); }}>
+						<MedalView art={artOf(item.row.feat)} tier={item.row.won ? tierOf(item.row.feat, item.row.won - 1) : -1} size={38} />
+						<span>
+							<b>{item.row.feat.name}</b>
+							<small>{number(item.row.value)} / {number(item.next)} {item.row.feat.unit}（{item.pct}%）</small>
+						</span>
+					</button>
+				{/each}
+			</div>
+		</section>
+	{/if}
 
 	<div class="wall">
 		{#each known as r (r.feat.id)}
@@ -116,6 +134,42 @@
 		display: block;
 		font-size: 17px;
 		font-weight: 900;
+	}
+	.almost {
+		display: grid;
+		gap: 8px;
+		background: #fff6dc;
+	}
+	.almost > b {
+		font-size: 14.5px;
+		font-weight: 900;
+	}
+	.almost-row {
+		display: grid;
+		grid-template-columns: repeat(auto-fit, minmax(min(210px, 100%), 1fr));
+		gap: 8px;
+	}
+	.almost-btn {
+		display: flex;
+		align-items: center;
+		gap: 8px;
+		padding: 6px 9px;
+		border: 2.5px solid var(--ink);
+		border-radius: 14px;
+		background: var(--paper);
+		color: var(--ink);
+		text-align: left;
+		cursor: pointer;
+	}
+	.almost-btn span {
+		min-width: 0;
+	}
+	.almost-btn b,
+	.almost-btn small {
+		display: block;
+		overflow: hidden;
+		text-overflow: ellipsis;
+		white-space: nowrap;
 	}
 	h3 {
 		margin: 4px 0 -4px;

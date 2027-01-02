@@ -6,6 +6,7 @@
  */
 import type { CityRows, OrbitSave, RunnerVoyage } from '$lib/apis/hermes';
 import { comboBonusOf } from './base-combos';
+import { dormThemeBonusOf } from './dorm-synergy';
 import { lotsNow, plotsOf } from './city-data';
 import { canBuild, cellKey, CITY_SIZE, CITY_X, type Ground, groundFor, isWay, lotAt, SIDES } from './ground';
 import type { Fleet } from './orbit';
@@ -330,7 +331,8 @@ export function incomeOf(save: OrbitSave, items: Item[], fleet: Fleet, rows: Cit
 	const charm = cityCharm(items);
 	const city = { floors, pop, charm, rate: (floors * 2 + pop / 2) * (1 + charm / 100) };
 	const cb = comboBonusOf(items, ground, Boolean(rows && Object.keys(rows).length));
-	const total = (rate + city.rate) * (1 + cb.pct / 100);
+	const dormPct = dormThemeBonusOf(save).pct;
+	const total = (rate + city.rate) * (1 + (cb.pct + dormPct) / 100);
 	return { rate: total, by, linked, city, combos: { pct: cb.pct, count: cb.active.length } };
 }
 export const SAFE_HOURS = 12;

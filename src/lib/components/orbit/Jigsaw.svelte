@@ -3,6 +3,7 @@
 	import type { GalleryImage } from '$lib/utils/image-studio-storage';
 	import { canvasOf, fitCanvas, INK } from './art';
 	import { cutPieces, cuts, outline, table, type Piece } from './jigsaw';
+	import { FAV_JIGSAW_BONUS, JIGSAW_HINTS_PER_ROUND, pickHintPiece, sortLoosePieces } from './jigsaw-assist';
 	import { shuffle } from './rand';
 	import { masterBonus } from './mastery';
 	import { add, addToday, atMost, change, earn, save } from './save';
@@ -23,6 +24,9 @@
 	let ghost = true;
 	let seconds = 0;
 	let left = 0;
+	let hintsLeft = JIGSAW_HINTS_PER_ROUND;
+	let streak = 0;
+	let lastSnapAt = 0;
 	let asking = false;
 	let finished = false;
 	let turned = false;
@@ -187,9 +191,39 @@
 		p.y = hy;
 		p.set = true;
 		left = pieces.filter((x) => !x.set).length;
-		flash = { p, at: performance.now() };
+		const now = performance.now();
+		streak = now - lastSnapAt < 5000 ? streak + 1 : 1;
+		lastSnapAt = now;
+		flash = { p, at: now };
 		play('snap', 1 + (pieces.length - left) * 0.012);
 		buzz(18);
+		if (!left) win();
+	}
+
+	function organizeLoose() {
+		if (!spread || !img || finished) return;
+		const cw = spread.board.w / colsOf();
+		const ch = spread.board.h / rowsOf();
+		if (sortLoosePieces(pieces, spread.loose, cw, ch) > 0) {
+			dirty = true;
+			play('tap');
+		}
+	}
+
+	function useHint() {
+		if (!spread || !img || finished || hintsLeft <= 0) return play('no');
+		const target = pickHintPiece(pieces);
+		if (!target) return;
+		const [hx, hy] = home(target);
+		target.x = hx;
+		target.y = hy;
+		target.set = true;
+		hintsLeft--;
+		left = pieces.filter((x) => !x.set).length;
+		flash = { p: target, at: performance.now() };
+		dirty = true;
+		play('gem');
+		buzz(20);
 		if (!left) win();
 	}
 
@@ -197,7 +231,8 @@
 		finished = true;
 		holdClose.set(null);
 		const key = `jig.${cut.id}`;
-		const pay = Math.round(cut.coins * (1 + masterBonus($save, 'treasure')));
+		const favMul = image.favorite ? 1 + FAV_JIGSAW_BONUS : 1;
+		const pay = Math.round(cut.coins * (1 + masterBonus($save, 'treasure')) * favMul);
 		const best = !$save.lo[key] || seconds < $save.lo[key];
 		change((s) => {
 			atMost(s, key, seconds);
@@ -248,6 +283,10 @@
 	<div class="bar">
 		<span class="g-tag">{clockText(seconds)}</span>
 		<span class="g-tag">还差 {left} 片</span>
+		{#if image.favorite}<span class="g-tag is-fav" data-halo-jigsaw-fav>★ 收藏原画 +25%</span>{/if}
+		{#if streak >= 3}<span class="g-tag is-hot" data-halo-jigsaw-streak>手感火热 ×{streak}</span>{/if}
+		<button type="button" class="g-btn is-small" data-halo-jigsaw-sort disabled={finished || left <= 1} on:click={organizeLoose}>整理边角</button>
+		<button type="button" class="g-btn is-small is-sky" data-halo-jigsaw-hint disabled={finished || hintsLeft <= 0 || left <= 0} on:click={useHint}>提示一片 ({hintsLeft})</button>
 		<button type="button" class="g-btn is-small" aria-pressed={ghost} on:click={() => { ghost = !ghost; dirty = true; }}>{ghost ? '收起底图' : '看底图'}</button>
 		<button type="button" class="g-btn is-small" on:click={() => (asking = true)}>不拼了</button>
 	</div>
@@ -290,6 +329,12 @@
 		padding: 3px 11px;
 		background: var(--paper);
 		font-size: 13px;
+	}
+	.bar .is-fav {
+		background: #ffe38e;
+	}
+	.bar .is-hot {
+		background: #ffd3c4;
 	}
 	canvas {
 		flex: 1;

@@ -7,6 +7,7 @@
 	import Battle from './Battle.svelte';
 	import { BLOWS, type BeatKind } from './battle';
 	import { countVoyages, dexPage, SET_COINS, takeSet } from './dex';
+	import { dailyDexQuiz, DEX_QUIZ_COINS, dexQuizDone, submitDexQuiz } from './dex-quiz';
 	import { chatFolded, fightFolded } from './fight-fold';
 	import { haulOf, haulWaiting, takeHauls } from './haul';
 	import { crewOf, onDuty, roster, workersOf } from './crew-live';
@@ -77,15 +78,35 @@
 	}
 
 	// ---- 怪物 ----
+	const quiz = dailyDexQuiz();
+	let quizWrong = '';
+	let quizWonCoins = 0;
+	$: quizDone = dexQuizDone($save);
 	$: pages = styles.map((style) => dexPage($save, style));
 	$: met = pages.reduce((n, page) => n + page.met, 0);
 	$: all = pages.reduce((n, page) => n + page.foes.length, 0);
+	function guessFoe(name: string) {
+		if (quizDone) return;
+		let res = { correct: false, coins: 0 };
+		change((s) => {
+			res = submitDexQuiz(s, quiz, name);
+		});
+		if (res.correct) {
+			quizWrong = '';
+			quizWonCoins = res.coins;
+			play('win');
+			buzz(30);
+		} else {
+			quizWrong = `不是「${name}」，再看看它是「${quiz.target.styleName}」里的${quiz.target.boss ? '首领' : '小怪'}喔`;
+			play('no');
+		}
+	}
 	function claim(style: BattleStyle) {
 		change((s) => takeSet(s, style));
 		play('win');
 		buzz(40);
 	}
-	$: dots = { field: Object.values(owed).some((n) => n > 0), foes: pages.some((page) => page.due) };
+	$: dots = { field: Object.values(owed).some((n) => n > 0), foes: pages.some((page) => page.due) || !quizDone };
 </script>
 
 <div class="g-tabs">
@@ -152,6 +173,29 @@
 				{/each}
 			</div>
 		{:else}
+			<section class="g-card quiz" aria-label="每日认怪挑战" data-halo-dex-quiz>
+				<div class="quiz-body">
+					<img class:is-mystery={!quizDone} src={artUrl(quiz.target.art)} alt={quizDone ? quiz.target.name : '今日待认怪物'} />
+					<div class="quiz-text">
+						<b>每日认怪挑战 · 来自「{quiz.target.styleName}」{quiz.target.boss ? '（首领）' : ''}</b>
+						<small>
+							{#if quizDone}
+								今日答对啦！它是「{quiz.target.name}」{quizWonCoins ? `，+${quizWonCoins} 星币并已点亮图鉴` : '（今日已领赏，明天换新题）'}
+							{:else}
+								{quiz.target.styleAbout}。认出它是谁，立领 +{DEX_QUIZ_COINS} 星币并点亮图鉴见闻！
+							{/if}
+						</small>
+						{#if quizWrong && !quizDone}<small class="quiz-warn" role="status">{quizWrong}</small>{/if}
+					</div>
+				</div>
+				{#if !quizDone}
+					<div class="quiz-opts">
+						{#each quiz.options as opt (opt)}
+							<button type="button" class="g-btn is-small" data-halo-dex-quiz-opt={opt} on:click={() => guessFoe(opt)}>{opt}</button>
+						{/each}
+					</div>
+				{/if}
+			</section>
 			<p class="intro">打倒过 <b>{met}</b> / {all} 种。集齐一个世界的全部怪物，给 {SET_COINS} 星币。后台任务的怪按任务记录补记，别的在画面里打倒才算。</p>
 			{#each pages as page (page.style.id)}
 				<section class="g-card book" aria-label={page.style.name} data-halo-dex-book={page.style.id}>
@@ -429,5 +473,42 @@
 	.book li small {
 		font-weight: 650;
 		opacity: 0.75;
+	}
+	.quiz {
+		display: grid;
+		gap: 10px;
+		background: linear-gradient(120deg, #fff5d6, #efe7ff);
+	}
+	.quiz-body {
+		display: flex;
+		align-items: center;
+		gap: 12px;
+	}
+	.quiz-body img {
+		width: 66px;
+		height: 66px;
+		flex: none;
+		object-fit: contain;
+	}
+	.quiz-body img.is-mystery {
+		filter: contrast(1.25) drop-shadow(0 3px 0 rgba(42, 20, 64, 0.35));
+	}
+	.quiz-text {
+		flex: 1;
+		min-width: 0;
+	}
+	.quiz-text b,
+	.quiz-text small {
+		display: block;
+	}
+	.quiz-warn {
+		margin-top: 3px;
+		color: #b45309;
+		font-weight: 800;
+	}
+	.quiz-opts {
+		display: flex;
+		flex-wrap: wrap;
+		gap: 7px;
 	}
 </style>

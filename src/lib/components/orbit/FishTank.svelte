@@ -7,6 +7,14 @@
 	import { dayKey, hash, seeded, shuffle } from './rand';
 	import { addToday, change, earn, num, save, today } from './save';
 	import { buzz, play } from './sfx';
+	import {
+		claimTankStar,
+		featuredFishIdOf,
+		TANK_EXHIBITS,
+		TANK_STAR_COINS,
+		tankExhibitsOf,
+		tankStarClaimed
+	} from './tank-exhibits';
 
 	export let zone: number;
 	export let onClose: () => void;
@@ -17,6 +25,7 @@
 	let frame = 0;
 	let picked = '';
 	let shinyOnly = false;
+	let exhibitFilter = '';
 	let now = Date.now();
 	let all: Resident[] = [];
 	let feed: { x: number; y: number; left: number } | null = null;
@@ -26,6 +35,10 @@
 
 	$: caught = caughtOf($save);
 	$: shinyCount = caught.filter((s) => num($save, `shiny.${s.id}`) > 0).length;
+	$: exhibits = tankExhibitsOf($save);
+	$: starId = featuredFishIdOf(caught.map((c) => c.id));
+	$: starFish = starId ? speciesOf(starId) : undefined;
+	$: starDone = tankStarClaimed($save);
 	$: fedToday = today($save, 'tank.feed') > 0;
 	$: rate = tankRate($save);
 	$: waiting = tankCoins($save, now);
@@ -38,10 +51,17 @@
 		noteTimer = setTimeout(() => (note = ''), 2400);
 	}
 
-	function populate(onlyShiny: boolean) {
+	function populate(onlyShiny: boolean, exhibitId = exhibitFilter) {
 		const base = caughtOf($save);
-		const list = onlyShiny ? base.filter((s) => num($save, `shiny.${s.id}`) > 0) : base;
-		const mine = shuffle(list, seeded(hash(dayKey()))).slice(0, MOST);
+		const ex = exhibitId ? TANK_EXHIBITS.find((e) => e.id === exhibitId) : null;
+		let list = ex ? base.filter((s) => ex.fish.includes(s.id)) : base;
+		if (onlyShiny) list = list.filter((s) => num($save, `shiny.${s.id}`) > 0);
+		let mine = shuffle(list, seeded(hash(dayKey()))).slice(0, MOST);
+		// Ensure today's featured star fish is swimming when unfiltered and caught.
+		if (!onlyShiny && !exhibitId && starId && !mine.some((s) => s.id === starId)) {
+			const hit = base.find((s) => s.id === starId);
+			if (hit) mine = [hit, ...mine.slice(0, MOST - 1)];
+		}
 		all = mine.map((s, i) => {
 			const rand = seeded(hash(s.id));
 			if (!pictures.has(s.id)) void loadArt(`fish-${s.id}`).then((img) => img && pictures.set(s.id, img));
@@ -61,8 +81,35 @@
 	function toggleShiny() {
 		shinyOnly = !shinyOnly;
 		picked = '';
-		populate(shinyOnly);
+		populate(shinyOnly, exhibitFilter);
 		play('tap');
+	}
+	function pickExhibit(id: string) {
+		exhibitFilter = exhibitFilter === id ? '' : id;
+		picked = '';
+		populate(shinyOnly, exhibitFilter);
+		play('tap');
+	}
+	function checkInStar() {
+		if (!starId || !starFish) return;
+		if (exhibitFilter || shinyOnly) {
+			exhibitFilter = '';
+			shinyOnly = false;
+			populate(false, '');
+		}
+		picked = starId;
+		let bonus = 0;
+		change((s) => {
+			bonus = claimTankStar(s);
+		});
+		if (bonus) {
+			play('coin');
+			buzz(25);
+			tell(`今日招牌鱼「${starFish.name}」引来满堂围观！+${bonus} 星币`);
+		} else {
+			play('tap');
+			tell(`今日招牌鱼「${starFish.name}」正游在展缸里呢`);
+		}
 	}
 
 	function scatterFeed() {
@@ -104,7 +151,10 @@
 				picked = r.id;
 			}
 		}
-		if (picked) play('tap');
+		if (picked) {
+			if (picked === starId && !starDone) checkInStar();
+			else play('tap');
+		}
 	}
 
 	onMount(() => {
@@ -163,8 +213,31 @@
 					{shinyOnly ? `全部 (${caught.length})` : `只看闪光 (${shinyCount})`}
 				</button>
 			{/if}
+			{#if starFish}
+				<button type="button" class="g-btn is-small" class:is-gold={!starDone} data-halo-tank-star={starFish.id} on:click={checkInStar}>
+					★ 招牌鱼·{starFish.name}{starDone ? '' : ` +${TANK_STAR_COINS}`}
+				</button>
+			{/if}
 		</div>
-		<small>{caught.length} 种鱼{shinyCount ? `（含 ${shinyCount} 闪光）` : ''} · 每小时 {Math.round(rate)} 星币 · 最多攒 {TANK_HOURS} 小时</small>
+		{#if caught.length > 0}
+			<div class="exhibits" role="group" aria-label="生态展缸" data-halo-tank-exhibits>
+				{#each exhibits.rows as row (row.exhibit.id)}
+					<button
+						type="button"
+						class="ex-pill"
+						class:is-open={row.tier === 'open'}
+						class:is-gold={row.tier === 'gold'}
+						aria-pressed={exhibitFilter === row.exhibit.id}
+						data-halo-tank-exhibit={row.exhibit.id}
+						title={`${row.exhibit.note}（集齐 ${row.exhibit.openAt} 种 +${row.exhibit.openPct}%，全齐 +${row.exhibit.goldPct}%）`}
+						on:click={() => pickExhibit(row.exhibit.id)}
+					>
+						{row.exhibit.name} {row.count}/{row.total}{#if row.pct} +{row.pct}%{/if}
+					</button>
+				{/each}
+			</div>
+		{/if}
+		<small>{caught.length} 种鱼{shinyCount ? `（含 ${shinyCount} 闪光）` : ''}{exhibits.totalPct ? ` · 展缸加成 +${exhibits.totalPct}%` : ''} · 每小时 {Math.round(rate)} 星币 · 最多攒 {TANK_HOURS} 小时</small>
 	</div>
 	<button type="button" class="g-btn is-small shut" on:click={onClose}>回去钓鱼</button>
 	{#if note}<div class="feed-note" role="status" data-halo-tank-note>{note}</div>{/if}
@@ -204,6 +277,30 @@
 		flex-wrap: wrap;
 		align-items: center;
 		gap: 6px;
+	}
+	.exhibits {
+		display: flex;
+		flex-wrap: wrap;
+		gap: 4px;
+	}
+	.ex-pill {
+		padding: 2px 8px;
+		border: 2px solid var(--ink);
+		border-radius: 999px;
+		background: rgba(255, 253, 248, 0.88);
+		color: var(--ink);
+		font-size: 11px;
+		font-weight: 850;
+		cursor: pointer;
+	}
+	.ex-pill.is-open {
+		background: #c9f5df;
+	}
+	.ex-pill.is-gold {
+		background: #ffe38e;
+	}
+	.ex-pill[aria-pressed='true'] {
+		outline: 2.5px solid #55bdff;
 	}
 	.till small {
 		padding: 2px 10px;

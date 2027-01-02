@@ -29,6 +29,9 @@ const SAVE = {
 };
 
 let app: any;
+/** a canvas that takes every stroke: without one the view never learns its size */
+let drawn = false;
+const paper: any = new Proxy({}, { get: (_, key) => (key === 'measureText' ? () => ({ width: 10 }) : String(key).startsWith('create') ? () => ({ addColorStop() {} }) : () => {}), set: () => true });
 let real: ((name: string) => HTMLElement) | undefined;
 async function open(corner = '') {
 	const stores = await import('$lib/stores');
@@ -58,7 +61,7 @@ beforeEach(() => {
 		const el = real!(name) as any;
 		const put = (key: string, value: unknown) => Object.defineProperty(el, key, { configurable: true, writable: true, value });
 		put('getBoundingClientRect', () => ({ left: 0, top: 0, width: 700, height: 600 }));
-		if (name === 'canvas') put('getContext', () => null);
+		if (name === 'canvas') put('getContext', () => (drawn ? paper : null));
 		return el;
 	};
 	g.Image = class {
@@ -69,6 +72,7 @@ beforeEach(() => {
 afterEach(() => {
 	app?.$destroy();
 	document.body.innerHTML = '';
+	drawn = false;
 });
 
 describe('星港建设', () => {
@@ -89,10 +93,115 @@ describe('星港建设', () => {
 		const { now } = await open('city');
 		expect(button('城区').getAttribute('aria-pressed')).toBe('true');
 		const coins = now().n['coin.in'];
-		await press('竣工礼包 12');
-		expect(now().n['coin.in']).toBe(coins + 360);
+		const take = q('[data-halo-base-take]');
+		// the gifts, and the first title of the port
+		expect(take.textContent).toContain('13 份奖');
+		expect(take.getAttribute('title')).toContain('竣工礼包 12');
+		take.click();
+		await sleep(20);
+		// the hours in the till come along: more than the gifts alone
+		expect(now().n['coin.in']).toBeGreaterThan(coins + 360);
 		expect(now().n['gift.tower']).toBe(12);
-		expect(button('竣工礼包')).toBeFalsy();
+		expect(text()).toContain('含竣工礼包、「小码头」');
+		expect(Number(now().doc.till.v)).toBeGreaterThan(0);
+		const after = now().n['coin.in'];
+		q('[data-halo-base-take]').click();
+		await sleep(20);
+		expect(now().n['coin.in']).toBe(after);
+	});
+	it('takes all for the Hub only once it knows the city', async () => {
+		let answer: (v: unknown) => void = () => {};
+		const { cityRows } = await import('./city-live');
+		cityRows.set(null);
+		api.getOrbitCity.mockImplementation(() => new Promise((done) => (answer = done)));
+		const at = Date.now();
+		vi.spyOn(Date, 'now').mockReturnValue(at + 120_000);
+		const { now } = await open('collect');
+		const coins = now().n['coin.in'];
+		expect(now().n['gift.tower'] ?? 0).toBe(0);
+		answer(CITY);
+		await sleep(40);
+		vi.mocked(Date.now).mockRestore();
+		expect(now().n['gift.tower']).toBe(12);
+		expect(now().n['coin.in']).toBeGreaterThan(coins + 360);
+	});
+	it('goes up to the house the address asked for', async () => {
+		const { yardLot } = await import('./ui');
+		yardLot.set('lab');
+		await open('city');
+		await sleep(600);
+		expect(text()).toContain('研究所');
+		expect(text()).toContain('自主代理系统');
+		expect(get(yardLot)).toBe('');
+	});
+	it('offers what pays best, does it with one press, and takes it back', async () => {
+		const { store, now } = await open();
+		store.change((s: any) => (s.n['deco.villa'] = 1));
+		await sleep(20);
+		const before = now().doc.base.v;
+		const step = (id: string) => q(`[data-halo-base-step="${id}"]`);
+		expect(step('store').textContent).toContain('住进 12 人');
+		step('store').click();
+		await sleep(20);
+		expect(now().doc.base.v).toMatch(/villa@2\d\./);
+		expect(step('store')).toBeFalsy();
+		await press('撤销');
+		expect(now().doc.base.v).toBe(before);
+		// gone while one looks at a shelf
+		await press('装饰');
+		expect(q('[data-halo-base-steps]')).toBeFalsy();
+		await press('装饰');
+		step('play').click();
+		await sleep(20);
+		for (let i = 0; i < 300 && !Object.keys(now().n).some((k) => k.startsWith('did.')); i++) await sleep(20);
+		expect(Object.keys(now().n).some((k) => k.startsWith('did.'))).toBe(true);
+	});
+	it('drags what is picked to another place, and nothing that is not', async () => {
+		drawn = true;
+		(globalThis as any).Path2D ??= class {
+			moveTo() {}
+			lineTo() {}
+			closePath() {}
+		};
+		const { now } = await open();
+		const canvas = q('canvas');
+		const view = async () => {
+			const draw = await import('./base-draw');
+			const { groundOf } = await import('./base-data');
+			const b = draw.boundsOf(groundOf(now()), 'deck');
+			const a = draw.aim(groundOf(now()), 'deck', 700, 600);
+			const zoom = Math.max(a.zoom, Math.min(a.zoom * 1.45, (600 / (b.y1 - b.y0)) * 0.8));
+			return (x: number, y: number) => draw.toScreen({ w: 700, h: 600, dpr: 1, ...a, zoom }, x, y);
+		};
+		const at = await view();
+		const fire = (type: string, p: { x: number; y: number }) => {
+			const e = new Event(type, { bubbles: true }) as any;
+			Object.assign(e, { clientX: p.x, clientY: p.y, pointerId: 1, pointerType: 'touch' });
+			canvas.dispatchEvent(e);
+		};
+		const drag = async (from: [number, number], to: [number, number]) => {
+			fire('pointerdown', at(...from));
+			await sleep(5);
+			fire('pointermove', at((from[0] + to[0]) / 2, (from[1] + to[1]) / 2));
+			fire('pointermove', at(...to));
+			await sleep(5);
+			fire('pointerup', at(...to));
+			await sleep(20);
+		};
+		const tap = async (x: number, y: number) => {
+			fire('pointerdown', at(x, y));
+			fire('pointerup', at(x, y));
+			await sleep(20);
+		};
+		await tap(2, 2);
+		expect(text()).toContain('水族馆');
+		await drag([2, 2], [3, 7]);
+		expect(now().doc.base.v).toContain('aqua@2.6');
+		expect(button('撤销')).toBeTruthy();
+		// onto the dock: it stays where it was
+		await drag([3, 7], [4, 4]);
+		expect(now().doc.base.v).toContain('aqua@2.6');
+		expect(text()).toContain('这里放不下');
 	});
 	it('arranges what lies in the store, and takes it back', async () => {
 		const { now } = await open();
@@ -166,6 +275,8 @@ describe('the addresses the Hub leads to', () => {
 		expect(portPathOf('/port')).toEqual({ place: 'port', corner: '' });
 		expect(portPathOf('/port/fishing')).toEqual({ place: 'fishing', corner: '' });
 		for (const corner of ['city', 'reclaim', 'collect']) expect(portPathOf(`/port/${corner}`)).toEqual({ place: 'base', corner });
+		expect(portPathOf('/port/city?lot=tower')).toEqual({ place: 'base', corner: 'city', lot: 'tower' });
+		expect(portPathOf('/port/base?lot=tower')).toEqual({ place: 'base', corner: '' });
 		expect(portPathOf('/port/nowhere')).toEqual({ place: 'port', corner: '' });
 		for (const other of ['/', '/c/abc', '/portal', '/port/a/b']) expect(portPathOf(other)).toBeNull();
 	});

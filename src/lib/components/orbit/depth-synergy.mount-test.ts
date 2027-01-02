@@ -201,11 +201,11 @@ describe('深度玩法与 HaloWebUI 融合挂载测试', () => {
 			doc: { base: { v: 'dock@3.3 diner@0.0 snack@2.0', at: 10 } }
 		});
 		await openPanel('base');
-		const claimBtn = await waitFor(() => q('[data-halo-base-combo-claim]'));
-		expect(claimBtn.textContent).toContain('180');
+		const claimBtn = await waitFor(() => q('[data-halo-base-take][title*="主题街区 1"]'));
 		expect(q('[data-halo-base-combos-chip]').textContent).toContain('街区 1/8');
 		claimBtn.click();
 		await sleep(30);
-		expect(Boolean(q('[data-halo-base-combo-claim]'))).toBe(false);
+		expect(document.body.textContent).toMatch(/含.*主题街区/);
+		expect(Boolean(q('[data-halo-base-take][title*="主题街区"]'))).toBe(false);
 	});
 });

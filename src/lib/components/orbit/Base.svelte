@@ -5,7 +5,7 @@
 	import type { RunnerVoyage } from '$lib/apis/hermes';
 	import { acts } from './acts';
 	import { artUrl } from './art';
-	import { claimCombos, combosOf, combosWaiting } from './base-combos';
+	import { combosOf } from './base-combos';
 	import {
 		arranged,
 		buildingOf,
@@ -24,6 +24,7 @@
 		levelOf,
 		LINK_BONUS,
 		milestones,
+		noteRate,
 		placedOf,
 		portLevel,
 		portTitle,
@@ -54,10 +55,13 @@
 	import Reclaim from './Reclaim.svelte';
 	import Scope from './Scope.svelte';
 	import { alloyOf, type Fleet } from './orbit';
-	import { add, addToday, atLeast, change, coinsOf, earn, num, own, save, write } from './save';
+	import { type NextStep, nextSteps } from './next-steps';
+	import { add, addToday, atLeast, change, coinsOf, earn, num, save, write } from './save';
 	import { buzz, play } from './sfx';
-	import { type Place, type YardCorner, yardCorner } from './ui';
-	import { bookWaiting, didKey, fillWishes, FIRST_COINS, nameOfKind, nextWish, wishDone } from './wishes';
+	import { type Place, type YardCorner, yardCorner, yardLot } from './ui';
+	import { gainsOf } from './waits';
+	import { didKey, fillWishes, FIRST_COINS, nameOfKind, nextWish, wishDone, wishesShort } from './wishes';
+	import { wishGifts, yardCount, yardWaits } from './yard-waits';
 	import YardBook from './YardBook.svelte';
 	import YardSet from './YardSet.svelte';
 	import YardWish from './YardWish.svelte';
@@ -107,6 +111,10 @@
 	$: total = portLevel($save);
 	$: due = goalsWaiting($save);
 	$: goal = milestones.find((m) => total < m.at);
+	/** what waits besides the till; one press takes it all */
+	$: prizes = yardWaits($save, items, $cityRows, about());
+	$: extra = yardCount(prizes) + due.length + (forge.alloy ? 1 : 0);
+	$: extras = [...prizes.map((one) => `${one.name} ${one.count}`), ...(due.length ? [`升到「${due.at(-1)?.title}」`] : []), ...(forge.alloy ? [`合金 ${forge.alloy}`] : [])].join('、');
 	$: badges = [...(forge.alloy ? ['forge'] : []), ...(due.length ? ['dock'] : [])];
 	$: chosen = picked ? items.find((i) => i.kind === picked?.kind && i.x === picked.x && i.y === picked.y) ?? null : null;
 	$: home = chosen ? buildingOf(chosen.kind) : undefined;
@@ -116,7 +124,6 @@
 
 	// ---- the city ----
 	$: lots = $cityRows ? lotsNow($cityRows, $save) : [];
-	$: gifts = lots.reduce((sum, l) => sum + l.fresh, 0);
 	$: here = lot ? (lots.find((l) => l.lot.id === lot) ?? null) : null;
 	$: plotCost = plotPrice(plotsOf($save).length);
 	$: plots = lots.length ? plotOffers(ground).length : 0;
@@ -130,9 +137,10 @@
 	$: doing = person?.use ? `${person.use.on ? '正在' : '正去'}${acts[person.use.spot.kind].name}` : person?.talk ? '正在聊天' : '在散步';
 	$: standing = (items, lots, beat, new Set(view ? view.folk.spots.map((s) => s.kind) : []));
 	$: granted = wishesOf($save).filter((w) => wishDone($save, items, w)).length;
-	$: booked = bookWaiting($save);
 	$: combos = combosOf($save, items, ground, lots.length > 0);
-	$: dueCombos = combosWaiting($save, items, ground, lots.length > 0);
+	/** only while the dock is free to show them: each is tried on a copy */
+	$: steps = idle ? nextSteps({ save: $save, items, fleet, city: $cityRows, alloy }) : [];
+	$: idle = !tab && !holding && !person && !chosen && !lot;
 	const LOT_PLACE: Partial<Record<LotId, { place: Place; label: string }>> = {
 		tower: { place: 'crew', label: '去调度塔' },
 		power: { place: 'gate', label: '去星门讨伐' },
@@ -149,22 +157,49 @@
 	function turnTo(corner: YardCorner) {
 		yardCorner.set('');
 		room = corner === 'reclaim' ? 'reclaim' : '';
-		if (corner === 'city') view.show('city');
-		if (corner === 'collect') collect();
+		if (corner === 'city') {
+			view.show('city');
+			toLot = $yardLot;
+			yardLot.set('');
+			seekLot();
+		}
+		// what the city earns is in the till too: its floors first, or that part would be lost
+		if (corner === 'collect') void loadCity().then(() => view && takeAll());
+	}
+	/** the house the address asked for: one sees the city, then goes up to it */
+	let toLot = '';
+	let lotSoon: ReturnType<typeof setTimeout> | undefined;
+	onDestroy(() => clearTimeout(lotSoon));
+	$: if (lots.length && view) seekLot();
+	function seekLot() {
+		if (!toLot || !lots.length || lotSoon) return;
+		lotSoon = setTimeout(() => {
+			const to = lots.find((l) => l.lot.id === toLot)?.lot.id;
+			const at = to && view?.spotOf(to);
+			toLot = '';
+			lotSoon = undefined;
+			if (!at) return;
+			lot = to;
+			tab = '';
+			view.visit(at);
+		}, 500);
 	}
 	// The till runs from the first visit on.
 	$: if (!num($save, 'base.at')) change((s) => atLeast(s, 'base.at', Math.floor(Date.now() / 1000)));
 	const about = () => (view ? view.folk.walkers.map((w) => w.who) : []);
-	$: if (view && wishesOf($save).length < 3) change((s) => void fillWishes(s, items, about()));
+	$: if (view && wishesShort($save)) change((s) => void fillWishes(s, items, about()));
 
-	function tell(text: string) {
+	function tell(text: string, ms = 2600) {
 		note = text;
 		clearTimeout(noteLeft);
-		noteLeft = setTimeout(() => (note = ''), 2600);
+		noteLeft = setTimeout(() => (note = ''), ms);
 	}
 	function lay(next: Item[]) {
 		past = [...past, writeLayout(items)].slice(-30);
-		change((s) => write(s, 'base', writeLayout(next)));
+		change((s) => {
+			write(s, 'base', writeLayout(next));
+			noteRate(s, incomeOf(s, next, fleet, $cityRows).rate);
+		});
 	}
 	function undo() {
 		const last = past.at(-1);
@@ -176,14 +211,29 @@
 		play('tap', 0.8);
 	}
 
-	function collect() {
-		const got = waitingOf($save, incomeOf($save, readLayout($save), fleet, $cityRows).rate);
-		if (got < 1) return;
-		change((s) => takeIncome(s, got));
+	/** The till and everything else that waits here, each by its own rule. */
+	function takeAll() {
+		const before = $save;
+		const rate = incomeOf(before, readLayout(before), fleet, $cityRows).rate;
+		const got = waitingOf(before, rate);
+		const [list, goals] = [yardWaits(before, readLayout(before), $cityRows, about()), goalsWaiting(before)];
+		const melted = forgeOf(before, voyages).alloy;
+		if (got < 1 && !list.length && !goals.length && !melted) return tell('刚收过，攒一会儿再来');
+		change((s) => {
+			if (got > 0) takeIncome(s, got);
+			noteRate(s, rate);
+			for (const one of list) one.take(s);
+			if (goals.length) takeGoals(s, goals);
+			if (melted) takeForge(s, voyages);
+		});
 		now = Date.now();
-		play('coin');
-		buzz(30);
-		tell(`收了 ${got} 星币`);
+		const more = list.length || goals.length || melted;
+		play(more ? 'chest' : 'coin');
+		buzz(more ? 40 : 30);
+		const { coins: paid, candy, alloy: bars } = gainsOf(before, $save);
+		const names = [...list.map((one) => one.name), ...goals.map((m) => `「${m.title}」`)];
+		tell(`收了 ${paid.toLocaleString('en-US')} 星币${bars ? `、${bars} 合金` : ''}${candy ? `、${candy} 星糖` : ''}${names.length ? `，含${names.join('、')}` : ''}`, names.length ? 4200 : 2600);
+		for (const w of names.length ? about() : []) view.folk.cheer(w, '★');
 	}
 	function smelt() {
 		const got = forge;
@@ -244,27 +294,39 @@
 			play('no');
 			return false;
 		}
+		const last = storedOf($save, items, kind) === 1;
 		if (!obtain(kind)) return false;
 		lay([...items, item]);
 		play('snap');
 		buzz(12);
+		const cost = decorOf(kind)?.coins;
+		if (last && cost) tell(`仓库里的用完了，再放一个要 ${cost} 星币`);
 		return true;
 	}
 	const same = (a: Item, b: Item | null) => a.kind === b?.kind && a.x === b.x && a.y === b.y;
+	function shiftTo(from: Item, x: number, y: number, turned: boolean): boolean {
+		const rest = items.filter((i) => !same(i, from));
+		const to: Item = { kind: from.kind, x, y, ...(turned ? { flip: true } : {}) };
+		if (!fits(rest, to, ground)) {
+			tell('这里放不下');
+			play('no');
+			return false;
+		}
+		picked = to;
+		if (same(from, to) && !!from.flip === turned) return true;
+		lay([...rest, to]);
+		play('snap');
+		buzz(12);
+		return true;
+	}
+	const onDrop = (e: CustomEvent<{ x: number; y: number }>) => chosen && shiftTo(chosen, e.detail.x, e.detail.y, !!chosen.flip);
 	function onTap(e: CustomEvent<{ x: number; y: number; item: Item | null; lot: LotId | null }>) {
 		const { x, y, item } = e.detail;
 		if (moving) {
-			const rest = items.filter((i) => !same(i, moving));
-			const to: Item = { kind: moving.kind, x, y, ...(flip ? { flip } : {}) };
-			if (!fits(rest, to, ground)) {
-				tell('这里放不下');
-				return play('no');
+			if (shiftTo(moving, x, y, flip)) {
+				moving = null;
+				holding = '';
 			}
-			lay([...rest, to]);
-			play('snap');
-			picked = to;
-			moving = null;
-			holding = '';
 			return;
 		}
 		if (holding === 'road') {
@@ -345,6 +407,7 @@
 		tell('填出一块新地，可以摆东西了');
 	}
 	function raise(b: Building) {
+		const price = levelOf($save, b.id) < LEVEL_MAX ? upCost(b, levelOf($save, b.id)) : null;
 		if (!price) return;
 		if (coins < price.coins || alloy < price.alloy) {
 			tell(coins < price.coins ? `还差 ${price.coins - coins} 星币` : `还差 ${price.alloy - alloy} 块合金`);
@@ -371,12 +434,6 @@
 		});
 		play('win');
 		tell(`甲板扩到 ${sizes[nextLand]} × ${sizes[nextLand]}`);
-	}
-	function claim() {
-		const list = due;
-		change((s) => takeGoals(s, list));
-		play('chest');
-		tell(`「${list.at(-1)?.title}」达成，得 ${list.reduce((n, m) => n + m.coins, 0)} 星币`);
 	}
 	function enter(b: Building) {
 		if (b.place) go(b.place);
@@ -418,7 +475,7 @@
 			if (first) earn(s, FIRST_COINS);
 			if (wish) writeWishes(s, list.map((w) => (w === wish ? { ...w, base: 1 } : w)));
 		});
-		if (wish) tell(`${heroAt(one).name}的心愿达成了，去「心愿」领谢礼`);
+		if (wish) tell(`${heroAt(one).name}的心愿达成了，谢礼在「全收」里`);
 		else if (first) tell(`第一次${acts[at.kind].name}，得 ${FIRST_COINS} 星币`);
 	}
 	function onPlay(kind: string) {
@@ -428,34 +485,51 @@
 		view.visit(to);
 		send(to);
 	}
-	function takeBook() {
-		const list = booked;
-		change((s) => {
-			for (const g of list) {
-				own(s, `play.${g.at}`);
-				earn(s, g.coins);
+	/** Everybody who is about goes to something new: their own wish first, then what nobody played with. */
+	function playAll() {
+		const spots = view.folk.spots;
+		const fresh = spots.filter((s, i) => !num($save, didKey(s.kind)) && spots.findIndex((o) => o.kind === s.kind) === i);
+		let n = 0;
+		for (const one of about()) {
+			const wish = wishesOf($save).find((w) => w.kind === 'use' && w.who === one && !w.base);
+			const own = wish && spots.find((s) => s.kind === wish.a && view.folk.room(s, one));
+			if (own && view.send(own, one)) {
+				fresh.splice(0, fresh.length, ...fresh.filter((s) => s.kind !== own.kind));
+				n++;
+				continue;
 			}
-		});
-		play('chest');
-		tell(`玩法图鉴 ${list.at(-1)?.at} 种，得 ${list.reduce((n, g) => n + g.coins, 0)} 星币`);
+			const at = fresh.findIndex((s) => view.send(s, one));
+			if (at < 0) continue;
+			fresh.splice(at, 1);
+			n++;
+		}
+		beat++;
+		if (!n) {
+			tell(about().length ? '路被挡住了，走不过去' : '大家都出任务去了');
+			return play('no');
+		}
+		view.show(lots.length ? 'all' : 'deck');
+		play('win');
+		tell(`${n} 位伙伴分头去玩了`);
 	}
-	function takeCombos() {
-		const list = dueCombos;
-		if (!list.length) return;
-		let paid = 0;
-		change((s) => (paid = claimCombos(s, list)));
-		if (!paid) return;
+	function takeStep(step: NextStep) {
+		if (step.id === 'play') return playAll();
+		if (step.id === 'raise') return raise(step.building);
+		const before = items.length;
+		if (step.id === 'road' && step.buy) change((s) => (add(s, 'coin.out', step.buy * ROAD_COINS), add(s, 'deco.road', step.buy), addToday(s, 'build')));
+		lay(step.items);
+		view.show(step.id === 'store' && lots.length ? 'city' : 'deck');
 		play('win');
 		buzz(35);
+		tell(step.id === 'road' ? `路通了，每小时多 ${step.gain} 星币` : `摆好了 ${step.items.length - before} 件，每小时多 ${step.gain} 星币`, 4200);
 		for (const w of about()) view.folk.cheer(w, '★');
-		tell(`主题街区「${list.map((c) => c.name).join('、')}」落成，得 ${paid} 星币`);
 	}
 	function giveWish(i: number) {
 		const wish = wishesOf($save)[i];
 		if (!wish) return;
 		let got: ReturnType<typeof grantWish> = null;
 		const next = nextWish($save, items, about());
-		change((s) => void (got = grantWish(s, i, next, decors.filter((d) => d.coins && d.coins <= 900).map((d) => d.id))));
+		change((s) => void (got = grantWish(s, i, next, wishGifts)));
 		if (!got) return;
 		const { coins: paid, gift } = got as { coins: number; gift: string };
 		play('chest');
@@ -542,23 +616,17 @@
 			land={tab === 'land' && lots.length ? plotCost : 0}
 			on:tap={onTap}
 			on:paint={onPaint}
+			on:drop={onDrop}
 			on:plot={onPlot}
 			on:person={onPerson}
 			on:act={onAct}
 		/>
 		<div class="top">
-			<button type="button" class="g-btn is-small is-gold" disabled={waiting < 1} on:click={collect}><img src={artUrl('icon-coin')} alt="星币" />收 {waiting}</button>
-			{#if gifts}<button type="button" class="g-btn is-small is-coral" on:click={() => unwrap(lots)}><img src={artUrl('city-gift')} alt="" />竣工礼包 {gifts}</button>{/if}
-			{#if dueCombos.length}<button type="button" class="g-btn is-small is-gold" data-halo-base-combo-claim on:click={takeCombos}>领街区奖 +{dueCombos.reduce((n, c) => n + c.coins, 0)}</button>{/if}
-			{#if booked.length}<button type="button" class="g-btn is-small is-coral" on:click={takeBook}>领图鉴 {booked.at(-1)?.at} 种</button>{/if}
+			<button type="button" class="g-btn is-small is-gold" disabled={waiting < 1 && !extra} title={extras ? `连同${extras}` : undefined} data-halo-base-take on:click={takeAll}><img src={artUrl('icon-coin')} alt="星币" />{!extra ? `收 ${waiting}` : waiting ? `全收 ${waiting} + ${extra} 份奖` : `全收 ${extra} 份奖`}</button>
 			<span class="chip" title={`最多攒 ${SAFE_HOURS} 小时${lots.length ? `。城区 ${income.city.floors} 层楼，住 ${income.city.pop} 人，每小时 ${Math.round(income.city.rate)}` : ''}${income.combos.pct ? `。主题街区 +${income.combos.pct}%` : ''}`}>每小时 {Math.round(income.rate)}</span>
 			{#if income.combos.count}<span class="chip is-mint" data-halo-base-combos-chip>街区 {income.combos.count}/{combos.length} +{income.combos.pct}%</span>{/if}
 			{#if shiftBonus(fleet)}<span class="chip is-mint">今天的任务 +{shiftBonus(fleet)}%</span>{/if}
-			{#if due.length}
-				<button type="button" class="g-btn is-small is-coral" on:click={claim}>领「{due.at(-1)?.title}」</button>
-			{:else}
-				<span class="chip">{portTitle(total)} · {total} 级{goal ? `，${goal.at} 级升「${goal.title}」` : ''}</span>
-			{/if}
+			<span class="chip">{portTitle(total)} · {total} 级{goal ? `，${goal.at} 级升「${goal.title}」` : ''}</span>
 		</div>
 		<div class="zoom">
 			<button type="button" class="g-round" aria-label="设置" aria-pressed={tab === 'set'} on:click={() => open('set')}><svg viewBox="0 0 20 20"><path d="M3 6h7m4 0h3M3 14h3m4 0h7" /><circle cx="12" cy="6" r="2" /><circle cx="8" cy="14" r="2" /></svg></button>
@@ -674,6 +742,16 @@
 				<button type="button" aria-pressed={tab === 'book'} on:click={() => open('book')}>图鉴</button>
 				<button type="button" on:click={() => { stop(); room = 'reclaim'; play('tap'); }}>开荒</button>
 			</div>
+			{#if steps.length}
+				<div class="steps" role="group" aria-label="现在最划算" data-halo-base-steps>
+					{#each steps as step (step.id)}
+						<button type="button" class="step" data-halo-base-step={step.id} on:click={() => takeStep(step)}>
+							<span><b>{step.title}</b><small>{step.note}</small></span>
+							<em>{step.go}{step.gain ? ` +${step.gain}/时` : ''}</em>
+						</button>
+					{/each}
+				</div>
+			{/if}
 			{#if tab === 'build' || tab === 'decor'}
 				{#if tab === 'decor'}
 					<div class="tools">
@@ -819,6 +897,53 @@
 	.areas button[aria-pressed='true'] {
 		background: var(--gold);
 	}
+	.steps {
+		display: flex;
+		gap: 8px;
+		padding: 10px 12px 0;
+		overflow-x: auto;
+		overscroll-behavior: contain;
+	}
+	.step {
+		display: flex;
+		flex: 1 0 auto;
+		align-items: center;
+		justify-content: space-between;
+		gap: 12px;
+		max-width: 420px;
+		min-height: 46px;
+		padding: 5px 7px 5px 12px;
+		border: 3px solid var(--ink);
+		border-radius: 16px;
+		background: #dcf8e8;
+		color: var(--ink);
+		font: inherit;
+		text-align: left;
+		cursor: pointer;
+	}
+	.step b,
+	.step small {
+		display: block;
+		line-height: 1.35;
+		white-space: nowrap;
+	}
+	.step b {
+		font-size: 13.5px;
+	}
+	.step small {
+		font-size: 11.5px;
+	}
+	.step em {
+		flex: none;
+		padding: 3px 10px;
+		border: 2px solid var(--ink);
+		border-radius: 999px;
+		background: var(--gold);
+		font-size: 12.5px;
+		font-style: normal;
+		font-weight: 850;
+		white-space: nowrap;
+	}
 	.tools {
 		display: flex;
 		flex-wrap: wrap;
@@ -958,10 +1083,13 @@
 		display: block;
 		line-height: 1.45;
 	}
+	/* in rows: a tall column would push the map up under the finger that picked something */
 	.acts {
 		display: flex;
-		flex-direction: column;
+		flex-flow: row wrap;
+		justify-content: flex-end;
 		gap: 8px;
+		max-width: min(54vw, 620px);
 	}
 	@media (max-width: 599px) {
 		.dock .g-tabs {
@@ -979,8 +1107,9 @@
 			width: 72px;
 		}
 		.acts {
-			flex-flow: row wrap;
 			grid-column: 1 / -1;
+			justify-content: flex-start;
+			max-width: none;
 		}
 	}
 </style>

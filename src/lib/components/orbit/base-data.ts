@@ -8,11 +8,11 @@ import type { CityRows, OrbitSave, RunnerVoyage } from '$lib/apis/hermes';
 import { comboBonusOf } from './base-combos';
 import { dormThemeBonusOf } from './dorm-synergy';
 import { lotsNow, plotsOf } from './city-data';
-import { canBuild, cellKey, CITY_SIZE, CITY_X, type Ground, groundFor, isWay, lotAt, SIDES } from './ground';
+import { canBuild, cellKey, CITY_SIZE, CITY_X, type Ground, groundFor, isWay, lotAt, pathTo, SIDES } from './ground';
 import type { Fleet } from './orbit';
 import { pilotOf } from './orbit';
 import { masterBonus } from './mastery';
-import { add, addToday, atLeast, docOf, earn, num, own } from './save';
+import { add, addToday, atLeast, docOf, earn, num, own, write } from './save';
 import type { Place } from './ui';
 
 export interface Building {
@@ -220,7 +220,9 @@ export function arranged(items: readonly Item[], kinds: readonly string[], groun
 	// one of each kind in turn: no row of five lamps
 	const left = new Map<string, number>();
 	for (const kind of kinds) left.set(kind, (left.get(kind) ?? 0) + 1);
-	const order = [...left.keys()].sort((a, b) => (decorOf(b)?.charm ?? 0) - (decorOf(a)?.charm ?? 0));
+	// a home first: somebody can move in
+	const worth = (kind: string) => (decorOf(kind)?.pop ?? 0) * 100 + (decorOf(kind)?.charm ?? 0);
+	const order = [...left.keys()].sort((a, b) => worth(b) - worth(a));
 	while (cells.length && left.size) {
 		for (const kind of order) {
 			const n = left.get(kind);
@@ -266,6 +268,30 @@ export function linkedOf(items: readonly Item[], ground?: Ground): Set<string> {
 		}
 	}
 	return met;
+}
+
+/** The tiles that are missing so that a road leads from the dock to every building on the deck: as few
+ * as will do, over free floor only. A building that is walled in stays without. */
+export function missingRoads(items: readonly Item[], ground: Ground): Item[] {
+	const dock = items.find((i) => i.kind === 'dock');
+	if (!dock) return [];
+	const out: Item[] = [];
+	for (const home of items) {
+		if (home === dock || !buildingOf(home.kind) || home.x >= CITY_X) continue;
+		const now = [...items, ...out];
+		if (linkedOf(now, ground).has(home.kind)) continue;
+		const grid = gridOf(now);
+		// a new tile counts for more than any way round over those that lie there
+		const step = (x: number, y: number) => {
+			const item = grid.get(cellKey(x, y));
+			if (item) return item === dock || item.kind === 'road' ? 1 : 0;
+			return isWay(ground, x, y) ? 1 : canBuild(ground, x, y) ? 40 : 0;
+		};
+		const doors = cellsOf(home).flatMap((c) => SIDES.map(([dx, dy]) => ({ x: c.x + dx, y: c.y + dy }))).filter((c) => c.x >= 0 && c.y >= 0 && step(c.x, c.y));
+		const path = pathTo(step, { x: dock.x, y: dock.y }, new Set(doors.map((c) => cellKey(c.x, c.y))));
+		for (const c of path ?? []) if (!grid.has(cellKey(c.x, c.y)) && !isWay(ground, c.x, c.y)) out.push({ kind: 'road', x: c.x, y: c.y });
+	}
+	return out;
 }
 
 export const CHARM_REACH = 2;
@@ -346,6 +372,13 @@ export function takeIncome(s: OrbitSave, coins: number) {
 	earn(s, coins);
 	add(s, 'base.n');
 	addToday(s, 'base');
+}
+
+/** What the port earns an hour, kept for the Hub: its card reckons from it what lies in the till
+ * (AICheckIn tools/city_summary.py). To be used inside `change`. */
+export function noteRate(s: OrbitSave, rate: number) {
+	const text = String(Math.round(rate));
+	if (docOf(s, 'till') !== text) write(s, 'till', text);
 }
 
 /** The foundry: real tasks finished since it was last emptied, at most a day's worth. */

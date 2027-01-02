@@ -3,6 +3,7 @@
 	// reckoned and kept; a tap while it moves skips to the end.
 	import { onDestroy, onMount, tick } from 'svelte';
 	import { artUrl } from './art';
+	import { decorOf } from './base-data';
 	import {
 		album,
 		bestMoveOf,
@@ -53,6 +54,7 @@
 	let sure: '' | 'free' | 'day' = '';
 	let prize = 0;
 	let lastCheer = '';
+	let stowed = '';
 	let claimNote = '';
 	let moving = 0;
 	let board: HTMLElement;
@@ -103,8 +105,9 @@
 		const played = !!run?.turn;
 		run = start(date ? goal.seed : Math.floor(Math.random() * 2 ** 32), date);
 		const fresh = run;
+		let brought = '';
 		change((s) => {
-			if (played) endRun(s);
+			if (played) brought = endRun(s);
 			keepRun(s, fresh);
 		});
 		before = null;
@@ -112,7 +115,10 @@
 		asking = false;
 		sure = '';
 		prize = 0;
-		lastCheer = '';
+		// the home of the last board is not lost: it waits in the store
+		const home = brought || stowed;
+		stowed = '';
+		lastCheer = home ? `上一局的${decorOf(home)?.name}放进星港仓库了` : '';
 		screen = 'play';
 		play('snap');
 	}
@@ -238,6 +244,7 @@
 		run = before = null;
 		asking = false;
 		play('chest');
+		stowed = again ? brought : '';
 		if (again) begin('');
 		else onClose(brought);
 	}

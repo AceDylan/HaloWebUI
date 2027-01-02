@@ -33,6 +33,8 @@ export const taskNews = writable(0);
 /** 星港建设 is entered for one of its corners: the city, 开荒, or to take what the till holds. */
 export type YardCorner = '' | 'city' | 'reclaim' | 'collect';
 export const yardCorner = writable<YardCorner>('');
+/** with the corner `city`: the house one wants to see there */
+export const yardLot = writable('');
 
 export type Place =
 	| 'port'

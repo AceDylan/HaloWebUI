@@ -10,7 +10,7 @@
 	import { fixedNow } from './gate-repair';
 	import { faultKey, ROUNDS, gateStars, STAGES, worlds } from './gate-data';
 	import { TOWER_ALERT_COINS, towerLiveOf } from './live-boosts';
-	import { incomeOf, portLevel, portTitle, readLayout, buildingOf, takeIncome, waitingOf, type Item } from './base-data';
+	import { incomeOf, noteRate, portLevel, portTitle, readLayout, buildingOf, takeIncome, waitingOf, type Item } from './base-data';
 	import BaseView from './BaseView.svelte';
 	import { cityRows, loadCity, recallCity } from './city-live';
 	import {
@@ -50,7 +50,7 @@
 	import { maps } from './tower-data';
 	import { chapters } from './voyage-data';
 	import { loadToday, todayCounts } from './today';
-	import { askErrand, calm, placeNames, type Place, yardCorner } from './ui';
+	import { askErrand, calm, placeNames, type Place, yardCorner, yardLot } from './ui';
 	import { loadVoyages } from './voyages';
 	import Waits from './Waits.svelte';
 	import { gainsOf, waitCount, waitsOf, waitsShown, type Gains } from './waits';
@@ -109,6 +109,7 @@
 		albums,
 		book: known ? $book : new Map<string, number>(),
 		weeks: known ? $weeks : [],
+		city: $cityRows,
 		duty
 	};
 	$: waitsIn = (s: OrbitSave) =>
@@ -135,6 +136,7 @@
 				for (const one of list) one.take(s);
 				if (!waitCount(list)) break;
 			}
+			noteRate(s, income.rate);
 		});
 		opened = bulk = null;
 		all = { count, loot: gainsOf(before, $save) };
@@ -272,12 +274,16 @@
 	}
 	/** A building is the door to its game; the rest of the deck leads to 星港建设. */
 	function knock(e: CustomEvent<{ item: Item | null; lot: string | null }>) {
+		yardLot.set(e.detail.lot ?? '');
 		if (e.detail.lot) yardCorner.set('city');
 		go(buildingOf(e.detail.item?.kind ?? '')?.place ?? 'base');
 	}
 	function collect() {
 		if (waiting < 1) return;
-		change((s) => takeIncome(s, waiting));
+		change((s) => {
+			takeIncome(s, waiting);
+			noteRate(s, income.rate);
+		});
 		now = Date.now();
 		play('coin');
 		buzz(30);

@@ -41,6 +41,8 @@
 	const dispatch = createEventDispatcher<{
 		tap: { x: number; y: number; item: Item | null; lot: LotId | null };
 		paint: { x: number; y: number };
+		/** the picked thing was dragged to another place */
+		drop: { x: number; y: number };
 		person: number;
 		plot: string;
 		act: FolkEvent;
@@ -50,6 +52,8 @@
 	let lens: Lens = { w: 1, h: 1, dpr: 1, zoom: 0, cx: 0, cy: 0 };
 	let goal: { zoom: number; cx: number; cy: number } | null = null;
 	let hover: { x: number; y: number } | null = null;
+	/** the picked thing under the finger that drags it, by its middle */
+	let pulled: { kind: string; x: number; y: number } | null = null;
 	let flights: Flight[] = [];
 	let away: number[] = [];
 	let talk: { who: number; text: string; left: number; x: number; y: number } | null = null;
@@ -61,15 +65,15 @@
 	$: look = lookOf($save);
 	$: lots = $cityRows ? lotsNow($cityRows, $save) : [];
 	$: level = (id: string) => levelOf($save, id);
-	$: ghost = holding && hover ? ghostAt(holding, hover.x, hover.y) : null;
+	$: ghost = holding && hover ? ghostAt(holding, hover.x, hover.y) : pulled ? ghostAt(pulled.kind, pulled.x, pulled.y, !!picked?.flip) : null;
 	$: pet = petOut($save) ? (wornOf($save, 'pet')?.art ?? '') : '';
 	$: master = Number($save.pref.pilot) || 0;
 	$: ships = crew.map((_, who) => wornOf($save, 'ship', who)?.art ?? `ship-${who}`);
 	$: offers = land ? { blocks: plotOffers(ground), price: land, can: coinsOf($save) >= land } : null;
 
-	function ghostAt(kind: string, x: number, y: number) {
+	function ghostAt(kind: string, x: number, y: number, turned = flip) {
 		const n = spanOf(kind);
-		const item: Item = { kind, x: Math.floor(x - (n - 1) / 2), y: Math.floor(y - (n - 1) / 2), ...(flip ? { flip } : {}) };
+		const item: Item = { kind, x: Math.floor(x - (n - 1) / 2), y: Math.floor(y - (n - 1) / 2), ...(turned ? { flip: true } : {}) };
 		return { item, ok: item.x >= 0 && item.y >= 0 && fits(picked ? items.filter((i) => i.kind !== picked?.kind || i.x !== picked.x || i.y !== picked.y) : items, item, ground) };
 	}
 
@@ -181,7 +185,17 @@
 
 	// ---- fingers ----
 	const fingers = new Map<number, { x: number; y: number }>();
-	let start: { x: number; y: number; cx: number; cy: number; moved: boolean; gap: number; zoom: number } | null = null;
+	let start: { x: number; y: number; cx: number; cy: number; moved: boolean; gap: number; zoom: number; grab?: { kind: string; dx: number; dy: number } } | null = null;
+	/** One finger on what is picked already takes hold of it: by the spot one touched, a tall thing does
+	 * not jump up to its top. */
+	function grabAt(p: { x: number; y: number }) {
+		if (!picked || holding || fingers.size > 1) return undefined;
+		const hit = hitThing(lens, { items, ground, lots, level, look }, p.x, p.y).item;
+		if (!hit || hit.kind !== picked.kind || hit.x !== picked.x || hit.y !== picked.y) return undefined;
+		const cell = toCell(lens, p.x, p.y);
+		const mid = spanOf(hit.kind) / 2;
+		return { kind: hit.kind, dx: hit.x + mid - cell.x, dy: hit.y + mid - cell.y };
+	}
 	const at = (e: PointerEvent | WheelEvent) => {
 		const box = canvas.getBoundingClientRect();
 		return { x: e.clientX - box.left, y: e.clientY - box.top };
@@ -196,7 +210,8 @@
 		const p = at(e);
 		fingers.set(e.pointerId, p);
 		goal = null;
-		start = { x: p.x, y: p.y, cx: lens.cx, cy: lens.cy, moved: fingers.size > 1, gap: gapOf(), zoom: lens.zoom };
+		start = { x: p.x, y: p.y, cx: lens.cx, cy: lens.cy, moved: fingers.size > 1, gap: gapOf(), zoom: lens.zoom, grab: grabAt(p) };
+		pulled = null;
 	}
 	function move(e: PointerEvent) {
 		const p = at(e);
@@ -213,6 +228,7 @@
 		if (!start.moved && Math.hypot(p.x - start.x, p.y - start.y) < 8) return;
 		start.moved = true;
 		if (paint) return void dispatch('paint', { x: Math.floor(cell.x), y: Math.floor(cell.y) });
+		if (start.grab) return void (pulled = { kind: start.grab.kind, x: cell.x + start.grab.dx, y: cell.y + start.grab.dy });
 		following = false;
 		lens.cx = start.cx - (p.x - start.x) / lens.zoom;
 		lens.cy = start.cy - (p.y - start.y) / lens.zoom;
@@ -222,6 +238,12 @@
 		fingers.delete(e.pointerId);
 		const was = start;
 		// one finger of two lifted: the other goes on from where it is
+		const to = pulled && ghostAt(pulled.kind, pulled.x, pulled.y).item;
+		pulled = null;
+		if (to) {
+			start = null;
+			return void dispatch('drop', { x: to.x, y: to.y });
+		}
 		const [left] = fingers.values();
 		start = left ? { ...left, cx: lens.cx, cy: lens.cy, moved: true, gap: 0, zoom: lens.zoom } : null;
 		if (!fixed && (!was || was.moved)) return;
@@ -311,7 +333,7 @@
 			}
 			const scene: Scene = {
 				items: picked && ghost ? items.filter((i) => i.kind !== picked?.kind || i.x !== picked.x || i.y !== picked.y) : items,
-				ground, level, folk, pet, flights, hour: skyOf($save), grid: grid || !!holding, offers, picked, lot, chosen, ghost, lots, look, still,
+				ground, level, folk, pet, flights, hour: skyOf($save), grid: grid || !!holding || !!pulled, offers, picked, lot, chosen, ghost, lots, look, still,
 				ship: (who) => ships[who] ?? 'craft-0',
 				badge: (id) => badges.includes(id)
 			};
@@ -335,7 +357,7 @@
 		on:pointerdown={down}
 		on:pointermove={move}
 		on:pointerup={up}
-		on:pointercancel={(e) => { fingers.delete(e.pointerId); start = null; }}
+		on:pointercancel={(e) => { fingers.delete(e.pointerId); start = pulled = null; }}
 		on:pointerleave={() => (hover = null)}
 		on:wheel={(e) => { if (fixed) return; e.preventDefault(); const p = at(e); zoomBy(Math.exp(-e.deltaY * 0.0014), p.x, p.y); }}
 	></canvas>

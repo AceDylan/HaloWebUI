@@ -1,10 +1,10 @@
 /** What waits to be fetched, all over the port: the hall shows it in one place and hands it out at
  * once (Waits.svelte). Each kind is still paid by its own rule, once; nothing here makes a prize. */
-import type { OrbitSave, OrbitTotals, RunnerVoyage, TodayCounts } from '$lib/apis/hermes';
+import type { CityRows, OrbitSave, OrbitTotals, RunnerVoyage, TodayCounts } from '$lib/apis/hermes';
 import type { AlbumId } from '$lib/apis/image-studio';
 import { pagesWaiting, takePages } from './album-data';
 import { type dutyWaiting, takeDuty } from './crew-live';
-import { forgeOf, goalsWaiting, takeForge, takeGoals, takeIncome } from './base-data';
+import { forgeOf, goalsWaiting, readLayout, takeForge, takeGoals, takeIncome } from './base-data';
 import { idleCoins, takeIdle } from './diner-data';
 import { takeFeats, type FeatRow } from './feats';
 import { haulsWaiting, takeHauls } from './haul';
@@ -16,6 +16,7 @@ import { stampsWaiting, takeStamps } from './stamps';
 import { settleTakeoutsForCrates } from './takeout-data';
 import type { Place } from './ui';
 import { takeWeek, weeksWaiting, type Week } from './weeks';
+import { yardCount, yardWaits } from './yard-waits';
 
 export interface WaitFacts {
 	save: OrbitSave;
@@ -31,12 +32,14 @@ export interface WaitFacts {
 	albums: ReadonlyArray<{ id: AlbumId; count: number }>;
 	/** what the partners' real work has earned them in 星门讨伐 */
 	duty?: ReturnType<typeof dutyWaiting>;
+	/** how far the houses of 数字城区 have grown; null until it was read */
+	city?: CityRows | null;
 	/** what the port has earned since it was last emptied */
 	income: number;
 	now: number;
 }
 export interface Wait {
-	id: 'crates' | 'hauls' | 'duty' | 'missions' | 'handbook' | 'feats' | 'stamps' | 'weeks' | 'goals' | 'pages' | 'income';
+	id: 'crates' | 'hauls' | 'duty' | 'missions' | 'handbook' | 'feats' | 'stamps' | 'weeks' | 'goals' | 'yard' | 'pages' | 'income';
 	name: string;
 	/** how many; of the income, how much */
 	count: number;
@@ -63,6 +66,7 @@ export function waitsOf(f: WaitFacts): Wait[] {
 	const [idle, tank] = [idleCoins(s, f.now), tankCoins(s, f.now)];
 	const income = f.income + idle + tank;
 	const duty = f.duty ?? [];
+	const yard = yardWaits(s, readLayout(s), f.city ?? null);
 	const all: Wait[] = [
 		{
 			id: 'crates',
@@ -84,6 +88,7 @@ export function waitsOf(f: WaitFacts): Wait[] {
 		{ id: 'stamps', name: '新邮票', count: pay.stamps.length + pay.pages.length, unit: '款', icon: 'feat-stamps', place: 'stamps', take: (d) => void takeStamps(d, f.book) },
 		{ id: 'weeks', name: '每周颁奖', count: weeks.length, unit: '周', icon: 'icon-cup', place: 'awards', take: (d) => weeks.forEach((week) => takeWeek(d, week)) },
 		{ id: 'goals', name: '星港升级', count: goals.length, unit: '级', icon: 'icon-hammer', place: 'base', take: (d) => void takeGoals(d, goals) },
+		{ id: 'yard', name: '街区、礼包和心愿', count: yardCount(yard), unit: '份', icon: 'city-gift', place: 'base', take: (d) => yard.forEach((one) => one.take(d)) },
 		{ id: 'pages', name: '画册整页', count: pages.reduce((n, one) => n + one.full, 0), unit: '页', icon: 'icon-album', place: null, take: (d) => pages.forEach((one) => takePages(d, one.id, one.count)) },
 		{
 			id: 'income',

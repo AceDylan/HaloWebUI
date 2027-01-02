@@ -6,7 +6,7 @@
 	import { launchPath } from '$lib/components/orbit/launch';
 
 	onMount(async () => {
-		const path = $page.url.pathname;
+		const path = $page.url.pathname + $page.url.search;
 		await goto('/', { replaceState: true });
 		launchPath(path);
 	});

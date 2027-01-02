@@ -7,16 +7,19 @@ import type { CityRows, OrbitSave } from '$lib/apis/hermes';
 vi.mock('$lib/apis/hermes', () => ({}));
 
 import { acts } from './acts';
-import { arranged, buildings, decorOf, decors, fits, groundOf, incomeOf, type Item, linkedOf, readLayout, sizes, START, streetsOf, writeLayout } from './base-data';
+import { arranged, buildings, decorOf, decors, fits, groundOf, incomeOf, type Item, linkedOf, missingRoads, popOf, readLayout, sizes, START, streetsOf, writeLayout } from './base-data';
 import { buyPlot, grantWish, lots, lotsNow, openGifts, plotPrice, plotsOf, wishesOf, writeWishes } from './city-data';
 import { doorsOf, Folk, type FolkEvent, spotsOf, stepper } from './folk';
 import { CITY_X, cellKey, groundFor, isWay, lotAt, originOf, pathTo, plotOffers } from './ground';
 import { heroes } from './heroes';
+import { nextSteps } from './next-steps';
 import { fleetOf } from './orbit';
 import { seeded } from './rand';
 import { CELLS, countStep, CRYSTAL, dayGoal, endRun, HAMMER, JELLY, keepRun, keepsake, NAMES, pieceArt, PIECES, type Run, runOf, SLIME, start, step, swap, undone, withTool } from './reclaim';
 import { emptySave } from './save';
-import { bookGoals, bookKinds, bookWaiting, didKey, fillWishes, nextWish, wishDone, wishTitle } from './wishes';
+import { waitsOf } from './waits';
+import { bookGoals, bookKinds, bookWaiting, didKey, fillWishes, nextWish, wishCost, wishDone, wishesShort, wishFair, wishTitle } from './wishes';
+import { yardCount, yardWaits } from './yard-waits';
 import { lookOf, petOut, skyOf } from './yard-look';
 
 const art = (name: string) => existsSync(`static/static/port/${name}.webp`);
@@ -127,6 +130,82 @@ describe('甲板和数字城区', () => {
 			const step_ = stepper(out, g);
 			for (const spot of spotsOf(out, g, true)) expect(doorsOf(spot, step_).length, spot.key).toBeGreaterThan(0);
 		}
+	});
+});
+
+describe('现在最划算', () => {
+	const rows: CityRows = { tower: [12, 4, 1, 3, 2] };
+	const g = groundFor(12);
+	// one tile short: the road goes past everything and reaches the dock nowhere
+	const broken: Item[] = [{ kind: 'dock', x: 2, y: 2 }, ...[6, 7, 8].map((x) => ({ kind: 'road', x, y: 2 })), { kind: 'road', x: 4, y: 2 }, { kind: 'aqua', x: 7, y: 3 }, { kind: 'diner', x: 9, y: 2 }];
+	it('finds the one tile that is missing, and lays no more than that', () => {
+		expect([...linkedOf(broken, g)]).toEqual(['dock']);
+		const roads = missingRoads(broken, g);
+		expect(roads).toEqual([{ kind: 'road', x: 5, y: 2 }]);
+		expect([...linkedOf([...broken, ...roads], g)].filter((id) => !id.startsWith('city-')).sort()).toEqual(['aqua', 'diner', 'dock']);
+		expect(missingRoads([...broken, ...roads], g)).toEqual([]);
+		// walled in: nothing to be done, and nothing laid for it
+		const wall: Item[] = [{ kind: 'dock', x: 0, y: 0 }, { kind: 'lab', x: 8, y: 8 }, ...[7, 8, 9, 10].flatMap((i) => [{ kind: 'tree', x: i, y: 7 }, { kind: 'tree', x: i, y: 10 }, { kind: 'tree', x: 7, y: i }, { kind: 'tree', x: 10, y: i }])];
+		expect(missingRoads(wall, g)).toEqual([]);
+	});
+	it('says what each step brings, and that is what it brings', () => {
+		const s = saveWith({ 'coin.in': 3000, 'base.land': 2, 'lv.aqua': 2, 'lv.diner': 1, 'deco.cabin': 1, 'deco.villa': 1, 'deco.lamp': 4, 'deco.windmill': 1 });
+		const steps = nextSteps({ save: s, items: broken, fleet: nobody, city: rows, alloy: 100 });
+		expect(steps.map((one) => one.id)).toEqual(['road', 'store', 'raise', 'play']);
+		const rate = incomeOf(s, broken, nobody, rows).rate;
+		for (const one of steps) {
+			if (one.id !== 'road' && one.id !== 'store') continue;
+			expect(one.gain).toBeGreaterThan(0);
+			expect(Math.round(incomeOf(s, one.items, nobody, rows).rate - rate)).toBe(one.gain);
+		}
+		const store = steps.find((one) => one.id === 'store')!;
+		expect(store.id === 'store' && popOf(store.items)).toBe(14);
+		// what one laid out on the deck stays as it is
+		expect(store.id === 'store' && store.items.filter((i) => i.x < CITY_X)).toEqual(broken);
+	});
+	it('offers nothing one cannot pay for', () => {
+		const s = saveWith({ 'base.land': 2, 'lv.aqua': 2, 'lv.diner': 1 });
+		expect(nextSteps({ save: s, items: broken, fleet: nobody, city: null, alloy: 0 }).map((one) => one.id)).toEqual(['road', 'play']);
+		const poor = saveWith({ 'base.land': 2, 'lv.lab': 1, 'coin.in': 5 });
+		const far: Item[] = [{ kind: 'dock', x: 0, y: 0 }, { kind: 'lab', x: 10, y: 10 }, ...Array.from({ length: 14 }, (_, x) => ({ kind: 'road', x: x % 12, y: 5 + Math.floor(x / 12) }))];
+		expect(nextSteps({ save: poor, items: far, fleet: nobody, city: null, alloy: 0 }).some((one) => one.id === 'road')).toBe(false);
+	});
+});
+
+describe('一次全收', () => {
+	const rows: CityRows = { tower: [12, 4, 1, 3, 2] };
+	const text = 'dock@3.3 diner@1.1 snack@3.1 lamp@6.6';
+	const full = () => {
+		const s = saveWith(
+			{ 'base.land': 1, 'lv.diner': 1, 'deco.snack': 1, 'deco.lamp': 1, 'rc.made.cabin': 1, 'rc.made.cottage': 1, ...Object.fromEntries(bookKinds.slice(0, 10).map((k) => [didKey(k), 1])) },
+			{ doc: { base: { v: text, at: 1 } } }
+		);
+		writeWishes(s, [
+			{ kind: 'count', a: 'lamp', b: '', need: 1, base: 0, who: 0 },
+			{ kind: 'use', a: 'snack', b: '', need: 1, base: 0, who: 1 },
+			{ kind: 'piece', a: 'villa', b: '', need: 1, base: 0, who: 2 }
+		]);
+		return s;
+	};
+	it('takes gifts, districts, the book, wishes and 开荒, each once', () => {
+		const s = full();
+		const list = yardWaits(s, readLayout(s), rows, [0, 1, 2]);
+		expect(list.map((one) => [one.id, one.count])).toEqual([['gifts', 12], ['combos', 1], ['book', 1], ['wishes', 1], ['reclaim', 1]]);
+		for (const one of list) one.take(s);
+		// 12 × 30, the market of 180, the book's 500, the wish's 180, 开荒's 80
+		expect(s.n['coin.in']).toBe(360 + 180 + 500 + 180 + 80);
+		expect(yardCount(yardWaits(s, readLayout(s), rows, [0, 1, 2]))).toBe(0);
+		for (const one of list.filter((w) => w.id !== 'wishes')) one.take(s);
+		expect(s.n['coin.in']).toBe(1300);
+		expect(wishesOf(s)).toHaveLength(3);
+	});
+	it('is one line of the list in the hall', () => {
+		const s = full();
+		const facts = { voyages: [], missions: [], counts: {} as never, rows: [], book: new Map(), weeks: [], totals: {}, albums: [], income: 0, now: Date.now() };
+		const yard = waitsOf({ ...facts, save: s, city: rows }).find((one) => one.id === 'yard')!;
+		expect(yard.count).toBe(16);
+		yard.take(s);
+		expect(waitsOf({ ...facts, save: s, city: rows }).some((one) => one.id === 'yard')).toBe(false);
 	});
 });
 
@@ -316,6 +395,29 @@ describe('心愿、图鉴和设置', () => {
 		for (let i = 0; i < 5; i++) expect(grantWish(s, 0, nextWish(s, items, [0], rand), ['tree'], rand)!.gift).toBe(i === 4 ? 'tree' : '');
 		expect(s.n['coin.in']).toBeGreaterThan(before);
 		expect(grantWish(s, 2, nextWish(s, items, [0], rand), [])).toBeNull();
+	});
+	it('never asks for more than it gives back, and lets go of what does', () => {
+		// as rich in wishes as one gets: the whole shop is open to them
+		const s = saveWith({ 'wish.done': 60, 'deco.wheel': 1, 'deco.tulip': 3 });
+		const gate = { kind: 'near' as const, a: 'wheel', b: 'gate', need: 1, base: 0, who: 0 };
+		expect([wishCost(s, gate), wishFair(s, gate)]).toEqual([18000, false]);
+		expect(wishFair(saveWith({ 'deco.wheel': 1, 'deco.gate': 1 }), gate)).toBe(true);
+		const mine = { kind: 'use' as const, a: 'swing', b: '', need: 1, base: 0, who: 1 };
+		writeWishes(s, [gate, mine, { ...gate, b: 'dragon' }]);
+		expect(wishesShort(s)).toBe(true);
+		const rand = seeded(8);
+		const items: Item[] = [...START, { kind: 'swing', x: 1, y: 1 }, { kind: 'pond', x: 6, y: 6 }];
+		expect(fillWishes(s, items, [0, 1, 2], rand)).toBe(true);
+		expect(wishesOf(s)[0]).toEqual(mine);
+		expect(wishesShort(s)).toBe(false);
+		for (let i = 0; i < 400; i++) expect(wishFair(s, nextWish(s, items, [0, 1], rand))).toBe(true);
+	});
+	it('would rather see what nobody played with', () => {
+		const s = saveWith({ 'did.swing': 2 });
+		const items: Item[] = [...START, { kind: 'swing', x: 1, y: 1 }, { kind: 'pond', x: 6, y: 6 }];
+		const rand = seeded(3);
+		const asked = Array.from({ length: 80 }, () => nextWish(s, items, [0], rand)).filter((w) => w.kind === 'use');
+		expect(new Set(asked.map((w) => w.a))).toEqual(new Set(['pond']));
 	});
 	it('knows a wish that came true', () => {
 		const s = saveWith({ 'rc.made.cabin': 3 });

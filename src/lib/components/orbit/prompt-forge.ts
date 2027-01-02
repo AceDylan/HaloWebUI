@@ -80,6 +80,43 @@ export function pickBlindBoxItems<T extends { id: string }>(
 	return shuffle(items, seeded(seed || 1)).slice(0, count);
 }
 
+/**
+ * Re-roll a blind box while keeping locked item IDs intact.
+ * Preserves locked cards in their chosen order and deals fresh candidates for remaining slots.
+ */
+export function rerollBlindBoxItems<T extends { id: string }>(
+	items: readonly T[],
+	seed: number,
+	lockedIds: ReadonlySet<string>,
+	count = 3
+): T[] {
+	const byId = new Map(items.map((item) => [item.id, item]));
+	const kept: T[] = [];
+	for (const id of lockedIds) {
+		const hit = byId.get(id);
+		if (hit && kept.length < count) kept.push(hit);
+	}
+	const keptSet = new Set(kept.map((item) => item.id));
+	const pool = items.filter((item) => !keptSet.has(item.id));
+	const need = Math.max(0, count - kept.length);
+	const fresh = pool.length <= need ? [...pool] : shuffle(pool, seeded(seed || 1)).slice(0, need);
+	return [...kept, ...fresh];
+}
+
+export function blindBoxCategoriesOf<T extends { category?: string }>(
+	items: readonly T[]
+): Array<{ name: string; count: number }> {
+	const counts = new Map<string, number>();
+	for (const item of items) {
+		const cat = (item.category ?? '').trim();
+		if (cat) counts.set(cat, (counts.get(cat) ?? 0) + 1);
+	}
+	return [...counts.entries()]
+		.map(([name, count]) => ({ name, count }))
+		.filter((row) => row.count >= 3)
+		.sort((a, b) => b.count - a.count || a.name.localeCompare(b.name));
+}
+
 export const forgeRewarded = (s: OrbitSave, key: string) => marked(s, 'forge', key);
 
 /** Claim a prompt-forge / blind-box perk (call inside `change`). */

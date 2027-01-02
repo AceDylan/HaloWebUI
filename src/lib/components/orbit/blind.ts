@@ -104,6 +104,24 @@ export function favourite(s: OrbitSave, of: TasteOf, model: string): boolean {
 	return isFavourite(shown, won, next);
 }
 
+export interface BlindWinSummary {
+	shown: number;
+	won: number;
+	rate: number;
+	isFav: boolean;
+}
+
+/** Summarise a revealed winner's personal blind-test win rate & favourite badge. */
+export function blindWinSummaryOf(s: OrbitSave, of: TasteOf, model: string): BlindWinSummary {
+	const { shown, won } = tasteOf(s, of, model);
+	return {
+		shown,
+		won,
+		rate: shown ? Math.round((won / shown) * 100) : 0,
+		isFav: favourite(s, of, model)
+	};
+}
+
 /** One reply in 聊天蒙眼比: which message, which model, and the name to show once revealed. */
 export interface BlindChoiceItem {
 	id: string;

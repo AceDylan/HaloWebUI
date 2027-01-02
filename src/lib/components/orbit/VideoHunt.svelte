@@ -10,6 +10,7 @@
 	import { putChanges, shareNotes } from '$lib/utils/video-notes-sync';
 	import { findingLine, noteTime, type VideoReviewNote } from '$lib/utils/video-review-notes';
 	import { artUrl } from './art';
+	import { huntSummaryOf, topHuntHabitsOf } from './hunt-grade';
 	import { marked, perkWorth, takePerk } from './perk';
 	import { add, change, closeSave, openSave, save } from './save';
 	import { noteReviewed } from './review-day';
@@ -46,6 +47,8 @@
 	$: ordered = [...marks].sort((a, b) => a.at - b.at);
 	$: shape = step === 'answer' ? shapeOf(video, player?.videoWidth, player?.videoHeight) : '';
 	$: hunt = huntOf(findings, ordered, shape);
+	$: grade = huntSummaryOf(hunt);
+	$: habits = topHuntHabitsOf($save, 2);
 	$: unclear = step === 'answer' && versionUnclear(findings, shape);
 	$: picks = [
 		...hunt.both.map((row) => ({ id: findingKey(row.finding), ...row })),
@@ -106,6 +109,11 @@
 		keep([...marks, { id: uuid(), at: now, text: why }]);
 	}
 	const undo = () => keep(marks.slice(0, -1));
+	const rewind = () => {
+		if (!Number.isFinite(player.currentTime)) return;
+		player.currentTime = Math.max(0, player.currentTime - 3);
+		at = player.currentTime;
+	};
 	const onKey = (event: KeyboardEvent) => {
 		if (step !== 'watch' || event.key.toLowerCase() !== 'm' || event.metaKey || event.ctrlKey || event.altKey || event.repeat) return;
 		if ((event.target as HTMLElement | null)?.closest?.('input, textarea, select')) return;
@@ -195,6 +203,7 @@
 		<div class="line">
 			<span class="time">{clockLabel(at)}{length ? ` / ${clockLabel(length)}` : ''}</span>
 			<b aria-live="polite">{marks.length ? `已标 ${marks.length} 处` : '觉得哪里不对就按一下，视频不会停'}</b>
+			<button type="button" class="plain" data-halo-hunt-rewind on:click={rewind}>回看 3 秒</button>
 			{#if marks.length}<button type="button" class="plain" on:click={undo}>撤销</button>{/if}
 		</div>
 		<button type="button" class="press" class:is-hit={flash} on:click={() => press()} data-halo-hunt-press>
@@ -244,8 +253,14 @@
 				<b>{hunt.both.length ? `你们都找到 ${hunt.both.length} 处` : marks.length ? '这次一处都没撞上' : '你没有标，看看它找到的'}</b>
 				<small>它找到 {hunt.both.length + hunt.theirs.length} 处，你标了 {marks.length} 处</small>
 			</p>
+			<span class="grade-pill" data-halo-hunt-grade={grade.grade}>{grade.grade} 级 · {grade.label}</span>
 			{#if paid}<span class="coins"><img src={artUrl('icon-coin')} alt="星币" />+{paid}</span>{/if}
 		</div>
+		{#if habits.length}
+			<p class="habits" data-halo-hunt-habits>
+				你的审片偏好：{habits.map((h) => `${h.label}（${h.count} 次）`).join(' · ')}
+			</p>
+		{/if}
 		{#if unmarked(wanted, marks).length}<p class="say">你想盯的{unmarked(wanted, marks).map((one) => `「${one.id.startsWith('custom-') ? one.label : one.tag}」`).join('')}没有标，当作没问题。</p>{/if}
 		{#each [{ name: '你们都找到的', rows: hunt.both.map((row) => row.finding) }, { name: '只有它找到的', rows: hunt.theirs }] as group}
 			{#if group.rows.length}
@@ -484,6 +499,20 @@
 	.score b,
 	.score small {
 		display: block;
+	}
+	.grade-pill {
+		flex: none;
+		padding: 3px 9px;
+		border-radius: 999px;
+		background: #ffe9a8;
+		box-shadow: inset 0 0 0 1.5px #2a1440;
+		color: #2a1440;
+		font-size: 11.5px;
+		font-weight: 800;
+	}
+	.habits {
+		font-size: 12px;
+		color: var(--color-gray-500);
 	}
 	.coins {
 		display: inline-flex;

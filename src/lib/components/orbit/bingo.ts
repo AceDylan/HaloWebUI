@@ -9,7 +9,7 @@
  */
 import type { OrbitSave } from '$lib/apis/hermes';
 import { BINGO_COINS, marked, takePerk } from './perk';
-import { add } from './save';
+import { add, num } from './save';
 import { syncedRows } from './synced';
 
 export type BingoVerdict = 'pending' | 'pass' | 'check' | 'fail' | 'unclear';
@@ -355,4 +355,32 @@ export function claimBingoReward(s: OrbitSave, runId: string, cards: readonly Bi
 		if (sum.failed > 0) add(s, 'bingo.caught', sum.failed);
 	}
 	return paid;
+}
+
+/** Mark only cards that already have matched report evidence (`autoReady && pending`) as `'pass'`. */
+export function markEvidencePass(cards: readonly BingoCard[]): BingoCard[] {
+	return cards.map((card) =>
+		card.autoReady && card.verdict === 'pending' ? { ...card, verdict: 'pass' as BingoVerdict } : card
+	);
+}
+
+export interface BingoInspectorStats {
+	cards: number;
+	caught: number;
+	rank: string;
+}
+
+/** Read cumulative acceptance inspection stats from existing `bingo.cards` / `bingo.caught` counters. */
+export function bingoInspectorStatsOf(s: OrbitSave): BingoInspectorStats {
+	const cards = num(s, 'bingo.cards');
+	const caught = num(s, 'bingo.caught');
+	const rank =
+		caught >= 10 || cards >= 40
+			? '金牌总检官'
+			: caught >= 4 || cards >= 15
+				? '资深验收官'
+				: cards >= 4
+					? '认真核对员'
+					: '新晋验收员';
+	return { cards, caught, rank };
 }

@@ -9,11 +9,13 @@
 	import { offPlays } from './off';
 	import PlayOff from './PlayOff.svelte';
 	import {
+		bingoInspectorStatsOf,
 		buildBingoCards,
 		buildBingoFollowup,
 		claimBingoReward,
 		getPickedSuggestions,
 		keywordsOf,
+		markEvidencePass,
 		saveBingoState,
 		summarizeBingo,
 		type BingoCard,
@@ -74,6 +76,8 @@
 	}
 
 	$: summary = summarizeBingo(cards);
+	$: readyPending = cards.filter((c) => c.autoReady && c.verdict === 'pending').length;
+	$: inspector = bingoInspectorStatsOf($save);
 	$: focused = focusedId ? cards.find((c) => c.id === focusedId) ?? null : null;
 	$: alreadyClaimed = marked($save, 'bingo', runId);
 
@@ -100,6 +104,24 @@
 		} else {
 			setMuted($save.pref.mute === true);
 			play('tap');
+		}
+	}
+
+	function passReadyCards() {
+		if (live || !readyPending) return;
+		cards = markEvidencePass(cards);
+		saveBingoState(runId, cards);
+		const nextSum = summarizeBingo(cards);
+		if (nextSum.allChecked && ready && owner && !marked($save, 'bingo', runId)) {
+			change((s) => {
+				paid = claimBingoReward(s, runId, cards);
+			});
+			setMuted($save.pref.mute === true);
+			play(paid ? 'win' : 'snap');
+			buzz(paid ? 35 : 15);
+		} else {
+			setMuted($save.pref.mute === true);
+			play('snap');
 		}
 	}
 
@@ -175,6 +197,13 @@
 
 		{#if open}
 			<div class="bingo-body" data-halo-bingo-grid={runId}>
+				{#if !live && readyPending > 0}
+					<div class="quick-row">
+						<button type="button" class="quick-pass" data-halo-bingo-pass-ready on:click={passReadyCards}>
+							有证据项一键标为做好了（{readyPending}）
+						</button>
+					</div>
+				{/if}
 				<div class="cards">
 					{#each cards as card (card.id)}
 						<div
@@ -244,6 +273,9 @@
 								共核对 {summary.total} 项：{summary.pass} 项做好了{#if summary.failed} · 揪出 {summary.failed} 项遗漏{/if}
 								{#if paid} · 认真核对 +{paid} 星币{:else if alreadyClaimed} · 核对奖励已领{/if}
 							</small>
+							{#if inspector.cards > 0}
+								<small class="insp-tag" data-halo-bingo-inspector>{inspector.rank} · 累计核对 {inspector.cards} 项{#if inspector.caught} · 揪错 {inspector.caught} 处{/if}</small>
+							{/if}
 						</div>
 					</div>
 				{/if}
@@ -328,6 +360,25 @@
 	}
 	:global(.dark) .bingo-body {
 		background: var(--surface-raised);
+	}
+	.quick-row {
+		display: flex;
+		flex-wrap: wrap;
+		gap: 6px;
+	}
+	.quick-pass {
+		min-height: 32px;
+		padding: 0 11px;
+		border-radius: 999px;
+		background: rgba(85, 189, 255, 0.16);
+		box-shadow: inset 0 0 0 1px rgba(85, 189, 255, 0.5);
+		font-size: 11.5px;
+		font-weight: 700;
+	}
+	.insp-tag {
+		display: block;
+		margin-top: 2px;
+		font-weight: 650;
 	}
 	.cards {
 		display: grid;
